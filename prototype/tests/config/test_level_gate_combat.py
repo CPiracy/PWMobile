@@ -1,6 +1,7 @@
 """Check combat required before a profile's mandatory level gate."""
 
 import struct
+from dataclasses import replace
 
 import pytest
 
@@ -127,6 +128,96 @@ def test_level_gate_requires_a_combat_route_below_its_limit(attack_min, kind, in
     required = options["level_gate"]["required_mission"]
     gaps = acceptance_gaps(scene, options)
     assert (f"Level gate: mission {required} has no route at or below level 2 for profession 1" in gaps) is blocked
+
+
+@pytest.mark.parametrize("kind", ["loot", "battle"])
+@pytest.mark.parametrize(
+    ("attack_min", "growth", "blocked"),
+    [
+        (1, "none", False),
+        (2, "none", True),
+        (2, "manual", False),
+        (2, "later_manual", True),
+        (2, "automatic", False),
+        (2, "other_profession", True),
+        (2, "later_automatic", True),
+        (2, "mixed", False),
+    ],
+)
+def test_level_one_encounter_needs_an_attack_or_first_progression_step(attack_min, growth, blocked, kind):
+    """Flag an encounter whose profession cannot ever unlock its basic attack.
+
+    Args:
+        attack_min: Authored minimum level of the basic attack.
+        growth: Configured automatic or manual progression variant.
+        blocked: Whether a first transition from level one is missing.
+        kind: Type of encounter requiring the attack.
+    """
+    scene, options = gated_profile(attack_min, kind)
+    options.pop("level_gate")
+    automatic = options.pop("progression")["automatic"]
+    manual = {"exp_required": 2, "stat_increases": {"strength": 1}}
+    if growth in ("manual", "mixed"):
+        options["progression"] = {"1": manual}
+    elif growth == "later_manual":
+        options["progression"] = {"2": manual}
+    if growth in ("other_profession", "mixed"):
+        automatic["levels"]["1"]["stat_increases_by_profession"] = {"2": {"strength": 1}}
+    if growth == "later_automatic":
+        automatic["max_auto_level"] = 3
+        automatic["levels"]["2"] = automatic["levels"].pop("1")
+    if growth in ("automatic", "other_profession", "later_automatic", "mixed"):
+        options.setdefault("progression", {})["automatic"] = automatic
+    diagnostic = (
+        "--game-combat: mission 901 has a basic attack above level 1 with no level-1 transition for professions 1"
+    )
+    assert (diagnostic in acceptance_gaps(scene, options)) is blocked
+
+
+@pytest.mark.parametrize("kind", ["loot", "battle"])
+def test_locked_attack_is_reported_only_for_admitted_profession(kind):
+    """Keep the other profession's unreachable branch out of the attack diagnostic.
+
+    Args:
+        kind: Type of encounter requiring the attack.
+    """
+    scene, options = gated_profile(2, kind)
+    scene = replace(scene, start_professions=(1, 2))
+    for key in ("progression", "level_gate"):
+        options.pop(key)
+    options["combat"]["attacks"].append(options["combat"]["attacks"][0] | {"profession": 2, "skill_id": 1702})
+    diagnostics = [gap for gap in acceptance_gaps(scene, options) if "basic attack" in gap]
+    assert diagnostics == [
+        "--game-combat: mission 901 has a basic attack above level 1 with no level-1 transition for professions 1"
+    ]
+
+
+@pytest.mark.parametrize("attack_min", [1, 2])
+def test_runtime_without_progression_keeps_new_role_at_level_one(attack_min, tmp_path):
+    """Verify the impossible attack threshold on a fresh synthetic role.
+
+    Args:
+        attack_min: Configured level threshold.
+        tmp_path: Disposable local account store.
+    """
+    source, options = gated_profile(attack_min, "loot")
+    for key in ("progression", "level_gate", "recovery_cast_ms"):
+        options.pop(key)
+    with (
+        LocalWorldServer(
+            tmp_path / "no-progression.sqlite3", port=0, accounts={"local": "local-combat-level-test-synthetic"}
+        ) as web,
+        GlobalGameServer(web, 0, source, send_mask=b"fixture", **options) as game,
+    ):
+        role = game.create_role("local", "StartEncounter", {2: 0, 3: 1}, [])["id"]
+        assert game.change_mission("local", role, game.missions[900], commit=True) is not None
+        assert not game.grant_experience("local", role, 10)
+        assert game.advance_level("local", role) is None
+        state = game.role("local", role)
+        assert state["level"] == 1
+        assert (game.basic_attack_for(state) is not None) is (attack_min == 1)
+        assert game.change_mission("local", role, game.missions[901], commit=False) is not None
+        assert (game.attack("local", role, source, 1701, 7001) is not None) is (attack_min == 1)
 
 
 @pytest.mark.parametrize("kind", ["loot", "battle"])

@@ -343,18 +343,30 @@ def acceptance_gaps(
             for (key, _), target in targets.items()
         ):
             gaps.append("Heavenfall needs a private opening opponent independent of mission state")
-        unarmed = sorted(professions - attacks.keys())
-        if unarmed:
+        attack_gaps = {
+            "lacks a basic attack": professions - attacks.keys(),
+            "has a basic attack above level 1 with no level-1 transition": {
+                job
+                for job in professions & attacks.keys()
+                if attacks[job].min_level > 1
+                and 1 not in transitions
+                and (automatic is None or 1 not in automatic.rules.get(job, {}))
+            },
+        }
+        if any(attack_gaps.values()):
             order = {key: index for index, key in enumerate(missions)}
             for mission in battles + loot_missions:
-                gaps_by_job = [
-                    str(job) for job in unarmed if has_prerequisite_route(mission, missions, order, profession=job)
-                ]
-                if gaps_by_job:
-                    gaps.append(
-                        f"--game-combat: mission {mission.mission_id} lacks a basic attack for professions "
-                        + ", ".join(gaps_by_job)
-                    )
+                for reason, jobs in attack_gaps.items():
+                    gaps_by_job = [
+                        str(job)
+                        for job in sorted(jobs)
+                        if has_prerequisite_route(mission, missions, order, profession=job)
+                    ]
+                    if gaps_by_job:
+                        gaps.append(
+                            f"--game-combat: mission {mission.mission_id} {reason} for professions "
+                            + ", ".join(gaps_by_job)
+                        )
         scripted_quests = {
             mission.copy_scene.scene_class: mission
             for mission in missions.values()

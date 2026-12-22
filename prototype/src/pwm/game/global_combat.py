@@ -605,6 +605,9 @@ def requires_predecessor(missions, mission_id, predecessor):
 def copy_victory_gaps(quest, destination, targets):
     """Check that the battle can be won and exited on the configured route.
 
+    Within each phase, defeat every available wave before moving to the
+    next event. Hidden enemies cannot satisfy later prerequisites.
+
     Args:
         quest: Mission requiring defeats in a copy scene.
         destination: Registered battle scene.
@@ -621,6 +624,22 @@ def copy_victory_gaps(quest, destination, targets):
         target = targets.get((destination.class_id, enemy))
         if target is None or target.requires_mission != quest.mission_id:
             gaps.append(f"{prefix} requires mission-bound target {enemy}")
+    copy = quest.copy_scene
+    if copy.events and not gaps:
+        health = {}
+        for phase in range(len(copy.events) + 1):
+            visible = {
+                enemy: target
+                for enemy in copy.visible_npc_ids(phase)
+                if (target := targets.get((destination.class_id, enemy))) is not None
+            }
+            while defeated := {
+                enemy for enemy, target in visible.items() if enemy not in health and target.available(health)
+            }:
+                health.update(dict.fromkeys(defeated, 0))
+        for enemy in copy.defeat_targets:
+            if enemy not in health:
+                gaps.append(f"{prefix} has unreachable target {enemy} in the scripted battle")
     return gaps
 
 

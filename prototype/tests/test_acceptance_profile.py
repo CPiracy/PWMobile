@@ -1285,3 +1285,69 @@ def test_missing_server_continuations_only_report_type_candidates(tmp_path, caps
     assert event["missing_server_continuation_types"] == {category: 2}
     assert event["starting_chain_frontiers"][0]["examples"][0]["mission_id"] == 3
     assert any("missing server missions: 3" in gap for gap in gaps)
+
+
+@pytest.mark.parametrize(
+    ("waves", "blocked"),
+    [
+        ([], False),
+        ([[7001, 7002]], False),
+        ([[7001], [7002]], False),
+        ([[7002], [7001]], True),
+        ([[7002]], True),
+        ([[]], True),
+        ([[7002], [7001, 7002]], False),
+    ],
+)
+def test_scripted_victory_needs_a_visible_path_through_earlier_waves(waves, blocked):
+    """Check transitive enemy prerequisites in the order the player sees them.
+
+    Args:
+        waves: Actor IDs visible during each event before the final fight.
+        blocked: Whether the final target is unreachable.
+    """
+    from pwm.game.global_combat import copy_victory_gaps, parse_combat
+    from pwm.game.global_game import Scene, SceneNpc
+    from pwm.game.global_missions import parse_missions
+
+    position = (0.25, 2.5, 0.25)
+    trial = Scene(185, position, exit_to=11, npcs=tuple(SceneNpc(i, 6292, position, 1, 3) for i in (7001, 7002, 7003)))
+    copy = {
+        "scene_class": 185,
+        "min_level": 1,
+        "profession": 4,
+        "excluded_missions": [],
+        "defeat_targets": [7003],
+        "return_position": list(position),
+    }
+    if waves:
+        copy["events"] = [{"story": 10 + i, "npcs": actors} for i, actors in enumerate(waves)]
+    missions = parse_missions(
+        {
+            "mission_id": 713,
+            "scene_class": 11,
+            "npc": {"data_id": 5657, "position": list(position), "radius": 2},
+            "action": {"copy_scene": copy},
+        }
+    )
+    combat = {
+        "attacks": [
+            {"profession": 4, "skill_id": 42001, "min_level": 1, "damage": 10, "radius": 2.5, "cooldown_ms": 1000}
+        ],
+        "targets": [
+            {
+                "scene_class": 185,
+                "server_id": enemy,
+                "hp": 10,
+                "requires_mission": 713,
+                "requires_defeated": [] if enemy == 7001 else [enemy - 1],
+            }
+            for enemy in (7003, 7002, 7001)
+        ],
+    }
+    _, targets, _ = parse_combat(combat, {185: trial}, missions)
+    gaps = copy_victory_gaps(missions[713], trial, targets)
+    if blocked:
+        assert len(gaps) == 1 and "mission 713" in gaps[0] and "unreachable target 7003" in gaps[0]
+    else:
+        assert gaps == []

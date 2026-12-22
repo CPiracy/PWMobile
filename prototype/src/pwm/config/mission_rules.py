@@ -46,7 +46,7 @@ class LootAction(Model):
 class Reach(Model):
     """Use a mounted objective or delivery location for a grounded action."""
 
-    point: Literal["target", "delivery"]
+    point: Literal["target", "delivery", "giver"]
     target_kind: Literal["area", "object"] = "area"
     radius: Distance
     requires_interaction: bool
@@ -386,7 +386,21 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
                 correct_height=rule.correct_contact_height in ("giver", "both"),
             )
         )
-        if rule.client_action:
+        if isinstance(rule.action, ReachAction) and rule.action.reach.point == "giver":
+            if (
+                not giver
+                or catalog[key][2] != (2, 3)
+                or not rule.event_id
+                or not rule.action.reach.requires_interaction
+                or int(placement["TarNpcSceneID0"]) in (city, 0)
+                or int(placement["TarNpcSceneID0"]) < 0
+                or int(placement["TarNpcDataID0"]) > 0
+                or any(int(placement[field]) > 0 for field in ("ComitNpcSceneID", "ComitNpcDataID"))
+                or any(float(placement[f"ComitPos{axis}"]) != -1 for axis in "XYZ")
+            ):
+                raise ValueError(f"Unverified departure conversation for mission {key}")
+            delivery = giver
+        elif rule.client_action:
             if any(int(placement[field]) > 0 for field in ("ComitNpcSceneID", "ComitNpcDataID")):
                 raise ValueError(f"Client area action has an incompatible delivery for mission {key}")
             target_id = int(placement["TarNpcDataID0"])
@@ -483,7 +497,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
                         raise ValueError(f"Missing unambiguous delivery objective for mission {key}")
                 elif target in ([-1.0, -1.0, -1.0], [0.0, 0.0, 0.0]):
                     raise ValueError(f"Missing local target coordinates for mission {key}")
-            if reach.point == "delivery":
+            if reach.point in ("delivery", "giver"):
                 point = delivery["position"]
             else:
                 if city != int(placement["TarNpcSceneID0"]):

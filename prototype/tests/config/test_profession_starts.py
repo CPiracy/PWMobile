@@ -2735,3 +2735,39 @@ def test_submerged_copy_requires_the_mounted_water_target(world, tmp_path, probl
     assert phase.interaction.position == (1.25, 2.1, 0.25)
     assert phase.interaction.radius == 0.15
     assert mission.copy_scene.return_position == mission.npc.area.position
+
+
+@pytest.mark.parametrize("problem", [None, "delivery", "target", "local", "automatic", "no_event", "zero"])
+def test_departure_conversation_uses_only_the_giver(world, tmp_path, problem):
+    """Require the local conversation before a later cross-map objective.
+
+    Args:
+        world: Synthetic mounted two-city profile.
+        tmp_path: Temporary data root.
+        problem: Optional conflict with the conversation-only interpretation.
+    """
+    from pwm.game.global_missions import parse_missions
+
+    rules = setup_authored_copy_rules(world, tmp_path)
+    for path in tmp_path.rglob("MisDictionary_JD.txt"):
+        header, *rows = [line.split("\t") for line in path.read_text().splitlines()]
+        row = next(fields for fields in rows if fields[0] == "655")
+        if problem != "delivery":
+            for name in ("ComitNpcSceneID", "ComitNpcDataID", "ComitPosX", "ComitPosY", "ComitPosZ"):
+                row[header.index(name)] = "-1"
+        row[header.index("TarNpcSceneID0")] = {"local": "17", "zero": "0"}.get(problem, "19")
+        row[header.index("TarNpcDataID0")] = "39" if problem == "target" else "-1"
+        path.write_text("\n".join("\t".join(row) for row in (header, *rows)) + "\n")
+    rules[0]["action"] = {"reach": {"point": "giver", "radius": 0.5, "requires_interaction": problem != "automatic"}}
+    if problem == "no_event":
+        del rules[0]["event_id"]
+    world.game_mission_rules.write_text(json.dumps(rules))
+    if problem:
+        with pytest.raises(ValueError):
+            game_options(world)
+        return
+    _, opts = game_options(world)
+    quest = parse_missions(opts["quest"])[655]
+    assert quest.npc == quest.turn_in_npc
+    assert quest.scene_class == 17 and quest.requires_interaction
+    assert quest.action.position == quest.npc.area.position and quest.action.radius == 0.5

@@ -44,7 +44,7 @@ class Offer(Model):
     event_id: Id | None = None
     script_id: Id | None = None
     time_limit_seconds: Id | None = None
-    reach_point: Literal["target", "delivery"] | None = None
+    reach_point: Literal["target", "delivery", "giver"] | None = None
     correct_contact_height: Literal["giver", "delivery", "both"] | None = None
     client_steps: DistinctMissionIds | None = None
 
@@ -82,6 +82,16 @@ def offer_action(goal, offer=None):
             return {"submerged_radius": goal.radius, "time_limit_seconds": offer.time_limit_seconds}
         raise ValueError(f"Unsupported timed objective: {goal.kind}")
     if offer and offer.reach_point:
+        if offer.reach_point == "giver":
+            if (
+                goal.kind == "departure_talk"
+                and parameters == {"radius"}
+                and goal.radius
+                and offer.client_steps
+                and offer.event_id
+            ):
+                return {"reach": {"point": "giver", "radius": goal.radius, "requires_interaction": True}}
+            raise ValueError("Unsupported departure objective")
         if goal.kind in {"reach", "survey"} and parameters == {"radius"} and goal.radius:
             return {"reach": {"point": offer.reach_point, "radius": goal.radius, "requires_interaction": False}}
         raise ValueError(f"Unsupported waypoint objective: {goal.kind}")

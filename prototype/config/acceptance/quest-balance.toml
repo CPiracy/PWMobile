@@ -212,8 +212,8 @@ goals = [
     # Engrave gear
     { kind = "engrave_gear", pay = "task", ids = [1944, 1945, 1946] },
 
-    # Equip and depart
-    { kind = "equip_and_depart", pay = "journey", ids = [269] },
+    # The departure event is an interaction with the elder. The next step checks travel.
+    { kind = "departure_talk", pay = "journey", radius = 0.5, ids = [269] },
 
     # Equip item
     { kind = "equip_item", pay = "task", ids = [644, 7732] },
@@ -736,6 +736,7 @@ return = { experience = 0, silver = 2 }
 # open_at_npc permits an independent job only if no predecessor exists.
 # An empty table retains the mandatory parent. event_id is an expected reference.
 [offers]
+269 = { event_id = 269, client_steps = [274, 1978], reach_point = "giver" }
 2410 = { open_at_npc = true }
 2411 = {}
 2425 = { open_at_npc = true }

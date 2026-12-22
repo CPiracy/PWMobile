@@ -773,6 +773,37 @@ def test_side_routes_follow_client_links_and_stop_at_first_missing_server_step(t
     assert any("missing catalog rows: 1, first IDs: 99" in gap for gap in gaps)
 
 
+def test_catalog_comparison_separates_local_prerequisites_from_unused_links(tmp_path, capsys):
+    """Report differences in direct links without treating the catalog as an admission rule.
+
+    Args:
+        tmp_path: Isolated catalog directory.
+        capsys: Structured coverage output.
+    """
+    import json
+
+    from pwm.config.acceptance import mission_chain_gaps
+
+    path = tmp_path / "UpdateResPackage/ResData/EN/Table/MisBase_JD.txt"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "Id\tIsClientMis\tNextMisID0\tNextMisID1\n"
+        "11\t0\t12\t13\n12\t0\t14\t14\n13\t0\t14\t15\n14\t0\t0\t0\n15\t0\t0\t0\n",
+        encoding="utf-8",
+    )
+    missions = {
+        key: SimpleNamespace(start_professions=(), prerequisites=prerequisites)
+        for key, prerequisites in [(11, ()), (12, (11,)), (13, (11,)), (14, (12,)), (15, (11,)), (19, (11,))]
+    }
+    assert not mission_chain_gaps(tmp_path, missions)
+    event = json.loads(capsys.readouterr().out)
+    assert event["prerequisite_difference_count"] == 2
+    assert event["prerequisite_difference_examples"] == [
+        {"mission_id": 14, "profile_only": [], "catalog_only": [13]},
+        {"mission_id": 15, "profile_only": [11], "catalog_only": [13]},
+    ]
+
+
 def test_mission_coverage_groups_missing_server_entries(tmp_path, capsys):
     """Classify only missing server rows by their mounted mission and logic types."""
     import json

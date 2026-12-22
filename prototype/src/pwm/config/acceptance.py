@@ -629,7 +629,7 @@ def continuation_modes(root, catalog, candidates):
 
 
 def candidate_coverage(root, catalog, candidates, missions):
-    """Report which possible continuations have a configured direct predecessor.
+    """Compare direct predecessor links for authored missions and potential continuations.
 
     A link does not establish admission. Count an item only once even if
     several parents or branch columns refer to the same successor.
@@ -644,11 +644,26 @@ def candidate_coverage(root, catalog, candidates, missions):
         Counts and bounded examples grouped by trigger mode.
     """
     modes = continuation_modes(root, catalog, candidates)
-    parents = {key: set() for key in candidates}
+    configured_ids = catalog.keys() & missions.keys()
+    parents = {key: set() for key in candidates | configured_ids}
     for parent, (_, links, _) in catalog.items():
         for child in links.values():
             if child in parents:
                 parents[child].add(parent)
+    differences = []
+    difference_count = 0
+    for key in sorted(configured_ids):
+        required = set(getattr(missions[key], "prerequisites", ()))
+        if required != parents[key]:
+            difference_count += 1
+            if len(differences) < 10:
+                differences.append(
+                    {
+                        "mission_id": key,
+                        "profile_only": sorted(required - parents[key])[:10],
+                        "catalog_only": sorted(parents[key] - required)[:10],
+                    }
+                )
     examples, counts, direct = {}, {}, {}
     for key, mode in modes.items():
         sample = examples.setdefault(mode, [])
@@ -660,6 +675,8 @@ def candidate_coverage(root, catalog, candidates, missions):
         if configured and len(direct.setdefault(mode, [])) < 10:
             direct[mode].append({"mission_id": key, "parents": sorted(configured)[:10]})
     return {
+        "prerequisite_difference_count": difference_count,
+        "prerequisite_difference_examples": differences,
         "candidate_modes": Counter(modes.values()),
         "candidate_mode_examples": examples,
         "candidate_parent_counts": counts,

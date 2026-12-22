@@ -133,3 +133,37 @@ def test_loot_source_check_follows_deep_prerequisites(alternative):
     )
     gaps = mission_loot_gaps(missions, scenes, targets)
     assert bool(gaps) is not alternative
+
+
+@pytest.mark.parametrize("kind", ["loot", "battle"])
+@pytest.mark.parametrize(("admitted", "missing"), [([1], []), ([0, 1], [0]), ([1, 2, 0], [0, 2])])
+def test_preflight_checks_basic_attacks_only_for_reachable_professions(kind, admitted, missing):
+    """Check that the configured starter route can supply its required defeats.
+
+    Args:
+        kind: Type of encounter that requires a basic attack.
+        admitted: Professions allowed through the prerequisite.
+        missing: Admitted professions lacking a basic attack.
+    """
+    scene = Scene(11, (0, 0, 0), start_professions=(0, 1, 2), npcs=(SceneNpc(1002, 2002, (1, 0, 0), 1, 2),))
+    start = dict(INSTANT, npc=None, start_professions=admitted, turn_in_npc=GUIDE)
+    quest = dict(QUEST, prerequisite_id=903)
+    target = TARGET | {"requires_mission": 901}
+    options = {"quest": [start, quest], "combat": {"attacks": [ATTACK], "targets": [target]}}
+    if kind == "battle":
+        trial = Scene(185, (0, 0, 0), exit_to=11, npcs=scene.npcs)
+        options["extra_scenes"] = (trial,)
+        target["scene_class"] = 185
+        quest["action"] = {
+            "copy_scene": {
+                "scene_class": 185,
+                "min_level": 1,
+                "professions": [0, 1, 2],
+                "excluded_missions": [],
+                "defeat_targets": [1002],
+                "return_position": [0, 0, 0],
+            }
+        }
+    gaps = [gap for gap in acceptance_gaps(scene, options) if "basic attack" in gap]
+    expected = ", ".join(map(str, missing))
+    assert gaps == ([f"--game-combat: mission 901 lacks a basic attack for professions {expected}"] if missing else [])

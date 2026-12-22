@@ -174,16 +174,28 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
 
     validate_mission_rewards(missions, bag, delivery=economy.delivery.get("reward", "bag") if economy else "bag")
     battles = [mission for mission in missions.values() if mission.copy_scene and mission.copy_scene.defeat_targets]
-    needs_loot = any(mission.loot is not None for mission in missions.values())
-    if battles or needs_loot:
+    loot_missions = [mission for mission in missions.values() if mission.loot is not None]
+    if battles or loot_missions:
         combat = options.get("combat")
         if isinstance(combat, dict) and "auto_probe" in combat:
             combat = {key: value for key, value in combat.items() if key != "auto_probe"}
-        _, targets, _ = parse_combat(combat, registered, missions, loot=loot)
+        attacks, targets, _ = parse_combat(combat, registered, missions, loot=loot)
+        unarmed = sorted(professions - attacks.keys())
+        if unarmed:
+            order = {key: index for index, key in enumerate(missions)}
+            for mission in battles + loot_missions:
+                gaps_by_job = [
+                    str(job) for job in unarmed if has_prerequisite_route(mission, missions, order, profession=job)
+                ]
+                if gaps_by_job:
+                    gaps.append(
+                        f"--game-combat: mission {mission.mission_id} lacks a basic attack for professions "
+                        + ", ".join(gaps_by_job)
+                    )
         for mission in battles:
             if destination := registered.get(mission.copy_scene.scene_class):
                 gaps.extend(copy_victory_gaps(mission, destination, targets))
-        if needs_loot:
+        if loot_missions:
             gaps.extend(mission_loot_gaps(missions, registered, targets))
     global_currency_exchange.parse_profile(
         options.get("currency_exchange"), silver_per_ingot=economy.silver_per_ingot if economy else None

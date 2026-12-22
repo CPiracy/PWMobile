@@ -662,6 +662,42 @@ def test_missing_continuation_types_are_refined_by_automatic_flags(tmp_path, cap
     assert event["candidate_mode_examples"]["automatic_both"] == [12, 18]
 
 
+def test_candidate_parent_coverage_counts_unique_missions_and_direct_links(tmp_path, capsys):
+    """Distinguish direct links from missing parents and independent catalog entries.
+
+    Args:
+        tmp_path: Disposable local catalog.
+        capsys: Captured preflight events.
+    """
+    import json
+
+    from pwm.config.acceptance import mission_chain_gaps
+
+    path = tmp_path / "UpdateResPackage/ResData/EN/Table/MisBase_JD.txt"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "Id\tIsClientMis\tNextMisID0\tNextMisID1\tMisType\tLogicType\tAutoAccept\tAutoComit\n"
+        "11\t0\t13\t13\t2\t3\t0\t0\n"
+        "12\t1\t13\t14\t2\t3\t0\t0\n"
+        "13\t0\t0\t0\t2\t3\t0\t0\n"
+        "14\t0\t0\t0\t2\t3\t0\t0\n"
+        "15\t0\t0\t0\t2\t3\t0\t0\n"
+        "16\t0\t13\t17\t2\t3\t0\t0\n"
+        "17\t0\t0\t0\t2\t7\t1\t1\n",
+        encoding="utf-8",
+    )
+    mission_chain_gaps(tmp_path, {key: SimpleNamespace(start_professions=()) for key in (11, 16)})
+    event = json.loads(capsys.readouterr().out)
+    assert event["candidate_parent_counts"] == {
+        "manual": {"configured": 1, "unconfigured": 1, "none": 1},
+        "automatic_both": {"configured": 1},
+    }
+    assert event["candidate_direct_examples"] == {
+        "manual": [{"mission_id": 13, "parents": [11, 16]}],
+        "automatic_both": [{"mission_id": 17, "parents": [16]}],
+    }
+
+
 def test_mission_coverage_groups_missing_server_entries(tmp_path, capsys):
     """Classify only missing server rows by their mounted mission and logic types."""
     import json

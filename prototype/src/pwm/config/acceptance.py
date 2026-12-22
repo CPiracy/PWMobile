@@ -541,11 +541,11 @@ def continuation_modes(root, catalog, candidates):
         candidates: Missing server missions with a known action type.
 
     Returns:
-        Counts and up to ten example IDs per mode.
+        Possible mode by candidate ID in ascending order.
     """
-    counts, examples = Counter(), {}
+    modes = {}
     if not candidates:
-        return counts, examples
+        return modes
     flags = localized_rows(root, "MisBase", candidates, ("AutoAccept", "AutoComit"), optional=True, integers=True)
     automatic = {key for key, row in flags.items() if row["AutoAccept"] == "1"}
     triggers = (
@@ -573,11 +573,47 @@ def continuation_modes(root, catalog, candidates):
             mode = "area_interaction" if pair == (2, 3) else "unsupported_turn_in"
         else:
             mode = "manual"
-        counts[mode] += 1
+        modes[key] = mode
+    return modes
+
+
+def candidate_coverage(root, catalog, candidates, missions):
+    """Report which possible continuations have a configured direct predecessor.
+
+    A link does not establish admission. Count an item only once even if
+    several parents or branch columns refer to the same successor.
+
+    Args:
+        root: Mounted resource directory.
+        catalog: Validated mission links.
+        candidates: Unconfigured missions with known action types.
+        missions: Resolved missions by ID.
+
+    Returns:
+        Counts and bounded examples grouped by trigger mode.
+    """
+    modes = continuation_modes(root, catalog, candidates)
+    parents = {key: set() for key in candidates}
+    for parent, (_, links, _) in catalog.items():
+        for child in links.values():
+            if child in parents:
+                parents[child].add(parent)
+    examples, counts, direct = {}, {}, {}
+    for key, mode in modes.items():
         sample = examples.setdefault(mode, [])
         if len(sample) < 10:
             sample.append(key)
-    return counts, examples
+        configured = parents[key] & missions.keys()
+        state = "configured" if configured else "unconfigured" if parents[key] else "none"
+        counts.setdefault(mode, Counter())[state] += 1
+        if configured and len(direct.setdefault(mode, [])) < 10:
+            direct[mode].append({"mission_id": key, "parents": sorted(configured)[:10]})
+    return {
+        "candidate_modes": Counter(modes.values()),
+        "candidate_mode_examples": examples,
+        "candidate_parent_counts": counts,
+        "candidate_direct_examples": direct,
+    }
 
 
 def mission_chain_gaps(root, missions):
@@ -615,7 +651,6 @@ def mission_chain_gaps(root, missions):
         else:
             continuation_types["unsupported"] += count
     candidates = {key for key in missing if catalog[key][2] in server_types}
-    modes, mode_examples = continuation_modes(root, catalog, candidates)
     frontiers, missing_rows, missing_profiles = starting_chain_frontiers(catalog, missions)
     profession_frontiers, _, _ = starting_chain_frontiers(catalog, missions, by_profession=True)
     configured_route_frontiers, _, _ = starting_chain_frontiers(
@@ -629,8 +664,7 @@ def mission_chain_gaps(root, missions):
         server_configured=len(server.intersection(missions)),
         server_missing=len(missing),
         missing_server_continuation_types=continuation_types,
-        candidate_modes=modes,
-        candidate_mode_examples=mode_examples,
+        **candidate_coverage(root, catalog, candidates, missions),
         server_missing_by_type=[
             {"mis_type": mis_type, "logic_type": logic_type, "count": count}
             for (mis_type, logic_type), count in sorted(missing_by_type.items())

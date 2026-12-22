@@ -1355,6 +1355,48 @@ def test_mission_copy_template_does_not_cover_a_permanent_source(tmp_path, capsy
     assert event["local_sources_as_copy_templates"] == ([38] if conflict else [])
 
 
+@pytest.mark.parametrize("route", ["practice", "group", "group_floor"])
+@pytest.mark.parametrize("local_source", [False, True])
+def test_admission_template_does_not_cover_a_permanent_source(tmp_path, capsys, route, local_source):
+    """Report each configured visit or practice destination independently of permanent maps."""
+    import json
+    import struct
+
+    from pwm.config.acceptance import acceptance_gaps
+    from pwm.game.global_game import Scene
+    from pwm.game.navigation import PoleGrid
+
+    spawn = (0.25, 2.5, 0.25)
+    cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+    ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 0.5, 10.0, 2, 1) + cell * 2)
+    terrain = {"ground": ground, "require_ground_contact": True, "recovery_point": spawn}
+    if route == "practice":
+        primary = Scene(11, spawn, practice_admission={"scene_class": 38, "role_ids": [1, 2]}, **terrain)
+        extra = [Scene(38, spawn, **terrain)]
+        candidate = 38
+    else:
+        floors = [38] if route == "group_floor" else []
+        primary = Scene(6, spawn, phoenix_readiness=True, party_instance_size=3, party_floors=floors, **terrain)
+        extra = [Scene(key, spawn, exit_to=6, **terrain) for key in (43, *floors)]
+        candidate = 38 if floors else 43
+    path = tmp_path / "UpdateResPackage/ResData/EN/Table/SceneClass_JD.txt"
+    path.parent.mkdir(parents=True)
+    rows = f"{primary.class_id}\t1\t1\t0\t{primary.class_id}\t0\n"
+    for profile in extra:
+        key = profile.class_id
+        reference = 0 if local_source and key == candidate else 72
+        rows += f"{key}\t1\t1\t{reference}\t{key}\t0\n"
+    path.write_text("Id\tType\tIsOriginalWorldLoad\tCopySceneID\tSourceSceneClass\tBlockID\n" + rows)
+    gaps = acceptance_gaps(primary, {"extra_scenes": extra}, scene_root=tmp_path)
+    label = "practice admission" if route == "practice" else "group visit"
+    assert (f"Local source scene {candidate} is configured as a {label} template" in gaps) is local_source
+    events = map(json.loads, capsys.readouterr().out.splitlines())
+    (event,) = (r for r in events if r["event"] == "acceptance_scene_coverage")
+    assert event["practice_admission_templates"] == ([38] if route == "practice" else [])
+    assert event["group_visit_templates"] == {"practice": [], "group": [43], "group_floor": [38, 43]}[route]
+    assert event["local_sources_as_admission_templates"] == ([candidate] if local_source else [])
+
+
 def test_mounted_acceptance_requires_verified_recovery_on_every_configured_scene(tmp_path):
     """Report unverified public, additional and home scenes before opening a mounted world.
 

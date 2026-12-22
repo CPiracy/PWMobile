@@ -997,6 +997,26 @@ def world_chat_link_download_request(payload, *, decoded=None):
     return None
 
 
+def scene_instance_routes(scenes, missions):
+    """Resolve the configured destinations of mission copies and restricted admissions.
+
+    Args:
+        scenes: Scene profiles keyed by class ID.
+        missions: Parsed mission profiles keyed by ID.
+
+    Returns:
+        Practice admissions by origin, mission copy destinations, and group visit maps.
+    """
+    admissions = {
+        key: admission
+        for key, scene in scenes.items()
+        if (admission := getattr(scene, "practice_admission", None)) is not None
+    }
+    copies = {mission.copy_scene.scene_class for mission in missions.values() if mission.copy_scene is not None}
+    visits = {global_phoenix.DESTINATION, *getattr(scenes.get(global_phoenix.SOURCE), "party_floors", ())}
+    return admissions, copies, visits
+
+
 def starting_routes(primary, scenes, missions):
     """Resolve profession starts and verify automatic missions before accepting a profile.
 
@@ -14115,6 +14135,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if (pet := profile.practice_pet) is not None and pet.tame_target_id is not None
         }
         self.scenes = {profile.class_id: profile for profile in profiles}
+        admissions, copy_destinations, self.visit_maps = scene_instance_routes(self.scenes, self.missions)
         if any(profile.instance + profile.extra_lines >= 2**31 for profile in profiles):
             raise ValueError("Public line range exceeds signed int32")
         self.public_lines = WeakValueDictionary()
@@ -14142,7 +14163,6 @@ class GlobalGameServer(ThreadingTCPServer):
                 phoenix.phoenix_admission_roles, phoenix.party_instance_size
             )
         self.group_admission = bool(self.phoenix_readiness and self.phoenix_readiness.party_size)
-        self.visit_maps = {global_phoenix.DESTINATION}
         if phoenix is not None:
             for floor_id in phoenix.party_floors:
                 floor = self.scenes.get(floor_id)
@@ -14155,7 +14175,6 @@ class GlobalGameServer(ThreadingTCPServer):
                     or floor.practice_admission is not None
                 ):
                     raise ValueError("A group floor requires a separate map with an exit to the original world")
-                self.visit_maps.add(floor_id)
         self.copy_rosters = {}
         self.visit_rooms = WeakValueDictionary()
         self.visit_rooms_lock = Lock()
@@ -14246,11 +14265,6 @@ class GlobalGameServer(ThreadingTCPServer):
         ):
             raise ValueError("Practice maze requires one world entry and a maze scene with the matching exit")
         self.maze_phase_checkpoint = maze.maze_phase_checkpoint if maze is not None else None
-        admissions = {
-            profile.class_id: profile.practice_admission
-            for profile in profiles
-            if profile.practice_admission is not None
-        }
         if any(
             admission.scene_class == origin or admission.scene_class not in self.scenes
             for origin, admission in admissions.items()
@@ -14328,9 +14342,6 @@ class GlobalGameServer(ThreadingTCPServer):
             or not any(npc.data_id in self.depot.npc_radii for profile in profiles for npc in profile.npcs)
         ):
             raise ValueError("The personal Depot requires a backpack and a scene NPC with a Depot dialogue")
-        copy_destinations = {
-            quest.copy_scene.scene_class for quest in self.missions.values() if quest.copy_scene is not None
-        }
         self.restricted_recovery_maps = admission_counts.keys() | copy_destinations | self.visit_maps
         if home_scene is not None:
             self.restricted_recovery_maps.add(home_scene.class_id)

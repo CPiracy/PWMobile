@@ -20,6 +20,7 @@ from pwm.game.global_game import (
     grow_role,
     parse_starting_stats,
     progression_rules,
+    scene_instance_routes,
     starting_routes,
     validate_home,
 )
@@ -32,14 +33,14 @@ from pwm.game.global_missions import (
 )
 
 
-def report_scene_coverage(root, registered, home, *, copy_destinations):
+def report_scene_coverage(root, registered, home, missions):
     """Compare local source rows with configured scenes without starting instances.
 
     Args:
         root: Mounted resource directory for profession and scene tables.
         registered: Configured scenes by class ID.
         home: Optional private template excluded from ordinary scene routes.
-        copy_destinations: Scene classes used as on-demand mission destinations.
+        missions: Parsed mission profiles keyed by ID.
 
     Returns:
         Missing catalog or source scene diagnostics.
@@ -53,8 +54,12 @@ def report_scene_coverage(root, registered, home, *, copy_destinations):
         return ["Missing SceneClass for mounted scene coverage"]
     rows, sources = local_scene_sources(root)
     missing = sorted(sources - registered.keys())
+    admissions, copy_destinations, visit_maps = scene_instance_routes(registered, missions)
     copy_templates = registered.keys() & copy_destinations
+    practice_templates = registered.keys() & {admission.scene_class for admission in admissions.values()}
+    visit_templates = registered.keys() & visit_maps
     conflicting_sources = sorted(sources & copy_templates)
+    conflicting_admissions = sorted(sources & (practice_templates | visit_templates))
     configured = set(registered)
     if home is not None:
         configured.add(home.class_id)
@@ -77,12 +82,21 @@ def report_scene_coverage(root, registered, home, *, copy_destinations):
         home_template=home.class_id if home is not None else None,
         mission_copy_templates=sorted(copy_templates),
         local_sources_as_copy_templates=conflicting_sources,
+        practice_admission_templates=sorted(practice_templates),
+        group_visit_templates=sorted(visit_templates),
+        local_sources_as_admission_templates=conflicting_admissions,
         unconfigured_sources=missing,
         outside_catalog=sorted(configured - rows.keys()),
     )
-    return [f"Missing local source scene {key}" for key in missing] + [
-        f"Local source scene {key} is configured as a mission copy template" for key in conflicting_sources
-    ]
+    return (
+        [f"Missing local source scene {key}" for key in missing]
+        + [f"Local source scene {key} is configured as a mission copy template" for key in conflicting_sources]
+        + [
+            f"Local source scene {key} is configured as a {label} template"
+            for label, templates in (("practice admission", practice_templates), ("group visit", visit_templates))
+            for key in sorted(sources & templates)
+        ]
+    )
 
 
 def automatic_level_gaps(automatic, limit, professions, stats, models, *, manual_rule=None):
@@ -185,8 +199,7 @@ def acceptance_gaps(
         gaps.append("Missing SkillXmlBase 9009 LoadTime or recovery_cast_fallback_ms")
     missions = parse_missions(options.get("quest") or None)
     if scene_root is not None:
-        copy_destinations = {mission.copy_scene.scene_class for mission in missions.values() if mission.copy_scene}
-        gaps.extend(report_scene_coverage(scene_root, registered, home, copy_destinations=copy_destinations))
+        gaps.extend(report_scene_coverage(scene_root, registered, home, missions))
     automatic, transitions = progression_rules(options.get("progression"))
     gate = ManualLevelGate.parse(options.get("level_gate"), transitions, missions)
     starts = starting_routes(scene, registered, missions)

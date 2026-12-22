@@ -84,9 +84,11 @@ flag, a different source class and an external block take precedence over
 automatic local loading, in that order. Compare `routing_counts` with
 `registered_by_route` to see which scenes have server profiles. The
 `unregistered_examples` field lists up to ten IDs per category. The
-`mission_copy_templates` field lists registered mission destinations. A
-local source listed in `local_sources_as_copy_templates` fails acceptance
-because ordinary public recovery is unavailable on mission copies. A copy
+`mission_copy_templates`, `practice_admission_templates` and
+`group_visit_templates` fields list registered destinations with restricted
+recovery. Local sources listed in `local_sources_as_copy_templates` or
+`local_sources_as_admission_templates` fail acceptance because ordinary public
+recovery is unavailable on those maps. A copy
 profile does not imply a running instance. With a mounted scene catalog,
 the full check also requires ground contact and verified recovery on each
 configured scene, including the home template. Explicit registration alone

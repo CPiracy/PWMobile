@@ -141,9 +141,10 @@ class Loot(Model):
 
 
 class Reach(Area):
-    """Approach an area and optionally interact there."""
+    """Approach an area and optionally interact or speak to its contact."""
 
     requires_interaction: bool | None = None
+    allow_npc_talk: bool | None = None
 
 
 class Wait(Model):

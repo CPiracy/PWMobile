@@ -169,3 +169,20 @@ def test_inline_quest_reordering_preserves_comments_and_chain_order(tmp_path):
     with pytest.raises(ValueError, match="Cannot infer source comments for replaced rows"):
         files.save()
     assert source.read_bytes() == old
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_inline_dialogue_objective_preserves_arrival_settings(enabled, tmp_path):
+    """Pass dialogue configuration through TOML into the runtime mission unchanged."""
+    source = tmp_path / "scenario.toml"
+    source.write_text(
+        "[scenario.profiles.quest]\n"
+        "scene_class=11\nmission_id=101\n"
+        "npc={data_id=1,position=[1,0,0],radius=1}\n"
+        f"action={{position=[1,0,0],radius=0.5,allow_npc_talk={str(enabled).lower()}}}\n"
+    )
+    files = ConfigFiles.load([source])
+    profile = resolve_scenario(files)["game_quest"]
+    mission = parse_missions(profile)[101]
+    assert mission.allow_npc_talk is enabled
+    assert mission.action.radius == 0.5

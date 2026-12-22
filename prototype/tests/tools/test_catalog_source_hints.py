@@ -3,7 +3,7 @@
 import io
 import unittest
 
-from catalog_source_hints import apply_profile_audits, classify, quest_frontier, read_catalog
+from catalog_source_hints import apply_profile_audits, classify, quest_frontier, quest_graph, read_catalog
 
 
 class CatalogSourceHintsTest(unittest.TestCase):
@@ -253,6 +253,35 @@ class CatalogSourceHintsTest(unittest.TestCase):
         ):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 apply_profile_audits(source, {"Invalid": invalid})
+
+    def test_graph_distinguishes_unverified_rules_from_mandatory_blocked_paths(self):
+        """Keep gates and evidence even for indirect prerequisites and missing links."""
+        tables = {
+            "MisBase": {q: {"LimitID": str(q + 100)} for q in range(1, 10)},
+            "MisLimit": {
+                101: {},
+                102: {"m_ProfessionID": 3},
+                103: {"m_PreMisIDAnd": [2], "m_Camp": 0},
+                104: {"m_PreMisIDOr": [2, 1, 90]},
+                105: {"m_PreMisIDAnd": [90]},
+                106: {"m_PreMisIDAnd": [4], "m_Camp": 0},
+                107: {"m_PreMisIDNot": [4]},
+                108: {"m_PreMisIDAnd": [6]},
+            },
+        }
+        checkpoint = {"profession": 0, "race": 0, "level": 1, "completed_missions": [1]}
+        rows = quest_graph(tables, checkpoint)
+        self.assertEqual(
+            [rows[q]["status"] for q in range(1, 10)],
+            ["completed", "blocked", "blocked", "reachable", "unknown", "unknown", "reachable", "unknown", "unknown"],
+        )
+        self.assertEqual(rows[2]["dependents"], [3, 4])
+        self.assertEqual(rows[2]["blockers"], {"profession": 3})
+        self.assertEqual(rows[4]["limit_id"], 104)
+        self.assertEqual(rows[4]["prerequisites"]["any_of"], [1, 2, 90])
+        self.assertEqual(rows[4]["missing_references"], [90])
+        self.assertEqual(rows[9]["blockers"], {"missing_limit": 109})
+        self.assertEqual(quest_graph(tables, dict(checkpoint, active_missions=[4]))[7]["status"], "blocked")
 
     def test_quest_frontier_reports_gates_and_only_follows_observed_predecessors(self):
         missions = {

@@ -12,6 +12,7 @@ from catalog_decomposition_references import xinfa_resolve_references
 from catalog_progression_references import PROGRESSION_TABLES, progression_references
 from inspect_dungeon_catalog import read_table
 from probe_resources import BUNDLE_PATH, cache_table, sha256
+from quest_dependencies import analyze
 from pwm.game.global_inventory import positive_item_integer
 from quest_loot_hints import hints
 
@@ -459,6 +460,71 @@ def _quest_blockers(limit, prerequisites, level, profession, race, completed, st
     return blockers
 
 
+def quest_graph(tables, checkpoint):
+    """Report structural admission routes with the source of each rule.
+
+    Args:
+        tables: Decoded mission and limit tables.
+        checkpoint: Character attributes and observed mission state.
+
+    Returns:
+        Status, immediate dependencies and gate evidence by mission ID.
+
+    Raises:
+        ValueError: The checkpoint or an admission rule is malformed.
+    """
+    missions = tables["MisBase"]
+    level, profession, race, completed, started = _checkpoint(missions, checkpoint)
+    rules, evidence = {}, {}
+    blocked, uncertain = set(), set()
+    for quest, row in sorted(missions.items()):
+        limit_id = int(row.get("LimitID") or -1)
+        limit = tables["MisLimit"].get(limit_id)
+        groups = _quest_prerequisites(limit or {})
+        blockers = _quest_blockers(limit or {}, groups, level, profession, race, completed, started)
+        if limit is None:
+            blockers["missing_limit"] = limit_id
+        if blockers.keys() & {"level", "race", "profession"}:
+            blocked.add(quest)
+        if "unverified_conditions" in blockers:
+            uncertain.add(quest)
+        rules[quest] = groups if limit is not None else None
+        evidence[quest] = {
+            "limit_id": limit_id,
+            "prerequisites": {key: sorted(ids) for key, ids in groups.items()},
+            "missing_references": sorted(set().union(*groups.values()) - missions.keys()),
+            "blockers": blockers,
+        }
+    routes = analyze(rules, completed, started, blocked=blocked, uncertain=uncertain)
+    return {quest: routes[quest] | fields for quest, fields in evidence.items()}
+
+
+def _checkpoint(missions, checkpoint):
+    """Validate mission state and extract the role's admission attributes.
+
+    Args:
+        missions: Known mission records indexed by ID.
+        checkpoint: Character attributes and mission state.
+
+    Returns:
+        Level, profession, race, completed IDs and all started IDs.
+
+    Raises:
+        ValueError: The checkpoint has invalid attributes or mission state.
+    """
+    level, profession, race = (checkpoint.get(name) for name in ("level", "profession", "race"))
+    completed = checkpoint.get("completed_missions")
+    active = checkpoint.get("active_missions", [])
+    if (any(type(value) is not int for value in (level, profession, race)) or level < 1 or min(profession, race) < 0
+            or any(not isinstance(quests, list) or any(type(quest) is not int or quest not in missions
+                                                       for quest in quests) for quests in (completed, active))
+            or set(completed) & set(active)):
+        raise ValueError("Invalid quest checkpoint")
+    completed = set(completed)
+    started = completed | set(active)
+    return level, profession, race, completed, started
+
+
 def quest_frontier(tables, checkpoint):
     """Find quests linked to completed predecessors and report admission gates.
 
@@ -476,16 +542,7 @@ def quest_frontier(tables, checkpoint):
         ValueError: The checkpoint has invalid attributes or mission state.
     """
     missions = tables["MisBase"]
-    level, profession, race = (checkpoint.get(name) for name in ("level", "profession", "race"))
-    completed = checkpoint.get("completed_missions")
-    active = checkpoint.get("active_missions", [])
-    if (any(type(value) is not int for value in (level, profession, race)) or level < 1 or min(profession, race) < 0
-            or any(not isinstance(quests, list) or any(type(quest) is not int or quest not in missions
-                                                       for quest in quests) for quests in (completed, active))
-            or set(completed) & set(active)):
-        raise ValueError("Invalid quest checkpoint")
-    completed = set(completed)
-    started = completed | set(active)
+    level, profession, race, completed, started = _checkpoint(missions, checkpoint)
     result = []
     for quest, row in sorted(missions.items()):
         limit = tables["MisLimit"].get(int(row.get("LimitID") or -1), {})
@@ -566,6 +623,7 @@ def main():
         payload = args.quest_checkpoint.read_bytes()
         checkpoint = json.loads(payload)
         report["quest_frontier"] = {"checkpoint": checkpoint, "quests": quest_frontier(tables, checkpoint)}
+        report["quest_graph"] = quest_graph(tables, checkpoint)
         inputs["quest_checkpoint"] = sha256(payload)
     report["inputs_sha256"] = inputs
     with args.output.open("x", encoding="utf-8", newline="\n") as output:

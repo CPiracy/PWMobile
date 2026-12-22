@@ -667,6 +667,37 @@ conflicting values or incomplete reference columns fail the check. Use
 these identifiers when authoring rule and reward profiles. The report
 supplies no inferred reward amounts or admission conditions.
 
+### Draft an author worklist
+
+From `prototype`, turn an existing JSON report produced with `--references`
+into a review list without loading any additional catalogues:
+
+```sh
+uv run --locked python ../experiments/draft_mission_worklist.py --report references.json > draft.json
+uv run --locked python ../experiments/draft_mission_worklist.py --report references.json --format csv > draft.csv
+```
+
+Each entry preserves the report's mission ID, type codes, diagnostic
+`possible_mode` and numeric reference availability in source order. The
+`reference_state` is `complete` when all three reference IDs are present,
+`incomplete` when at least one is absent,
+`missing_row` when the report has no reference group, or `invalid` when a
+supplied reference is not a positive integer. These checks describe the
+reported data only. They do not verify the referents, objectives or rewards.
+
+`limit_catalog_matches` and `bonus_catalog_matches` count catalogue rows
+sharing each selected ID. Positive IDs outside the report's shared groups
+have one match. Missing or invalid IDs have no count. JSON also includes
+counts of selected entries with ambiguous limits, shared bonuses, or either.
+The generator rejects an inconsistent shared group rather than assigning
+its count to the wrong mission. A complete row can still have shared IDs.
+The copied mode is a diagnostic label for the report, not a template choice.
+
+The `template` and `parameters` fields are empty in both formats. Use the
+list to review candidates, then create the separate explicit authoring plan
+with chosen templates and assignments. The draft itself creates no rules
+or rewards.
+
 Use `--client-routes-only` instead of `--configured-parent-only` to find
 missing missions separated from a configured predecessor by client-only
 steps. The report includes the source ID and the ordered `client_steps`

@@ -1,0 +1,172 @@
+"""Draft an author worklist from an existing numeric-reference JSON report."""
+
+import argparse
+import csv
+import json
+import re
+import sys
+from pathlib import Path
+
+REFERENCE_KEYS = ("limit_id", "logic_id", "bonus_id")
+REFERENCE_STATES = ("complete", "incomplete", "missing_row", "invalid")
+
+
+def reference_catalog_counts(entries, groups, field):
+    """Normalize source counts while checking every selected group's members.
+
+    Args:
+        entries: Worklist entries with normalized reference values.
+        groups: Diagnostic groups listing IDs reused by multiple catalogue rows.
+        field: Reference field whose counts are being checked.
+
+    Returns:
+        Catalogue row counts keyed by the positive selected reference IDs.
+
+    Raises:
+        ValueError: A group is absent, inconsistent or duplicated.
+    """
+    if not isinstance(groups, list):
+        raise ValueError(f"Missing shared reference groups for {field}")
+    selected = {}
+    for entry in entries:
+        if entry[field] is not None:
+            selected.setdefault(entry[field], set()).add(entry["mission_id"])
+    counts = {}
+    for group in groups:
+        if not isinstance(group, dict):
+            raise ValueError(f"Invalid shared reference group for {field}")
+        value, members, count = group.get(field), group.get("selected_mission_ids"), group.get("catalog_matches")
+        if (
+            type(value) is not int
+            or value not in selected
+            or value in counts
+            or not isinstance(members, list)
+            or any(type(member) is not int for member in members)
+            or len(members) != len(selected[value])
+            or set(members) != selected[value]
+            or type(count) is not int
+            or count <= 1
+            or count < len(members)
+        ):
+            raise ValueError(f"Inconsistent shared reference group for {field}: {value}")
+        counts[value] = count
+    if any(len(members) > 1 and value not in counts for value, members in selected.items()):
+        raise ValueError(f"Missing shared reference group for {field}")
+    return {value: counts.get(value, 1) for value in selected}
+
+
+def draft_worklist(report):
+    """List reference availability without choosing mission rules or rewards.
+
+    Args:
+        report: JSON object produced by the numeric-reference diagnostic.
+
+    Returns:
+        Ordered author entries with empty template and parameter selections.
+
+    Raises:
+        ValueError: The report is missing reference metadata or has invalid row structure.
+    """
+    if not isinstance(report, dict) or not isinstance(report.get("reference_summary"), dict):
+        raise ValueError("Expected a numeric-reference report with reference_summary")
+    rows = report.get("missions")
+    if not isinstance(rows, list) or type(report.get("selected")) is not int or report["selected"] != len(rows):
+        raise ValueError("Invalid selected mission rows")
+    entries, seen = [], set()
+    counts = dict.fromkeys(REFERENCE_STATES, 0)
+    for row in rows:
+        if not isinstance(row, dict) or type(row.get("mission_id")) is not int or row["mission_id"] <= 0:
+            raise ValueError("Expected a positive mission ID")
+        mission_id = row["mission_id"]
+        if mission_id in seen:
+            raise ValueError(f"Duplicate mission ID: {mission_id}")
+        seen.add(mission_id)
+        if "references" not in row:
+            raise ValueError(f"Missing references field for mission {mission_id}")
+        references = row["references"]
+        if references is not None and (not isinstance(references, dict) or references.keys() != set(REFERENCE_KEYS)):
+            raise ValueError(f"Invalid reference fields for mission {mission_id}")
+        entry = {"mission_id": mission_id}
+        for field in ("mis_type", "logic_type"):
+            value = row.get(field)
+            if value is not None and type(value) is not int:
+                raise ValueError(f"Invalid {field} for mission {mission_id}")
+            entry[field] = value
+        mode = row.get("possible_mode")
+        if mode is not None and (not isinstance(mode, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", mode)):
+            raise ValueError(f"Invalid possible_mode for mission {mission_id}")
+        entry["possible_mode"] = mode
+        statuses = []
+        for field in REFERENCE_KEYS:
+            value = references[field] if references is not None else None
+            status = "missing" if value is None else "present" if type(value) is int and value > 0 else "invalid"
+            entry[field] = value if status == "present" else None
+            entry[field + "_status"] = status
+            statuses.append(status)
+        if references is None:
+            state = "missing_row"
+        elif "invalid" in statuses:
+            state = "invalid"
+        elif "missing" in statuses:
+            state = "incomplete"
+        else:
+            state = "complete"
+        counts[state] += 1
+        entries.append(entry | {"reference_state": state})
+    summary = report["reference_summary"]
+    limit_counts = reference_catalog_counts(entries, summary.get("ambiguous_limit_ids"), "limit_id")
+    bonus_counts = reference_catalog_counts(entries, summary.get("reused_bonus_ids"), "bonus_id")
+    shared_counts = {"ambiguous_limit_entries": 0, "shared_bonus_entries": 0, "ambiguous_or_shared_entries": 0}
+    for entry in entries:
+        limit = limit_counts.get(entry["limit_id"])
+        bonus = bonus_counts.get(entry["bonus_id"])
+        entry.update(limit_catalog_matches=limit, bonus_catalog_matches=bonus, template=None, parameters=None)
+        ambiguous_limit = limit is not None and limit > 1
+        shared_bonus = bonus is not None and bonus > 1
+        shared_counts["ambiguous_limit_entries"] += ambiguous_limit
+        shared_counts["shared_bonus_entries"] += shared_bonus
+        shared_counts["ambiguous_or_shared_entries"] += ambiguous_limit or shared_bonus
+    return {
+        "selected": len(entries),
+        "reference_counts": counts,
+        "shared_reference_counts": shared_counts,
+        "entries": entries,
+    }
+
+
+def main(argv=None):
+    """Write a JSON or CSV review worklist to standard output.
+
+    Args:
+        argv: Optional command-line arguments.
+    """
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--report", type=Path, required=True, help="Existing numeric-reference JSON report")
+    parser.add_argument("--format", choices=("json", "csv"), default="json", help="Author worklist output format")
+    args = parser.parse_args(argv)
+    try:
+        worklist = draft_worklist(json.loads(args.report.read_text(encoding="utf-8")))
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+    if args.format == "json":
+        print(json.dumps(worklist, indent=2))
+    else:
+        fields = (
+            "mission_id",
+            "mis_type",
+            "logic_type",
+            "possible_mode",
+            *(field for key in REFERENCE_KEYS for field in (key, key + "_status")),
+            "reference_state",
+            "limit_catalog_matches",
+            "bonus_catalog_matches",
+            "template",
+            "parameters",
+        )
+        writer = csv.DictWriter(sys.stdout, fieldnames=fields, lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(worklist["entries"])
+
+
+if __name__ == "__main__":
+    main()

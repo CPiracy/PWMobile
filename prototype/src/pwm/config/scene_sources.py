@@ -48,6 +48,25 @@ def local_scene_sources(root):
     return rows, sources
 
 
+def terrain_file_index(directory):
+    """Group available navigation files by their case-insensitive name.
+
+    Args:
+        directory: Mounted map directory containing local navigation files.
+
+    Returns:
+        File paths grouped by case-folded basename, retaining ambiguous matches.
+
+    Raises:
+        OSError: The map directory cannot be read.
+    """
+    files = {}
+    for path in directory.iterdir():
+        if path.suffix.casefold() == ".poles" and path.is_file():
+            files.setdefault(path.name.casefold(), []).append(path)
+    return files
+
+
 def discover_scenes(root, configured, grids):
     """Load unconfigured local scenes using shared terrain in deterministic order.
 
@@ -73,10 +92,7 @@ def discover_scenes(root, configured, grids):
         return []
     columns = ("Entry_x", "Entry_y", "Entry_z")
     rows = localized_rows(root, "SceneClass", missing, ("ScenePolesInfo", *columns))
-    files = {}
-    for path in directory.iterdir():
-        if path.suffix.casefold() == ".poles" and path.is_file():
-            files.setdefault(path.name.casefold(), []).append(path)
+    files = terrain_file_index(directory)
     scenes = []
     for key in sorted(missing):
         row = rows[key]

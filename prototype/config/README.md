@@ -617,6 +617,20 @@ The example requires delivery of 312 or 316 on its respective route, then accept
 
 Use `--check-trade-catalogs` with the same ordered TOML files, database argument and game port as a normal launch. This read-only check runs before opening the database or starting listeners. It reports `trade_catalog_coverage` and exits with code 2 if a required catalogue or supported exchange pair is missing, or if the paid catalogue or test checkout is enabled.
 
+To check a standalone synthetic example without external content, run from `prototype`:
+
+```sh
+fixture=$(mktemp -d)
+printf 'synthetic' > "$fixture/fixture.bin"
+uv run --locked pwm --config config/examples/virtual-trade-test.toml \
+  --database "$fixture/world.sqlite3" --check-trade-catalogs -- \
+  --game-send-mask-file "$fixture/fixture.bin" &&
+  test ! -e "$fixture/world.sqlite3" &&
+  rm "$fixture/fixture.bin" && rmdir "$fixture"
+```
+
+[The example](examples/virtual-trade-test.toml) provides local test prices, stock and schedules for every required virtual catalogue. Paid catalogue and test checkout are disabled. The small generated file satisfies the launch-profile input check and is only for this read-only command. Success produces zero gaps and leaves the database absent.
+
 The check covers the NPC vendor, Mall, Hero and stone exchanges, Token, limited shops, common limited shops, system market, player stalls and virtual currency conversion. Both `--check-acceptance-profile` and startup with `server.require_acceptance_profile = true` require these catalogues and shop types. Use the independent check to validate trading while other parts of the world are incomplete. The auction is reported separately. An inactive sale window or configured pause does not imply missing stock. Check the schedule fields separately before a live session. The report does not verify client buttons or the availability of advanced exchanges at the starting level.
 
 For limited offers, compare `active_by_type` in the trade report's

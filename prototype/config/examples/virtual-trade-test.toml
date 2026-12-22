@@ -1,0 +1,112 @@
+# Synthetic trade-check profile. Item and offer IDs are local fixture values
+# except for the required built-in exchange keys and their fixed item references.
+[server]
+game_port = 0
+
+[scenario]
+recharge_catalog = false
+
+[scenario.profiles.scene]
+class_id = 901
+spawn = [0, 0, 0]
+
+[[scenario.profiles.scene.npcs]]
+server_id = 9012
+data_id = 9011
+position = [0, 0, 0]
+level = 1
+force = 2
+
+[scenario.profiles.bag]
+slots = 6
+items.9101 = {max_stack = 99, bound = true}
+items.9102 = {max_stack = 99, bound = true}
+items.9103 = {max_stack = 99, bound = true}
+items.2000 = {max_stack = 99, bound = true}
+items.2033 = {max_stack = 99, bound = true}
+
+[scenario.profiles.shop]
+shop_id = 71
+scene_class = 901
+npc_data_id = 9011
+radius = 4
+starting_balances.0 = 240
+
+[scenario.profiles.shop.offers.0]
+item_id = 9101
+buy_currency = 0
+buy_price = 7
+sell_currency = 0
+sell_price = 2
+
+[scenario.profiles.mall]
+starting_yuanbao = 65
+
+[scenario.profiles.mall.offers.51]
+item_id = 9102
+stack = 2
+price = 8
+discount = 3
+sell_start = -1
+sell_end = -1
+sale_start = -1
+sale_end = -1
+
+[scenario.profiles.exchange]
+starting_glory_coins = 45
+offers.1 = {item_id = 9103, price = 3, daily_limit = 5, max_purchase = 2, min_level = 1, bound = true}
+offers.8 = {item_id = 2000, price = 5, daily_limit = 4, max_purchase = 2, min_level = 2, bound = true}
+offers.102 = {item_id = 2033, price = 7, daily_limit = 2, max_purchase = 1, min_level = 3, bound = true}
+
+[scenario.profiles.token_shop]
+version = 1
+enabled = false
+start = 20300101000000
+end = 20300331235959
+min_level = 1
+starting_yuanbao = 65
+coin_price = 2
+coin_limit = 3
+token_limit = 8
+max_save_index = 0
+offer = {goods_id = 91, save_index = 0, item_id = 9101, stack = 2, count_limit = 3, min_level = 1, price = 2}
+
+[scenario.profiles.limit_shop]
+version = 1
+starting_bound_ingots = 65
+enabled = false
+offers.41 = {item_id = 9101, stack = 1, price = 5, discount = 2, limit = 3, starts_at = 0, expires_at = 1900000100, show_sort = 1, shop_type = 0}
+offers.42 = {item_id = 9102, stack = 2, price = 6, discount = 3, limit = 2, starts_at = 0, expires_at = 1900000200, show_sort = 2, shop_type = 1}
+offers.43 = {item_id = 9103, stack = 3, price = 7, discount = 4, limit = 1, starts_at = 0, expires_at = 1900000300, show_sort = 3, shop_type = 3}
+
+[scenario.profiles.common_limit_shop]
+starting_silver = 240
+starting_zhenbao_coin = 30
+offers.61 = {shop_type = 1, tab_type = 0, item_id = 9102, price = 3, limit = 4, expires_at = -1, min_level = 1}
+offers.62 = {shop_type = 2, tab_type = 0, item_id = 9103, price = 5, limit = 3, expires_at = -1, min_level = 2, currency = 20}
+
+[scenario.profiles.system_market]
+page_size = 2
+categories.stocked = [9101, 9103, 9102]
+categories.empty = []
+
+[scenario.profiles.market]
+scene_class = 901
+npc_data_id = 9011
+radius = 4
+seller_quotas.1 = 7
+open_windows = [[60, 1200]]
+offset_minutes = 0
+items.9101 = {quota = 3, currency = 2, price_min = 2, price_max = 40, price_step = -1}
+slots = 3
+listing_tax = 0
+deal_tax = 0
+starting_balances = {0 = 240, 2 = 65}
+
+[scenario.profiles.currency_exchange]
+rate = 10
+fee = 0
+allow_silver_ingots = true
+allow_gold_ingots = true
+gold_coins_per_gold_ingot = 600
+silver_ingots_per_gold_ingot = 10

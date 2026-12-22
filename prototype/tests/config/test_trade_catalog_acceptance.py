@@ -1,6 +1,7 @@
 """Check the optional trade coverage gate without requiring active sales."""
 
 import json
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -59,6 +60,42 @@ def test_trade_check_is_independent_and_never_opens_world(monkeypatch, tmp_path,
         assert len(report["gaps"]) == 9
         assert all("quest" not in gap for gap in report["gaps"])
         assert "auction: missing" not in result.output
+
+
+def test_virtual_trade_example_passes_without_opening_world(monkeypatch, tmp_path):
+    """Load the checked-in synthetic profile through the normal CLI.
+
+    Args:
+        monkeypatch: Prevent opening the world during a read-only check.
+        tmp_path: Directory for the generated fixture and prospective database.
+    """
+    profile = Path(__file__).parents[2] / "config/examples/virtual-trade-test.toml"
+    mask = tmp_path / "fixture.bin"
+    mask.write_bytes(b"synthetic")
+    database = tmp_path / "world.sqlite3"
+    world = Mock(side_effect=AssertionError("listener opened"))
+    monkeypatch.setattr(runtime, "LocalWorldServer", world)
+    result = CliRunner().invoke(
+        cli.app,
+        [
+            "--config",
+            str(profile),
+            "--database",
+            str(database),
+            "--check-trade-catalogs",
+            "--",
+            "--game-send-mask-file",
+            str(mask),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert not world.called and not database.exists()
+    (report,) = [json.loads(line) for line in result.output.splitlines() if '"event": "trade_catalog_coverage"' in line]
+    assert report["gaps"] == []
+    assert report["checkout"] == {"catalog": False, "test_orders": False}
+    assert report["catalogs"]["system_market"]["pages_by_category"] == {"stocked": 2, "empty": 0}
+    assert report["catalogs"]["limit_shop"]["state"] == "disabled"
+    assert report["catalogs"]["token_shop"]["state"] == "disabled"
 
 
 def test_trade_coverage_identifies_missing_subcatalogues_and_refuses_paid_checkout(capsys):

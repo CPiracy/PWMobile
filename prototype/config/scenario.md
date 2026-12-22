@@ -441,26 +441,51 @@ delivery and checks the resulting balance.
 ### Configure authored continuation rules
 
 Both `starter_rewards` and `mission_rules` accept a path or a nonempty
-array of paths in TOML. Resolve
-relative names from the TOML file that declares the array. Each rule file
-contains a nonempty JSON array. Each reward file contains a JSON object.
+array of paths in TOML. Relative names resolve from the TOML file that
+declares the array. Author new documents in commented TOML and use a
+single `rules` array of tables or a single `rewards` table, respectively.
+Existing JSON rule arrays and reward objects are also accepted, including
+mixed-format path lists.
 
 ```toml
 [scenario.inputs]
-starter_rewards = ["starters.json", "verified-bonuses.json", "lab-bonuses.json"]
-mission_rules = ["guide-rules.json", "practice-rules.json"]
+starter_rewards = ["starters.json", "verified-bonuses.toml", "lab-bonuses.toml"]
+mission_rules = ["guide-rules.toml", "practice-rules.toml"]
 ```
 
-Declare each array in one TOML file. Repeating its key in another file
-does not append entries. The loader rejects repeated JSON fields,
-duplicate uniform limit IDs, repeated mission selectors, overlapping
+A rule document can contain multiple `[[rules]]` entries. The action and
+other nested fields use the same validated structure as the JSON format.
+For example:
+
+```toml
+# Synthetic example: complete an explicitly authored immediate objective.
+[[rules]]
+limit_id = 101
+logic_id = 201
+[rules.action]
+complete_on_accept = true
+```
+
+A fixed reward document uses numeric bonus IDs as table keys:
+
+```toml
+# Synthetic example: fixed virtual reward.
+[rewards."301"]
+experience = 5
+silver = 7
+```
+
+Declare each path array in one TOML file. Repeating its key in another file
+does not append entries. The loader rejects duplicate document fields,
+unknown TOML root sections, duplicate uniform limit IDs, repeated mission
+selectors, overlapping
 uniform/explicit selectors and overlapping bonus keys. It
 resolves prerequisites across the combined rules before opening the world.
 Keep test values in a separate file so you can replace them independently.
 The single-file CLI options still accept one path each.
 
-Set `scenario.inputs.mission_rules` to a separate local JSON file (or use
-`--game-mission-rules`) together with `starter_rewards`. The file contains
+Set `scenario.inputs.mission_rules` to a separate local TOML or JSON file
+(or use `--game-mission-rules`) together with `starter_rewards`. The file contains
 explicit rules matched by `LimitID` and `LogicID0`. Each rule admits the
 role after any directly linked predecessor has been turned in. The loader
 checks all languages and requires every selected predecessor to have a

@@ -3,7 +3,7 @@
 from dataclasses import replace
 from graphlib import TopologicalSorter
 
-from pwm.config.base import read_json_profile
+from pwm.config.base import read_profile_document
 from pwm.config.mission_catalog import (
     localized_rows,
     read_mission_contacts,
@@ -15,11 +15,12 @@ from pwm.game.global_game import SceneNpc
 from pwm.game.global_inventory import positive_item_integer
 
 
-def mission_documents(paths):
-    """Read each mission input without allowing duplicate JSON fields.
+def mission_documents(paths, *, section=None):
+    """Read each mission input and unwrap its explicit TOML section.
 
     Args:
         paths: A single input path or a list of input paths.
+        section: Exact TOML root key required by the consumer, or None for JSON-only inputs.
 
     Yields:
         The input path and the decoded document for each source.
@@ -30,7 +31,12 @@ def mission_documents(paths):
     if not paths:
         raise ValueError("Expected a mission document")
     for path in paths if isinstance(paths, list) else [paths]:
-        yield path, read_json_profile(path, encoding="utf-8-sig")
+        document = read_profile_document(path)
+        if path.suffix.lower() == ".toml":
+            if section is None or document.keys() != {section}:
+                raise ValueError(f"{path}: Expected exactly one TOML section {section!r}")
+            document = document[section]
+        yield path, document
 
 
 def starter_missions(root, profiles, rewards_path, *, delivery_limits=None, continuation_rules=None):
@@ -52,7 +58,7 @@ def starter_missions(root, profiles, rewards_path, *, delivery_limits=None, cont
     if root is None:
         raise ValueError("Starter missions require a profession CDN root")
     rewards = {}
-    for path, entries in mission_documents(rewards_path):
+    for path, entries in mission_documents(rewards_path, section="rewards"):
         if not isinstance(entries, dict):
             raise ValueError("Expected fixed starter rewards keyed by bonus ID")
         for bonus, reward in entries.items():

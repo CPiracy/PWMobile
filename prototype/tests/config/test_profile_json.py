@@ -37,3 +37,27 @@ def test_separate_items_may_reuse_fields_and_utf8_bom(tmp_path):
     data = read_profile(source, encoding="utf-8-sig")
     assert data == [{"price": 10}, {"price": 15}]
     assert read_profile(data, encoding="utf-8") is data
+
+
+@pytest.mark.parametrize(
+    ("section", "document"),
+    [
+        ("rules", "[rewards]\n"),
+        ("rules", "metadata = 1\nrules = []\n"),
+        ("rules", "rules = []\nrules = []\n"),
+        ("rewards", '[rewards."101"]\nsilver = 3\nsilver = 4\n'),
+        ("rewards", "[rewards]\n[unknown]\n"),
+    ],
+)
+def test_toml_mission_documents_reject_ambiguous_sections(tmp_path, section, document):
+    """Reject wrong or repeated top-level sections and duplicate nested fields.
+
+    Args:
+        tmp_path: Disposable directory for the mission input.
+        section: Exact top-level section expected by its consumer.
+        document: Malformed or unexpected TOML document.
+    """
+    source = tmp_path / "ambiguous.toml"
+    source.write_text(document, encoding="utf-8")
+    with pytest.raises(ValueError, match="ambiguous.toml"):
+        list(mission_documents(source, section=section))

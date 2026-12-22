@@ -515,6 +515,35 @@ def test_starter_reward_references_have_numeric_identity(world, tmp_path, case, 
     assert [(quests[key].experience, quests[key].silver) for key in (901, 972)] == [(12, 11), (12, 11)]
 
 
+@pytest.mark.parametrize("case", ["valid", "duplicate", "invalid"])
+def test_starter_rewards_merge_commented_toml_and_legacy_json(world, tmp_path, case):
+    """Resolve the same reward IDs across formats while retaining existing validation.
+
+    Args:
+        world: Synthetic two-profession world.
+        tmp_path: Disposable directory for the additional reward input.
+        case: Distinct, conflicting or invalid reward values.
+    """
+    legacy = setup_starter_tables(world, tmp_path)
+    custom = tmp_path / "custom.toml"
+    bonus = "093" if case == "duplicate" else "94"
+    silver = '"seven"' if case == "invalid" else "7"
+    custom.write_text(f'# Authored rewards\n[rewards."{bonus}"]\nexperience = 5\nsilver = {silver}\n', encoding="utf-8")
+    world.game_starter_rewards = [legacy, custom]
+    for table in tmp_path.rglob("MisBase_JD.txt"):
+        table.write_text(table.read_text().replace("972\t2\t5\t0\t93", "972\t2\t5\t0\t94"))
+    from pwm.game.global_missions import parse_missions
+
+    if case != "valid":
+        diagnostic = "Duplicate starter bonus IDs" if case == "duplicate" else "Invalid mission silver award"
+        with pytest.raises(ValueError, match=diagnostic):
+            parse_missions(game_options(world)[1]["quest"])
+        return
+    _, options = game_options(world)
+    quests = parse_missions(options["quest"])
+    assert [(quests[key].experience, quests[key].silver) for key in (901, 972)] == [(12, 11), (5, 7)]
+
+
 @pytest.mark.parametrize("change", ["localization", "height", "guide", "type", "chain"])
 def test_starter_objectives_reject_invalid_data(world, tmp_path, change):
     """Reject inconsistent mission inputs before serving the world."""

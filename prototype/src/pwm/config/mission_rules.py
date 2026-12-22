@@ -143,7 +143,7 @@ def read_mission_rules(path):
     """
     adapter = TypeAdapter(Annotated[list[Rule], Field(min_length=1)])
     rules_by_selector, sources, explicit_missions, explicit_limits = {}, {}, {}, {}
-    for source, entries in mission_documents(path):
+    for source, entries in mission_documents(path, section="rules"):
         try:
             rules = adapter.validate_python(entries)
         except ValidationError as error:

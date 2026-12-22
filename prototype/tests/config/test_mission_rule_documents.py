@@ -28,20 +28,29 @@ def rule(limit_id):
         (93.0, r"(?s)second.json.*limit_id"),
     ],
 )
-def test_rule_documents_keep_strict_numeric_identity(tmp_path, second_rule, error):
+@pytest.mark.parametrize("second_format", ["json", "toml"])
+def test_rule_documents_keep_strict_numeric_identity(tmp_path, second_rule, error, second_format):
     """Reject duplicate or noninteger limits with the relevant input document.
 
     Args:
         tmp_path: Disposable directory for authored rule files.
         second_rule: Limit ID in the second document.
         error: Expected diagnostic, or None for distinct valid numeric IDs.
+        second_format: Legacy JSON or commented TOML input alongside the first file.
     """
     first = tmp_path / "first.json"
-    second = tmp_path / "second.json"
+    second = tmp_path / f"second.{second_format}"
     first.write_text(json.dumps([rule(93)]), encoding="utf-8")
-    second.write_text(json.dumps([rule(second_rule)]), encoding="utf-8")
+    if second_format == "toml":
+        second.write_text(
+            f"# Local example\n[[rules]]\nlimit_id = {json.dumps(second_rule)}\nlogic_id = 701\n"
+            "[rules.action]\ncomplete_on_accept = true\n",
+            encoding="utf-8",
+        )
+    else:
+        second.write_text(json.dumps([rule(second_rule)]), encoding="utf-8")
     if error is not None:
-        with pytest.raises(ValueError, match=error):
+        with pytest.raises(ValueError, match=error.replace("second.json", second.name)):
             read_mission_rules([first, second])
         return
     assert list(read_mission_rules([first, second])) == [93, 94]

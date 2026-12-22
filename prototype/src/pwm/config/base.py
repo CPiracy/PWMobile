@@ -1,6 +1,7 @@
 """Shared validation rules for world settings and optional exercises."""
 
 import json
+import tomllib
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -50,5 +51,26 @@ def read_json_profile(path, *, encoding="utf-8"):
     """
     try:
         return json.loads(path.read_text(encoding=encoding), object_pairs_hook=_unique_fields)
+    except ValueError as error:
+        raise ValueError(f"{path}: {error}") from error
+
+
+def read_profile_document(path):
+    """Read an authored TOML or legacy JSON document without duplicate fields.
+
+    Args:
+        path: Operator-selected local file, with a .toml suffix for TOML.
+
+    Returns:
+        The decoded document before application-specific validation.
+
+    Raises:
+        ValueError: Invalid encoding, syntax or duplicate fields.
+        OSError: The file could not be read.
+    """
+    if path.suffix.lower() != ".toml":
+        return read_json_profile(path, encoding="utf-8-sig")
+    try:
+        return tomllib.loads(path.read_text(encoding="utf-8-sig"))
     except ValueError as error:
         raise ValueError(f"{path}: {error}") from error

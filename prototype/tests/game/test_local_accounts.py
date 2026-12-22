@@ -530,7 +530,7 @@ class LocalAccountTest(unittest.TestCase):
         self.check_two_account_backup("wal")
 
     def check_two_account_backup(self, journal_mode):
-        """Compare live and restored roles, including ownership and game state.
+        """Restore a complete online backup with one active and one offline role.
 
         For WAL, keep an older read snapshot open to prevent checkpointing
         the frames written by the test accounts before the backup.
@@ -556,22 +556,35 @@ class LocalAccountTest(unittest.TestCase):
             cleared = self.action(first, left, "fight", "use_skill", "annex-guard", skill="strike")["campaign"]
             self.assertEqual(cleared["last_instance"], {"id": left_id, "status": "cleared"})
             self.assertEqual(self.enter(second, right)["campaign"], right_state)
+            self.call("DELETE", "/session", second)
+            self.call("GET", "/characters", second, status=401)
+            self.assertEqual(self.call("GET", "/characters", first), {"characters": [left]})
             if journal_mode == "wal":
                 self.assertTrue(self.database.with_name(self.database.name + "-wal").is_file())
                 main_file_uri = f"{self.database.as_uri()}?immutable=1"
                 with closing(sqlite3.connect(main_file_uri, uri=True)) as main_only:
                     self.assertEqual(main_only.execute("SELECT COUNT(*) FROM campaign_state").fetchone(), (0,))
             with closing(sqlite3.connect(self.database)) as source, closing(sqlite3.connect(backup)) as target:
+                source.execute("BEGIN")
+                expected = sorted(source.iterdump())
                 source.backup(target)
-                self.assertEqual(target.execute("PRAGMA quick_check").fetchone(), ("ok",))
-            live = self.action(second, right, "exit-after-backup", "travel", "annex-exit")["campaign"]
+                self.assertTrue(
+                    target.execute("PRAGMA integrity_check").fetchall() == [("ok",)], "Backup integrity check failed"
+                )
+                self.assertTrue(
+                    not target.execute("PRAGMA foreign_key_check").fetchall(), "Backup foreign key check failed"
+                )
+                self.assertTrue(expected == sorted(target.iterdump()), "Backup differs from the committed snapshot")
+            live_second = self.login(OTHER_KEY, "second")
+            self.assertEqual(self.enter(live_second, right)["campaign"], right_state)
+            live = self.action(live_second, right, "exit-after-backup", "travel", "annex-exit")["campaign"]
             self.assertEqual(live["scene"], "lab-entry")
 
         for suffix in ("-wal", "-shm"):
             self.assertFalse(backup.with_name(backup.name + suffix).exists())
         with self.serve(backup):
-            self.call("GET", "/characters", first, status=401)
-            self.call("GET", "/characters", second, status=401)
+            for previous_token in (first, second, live_second):
+                self.call("GET", "/characters", previous_token, status=401)
             restored_first, restored_second = self.sign_in_both()
             for token, own, other in ((restored_first, left, right), (restored_second, right, left)):
                 self.assertEqual(self.call("GET", "/characters", token), {"characters": [own]})

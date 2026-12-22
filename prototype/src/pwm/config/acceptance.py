@@ -145,6 +145,13 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
         for missing_scene in sorted(destinations - registered.keys()):
             gaps.append(f"Mission {mission.mission_id}: missing registered scene {missing_scene}")
     for profile in scenes:
+        for portal in getattr(profile, "mission_portals", ()):
+            label = f"Scene {profile.class_id} portal {portal.portal_id}"
+            mission = missions.get(portal.mission_id)
+            if mission is None:
+                gaps.append(f"{label}: missing mission {portal.mission_id}")
+            elif mission.complete_on_accept:
+                gaps.append(f"{label}: mission {portal.mission_id} completes on acceptance")
         if profile.start_professions and profile.intro_cutscene is None:
             gaps.append(f"--game-scene: missing intro_cutscene for starting scene {profile.class_id}")
     stats = parse_starting_stats(options.get("starting_stats") or None)

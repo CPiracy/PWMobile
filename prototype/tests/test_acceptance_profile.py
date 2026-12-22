@@ -1201,3 +1201,44 @@ def test_preflight_checks_copy_victory_before_starting_the_world(target_id, exit
         assert not gaps
     else:
         assert len(gaps) == 1 and missing in gaps[0]
+
+
+@pytest.mark.parametrize(
+    ("action", "issue"),
+    [
+        (None, "missing mission 7622"),
+        ({"complete_on_accept": True}, "mission 7622 completes on acceptance"),
+        ({"position": [0.75, 2.5, 0.25], "radius": 0.2}, None),
+    ],
+)
+def test_portal_needs_a_mission_that_can_remain_accepted(action, issue):
+    """Check the gate required for an actual portal request before opening a listener.
+
+    Args:
+        action: Objective of the configured gate mission, if present.
+        issue: Expected diagnostic fragment, or None for a usable gate.
+    """
+    import struct
+
+    from pwm.config.acceptance import acceptance_gaps
+    from pwm.game.global_game import Scene
+    from pwm.game.navigation import PoleGrid
+
+    start, end = [0.25, 2.5, 0.25], [0.75, 2.5, 0.25]
+    cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+    ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 0.5, 10.0, 2, 1) + cell * 2)
+    scene = Scene(
+        9011,
+        tuple(start),
+        ground=ground,
+        require_ground_contact=True,
+        mission_portal={"portal_id": 17, "mission_id": 7622, "source": start, "radius": 0.2, "destination": end},
+    )
+    quest = {
+        "scene_class": 9011,
+        "mission_id": 7622,
+        "npc": {"data_id": 602, "position": start, "radius": 0.2},
+        "action": action,
+    }
+    gaps = acceptance_gaps(scene, {"quest": quest if action else None})
+    assert [gap for gap in gaps if "portal 17" in gap] == ([] if issue is None else [f"Scene 9011 portal 17: {issue}"])

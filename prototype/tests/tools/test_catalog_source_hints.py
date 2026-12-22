@@ -254,6 +254,60 @@ class CatalogSourceHintsTest(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 apply_profile_audits(source, {"Invalid": invalid})
 
+    def test_graph_keeps_catalog_continuations_separate_from_admission(self):
+        """Show both sides of named branches without granting an unsupported trigger."""
+        tables = {
+            "MisBase": {
+                5: {"LimitID": "105", "NextMisID0": "7"},
+                7: {"LimitID": "107", "AutoAccept": "1", "AutoAcceptTrigerType": "11"},
+                1: {"LimitID": "101", "NextFaShiMisID0": "3", "NextMisID1": "7", "NextMisID0": "3"},
+                3: {"LimitID": "103", "AutoAccept": "1", "AutoAcceptTrigerType": "1", "NextMisID0": "-1"},
+                8: {"LimitID": "108", "NextMisID0": "90", "NextMisID1": "0", "Other": "3"},
+            },
+            "MisLimit": {101: {}, 103: {"m_LowLevel": 3}, 105: {}, 107: {"m_PreMisIDAnd": [5]}, 108: {}},
+        }
+        checkpoint = {"profession": 0, "race": 0, "level": 1, "completed_missions": [1]}
+        rows = quest_graph(tables, checkpoint)
+        self.assertEqual(rows[1]["successors"], {"NextFaShiMisID0": 3, "NextMisID0": 3, "NextMisID1": 7})
+        self.assertEqual(rows[1]["dependents"], [])
+        self.assertEqual(rows[3]["predecessors"], {1: ["NextFaShiMisID0", "NextMisID0"]})
+        self.assertEqual(rows[3]["acceptance"], {"AutoAccept": 1, "AutoAcceptTrigerType": 1})
+        self.assertEqual(rows[3]["status"], "blocked")
+        self.assertEqual(rows[3]["successors"], {})
+        self.assertEqual(rows[7]["predecessors"], {1: ["NextMisID1"], 5: ["NextMisID0"]})
+        self.assertEqual(rows[7]["acceptance"]["AutoAcceptTrigerType"], 11)
+        self.assertEqual(rows[7]["prerequisites"]["all_of"], [5])
+        self.assertEqual(rows[8]["missing_successors"], [90])
+        self.assertEqual(rows[8]["acceptance"], {})
+
+    def test_graph_reports_new_admissions_only_for_a_single_turn_in(self):
+        """Keep other conditions, exclusions and unknown states in the forecast."""
+        limits = {
+            1: {},
+            2: {},
+            3: {"m_PreMisIDAnd": [1, 2]},
+            4: {"m_PreMisIDOr": [1, 2]},
+            5: {"m_PreMisIDAnd": [2], "m_RaceID": 1},
+            6: {"m_PreMisIDAnd": [2], "m_Camp": 0},
+            7: {"m_PreMisIDOr": [2], "m_PreMisIDNot": [2]},
+            8: {"m_PreMisIDAnd": [2], "m_PreMisIDOr": [1]},
+            9: {"m_PreMisIDAnd": [2], "m_LowLevel": 10},
+            10: {"m_PreMisIDAnd": [2], "m_ProfessionID": 1},
+            11: {"m_PreMisIDAnd": [2], "m_PreMisIDNot": [1]},
+            12: {"m_PreMisIDAnd": [2]},
+            13: {"m_PreMisIDAnd": [2]},
+        }
+        tables = {"MisBase": {q: {"LimitID": str(q)} for q in limits}, "MisLimit": limits}
+        checkpoint = {"profession": 0, "race": 0, "level": 1, "completed_missions": [1, 13], "active_missions": [2, 12]}
+        rows = quest_graph(tables, checkpoint)
+        self.assertEqual(rows[1]["unlocks_on_turn_in"], [])
+        self.assertEqual(rows[2]["unlocks_on_turn_in"], [3, 8])
+        self.assertEqual(rows[2]["excluded_by"], [7])
+        self.assertEqual(rows[1]["excluded_by"], [11])
+        self.assertEqual(rows[8]["admission_sources"], {"all_of": "m_PreMisIDAnd", "any_of": "m_PreMisIDOr"})
+        fresh = quest_graph(tables, dict(checkpoint, completed_missions=[], active_missions=[2]))
+        self.assertEqual(fresh[2]["unlocks_on_turn_in"], [4, 11, 12, 13])
+
     def test_graph_distinguishes_unverified_rules_from_mandatory_blocked_paths(self):
         """Keep gates and evidence even for indirect prerequisites and missing links."""
         tables = {

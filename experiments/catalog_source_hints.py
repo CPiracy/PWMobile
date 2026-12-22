@@ -3,6 +3,7 @@
 import argparse
 import csv
 import json
+import re
 from collections import Counter, defaultdict
 from pathlib import Path
 from zipfile import ZipFile
@@ -408,6 +409,13 @@ def apply_profile_audits(report, profiles):
                              reserve_only=reserve_only)
 
 
+ADMISSION_FIELDS = {
+    "any_of": "m_PreMisIDOr",
+    "all_of": "m_PreMisIDAnd",
+    "excluded_missions": "m_PreMisIDNot",
+}
+
+
 def _quest_prerequisites(limit):
     """Group the positive mission restrictions by admission condition.
 
@@ -418,8 +426,7 @@ def _quest_prerequisites(limit):
         Required, alternative and excluded mission IDs as separate sets.
     """
     return {name: {quest for quest in limit.get(field, ()) if quest > 0}
-            for name, field in (("any_of", "m_PreMisIDOr"), ("all_of", "m_PreMisIDAnd"),
-                                ("excluded_missions", "m_PreMisIDNot"))}
+            for name, field in ADMISSION_FIELDS.items()}
 
 
 def _quest_blockers(limit, prerequisites, level, profession, race, completed, started):
@@ -476,6 +483,10 @@ def quest_graph(tables, checkpoint):
     missions = tables["MisBase"]
     level, profession, race, completed, started = _checkpoint(missions, checkpoint)
     rules, evidence = {}, {}
+    incoming = defaultdict(dict)
+    exclusions = defaultdict(list)
+    unlocks = defaultdict(list)
+    active = started - completed
     blocked, uncertain = set(), set()
     for quest, row in sorted(missions.items()):
         limit_id = int(row.get("LimitID") or -1)
@@ -489,7 +500,23 @@ def quest_graph(tables, checkpoint):
         if "unverified_conditions" in blockers:
             uncertain.add(quest)
         rules[quest] = groups if limit is not None else None
+        for excluded in groups["excluded_missions"]:
+            exclusions[excluded].append(quest)
+        if quest not in started and blockers and blockers.keys() <= {"all_of", "any_of"}:
+            for prior in active.intersection(groups["all_of"] | groups["any_of"]):
+                if not _quest_blockers(limit, groups, level, profession, race, completed | {prior}, started):
+                    unlocks[prior].append(quest)
+        successors = {}
+        for column, value in sorted(row.items()):
+            if re.fullmatch(r"Next\w*MisID\d+", column) and int(value) > 0:
+                target = int(value)
+                successors[column] = target
+                incoming[target].setdefault(quest, []).append(column)
         evidence[quest] = {
+            "admission_sources": {key: ADMISSION_FIELDS[key] for key, ids in groups.items() if ids},
+            "successors": successors,
+            "missing_successors": sorted(set(successors.values()) - missions.keys()),
+            "acceptance": {key: int(row[key]) for key in ("AutoAccept", "AutoAcceptTrigerType") if key in row},
             "limit_id": limit_id,
             "prerequisites": {key: sorted(ids) for key, ids in groups.items()},
             "missing_references": sorted(set().union(*groups.values()) - missions.keys()),
@@ -497,7 +524,10 @@ def quest_graph(tables, checkpoint):
         }
     routes = analyze(rules, completed, started, blocked=blocked, uncertain=uncertain,
                      explain=checkpoint.get("explain_mission"))
-    return {quest: routes[quest] | fields for quest, fields in evidence.items()}
+    for quest, fields in evidence.items():
+        fields.update(routes[quest], predecessors=incoming.get(quest, {}),
+                      excluded_by=exclusions.get(quest, []), unlocks_on_turn_in=unlocks.get(quest, []))
+    return evidence
 
 
 def _checkpoint(missions, checkpoint):

@@ -29286,11 +29286,14 @@ class GlobalGameTest(LoopbackCase):
                 self.assertEqual(status, 200)
                 self.assertEqual(preview["messages"]["10333"]["fields"]["118"]["value"], 1)
 
-                with patch("pwm.game.global_game.time", return_value=99):
+                with patch("pwm.game.global_game.time", return_value=101):
+                    web.clock = lambda: 99
                     client.send(10381, integer(1, 0))
                     self.flush_commands(client)
-                client.send(10381, integer(1, 0))
-                self.assertEqual(self.take(client, 10716), {1: role, 20: 2})
+                with patch("pwm.game.global_game.time", return_value=99):
+                    web.clock = lambda: 100
+                    client.send(10381, integer(1, 0))
+                    self.assertEqual(self.take(client, 10716), {1: role, 20: 2})
                 updated = self.take(client, 12432)
                 self.assertEqual((updated[5], updated[8], updated[9]), (60, 1, 9))
                 updated_view = dict(scalar_fields(self.take(client, 10333)[1]))

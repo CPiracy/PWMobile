@@ -19100,7 +19100,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 return None
             if (gate := self.level_gate) is not None and (
                 role["level"] != gate.max_auto_level
-                or int(time()) < gate.unlock_time
+                or int(self.world.clock()) < gate.unlock_time
                 or not gate.is_mission_complete(database, role_id)
             ):
                 return None

@@ -59,7 +59,10 @@ def prepare_plan(entries, templates):
     if not assignments:
         raise ValueError("No reviewed assignments")
     plan = AuthoringPlan.model_validate({"templates": templates, "assignments": assignments})
-    return plan.model_dump(mode="json", exclude_defaults=True)
+    try:
+        return json.loads(json.dumps(plan.model_dump(exclude_defaults=True)))
+    except TypeError as error:
+        raise ValueError(f"Invalid authored plan value: {error}") from error
 
 
 def read_worklist(path):

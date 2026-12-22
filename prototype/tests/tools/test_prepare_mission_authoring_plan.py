@@ -226,3 +226,46 @@ def test_structured_review_rejects_mixed_identity_shapes_and_counts(
     captured = capsys.readouterr()
     assert captured.out == ""
     assert diagnostic in captured.err
+
+
+@pytest.mark.parametrize("output_format", ["json", "toml"])
+@pytest.mark.parametrize("source", ["template", "override"])
+@pytest.mark.parametrize("column", ["2026-01-01", "21:04:05", "2026-01-01T21:04:05Z", '"2026-01-01"'])
+def test_prepare_plan_preserves_or_rejects_toml_native_values(tmp_path, capsys, output_format, source, column):
+    """Reject date and time objects without converting them into authored strings.
+
+    Args:
+        tmp_path: Disposable directory for the reviewed worklist and template library.
+        capsys: Capture the CLI result or rejection.
+        output_format: Requested JSON or TOML plan representation.
+        source: Template field or explicit rule override containing the value.
+        column: Native TOML date/time literal or a deliberately quoted string.
+    """
+    branch = f"branch = {{column = {column}, profession = 1}}"
+    path = tmp_path / "review.toml"
+    parameters = "{}" if source == "template" else f"{{rule_overrides = {{{branch}}}}}"
+    path.write_text(f'selected = 1\n[[entries]]\nmission_id = 101\ntemplate = "finish"\nparameters = {parameters}\n')
+    templates = tmp_path / "templates.toml"
+    templates.write_text(
+        "[templates.finish.rule]\naction = {complete_on_accept = true}\n"
+        + (branch + "\n" if source == "template" else "")
+        + "[templates.finish.reward]\nexperience = 1\nsilver = 0\n"
+    )
+    arguments = ["--worklist", str(path), "--templates", str(templates), "--format", output_format]
+    if column.startswith('"'):
+        main(arguments)
+        captured = capsys.readouterr().out
+        result = json.loads(captured) if output_format == "json" else tomllib.loads(captured)
+        rule = (
+            result["templates"]["finish"]["rule"]
+            if source == "template"
+            else result["assignments"][0]["rule_overrides"]
+        )
+        assert rule["branch"]["column"] == "2026-01-01"
+    else:
+        with pytest.raises(SystemExit) as failure:
+            main(arguments)
+        assert failure.value.code == 2
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "Invalid authored plan value" in captured.err

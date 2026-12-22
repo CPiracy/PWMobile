@@ -1,6 +1,7 @@
 """Compile only explicitly authored mission assignments using synthetic references."""
 
 import json
+import tomllib
 from pathlib import Path
 
 import compile_authored_mission_rules as tool
@@ -742,3 +743,36 @@ def test_export_rolls_back_failed_output(tmp_path, monkeypatch, report, plan):
     with pytest.raises(OSError, match="simulated full volume"):
         tool.export_toml(output, result)
     assert not output.exists()
+
+
+@pytest.mark.parametrize("column", ["2026-01-01", "21:04:05", "2026-01-01T21:04:05Z", '"2026-01-01"'])
+def test_compiler_direct_toml_requires_explicit_string(tmp_path, capsys, report, plan, column):
+    """Keep direct compiler validation strict for date/time literals and quoted strings.
+
+    Args:
+        tmp_path: Disposable directory for the input documents and optional output.
+        capsys: Capture the CLI output or rejection.
+        report: Synthetic mission reference report.
+        plan: Independently authored templates and explicit assignments.
+        column: Native TOML date/time literal or a deliberately quoted string.
+    """
+    plan["templates"]["welcome"]["rule"]["branch"] = tomllib.loads(f"column = {column}\nprofession = 1\n")
+    report_path = tmp_path / "report.json"
+    report_path.write_text(json.dumps(report))
+    plan_path = tmp_path / "plan.toml"
+    plan_path.write_text(tomlkit.dumps(plan))
+    output = tmp_path / "review"
+    arguments = ["--report", str(report_path), "--plan", str(plan_path), "--output-dir", str(output)]
+    if column.startswith('"'):
+        tool.main(arguments)
+        compiled = json.loads(capsys.readouterr().out)
+        assert compiled["rules"][0]["branch"]["column"] == "2026-01-01"
+        assert read_mission_rules(output / "rules.toml")[(502, 102)].branch.column == "2026-01-01"
+    else:
+        with pytest.raises(SystemExit) as failure:
+            tool.main(arguments)
+        assert failure.value.code == 2
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "branch.column" in captured.err
+        assert not output.exists()

@@ -11745,7 +11745,12 @@ class GameHandler(BaseRequestHandler):
         self.set_scene_player(None)
         self.reply(CREATE_ROLE_RESULT, result)
         record("game_role_created", role_id=role["id"], profession=role["profession"])
-        self.enter_scene(role, starting_missions=self.server.starting_missions(role["profession"]))
+        try:
+            self.enter_scene(role, starting_missions=self.server.starting_missions(role["profession"]))
+        except storage_errors.OperationalError as error:
+            if write_contention(error, include_locked=False):
+                record("game_role_initial_scene_storage_busy", role_id=role["id"], reason=type(error).__name__)
+            raise
         if self.scene.intro_cutscene is not None:
             _, message = COPY_SCENE_EVENTS["cutscene"]
             self.reply(message, command_type(message)(f1=self.scene.intro_cutscene).SerializeToString())

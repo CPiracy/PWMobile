@@ -21459,6 +21459,140 @@ class GlobalGameTest(LoopbackCase):
             events.assert_any_call("game_role_creation_storage_busy", reason="OperationalError")
             self.assertFalse(game.roles("local"))
 
+    def test_role_creation_reports_real_sqlite_writer_contention_once(self):
+        """Diagnose a blocked transaction before any character write in either journal mode."""
+        from sqlalchemy import event
+
+        def short_busy_timeout(connection, *_):
+            """Keep the real SQLite lock check deterministic and short."""
+            connection.execute("PRAGMA busy_timeout = 10").close()
+
+        for mode in ("delete", "wal"):
+            self.database = self.directory / f"creation-{mode}.sqlite3"
+            with (
+                self.subTest(mode=mode),
+                self.serve() as (web, game),
+                self.connect(game, self.ticket(web, TEST_KEY)[1]) as client,
+                closing(web.connect()) as writer,
+                writer,
+            ):
+                self.take(client, 10003)
+                self.assertEqual(writer.execute(f"PRAGMA journal_mode = {mode}").fetchone()[0], mode)
+                event.listen(web.account_store.engine, "checkout", short_busy_timeout)
+                writer.execute("BEGIN IMMEDIATE")
+                with (
+                    patch.object(game, "create_role", wraps=game.create_role) as create_role,
+                    patch("pwm.game.global_game.record") as events,
+                ):
+                    client.send(10004, text(1, "River") + integer(2, 0) + integer(3, 1))
+                    self.assertIsNone(client.receive_before_disconnect())
+                create_role.assert_called_once()
+                busy = [entry for entry in events.call_args_list if entry.args[0] == "game_role_creation_storage_busy"]
+                self.assertEqual(busy, [call("game_role_creation_storage_busy", reason="OperationalError")])
+                self.assertFalse(game.roles("local"))
+                self.assertEqual(writer.execute("SELECT COUNT(*) FROM characters").fetchone()[0], 0)
+                self.assertEqual(writer.execute("SELECT COUNT(*) FROM global_roles").fetchone()[0], 0)
+
+    def test_role_initial_scene_reports_storage_busy_after_creation_commit(self):
+        """Keep the saved role and identify a real lock during its first scene assignment."""
+        from sqlalchemy import event
+
+        scene = Scene(11, (1.25, 2.5, 3.75), extra_lines=1)
+        committed, lock_ready = Event(), Event()
+
+        def short_busy_timeout(connection, *_):
+            """Reduce the native busy timeout only in this isolated test."""
+            connection.execute("PRAGMA busy_timeout = 10").close()
+
+        with (
+            self.serve(scene) as (web, game),
+            self.connect(game, self.ticket(web, TEST_KEY)[1]) as client,
+            closing(web.connect()) as writer,
+            writer,
+        ):
+            self.take(client, 10003)
+            self.assertEqual(writer.execute("PRAGMA journal_mode = wal").fetchone()[0], "wal")
+            event.listen(web.account_store.engine, "checkout", short_busy_timeout)
+            original = game.create_role
+
+            def create_then_pause(*args, **kwargs):
+                """Wait after the durable creation and before publishing the assignment."""
+                role = original(*args, **kwargs)
+                committed.set()
+                if not lock_ready.wait(3):
+                    raise TimeoutError("Test did not install the SQLite lock")
+                return role
+
+            with (
+                patch.object(game, "create_role", side_effect=create_then_pause) as create_role,
+                patch.object(game, "persist_scene_entry", wraps=game.persist_scene_entry) as persist,
+                patch("pwm.game.global_game.record") as events,
+            ):
+                client.send(
+                    10004,
+                    text(1, "SceneBusy")
+                    + integer(2, 0)
+                    + integer(3, 1)
+                    + integer(4, 17)
+                    + integer(5, 23)
+                    + integer(6, 31)
+                    + integer(7, 42)
+                    + integer(7, 131),
+                )
+                try:
+                    self.assertTrue(committed.wait(3))
+                    writer.execute("BEGIN IMMEDIATE")
+                finally:
+                    lock_ready.set()
+                result = self.take(client, 10005)
+                self.assertEqual(result[1], 0)
+                role = result[5]
+                self.assertIsNone(client.receive_before_disconnect())
+            create_role.assert_called_once()
+            persist.assert_called_once()
+            relevant = [
+                entry
+                for entry in events.call_args_list
+                if entry.args[0] in ("game_role_creation_storage_busy", "game_role_initial_scene_storage_busy")
+            ]
+            self.assertEqual(
+                relevant, [call("game_role_initial_scene_storage_busy", role_id=role, reason="OperationalError")]
+            )
+            closed = [entry for entry in events.call_args_list if entry.args[0] == "game_session_closed"]
+            self.assertEqual(closed, [call("game_session_closed", reason="OperationalError")])
+            self.assertEqual([row["id"] for row in game.roles("local")], [role])
+            self.assertEqual(writer.execute("SELECT COUNT(*) FROM characters").fetchone()[0], 1)
+            self.assertEqual(writer.execute("SELECT COUNT(*) FROM global_roles").fetchone()[0], 1)
+
+        with self.serve(scene) as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+            self.take(client, 10003)
+            client.send(11271, integer(1, role))
+            self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+            self.assertEqual(self.read_scene(client, role), scene.spawn)
+            client.send(10276, integer(1, 1))
+            self.flush_commands(client)
+            self.assertEqual([row["id"] for row in game.roles("local")], [role])
+            self.assertEqual(game.role("local", role)["scene_instance"], scene.instance)
+
+    def test_role_initial_scene_does_not_label_other_storage_errors_as_busy(self):
+        """Preserve the usual disconnect after a non-contention storage failure."""
+        error = sqlite3.OperationalError("synthetic I/O failure")
+        error.sqlite_errorcode = sqlite3.SQLITE_IOERR
+        with self.serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
+            self.take(client, 10003)
+            with (
+                patch.object(game, "persist_scene_entry", side_effect=error) as persist,
+                patch("pwm.game.global_game.record") as events,
+            ):
+                client.send(10004, text(1, "OrdinaryFailure") + integer(2, 0) + integer(3, 1))
+                self.assertEqual(self.take(client, 10005)[1], 0)
+                self.assertIsNone(client.receive_before_disconnect())
+            persist.assert_called_once()
+            self.assertFalse(any("storage_busy" in entry.args[0] for entry in events.call_args_list))
+            closed = [entry for entry in events.call_args_list if entry.args[0] == "game_session_closed"]
+            self.assertEqual(closed, [call("game_session_closed", reason="OperationalError")])
+            self.assertEqual(len(game.roles("local")), 1)
+
     def test_role_name_errors_allow_correction_and_preserve_the_roster_after_restart(self):
         """Distinguish invalid names from normalized duplicates before entering the scene."""
         with self.serve() as (web, game):

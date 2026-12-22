@@ -126,6 +126,8 @@ def test_reserve_export_retains_operator_policy(tmp_path):
     revised_bag, revised_reserve = generate(first / "bag.json", editable_policy, second)
     assert revised_bag == bag
     assert {key: offer.price for key, offer in revised_reserve.offers.items()} == {11: 114, 12: 90}
+    pricing = json.loads((second / "pricing.json").read_bytes())
+    assert {k: v["price"] for k, v in pricing.items()} == {"11": 114, "12": 90}
     assert revised_reserve.rotation == reserve.rotation
     assert json.loads((second / "policy.json").read_bytes()) == edited_policy
 

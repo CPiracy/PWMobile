@@ -80,6 +80,14 @@ uv run --locked python ../experiments/audit_catalog_reserve.py \
 в `reserve.json`. Значение оператора в `policy.json` сохраняется.
 Неизвестные параметры и повторяющиеся поля останавливают сборку.
 
+В `$out/pricing.json` найдите ID товара. Поле `source` показывает,
+какое правило применилось (`base`, `class` или `manual`). Сумма
+`requested` уже включает надбавку `level_increment`. Для ручной цены
+надбавка равна нулю. В `floors` приведены суммы погашения и перепродажи
+с курсами. Поле `raised_by` перечисляет только причины повышения до
+итоговой цены `price`. При равных ограничениях видны обе причины.
+Серверу файл расчётов не нужен.
+
 Для запуска мира подключить `--game-bag-data`, `--game-bag` (bag.json),
 `--game-shop`, `--game-common-limit-shop` (reserve.json),
 `--game-scene-players` и `--game-combat` с той же сценой.

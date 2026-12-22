@@ -33,7 +33,26 @@ def test_reserve_keeps_price_floors_and_spares_existing_paths():
         for i, state in enumerate(["reachable", "missing", "unreviewed", "missing", "missing", "excluded"], 1)
     ]
     vendor = SimpleNamespace(resale={5: (0, 99)})
-    profile = build_reserve(rows, bag, vendor, POLICY)
+    pricing = {}
+    profile = build_reserve(rows, bag, vendor, POLICY, pricing=pricing)
+    assert set(pricing) == set(profile["offers"])
+    assert pricing["2"]["source"] == "class"
+    assert pricing["2"]["level_increment"] == 14
+    assert pricing["2"]["raised_by"] == []
+    assert pricing["4"] == {
+        "source": "manual",
+        "level_increment": 0,
+        "requested": 90,
+        "floors": {"wallet_credit": {"currency": 1, "amount": 20, "rate": 10, "silver": 200}},
+        "raised_by": ["wallet_credit"],
+        "price": 200,
+    }
+    assert pricing["5"]["source"] == "base"
+    assert pricing["5"]["raised_by"] == ["resale"]
+    tied = {}
+    build_reserve(rows, bag, SimpleNamespace(resale={3: (1, 10), 4: (0, 200), 5: (0, 39)}), POLICY, pricing=tied)
+    assert tied["3"]["raised_by"] == tied["4"]["raised_by"] == ["wallet_credit", "resale"]
+    assert tied["5"]["raised_by"] == []
     all_items = build_reserve(rows, bag, vendor, dict(POLICY, scope="all"))
     assert set(all_items["offers"]) == {"1", "2", "3", "4", "5"}
     custom = build_reserve(rows, bag, vendor, dict(POLICY, scope="all", disabled_items=[2, 4]))

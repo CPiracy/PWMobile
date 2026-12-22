@@ -32,7 +32,7 @@ class ReservePolicy(Model):
     min_level: Id
 
 
-def build_reserve(rows, bag, vendor, policy):
+def build_reserve(rows, bag, vendor, policy, *, pricing=None):
     """Price selected items in silver, respecting their redemption value.
 
     Args:
@@ -40,6 +40,7 @@ def build_reserve(rows, bag, vendor, policy):
         bag: Backpack loaded with the selected item tables.
         vendor: Regular merchant with the active resale terms.
         policy: Prices, exchange rates, level requirement, limit and rotation.
+        pricing: Optional output mapping for the per-item price breakdown.
 
     Returns:
         A server profile keyed by stable item IDs as goods indices.
@@ -63,18 +64,36 @@ def build_reserve(rows, bag, vendor, policy):
         key = str(item)
         if status not in ("reachable", "missing", "unreviewed") or key in offers or item not in bag.items:
             raise ValueError(f"Invalid reserve candidate {item}")
-        base = policy.per_class.get(str(row["class_id"]), policy.base_price)
-        price = policy.prices.get(key, base + policy.per_level * max(0, row["min_level"]))
+        class_key = str(row["class_id"])
+        if key in policy.prices:
+            source, increment, price = "manual", 0, policy.prices[key]
+        else:
+            source = "class" if class_key in policy.per_class else "base"
+            increment = policy.per_level * max(0, row["min_level"])
+            price = policy.per_class.get(class_key, policy.base_price) + increment
         if not positive_item_integer(price):
             raise ValueError(f"Invalid price for {item}")
-        for credit in (bag.items[item].wallet_credit, vendor.resale.get(item)):
+        requested = price
+        floors = {}
+        for reason, credit in (("wallet_credit", bag.items[item].wallet_credit), ("resale", vendor.resale.get(item))):
             if credit and credit[1] > 0:
                 currency, value = credit
                 if str(currency) not in rates:
                     raise ValueError(f"Missing currency rate for {currency} on item {item}")
-                price = max(price, value * rates[str(currency)])
+                rate = rates[str(currency)]
+                floors[reason] = {"currency": currency, "amount": value, "rate": rate, "silver": value * rate}
+                price = max(price, value * rate)
         if not positive_item_integer(price):
             raise ValueError(f"Price out of range for {item}")
+        if pricing is not None:
+            pricing[key] = {
+                "source": source,
+                "level_increment": increment,
+                "requested": requested,
+                "floors": floors,
+                "raised_by": [name for name, floor in floors.items() if floor["silver"] == price > requested],
+                "price": price,
+            }
         offers[key] = {
             "shop_type": PAVILION_SHOP_TYPE,
             "tab_type": 1,
@@ -102,10 +121,11 @@ def main():
     bag = backpack_from_tables(args.tables, selection)
     vendor = parse_shop(read_json_profile(args.shop, encoding="utf-8-sig"), bag)
     policy = read_json_profile(args.policy, encoding="utf-8-sig")
-    profile = build_reserve(rows, bag, vendor, policy)
+    pricing = {}
+    profile = build_reserve(rows, bag, vendor, policy, pricing=pricing)
     parse_common_limit_shop(profile, bag)
     args.output.mkdir()
-    for name, data in (("bag", selection), ("reserve", profile), ("policy", policy)):
+    for name, data in (("bag", selection), ("reserve", profile), ("policy", policy), ("pricing", pricing)):
         with (args.output / f"{name}.json").open("x", encoding="utf-8", newline="\n") as stream:
             json.dump(data, stream, sort_keys=True, separators=(",", ":"))
             stream.write("\n")

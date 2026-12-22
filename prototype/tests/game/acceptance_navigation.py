@@ -3,6 +3,8 @@
 import heapq
 import math
 
+from pwm.game.navigation import wire_height
+
 
 def route_to(scene, start, area, *, require_step=False):
     """Find a bounded walking route ending at the objective.
@@ -22,17 +24,22 @@ def route_to(scene, start, area, *, require_step=False):
     ground = scene.ground
     step = ground.step
     target = tuple(area.position)
+    wire_target = tuple(map(wire_height, target))
 
     def reached(point):
-        """Return a reached point or accept one short final step to the exact objective."""
+        """Check a short final step at the precision received by the server."""
         if scene.reaches_objective(point, area, inclusive=False):
             return point
-        if (
-            math.dist(point, target) <= 2 * step
-            and scene.accepts_move(point, target)
-            and scene.reaches_objective(target, area, inclusive=False)
-        ):
-            return target
+        distance = math.dist(point, target)
+        if distance > 2 * step or not scene.accepts_move(point, target):
+            return None
+        if scene.accepts_move(point, wire_target) and scene.reaches_objective(wire_target, area, inclusive=False):
+            return wire_target
+        if distance and wire_target != target:
+            fraction = min(0.5, area.radius / (2 * distance))
+            inside = tuple(wire_height(t + (p - t) * fraction) for p, t in zip(point, target, strict=True))
+            if scene.accepts_move(point, inside) and scene.reaches_objective(inside, area, inclusive=False):
+                return inside
         return None
 
     end = reached(start)

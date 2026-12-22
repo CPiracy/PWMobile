@@ -12,7 +12,7 @@ from pwm.db import missions as mission_store
 from pwm.db import roles
 from pwm.game.global_game import Scene
 from pwm.game.global_missions import MISSION_STATE, MissionArea
-from pwm.game.navigation import PoleGrid
+from pwm.game.navigation import PoleGrid, wire_height
 
 
 def flat_scene(cells, *, gap=False):
@@ -52,6 +52,20 @@ def test_route_reaches_an_off_center_objective(cells, target):
     assert path
     assert all(scene.accepts_move(start, end) for start, end in zip((scene.spawn, *path[:-1]), path, strict=True))
     assert scene.reaches_objective(path[-1], area, inclusive=False)
+
+
+def test_route_finishes_inside_the_map_after_movement_rounding():
+    """Reach a valid goal whose nearest float32 center falls outside the map."""
+    scene = flat_scene(4)
+    area = MissionArea((1.99999997, 2.5, 0.25), 0.1)
+    assert scene.reaches_objective(area.position, area, inclusive=False)
+    assert wire_height(area.position[0]) == scene.ground.width
+    previous = scene.spawn
+    for point in route_to(scene, previous, area):
+        received = tuple(map(wire_height, point))
+        assert scene.accepts_move(previous, received)
+        previous = received
+    assert scene.reaches_objective(previous, area, inclusive=False)
 
 
 @pytest.mark.parametrize("swim, gap", [(True, False), (False, False), (True, True)])

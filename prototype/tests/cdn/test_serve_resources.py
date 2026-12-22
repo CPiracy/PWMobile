@@ -124,6 +124,21 @@ class ResourceServerTest(unittest.TestCase):
         self.assertEqual(self.request("GET", LIST)[2], original)
         self.assertEqual(WORLD_LIST.read_bytes(), original)
 
+    def test_world_list_is_not_cached_across_status_changes(self):
+        """Keep list status fresh across retries without changing cache policy for other files."""
+        for code in (None, 1, 0):
+            self.server.world_status = None if code is None else (9999, code)
+            for method, headers, expected in (
+                ("GET", {}, 200),
+                ("HEAD", {}, 200),
+                ("GET", {"Range": "bytes=0-5"}, 206),
+            ):
+                with self.subTest(status=code, method=method, headers=headers):
+                    status, response, _ = self.request(method, LIST + "?retry=1", headers=headers)
+                    self.assertEqual(status, expected)
+                    self.assertEqual(response.get("Cache-Control"), "no-store")
+            self.assertNotIn("Cache-Control", self.request("GET", UPDATE)[1])
+
     def test_local_world_list_exposes_all_global_languages(self):
         status, _, body = self.request("GET", LIST)
         self.assertEqual(status, 200)

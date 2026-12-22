@@ -75,7 +75,7 @@ def update_world_status(data, world_id, status):
 class ResourceHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     timeout = 20
-    notice_response = False
+    prevent_caching = False
 
     def do_GET(self):
         self.serve_resource(send_body=True)
@@ -101,13 +101,15 @@ class ResourceHandler(BaseHTTPRequestHandler):
         except ValueError:
             self.send_error(404)
             return
-        self.notice_response = (
+        notice = (
             len(parts) == 5
             and parts[:2] == ("1799", "res_zs")
             and parts[2].startswith("notice_")
             and parts[3:] == ("Android_Notice", "Android_Notice.txt")
         )
-        if self.notice_response and self.server.notice is not None:
+        world_list = parts[-3:] == ("conf", "serverlist", "Android_HW.txt")
+        self.prevent_caching = notice or world_list
+        if notice and self.server.notice is not None:
             self.serve_notice(parts[2].removeprefix("notice_"), send_body=send_body)
             return
 
@@ -122,15 +124,15 @@ class ResourceHandler(BaseHTTPRequestHandler):
 
         with stream:
             size = os.fstat(stream.fileno()).st_size
-            if self.server.world_status is not None and parts[-3:] == ("conf", "serverlist", "Android_HW.txt"):
+            if world_list and self.server.world_status is not None:
                 stream = BytesIO(update_world_status(stream.read(), *self.server.world_status))
             content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
             self.serve_stream(stream, size, content_type, send_body=send_body)
 
     def end_headers(self):
-        """Keep temporary notices and missing translations out of HTTP caches."""
-        if self.notice_response:
-            self.notice_response = False
+        """Keep notices and world lists fresh across retries and logins."""
+        if self.prevent_caching:
+            self.prevent_caching = False
             self.send_header("Cache-Control", "no-store")
         super().end_headers()
 

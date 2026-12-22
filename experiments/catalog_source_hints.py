@@ -465,7 +465,7 @@ def quest_graph(tables, checkpoint):
 
     Args:
         tables: Decoded mission and limit tables.
-        checkpoint: Character attributes and observed mission state.
+        checkpoint: Character attributes, observed state and optional explain_mission target.
 
     Returns:
         Status, immediate dependencies and gate evidence by mission ID.
@@ -495,7 +495,8 @@ def quest_graph(tables, checkpoint):
             "missing_references": sorted(set().union(*groups.values()) - missions.keys()),
             "blockers": blockers,
         }
-    routes = analyze(rules, completed, started, blocked=blocked, uncertain=uncertain)
+    routes = analyze(rules, completed, started, blocked=blocked, uncertain=uncertain,
+                     explain=checkpoint.get("explain_mission"))
     return {quest: routes[quest] | fields for quest, fields in evidence.items()}
 
 

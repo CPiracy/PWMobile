@@ -92,7 +92,81 @@ def _closure(rules, completed, started, unavailable, optimistic):
     return {quest for quest, options in routes.items() if options}
 
 
-def analyze(requirements, completed=(), started=(), *, blocked=(), uncertain=()):
+def _obstacle(target, rules, missing, started, blocked, uncertain, known, possible):
+    """Trace one unmet dependency to its cause without expanding the whole graph.
+
+    A blocked route must fail even under optimistic assumptions. Selecting a
+    known failure before an uncertain alternative avoids blaming missing data
+    for an independent contradiction.
+
+    Args:
+        target: Requested mission ID.
+        rules: Normalized dependency groups.
+        missing: Referenced IDs without catalog rows.
+        started: IDs already entered at the checkpoint.
+        blocked: Unsatisfied external requirements.
+        uncertain: External requirements without evidence.
+        known: Reachable IDs under confirmed conditions.
+        possible: Reachable IDs if all unknown conditions are satisfied.
+
+    Returns:
+        One deterministic blocker kind and a path from the target.
+    """
+    pending = deque([target])
+    parent = {target: None}
+    first = {}
+    available = known if target in possible else possible
+    while pending:
+        key = pending.popleft()
+        if key in blocked:
+            kind = "gate"
+            break
+        if key in missing:
+            kind = "missing"
+            break
+        rule = rules[key]
+        if rule is None or (key in possible and key in uncertain):
+            kind = "unknown"
+            break
+        if rule["excluded_missions"] & started:
+            kind = "excluded"
+            break
+        unresolved = rule["all_of"] - available
+        if not rule["any_of"].intersection(available):
+            unresolved.update(rule["any_of"])
+        if key in possible:
+            unresolved.intersection_update(possible)
+        if not unresolved and key not in possible:
+            kind = "incompatible"
+            break
+        if unresolved:
+            first[key] = min(unresolved)
+        for prior in sorted(unresolved):
+            if prior not in parent:
+                parent[prior] = key
+                pending.append(prior)
+    else:
+        if target in possible:
+            return {"kind": "unknown", "path": [target]}
+        path, seen = [], set()
+        key = target
+        while key not in seen:
+            path.append(key)
+            seen.add(key)
+            key = first[key]
+        return {"kind": "cycle", "path": [*path, key]}
+
+    path = []
+    while key is not None:
+        path.append(key)
+        key = parent[key]
+    path.reverse()
+    if kind == "excluded":
+        path.append(min(rules[path[-1]]["excluded_missions"] & started))
+    return {"kind": kind, "path": path}
+
+
+def analyze(requirements, completed=(), started=(), *, blocked=(), uncertain=(), explain=None):
     """Classify structural mission access while retaining mutually exclusive choices.
 
     Args:
@@ -102,6 +176,7 @@ def analyze(requirements, completed=(), started=(), *, blocked=(), uncertain=())
         started: Additional IDs that count toward exclusion checks.
         blocked: IDs with definite external blockers.
         uncertain: IDs with conditions requiring verification.
+        explain: Optional mission ID to trace to a blocking or uncertain condition.
 
     Returns:
         A status and reverse prerequisite links per requested mission. Unknown
@@ -111,6 +186,8 @@ def analyze(requirements, completed=(), started=(), *, blocked=(), uncertain=())
     Raises:
         ValueError: A group name or mission ID is invalid.
     """
+    if explain is not None and (type(explain) is not int or explain not in requirements):
+        raise ValueError("Invalid mission ID for dependency trace")
     fields = ("all_of", "any_of", "excluded_missions")
     rules = {}
     following = defaultdict(set)
@@ -149,4 +226,8 @@ def analyze(requirements, completed=(), started=(), *, blocked=(), uncertain=())
         elif quest in possible:
             status = "unknown"
         report[quest] = {"status": status, "dependents": sorted(following[quest])}
+    if explain is not None and explain not in known:
+        report[explain]["obstacle"] = _obstacle(
+            explain, rules, following.keys() - requirements.keys(), started, blocked, uncertain, known, possible
+        )
     return report

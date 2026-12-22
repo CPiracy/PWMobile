@@ -281,6 +281,12 @@ class CatalogSourceHintsTest(unittest.TestCase):
         self.assertEqual(rows[4]["prerequisites"]["any_of"], [1, 2, 90])
         self.assertEqual(rows[4]["missing_references"], [90])
         self.assertEqual(rows[9]["blockers"], {"missing_limit": 109})
+        for goal, reason, path in ((3, "gate", [3, 2]), (5, "missing", [5, 90]), (8, "unknown", [8, 6])):
+            with self.subTest(goal=goal):
+                snapshot = quest_graph(tables, dict(checkpoint, explain_mission=goal))
+                self.assertEqual(snapshot[goal]["obstacle"], {"kind": reason, "path": path})
+        with self.assertRaises(ValueError):
+            quest_graph(tables, dict(checkpoint, explain_mission=999))
         self.assertEqual(quest_graph(tables, dict(checkpoint, active_missions=[4]))[7]["status"], "blocked")
 
     def test_quest_frontier_reports_gates_and_only_follows_observed_predecessors(self):

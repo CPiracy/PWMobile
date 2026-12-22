@@ -167,3 +167,96 @@ def test_documented_916_merge_accepts_a_completed_alternative(prior):
     assert statuses(requirements)[916] == "unknown"
     result = statuses(requirements, completed=[prior])
     assert result[prior] == "completed" and result[916] == "reachable"
+
+
+@pytest.mark.parametrize(
+    ("requirements", "checkpoint", "expected_status", "expected_obstacle"),
+    [
+        (
+            {1: {"all_of": [2]}, 2: {"all_of": [3]}, 3: {"all_of": [2]}},
+            {},
+            "blocked",
+            {"kind": "cycle", "path": [1, 2, 3, 2]},
+        ),
+        ({1: {"all_of": [2]}, 2: {"all_of": [99]}}, {}, "unknown", {"kind": "missing", "path": [1, 2, 99]}),
+        ({1: {"all_of": [2]}, 2: None}, {}, "unknown", {"kind": "unknown", "path": [1, 2]}),
+        ({1: {"all_of": [2]}, 2: {}}, {"uncertain": [2]}, "unknown", {"kind": "unknown", "path": [1, 2]}),
+        (
+            {1: {"all_of": [2]}, 2: {"excluded_missions": [3]}, 3: {}},
+            {"started": [3]},
+            "blocked",
+            {"kind": "excluded", "path": [1, 2, 3]},
+        ),
+        ({1: {"all_of": [2]}, 2: {}}, {"blocked": [2]}, "blocked", {"kind": "gate", "path": [1, 2]}),
+    ],
+    ids=["cycle", "missing", "unknown-rule", "uncertain-gate", "started-exclusion", "blocked-gate"],
+)
+def test_explain_reports_one_obstacle_path(requirements, checkpoint, expected_status, expected_obstacle):
+    """Follow the blocking dependency to its cycle, missing rule or denied admission."""
+    result = analyze(requirements, explain=1, **checkpoint)
+    assert result[1]["status"] == expected_status
+    assert result[1]["obstacle"] == expected_obstacle
+    assert all("obstacle" not in row for key, row in result.items() if key != 1)
+    assert all("obstacle" not in row for row in analyze(requirements, **checkpoint).values())
+
+
+def test_explain_identifies_incompatible_histories_at_the_and_join():
+    """Trace an inaccessible AND join to the incompatible prerequisite histories."""
+    requirements = {
+        1: {"all_of": [2]},
+        2: {"all_of": [3, 4]},
+        3: {"excluded_missions": [4]},
+        4: {"excluded_missions": [3]},
+    }
+    result = analyze(requirements, explain=1)
+    assert result[1]["status"] == "blocked"
+    assert result[3]["status"] == result[4]["status"] == "reachable"
+    assert result[1]["obstacle"]["kind"] == "incompatible"
+    assert result[1]["obstacle"]["path"][:2] == [1, 2]
+    assert all("obstacle" not in row for key, row in result.items() if key != 1)
+
+
+def test_explain_does_not_report_a_cycle_bypassed_by_an_or_alternative():
+    """Suppress obstacles for a reachable or completed explanation target."""
+    requirements = {
+        1: {"any_of": [2, 3]},
+        2: {"all_of": [1]},
+        3: {},
+        4: None,
+        5: {"all_of": [5]},
+    }
+    result = analyze(requirements, explain=1)
+    assert result[1]["status"] == "reachable"
+    assert result[5]["status"] == "blocked"
+    assert all("obstacle" not in row for row in result.values())
+    completed = analyze(requirements, completed=[4], explain=4)
+    assert completed[4]["status"] == "completed"
+    assert all("obstacle" not in row for row in completed.values())
+
+
+def test_explain_separates_uncertainty_from_a_definite_blocker():
+    """Use a blocked mandatory gate but an unknown possible alternative."""
+    requirements = {
+        1: {"all_of": [2, 3]},
+        2: None,
+        3: {},
+        4: {"any_of": [2, 3]},
+    }
+    blocked = analyze(requirements, blocked=[3], explain=1)
+    assert blocked[1]["status"] == "blocked"
+    assert blocked[1]["obstacle"] == {"kind": "gate", "path": [1, 3]}
+    uncertain = analyze(requirements, blocked=[3], explain=4)
+    assert uncertain[4]["status"] == "unknown"
+    assert uncertain[4]["obstacle"] == {"kind": "unknown", "path": [4, 2]}
+
+
+def test_explain_is_deterministic_across_equivalent_input_orderings():
+    """Choose the same obstacle among several equal unmet requirements."""
+    first = {1: {"all_of": [3, 2]}, 2: None, 3: None}
+    second = {3: None, 2: None, 1: {"all_of": [2, 3]}}
+    left = analyze(first, explain=1)[1]
+    right = analyze(second, explain=1)[1]
+    assert left["status"] == right["status"] == "unknown"
+    assert left["obstacle"] == right["obstacle"]
+    assert left["obstacle"]["kind"] == "unknown"
+    assert left["obstacle"]["path"] in ([1, 2], [1, 3])

@@ -30,6 +30,54 @@ prototype/.venv/bin/python experiments/inspect_authored_mission_reachability.py 
 Допуск и выдача наград здесь остаются непроверенными.
 Результат характеризует серверные условия движения по рельефу. Маршрут, выбранный игровым клиентом, требует отдельного наблюдения.
 
+## Компиляция явно назначенных авторских шаблонов
+
+Подготовьте локальный JSON-отчёт `inspect_missing_missions.py --references` и отдельный
+авторский план. В примере ниже числовые ID условные и должны присутствовать в отчёте.
+
+```json
+{
+  "templates": {
+    "welcome": {
+      "rule": {"action": {"complete_on_accept": true}},
+      "reward": {"experience": 7, "silver": 0}
+    }
+  },
+  "assignments": [
+    {
+      "template": "welcome",
+      "mission_ids": [101, 102],
+      "reward_overrides": {"silver": 1}
+    }
+  ]
+}
+```
+
+Каждый шаблон содержит полные авторские поля правила за вычетом `limit_id` и `logic_id`,
+а также фиксированную награду с `experience` и `silver`.
+Необязательные `rule_overrides` и `reward_overrides` заменяют поля верхнего уровня
+шаблона для всей явно назначенной группы. Вложенное действие заменяется целым объектом.
+
+```bash
+prototype/.venv/bin/python experiments/compile_authored_mission_rules.py \
+    --report references.json --plan authored-plan.json > compiled-draft.json
+```
+
+Выберите новое имя черновика перед запуском. Команда выводит один JSON-документ с проверенными `rules`, `fixed_rewards`,
+`assigned_mission_ids` и количеством оставшихся заданий `unassigned_count`.
+Для каждого назначения требуются положительные числовые ссылки limit, logic и bonus.
+Неоднозначный limit, повторное назначение или разные награды для общего bonus отклоняют весь план.
+
+Сохраните результат в новый черновик, проверьте его и выделите два файла, например:
+
+```bash
+jq '.rules' compiled-draft.json > review-rules.json
+jq '.fixed_rewards' compiled-draft.json > review-rewards.json
+```
+
+Подключайте проверенные документы к авторской конфигурации после загрузочной приёмки.
+Миссии без явного назначения остаются в исходном отчёте.
+
 ## Следование за участником группы в учебном мире
 
 Передайте `--party-follow` при запуске `local_world.py`, чтобы включить команды следования для локального HTTP-мира. Отправляйте каждую команду через `POST /world/action` с `character_id` выбранного персонажа и новым `request_id`.

@@ -246,6 +246,46 @@ def test_complete_authored_profile_can_be_checked_without_start(monkeypatch, tmp
     start.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("field", "point", "expected"),
+    [
+        ("action", [0.75, 2.5, 0.25], None),
+        ("action", [0.75, 2.5, 0.5], "objective"),
+        ("action", [0.75, 7.5, 0.25], "objective"),
+        ("npc", [-0.01, 2.5, 0.25], "acceptance"),
+        ("turn_in_npc", [1.0, 2.5, 0.25], "delivery"),
+    ],
+)
+def test_quest_centers_require_support_even_when_radius_overlaps_ground(field, point, expected):
+    """Check the same grounded centers that the server uses during interaction.
+
+    Args:
+        field: Mission location to move.
+        point: Center of the contact or action.
+        expected: Unsupported location label or None.
+    """
+    import struct
+
+    from pwm.config.acceptance import acceptance_gaps
+    from pwm.game.global_game import Scene
+    from pwm.game.navigation import PoleGrid
+
+    start = [0.25, 2.5, 0.25]
+    cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+    ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 0.5, 10.0, 2, 1) + cell * 2)
+    scene = Scene(11, tuple(start), ground=ground, require_ground_contact=True)
+    quest = {
+        "scene_class": 11,
+        "mission_id": 713,
+        "npc": {"data_id": 602, "position": start, "radius": 2},
+        "turn_in_npc": {"data_id": 603, "position": start, "radius": 2},
+        "action": {"position": start, "radius": 1},
+    }
+    quest[field]["position"] = point
+    gaps = [gap for gap in acceptance_gaps(scene, {"quest": quest}) if "Mission 713:" in gap]
+    assert gaps == ([] if expected is None else [f"Mission 713: unsupported {expected} center in scene 11"])
+
+
 def test_dye_readiness_requires_a_supported_recipe():
     """Detect unavailable Dye even with a functioning mount catalogue."""
     from pwm.config.acceptance import acceptance_gaps

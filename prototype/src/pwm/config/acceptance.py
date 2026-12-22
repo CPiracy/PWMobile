@@ -223,6 +223,22 @@ def acceptance_gaps(
                     f"Mission {mission.mission_id}: interaction destination {destination.class_id} "
                     f"must return to scene {mission.scene_class} without solo admission"
                 )
+        if mission.copy_scene is None:
+            centers = []
+            if mission.npc is not None:
+                centers.append(("acceptance", mission.npc.scene_class, mission.npc.area))
+            if mission.action is not None:
+                centers.append(("objective", mission.scene_class, mission.action))
+                destinations.add(mission.scene_class)
+            delivery = mission.turn_in_npc
+            if delivery is not None and delivery != mission.npc and not mission.turn_in_on_interaction:
+                centers.append(("delivery", delivery.scene_class, delivery.area))
+            for label, key, area in centers:
+                profile = registered.get(key)
+                if getattr(profile, "require_ground_contact", False) and not profile.reaches_objective(
+                    area.position, area
+                ):
+                    gaps.append(f"Mission {mission.mission_id}: unsupported {label} center in scene {key}")
         for missing_scene in sorted(destinations - registered.keys()):
             gaps.append(f"Mission {mission.mission_id}: missing registered scene {missing_scene}")
         if (

@@ -127,17 +127,6 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
     automatic, transitions = progression_rules(options.get("progression"))
     gate = ManualLevelGate.parse(options.get("level_gate"), transitions, missions)
     professions = starting_routes(scene, registered, missions).keys()
-    if gate is not None and gate.required_mission is not None:
-        required = missions[gate.required_mission]
-        order = {key: index for index, key in enumerate(missions)}
-        for profession in sorted(professions):
-            if not has_prerequisite_route(
-                required, missions, order, profession=profession, max_level=gate.max_auto_level
-            ):
-                gaps.append(
-                    f"Level gate: mission {gate.required_mission} has no route at or below level "
-                    f"{gate.max_auto_level} for profession {profession}"
-                )
     if automatic is not None:
         limit = (gate or automatic).max_auto_level
         through_level = {}
@@ -186,6 +175,7 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
     validate_mission_rewards(missions, bag, delivery=economy.delivery.get("reward", "bag") if economy else "bag")
     battles = [mission for mission in missions.values() if mission.copy_scene and mission.copy_scene.defeat_targets]
     loot_missions = [mission for mission in missions.values() if mission.loot is not None]
+    attacks = {}
     if battles or loot_missions:
         combat = options.get("combat")
         if isinstance(combat, dict) and "auto_probe" in combat:
@@ -217,6 +207,24 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
                 )
         if loot_missions:
             gaps.extend(mission_loot_gaps(missions, registered, targets))
+    if gate is not None and gate.required_mission is not None:
+        required = missions[gate.required_mission]
+        order = {key: index for index, key in enumerate(missions)}
+        locked = {
+            mission.mission_id
+            for mission in missions.values()
+            for admission in (mission.client_accept, mission.copy_scene)
+            if admission is not None and admission.min_level > gate.max_auto_level
+        }
+        needs_attack = {mission.mission_id for mission in battles + loot_missions}
+        for profession in sorted(professions):
+            attack = attacks.get(profession)
+            unavailable = locked if attack and attack.min_level <= gate.max_auto_level else locked | needs_attack
+            if not has_prerequisite_route(required, missions, order, profession=profession, unavailable=unavailable):
+                gaps.append(
+                    f"Level gate: mission {gate.required_mission} has no route at or below level "
+                    f"{gate.max_auto_level} for profession {profession}"
+                )
     global_currency_exchange.parse_profile(
         options.get("currency_exchange"), silver_per_ingot=economy.silver_per_ingot if economy else None
     )

@@ -460,7 +460,7 @@ def validate_mission_rewards(missions, bag, *, delivery="bag"):
                 )
 
 
-def has_prerequisite_route(mission, missions, order, *, profession=None, active_starter=None, max_level=None):
+def has_prerequisite_route(mission, missions, order, *, profession=None, active_starter=None, unavailable=frozenset()):
     """Check that one profession satisfies all admission conditions along an entire route.
 
     Earlier missions have already passed validation. A new restriction can
@@ -474,7 +474,7 @@ def has_prerequisite_route(mission, missions, order, *, profession=None, active_
         order: Profile positions for the current and earlier missions.
         profession: Optional profession that must be admitted by every step.
         active_starter: Initial mission that must stay active throughout the route.
-        max_level: Highest level available before completing a required mission.
+        unavailable: Mission IDs locked until after the required mission is completed.
 
     Returns:
         Whether one profession can reach a root without crossing an excluded step.
@@ -484,7 +484,7 @@ def has_prerequisite_route(mission, missions, order, *, profession=None, active_
     seen = set()
     while pending:
         current, blocked, professions = pending.pop()
-        if current.mission_id in blocked or current.mission_id == active_starter:
+        if current.mission_id in blocked or current.mission_id in unavailable or current.mission_id == active_starter:
             continue
         if active_starter is not None and (
             active_starter in current.excluded_missions
@@ -492,10 +492,9 @@ def has_prerequisite_route(mission, missions, order, *, profession=None, active_
         ):
             continue
         restrictions = [current.start_professions]
-        admissions = [entry for entry in (current.client_accept, current.copy_scene) if entry is not None]
-        if max_level is not None and any(entry.min_level > max_level for entry in admissions):
-            continue
-        restrictions.extend(entry.allowed_professions for entry in admissions)
+        restrictions.extend(
+            entry.allowed_professions for entry in (current.client_accept, current.copy_scene) if entry is not None
+        )
         for restriction in restrictions:
             if restriction:
                 professions = frozenset(restriction) if professions is None else professions.intersection(restriction)
@@ -509,7 +508,7 @@ def has_prerequisite_route(mission, missions, order, *, profession=None, active_
             blocked = blocked.union(current.copy_scene.excluded_missions)
         index = order[current.mission_id]
         blocked = frozenset(key for key in blocked if order.get(key, index) < index)
-        if not blocked and professions is None and active_starter is None and max_level is None:
+        if not blocked and professions is None and active_starter is None and not unavailable:
             return True
         state = current.mission_id, blocked, professions
         if state not in seen:

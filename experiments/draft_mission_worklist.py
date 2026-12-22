@@ -7,6 +7,8 @@ import re
 import sys
 from pathlib import Path
 
+from pwm.config.base import read_json_profile
+
 REFERENCE_KEYS = ("limit_id", "logic_id", "bonus_id")
 REFERENCE_STATES = ("complete", "incomplete", "missing_row", "invalid")
 
@@ -53,6 +55,42 @@ def reference_catalog_counts(entries, groups, field):
     if any(len(members) > 1 and value not in counts for value, members in selected.items()):
         raise ValueError(f"Missing shared reference group for {field}")
     return {value: counts.get(value, 1) for value in selected}
+
+
+def validate_missing_summary(entries, summary):
+    """Check optional missing-reference lists against the normalized report rows.
+
+    Args:
+        entries: Worklist entries with per-reference availability.
+        summary: Reference summary from the diagnostic report.
+
+    Raises:
+        ValueError: A missing-reference list is inconsistent with the report rows.
+    """
+
+    def check_members(value, expected):
+        if (
+            not isinstance(value, list)
+            or any(type(member) is not int for member in value)
+            or len(value) != len(expected)
+            or set(value) != expected
+        ):
+            raise ValueError("Inconsistent missing reference summary")
+
+    missing_rows = {entry["mission_id"] for entry in entries if entry["reference_state"] == "missing_row"}
+    if "missing_reference_rows" in summary:
+        check_members(summary["missing_reference_rows"], missing_rows)
+    if "missing_ids" in summary:
+        fields = summary["missing_ids"]
+        if not isinstance(fields, dict) or fields.keys() != set(REFERENCE_KEYS):
+            raise ValueError("Inconsistent missing reference summary")
+        for field in REFERENCE_KEYS:
+            expected = {
+                entry["mission_id"]
+                for entry in entries
+                if entry["mission_id"] not in missing_rows and entry[field + "_status"] == "missing"
+            }
+            check_members(fields[field], expected)
 
 
 def draft_worklist(report):
@@ -114,6 +152,7 @@ def draft_worklist(report):
         counts[state] += 1
         entries.append(entry | {"reference_state": state})
     summary = report["reference_summary"]
+    validate_missing_summary(entries, summary)
     limit_counts = reference_catalog_counts(entries, summary.get("ambiguous_limit_ids"), "limit_id")
     bonus_counts = reference_catalog_counts(entries, summary.get("reused_bonus_ids"), "bonus_id")
     shared_counts = {"ambiguous_limit_entries": 0, "shared_bonus_entries": 0, "ambiguous_or_shared_entries": 0}
@@ -145,7 +184,7 @@ def main(argv=None):
     parser.add_argument("--format", choices=("json", "csv"), default="json", help="Author worklist output format")
     args = parser.parse_args(argv)
     try:
-        worklist = draft_worklist(json.loads(args.report.read_text(encoding="utf-8")))
+        worklist = draft_worklist(read_json_profile(args.report, encoding="utf-8-sig"))
     except (OSError, ValueError) as error:
         parser.error(str(error))
     if args.format == "json":

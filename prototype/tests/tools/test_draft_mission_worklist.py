@@ -184,3 +184,45 @@ def test_empty_report_has_a_header_and_no_default_assignments(tmp_path, capsys):
     reader = csv.DictReader(io.StringIO(capsys.readouterr().out))
     assert list(reader) == []
     assert {"template", "parameters"} <= set(reader.fieldnames)
+
+
+MISSING_SUMMARY = {
+    "missing_reference_rows": [103],
+    "missing_ids": {"limit_id": [], "logic_id": [], "bonus_id": [101]},
+}
+
+
+def test_missing_reference_summary_matches_normalized_rows():
+    """Accept an exact missing-reference summary without changing the worklist."""
+    summary = REPORT["reference_summary"] | MISSING_SUMMARY
+    assert draft_worklist(REPORT | {"reference_summary": summary}) == draft_worklist(REPORT)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"missing_reference_rows": []},
+        {"missing_reference_rows": [103, 103]},
+        {"missing_reference_rows": [True]},
+        {"missing_ids": {"limit_id": [], "logic_id": [], "bonus_id": [101, 105]}},
+        {"missing_ids": {"limit_id": [], "logic_id": [], "bonus_id": []}},
+        {"missing_ids": {"limit_id": [], "logic_id": []}},
+        {"missing_ids": None},
+    ],
+)
+def test_missing_reference_summary_rejects_mismatched_lists(change):
+    """Reject missing-reference metadata that contradicts or obscures the actual rows."""
+    summary = REPORT["reference_summary"] | MISSING_SUMMARY | change
+    with pytest.raises(ValueError, match="missing reference"):
+        draft_worklist(REPORT | {"reference_summary": summary})
+
+
+def test_cli_rejects_duplicate_raw_json_fields(tmp_path, capsys):
+    """Reject an ambiguous row even if its final duplicate key matches the report."""
+    path = tmp_path / "duplicate.json"
+    text = json.dumps(REPORT).replace('"mission_id": 105', '"mission_id": 106, "mission_id": 105', 1)
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(SystemExit) as error:
+        main(["--report", str(path)])
+    assert error.value.code == 2
+    assert capsys.readouterr().out == ""

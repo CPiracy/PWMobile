@@ -690,7 +690,9 @@ sharing each selected ID. Positive IDs outside the report's shared groups
 have one match. Missing or invalid IDs have no count. JSON also includes
 counts of selected entries with ambiguous limits, shared bonuses, or either.
 The generator rejects an inconsistent shared group rather than assigning
-its count to the wrong mission. A complete row can still have shared IDs.
+its count to the wrong mission. When provided, missing-reference lists
+must also match the source rows. Duplicate JSON fields are rejected.
+A complete row can still have shared IDs.
 The copied mode is a diagnostic label for the report, not a template choice.
 
 The `template` and `parameters` fields are empty in both formats. Use the

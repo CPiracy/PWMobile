@@ -19,3 +19,27 @@ quick integration full load:
 	        printf '%s\n' "$$summary" | tee "$(REPORTS)/$@.json"; \
 	    elif test "$$status" = 0; then status=1; fi; \
 	fi; exit "$$status"
+
+acceptance_runs = acceptance-direct acceptance-restart acceptance-activities
+.PHONY: acceptance acceptance-coverage $(acceptance_runs)
+
+acceptance:
+	@set -e; : "$${PWM_ACCEPTANCE_PROFILE:?Select the mounted profile first}"; \
+	mkdir -p "$(REPORTS)"; out=$$(mktemp -d "$(REPORTS)/acceptance.XXXXXXXX"); \
+	echo "Acceptance reports in $$out"; \
+	$(MAKE) --no-print-directory acceptance-coverage REPORTS="$$out"
+
+acceptance-direct: selection = 'tests/game/acceptance_starts.py::test_starter_routes_after_restart[direct]' \
+    tests/game/acceptance_recovery_paths.py tests/game/acceptance_groups.py
+acceptance-restart: selection = 'tests/game/acceptance_starts.py::test_starter_routes_after_restart[restart_at_guide]'
+acceptance-activities: selection = $(addprefix tests/game/acceptance_,$(addsuffix .py,\
+    mounted_groups calendar trade forger fate practice progression market))
+
+$(acceptance_runs):
+	@uv run --locked python -m pytest -qs $(selection) --junitxml="$(REPORTS)/$@.xml" \
+	    > "$(REPORTS)/$@.log" 2>&1 || { tail -n 25 "$(REPORTS)/$@.log"; exit 1; }
+	@printf '%s ' "$@"; tail -n 1 "$(REPORTS)/$@.log"
+
+acceptance-coverage: $(acceptance_runs)
+	@PWM_ACCEPTANCE_LOGS="$(REPORTS)/acceptance-direct.log:$(REPORTS)/acceptance-restart.log:$(REPORTS)/acceptance-activities.log" \
+	    uv run --locked python -m pytest -qs tests/game/acceptance_turn_ins.py --junitxml="$(REPORTS)/$@.xml"

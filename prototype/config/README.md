@@ -447,6 +447,26 @@ They cannot establish that a new character can reach those levels unaided.
 The coverage check compares successful turn-ins with the selected mission
 definitions. Keep the two logs together and use the platform path separator.
 
+To add full automatic level and system market checks, mount the four-city
+integration profile with `firm_items`, an explicit market page size and
+continuous automatic level rules for every playable model up to the
+effective limit. Run the following in Linux or WSL with the same exported
+`PWM_ACCEPTANCE_PROFILE`.
+
+```sh
+PWM_ACCEPTANCE_SOAK=0 make -j3 acceptance
+```
+
+The three jobs use separate temporary databases. One runs the direct
+route, recovery paths and group expiry. One restarts at the guide.
+The third checks the mounted activities, all automatic levels and every
+configured market page before and after restart. Each invocation prints
+a fresh directory under `REPORTS` for the logs and JUnit results.
+Only a successful run of all three jobs starts the turn-in comparison.
+Use `make acceptance` for a sequential run on smaller machines.
+Passing these checks covers the selected missions. Run
+`--check-acceptance-profile` separately to identify missing catalogue rows.
+
 To exercise the authored continuations, prepare the
 [disposable continuation profile](examples/guide-continuations-test.md) and
 replace the guide delivery overlay in `PWM_ACCEPTANCE_PROFILE` with its

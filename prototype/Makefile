@@ -31,6 +31,9 @@ acceptance:
 
 acceptance-direct: selection = 'tests/game/acceptance_starts.py::test_starter_routes_after_restart[direct]' \
     tests/game/acceptance_recovery_paths.py tests/game/acceptance_groups.py
+ifeq ($(EXTRA_SHOPS),1)
+acceptance-direct: selection += tests/game/acceptance_extended_shops.py tests/game/acceptance_stone_exchanges.py
+endif
 acceptance-restart: selection = 'tests/game/acceptance_starts.py::test_starter_routes_after_restart[restart_at_guide]'
 acceptance-activities: selection = $(addprefix tests/game/acceptance_,$(addsuffix .py,\
     mounted_groups calendar trade forger fate practice progression market currency))

@@ -180,9 +180,9 @@ def test_synthetic_acceptance_profile_starts_authenticated_market(tmp_path, inst
     from pathlib import Path
     from shutil import copyfile
 
-    from test_local_world import request
-
-    examples = Path(__file__).parents[2] / "config/examples"
+    tests_root = Path(__file__).resolve().parents[1]
+    fixtures_root = tests_root.parent if tests_root.name == "tests" else tests_root
+    examples = fixtures_root / "config/examples"
     profiles = [tmp_path / name for name in ("virtual-trade-test.toml", "synthetic-acceptance-test.toml")]
     for path in profiles:
         copyfile(examples / path.name, path)
@@ -197,19 +197,32 @@ def test_synthetic_acceptance_profile_starts_authenticated_market(tmp_path, inst
     route = "/world/system-market"
     with installed_world([*profiles, local]) as (api, game):
         assert api.startswith("http://localhost:") and game.startswith("tcp://127.0.0.1:")
-        port = int(api.rsplit(":", 1)[1])
-        assert request(port, "GET", route) == (401, {"error": "session_required"})
-        assert request(port, "POST", "/session", "wrong-key") == (401, {"error": "invalid_access_key"})
-        status, session = request(port, "POST", "/session", key)
-        assert status == 201 and session["token"].startswith("synthetic.")
-        assert request(port, "GET", route, session["token"]) == (
-            200,
-            {"page_size": 2, "categories": [{"name": "stocked", "page_count": 2}, {"name": "empty", "page_count": 0}]},
-        )
-        assert request(port, "GET", route + "?category=stocked&page=2", session["token"]) == (
-            200,
-            {"category": "stocked", "page": 2, "page_count": 2, "items": [9102]},
-        )
+        with pytest.raises(HTTPError) as failure:
+            urlopen(f"{api}{route}", timeout=5)
+        with failure.value as response:
+            assert response.code == 401
+            assert json.load(response) == {"error": "session_required"}
+        with pytest.raises(HTTPError) as failure:
+            urlopen(Request(f"{api}/session", headers={"Authorization": "Bearer wrong-key"}, method="POST"), timeout=5)
+        with failure.value as response:
+            assert response.code == 401
+            assert json.load(response) == {"error": "invalid_access_key"}
+        with urlopen(
+            Request(f"{api}/session", headers={"Authorization": f"Bearer {key}"}, method="POST"), timeout=5
+        ) as response:
+            assert response.status == 201
+            token = json.load(response)["token"]
+            assert token.startswith("synthetic.")
+        headers = {"Authorization": f"Bearer {token}"}
+        with urlopen(Request(f"{api}{route}", headers=headers), timeout=5) as response:
+            assert response.status == 200
+            assert json.load(response) == {
+                "page_size": 2,
+                "categories": [{"name": "stocked", "page_count": 2}, {"name": "empty", "page_count": 0}],
+            }
+        with urlopen(Request(f"{api}{route}?category=stocked&page=2", headers=headers), timeout=5) as response:
+            assert response.status == 200
+            assert json.load(response) == {"category": "stocked", "page": 2, "page_count": 2, "items": [9102]}
         with socket.create_connection(("127.0.0.1", int(game.rsplit(":", 1)[1])), timeout=5):
             pass
     assert (tmp_path / "world.db").stat().st_size > 0

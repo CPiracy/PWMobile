@@ -65,6 +65,10 @@ def main() -> None:
         for name in (*tests, "game/loopback_client.py", "conftest.py"):
             (work / name).parent.mkdir(exist_ok=True)
             shutil.copyfile(ROOT / "tests" / name, work / name)
+        examples = Path("config/examples")
+        (work / examples).mkdir()
+        for name in ("virtual-trade-test.toml", "synthetic-acceptance-test.toml"):
+            shutil.copyfile(ROOT / examples / name, work / examples / name)
         fixture = Path("protocol/fixture_fields.py")
         shutil.copyfile(ROOT.parent / "experiments" / fixture, work / fixture)
         subprocess.run(

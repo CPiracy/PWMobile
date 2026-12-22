@@ -77,6 +77,17 @@ class LimitShop:
     starting_bound_ingots: int
     offers: dict[int, DailyLimitOffer]
 
+    def active_offer_indices(self, now):
+        """Return the offers whose time windows are currently open.
+
+        Args:
+            now: World clock time in Unix seconds.
+
+        Returns:
+            Offer indices that are active, before character eligibility filtering.
+        """
+        return {index for index, offer in self.offers.items() if offer.active_at(now)}
+
     def ordinary_status(self, now, level):
         """Check the ordinary offer window independently of Time Store.
 

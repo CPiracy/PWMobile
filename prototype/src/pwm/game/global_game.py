@@ -3077,6 +3077,7 @@ class GameHandler(BaseRequestHandler):
         self.sacred_book_compose_sequence = None
         self.constellation_upgrade_sequence = None
         self.star_shift_draft = None
+        self.active_limit_shop_offers = set()
         self.exchange_day = None
         self.activeness_day = None
         self.daily_sign_in_day = None
@@ -3643,6 +3644,11 @@ class GameHandler(BaseRequestHandler):
                             with self.server.connections_lock:
                                 self.selected_mount_skin = None
                 self.expire_mail(int(effect_time))
+                if (
+                    self.server.limit_shop is not None
+                    and self.server.limit_shop.active_offer_indices(effect_time) != self.active_limit_shop_offers
+                ):
+                    self.sync_limit_shop()
                 self.sync_exchange_count(effect_time)
                 self.sync_activeness(effect_time)
                 self.sync_daily_sign_in(effect_time)
@@ -6848,6 +6854,7 @@ class GameHandler(BaseRequestHandler):
             if catalog_open != ordinary_open:
                 self.write_reply(GAME_CONFIG, self.game_config_body(ordinary_open))
             self.ordinary_shop_open = ordinary_open
+            self.active_limit_shop_offers = shop.active_offer_indices(now)
 
     def buy_at_limit_shop(self, payload, *, decoded=None):
         """Publish the delivery, balance and quota after the purchase commits.

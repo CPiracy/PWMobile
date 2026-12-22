@@ -2,10 +2,14 @@
 
 from contextlib import closing, contextmanager
 from functools import partial
+from threading import Event
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 import test_global_game as fixture
+import test_global_practice as practice_fixture
+from protocol.fixture_fields import scalar_fields
 
 from pwm.config.documents import ConfigFiles
 
@@ -342,3 +346,125 @@ def test_limit_shop_visibility_tracks_level_and_time_without_resetting_quota(
         client.send(12396)
         catalogue(case, client, 6, [], [], hourglass=False)
         assert purchase_state(web) == committed
+
+
+@pytest.mark.parametrize("scene_players", [False, True])
+def test_timed_catalogue_changes_without_a_manual_request(loopback, tmp_path, scene_players):
+    """Publish the opening, rotating and closing timed catalogues during the normal world tick.
+
+    Args:
+        loopback: Isolated test fixture.
+        tmp_path: Directory for independent sale settings.
+        scene_players: Use queued scene updates when enabled.
+    """
+    case = loopback
+    path = tmp_path / "timed.toml"
+    first = TIME_STORE_OFFER.replace("expires_at = 1600", "expires_at = 1110")
+    second = (
+        TIME_STORE_OFFER.replace("offers.38", "offers.39")
+        .replace("starts_at = 1100", "starts_at = 1110")
+        .replace("expires_at = 1600", "expires_at = 1120")
+        .replace("shop_type = 1", "shop_type = 3")
+    )
+    path.write_text(PROFILE.split("[scenario.profiles.limit_shop.offers.37]")[0] + first + second)
+    clock = SimpleNamespace(now=1099)
+    factory = partial(game_factory, path, clock, scene_players=scene_players)
+    service = fixture.GlobalGameServer.service_actions
+    with (
+        patch.object(fixture.GlobalGameServer, "service_actions", return_value=None),
+        case.serve(bag=BAG, game_factory=factory) as (web, game),
+        case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client,
+    ):
+        case.take(client, 10003)
+        role = case.create(client, "TimedClock")
+        case.read_scene(client, role, config={587: 0, 690: 0})
+        client.send(10276, fixture.integer(1, 1))
+        case.take(client, 11606)
+        assert case.take(client, 12432)[51] == 300
+        catalogue(case, client, 6, [], [], hourglass=False)
+        practice_fixture.GlobalPracticeTest.replies(case, client)
+
+        tick_done = Event()
+        tick = fixture.GameHandler.periodic_update
+
+        def run_tick(handler):
+            """Signal completion of the actual periodic update, including queued mode.
+
+            Args:
+                handler: Active game connection.
+            """
+            tick(handler)
+            tick_done.set()
+
+        for now, expected, refresh in (
+            (1099, [], False),
+            (1100, [38], True),
+            (1101, [38], False),
+            (1110, [39], True),
+            (1120, [], True),
+            (1121, [], False),
+        ):
+            clock.now = now
+            game.next_heartbeat = 0
+            tick_done.clear()
+            with patch.object(fixture.GameHandler, "periodic_update", run_tick):
+                service(game)
+                assert tick_done.wait(3)
+            replies = practice_fixture.GlobalPracticeTest.replies(case, client)
+            snapshots = [list(scalar_fields(body)) for command, body in replies if command == 10158]
+            hourglass = [dict(scalar_fields(body))[6] for command, body in replies if command == 10787]
+            if refresh:
+                assert len(snapshots) == 1
+                assert [value for tag, value in snapshots[0] if tag == 9] == expected
+                assert hourglass == [int(bool(expected))]
+                routes = [command for command, _ in replies if command in (12035, 10158, 10787)]
+                assert routes == ([12035, 10158, 10787, 12035] if expected else [10158, 10787])
+                assert [dict(scalar_fields(body))[690] for command, body in replies if command == 12035] == (
+                    [1, 0] if expected else []
+                )
+            else:
+                assert snapshots == []
+                assert hourglass == []
+
+
+def test_queued_timed_purchase_rechecks_end_inside_write_transaction(loopback, tmp_path):
+    """Reject the order if its sale ends while waiting to acquire the writer.
+
+    Args:
+        loopback: Isolated test fixture.
+        tmp_path: Directory for independent sale settings.
+    """
+    case = loopback
+    path = tmp_path / "timed.toml"
+    path.write_text(PROFILE.split("[scenario.profiles.limit_shop.offers.37]")[0] + TIME_STORE_OFFER)
+    clock = SimpleNamespace(now=1599.75)
+    with (
+        patch.object(fixture.GlobalGameServer, "service_actions", return_value=None),
+        session(case, partial(game_factory, path, clock), balance=300) as (web, client, _),
+    ):
+        fixture.assert_game_config(case, client, {587: 0, 690: 1})
+        catalogue(case, client, 6, [38], [1], hourglass=True)
+        fixture.assert_game_config(case, client, {587: 0, 690: 0})
+        before = purchase_state(web)
+        transaction = web.transaction
+
+        @contextmanager
+        def finish_wait(*, write=False):
+            """Advance the world clock just after acquiring the write lock.
+
+            Args:
+                write: Whether a write lock is needed.
+
+            Yields:
+                Borrowed transaction.
+            """
+            with transaction(write=write) as database:
+                if write:
+                    clock.now = 1600
+                yield database
+
+        with patch.object(web, "transaction", finish_wait):
+            order(client, 6, 38)
+            assert practice_fixture.GlobalPracticeTest.replies(case, client) == []
+        assert clock.now == 1600
+        assert purchase_state(web) == before

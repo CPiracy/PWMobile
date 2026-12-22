@@ -95,7 +95,7 @@ def test_recovery_rejects_an_unsafe_float32_assignment(tmp_path, source):
 
 @pytest.mark.parametrize("fallback", [None, (0.25, 2.5, 0.25)])
 def test_personal_group_origin_requires_a_supported_assignment(fallback):
-    """Use the verified map Safe when decoded personal coordinates land beyond its surface.
+    """Prefer Safe when rounding crosses a gap and repair precision only without Safe.
 
     Args:
         fallback: Recovery point available on the original instance.
@@ -109,4 +109,6 @@ def test_personal_group_origin_requires_a_supported_assignment(fallback):
     visit = {"origin": scene.class_id, "origin_instance": scene.instance, **dict(zip("xyz", point))}
     assert scene.accepts_saved_position(point, scene.ground_profile)
     assert not scene.accepts_saved_position(tuple(map(wire_height, point)), scene.ground_profile)
+    assert visits.return_point(visit, scene) == (fallback or (wire_height(0.49), 2.5, 0.25))
+    visit["x"] = 0.51
     assert visits.return_point(visit, scene) == fallback

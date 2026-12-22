@@ -4,6 +4,7 @@ from sqlalchemy import CheckConstraint, ForeignKey, UniqueConstraint, select
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
+from pwm.db.errors import IntegrityError
 from pwm.db.query import change_one, create_table, execute, upsert
 from pwm.db.roles import Role
 
@@ -34,10 +35,19 @@ TITLE_SELECTION_SCHEMA = create_table(Selection)
 
 
 def award_title(database, role_id, title_id, acquired_at):
-    """Grant an earned title once, preserving its original acquisition time."""
+    """Grant an earned title once, preserving its original acquisition time.
+
+    Raises:
+        IntegrityError: A new title award was not saved.
+    """
     row = upsert(database, Award).values(character_id=role_id, title_id=title_id, acquired_at=acquired_at)
     statement = row.on_conflict_do_nothing(index_elements=[Award.character_id, Award.title_id])
-    return execute(database, statement).rowcount == 1
+    if execute(database, statement).rowcount == 1:
+        return True
+    existing = select(Award.acquisition_id).where(Award.character_id == role_id, Award.title_id == title_id)
+    if execute(database, existing).fetchone() is None:
+        raise IntegrityError("Could not save title award")
+    return False
 
 
 def load_titles(database, role_id):

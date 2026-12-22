@@ -17,6 +17,7 @@ from pwm.game.global_costumes import dye_depot_enabled
 from pwm.game.global_exchange import parse_exchange
 from pwm.game.global_game import (
     ManualLevelGate,
+    grow_role,
     parse_starting_stats,
     progression_rules,
     starting_routes,
@@ -78,6 +79,46 @@ def report_scene_coverage(root, registered, home):
     return [f"Missing local source scene {key}" for key in missing]
 
 
+def automatic_level_gaps(automatic, limit, professions, stats, models):
+    """Report contiguous automatic levels and flag growth that exceeds storage bounds.
+
+    Use the same growth operation as a live award. The weakest enabled
+    model limits the confirmed reach of its profession. Missing starting
+    profiles are reported separately from the table's structural coverage.
+
+    Args:
+        automatic: Parsed profession-specific transitions.
+        limit: Effective automatic level limit.
+        professions: Profession codes with configured starts.
+        stats: Initial attributes keyed by profession and sex.
+        models: Optional creation allowlist.
+
+    Returns:
+        Diagnostics for transitions whose resulting stats cannot be saved.
+    """
+    gaps = []
+    through_level = {}
+    for profession in sorted(professions):
+        rules = automatic.rules.get(profession, {})
+        end = 1
+        while end < limit and end in rules:
+            end += 1
+        through_level[profession] = end
+        for (job, sex), values in stats.items():
+            if job != profession or models is not None and (job, sex) not in models:
+                continue
+            role = dict(values, level=1)
+            for level in range(1, end):
+                rule = rules[level]
+                role = grow_role(dict(role, experience=rule[0]), rule)
+                if role is None:
+                    through_level[job] = min(through_level[job], level)
+                    gaps.append(f"Automatic level {level + 1} exceeds stat limit for {job}:{sex}")
+                    break
+    record("acceptance_automatic_levels", limit=limit, through_level=through_level)
+    return gaps
+
+
 def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=None, scene_root=None):
     """Report missing authored components before opening the world.
 
@@ -127,16 +168,13 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
     automatic, transitions = progression_rules(options.get("progression"))
     gate = ManualLevelGate.parse(options.get("level_gate"), transitions, missions)
     professions = starting_routes(scene, registered, missions).keys()
+    stats = parse_starting_stats(options.get("starting_stats") or None)
     if automatic is not None:
-        limit = (gate or automatic).max_auto_level
-        through_level = {}
-        for profession in sorted(professions):
-            rules = automatic.rules.get(profession, {})
-            level = 1
-            while level < limit and level in rules:
-                level += 1
-            through_level[profession] = level
-        record("acceptance_automatic_levels", limit=limit, through_level=through_level)
+        gaps.extend(
+            automatic_level_gaps(
+                automatic, (gate or automatic).max_auto_level, professions, stats, options.get("creation_models")
+            )
+        )
     for mission in missions.values():
         destinations = {contact.scene_class for contact in (mission.npc, mission.turn_in_npc) if contact is not None}
         if mission.copy_scene is not None:
@@ -155,7 +193,6 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
                 gaps.append(f"{label}: mission {portal.mission_id} completes on acceptance")
         if profile.start_professions and profile.intro_cutscene is None:
             gaps.append(f"--game-scene: missing intro_cutscene for starting scene {profile.class_id}")
-    stats = parse_starting_stats(options.get("starting_stats") or None)
     configured_roles = {f"{profession}:{sex}" for profession, sex in stats}
     if not stats:
         gaps.append("--game-starting-stats: supply initial attributes by profession and sex")

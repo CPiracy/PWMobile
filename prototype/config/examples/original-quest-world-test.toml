@@ -1,0 +1,105 @@
+# Add to virtual-trade-test.toml for a fully authored local quest exercise.
+# The scene, actors, objectives and rewards below use independent synthetic IDs.
+
+[[scenario.profiles.extra_scene]]
+class_id = 972001
+spawn = [0, 0, 0]
+intro_cutscene = 972501
+start_professions = [1]
+player_data_ids = {"1:0" = 972201, "1:1" = 972202}
+npcs = [
+    {server_id = 972111, data_id = 972101, position = [0, 0, 0], level = 1, force = 0},
+    {server_id = 972112, data_id = 972102, position = [2, 0, 0], level = 1, force = 0},
+    {server_id = 972113, data_id = 972103, position = [2, 0, 1], level = 1, force = 2},
+    {server_id = 972114, data_id = 972103, position = [2, 0, -1], level = 1, force = 2}
+]
+
+[scenario.profiles.starting_stats]
+"1:0" = {max_hp = 100, max_mp = 50, strength = 1, dexterity = 1, vitality = 1, magic = 1}
+"1:1" = {max_hp = 100, max_mp = 50, strength = 1, dexterity = 1, vitality = 1, magic = 1}
+
+# Register one small local supply reward and one completion token.
+[scenario.profiles.bag.items]
+972301 = {max_stack = 5, bound = true}
+972302 = {max_stack = 1, bound = true}
+# Keep the existing supported synthetic cosmetic check inputs for full acceptance.
+972303 = {max_stack = 1, bound = true, costume = 4, costume_visual = 131}
+24535 = {max_stack = 99, bound = true}
+972304 = {max_stack = 1, bound = true, mount_skin = {fashion_id = 972402, color_id = 7, duration_seconds = 3600, color_count = 2}}
+
+[scenario.profiles.combat]
+# The two eligible training actors each contribute one objective unit.
+attacks = [{profession = 1, skill_id = 972601, min_level = 1, damage = 1, radius = 2, cooldown_ms = 250}]
+targets = [
+    {scene_class = 972001, server_id = 972113, hp = 1, requires_mission = 7524},
+    {scene_class = 972001, server_id = 972114, hp = 1, requires_mission = 7524}
+]
+
+# Arrival inspection: complete when accepted, then report to the guide.
+[[scenario.profiles.quest]]
+mission_id = 7521
+scene_class = 972001
+prerequisite_id = {json_null = true}
+npc = {json_null = true}
+start_professions = [1]
+turn_in_npc = {data_id = 972101, position = [0, 0, 0], radius = 1}
+action = {complete_on_accept = true}
+experience = 4
+silver = 2
+
+# Wait for the survey instrument to settle.
+[[scenario.profiles.quest]]
+mission_id = 7522
+scene_class = 972001
+prerequisite_id = 7521
+npc = {data_id = 972101, position = [0, 0, 0], radius = 1}
+turn_in_npc = {data_id = 972101, position = [0, 0, 0], radius = 1}
+action = {countdown_seconds = 3}
+experience = 5
+silver = 3
+
+# Reach the survey point and hand the reading to the assistant.
+[[scenario.profiles.quest]]
+mission_id = 7523
+scene_class = 972001
+prerequisite_id = 7522
+npc = {data_id = 972101, position = [0, 0, 0], radius = 1}
+turn_in_npc = {data_id = 972102, position = [2, 0, 0], radius = 1}
+action = {position = [1.5, 0, 0], radius = 0.25, requires_interaction = false}
+experience = 6
+silver = 4
+
+# Collect two objective units from the local training actors.
+[[scenario.profiles.quest]]
+mission_id = 7524
+scene_class = 972001
+prerequisite_id = 7523
+npc = {data_id = 972102, position = [2, 0, 0], radius = 1}
+turn_in_npc = {data_id = 972102, position = [2, 0, 0], radius = 1}
+action = {loot = {npc_data_id = 972103, count = 2, per_defeat = 1}}
+experience = 8
+silver = 6
+items = [{item_id = 972301, quantity = 2}]
+
+# Return along the survey route to deliver the report.
+[[scenario.profiles.quest]]
+mission_id = 7525
+scene_class = 972001
+prerequisite_id = 7524
+npc = {data_id = 972102, position = [2, 0, 0], radius = 1}
+turn_in_npc = {data_id = 972101, position = [0, 0, 0], radius = 1}
+action = {position = [0.5, 0, 0], radius = 0.25, requires_interaction = false}
+experience = 7
+silver = 5
+
+# Complete the debrief and receive a single local completion token.
+[[scenario.profiles.quest]]
+mission_id = 7526
+scene_class = 972001
+prerequisite_id = 7525
+npc = {data_id = 972101, position = [0, 0, 0], radius = 1}
+turn_in_npc = {data_id = 972101, position = [0, 0, 0], radius = 1}
+action = {complete_on_accept = true}
+experience = 10
+silver = 8
+items = [{item_id = 972302, quantity = 1}]

@@ -107,6 +107,15 @@ coverage additionally depends on the operator's catalog and resources.
 The authored timed mount uses `color_count` for wardrobe slots (1 by
 default). The example leaves the database absent and enables no checkout.
 
+For a longer original authored quest chain, use
+[original-quest-world-test.toml](config/examples/original-quest-world-test.toml)
+in place of `synthetic-acceptance-test.toml` in the command above. It adds a
+local survey scene with six missions, explicit objective parameters and
+preliminary rewards. The separate trade fixture supplies the required
+virtual catalogues. The in-process acceptance test completes the chain
+with a controlled clock, verifies the two defeat objectives, and checks
+the rewards after reopening the local world.
+
 The `acceptance_token_shop` event reports the schedule separately from
 the opening level and the level required to redeem an offer. The end
 second is inclusive in store time (UTC+8). `initial_budget_units` estimates

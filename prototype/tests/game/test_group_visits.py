@@ -252,6 +252,69 @@ def test_closed_visit_keeps_origin_until_return_is_possible(tmp_path, unavailabl
         assert game.restore_group_visit(account, restored) == restored
 
 
+def test_group_origin_recovers_saved_precision_edge_after_restart(tmp_path):
+    """Return a previously supported position at the nearest checked wire coordinate."""
+    accounts = fixture.ACCOUNTS | {"third": "third-group-precision-edged-position-test-key"}
+    entries = tuple(zip(accounts, range(1, 4), strict=True))
+    header = pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 1.0, 10.0, 2, 2)
+    cell = pack("<IBBHH", 0, 1, 0, 250, 200)
+    gap = pack("<IBB", 0, 0, 0)
+    source = Scene(
+        SOURCE,
+        (0.25, 2.5, 0.25),
+        ground=PoleGrid(header + cell * 2 + gap * 2),
+        require_ground_contact=True,
+        phoenix_readiness=True,
+        party_instance_size=3,
+    )
+    original = (0.4999999999, 2.5, 0.25)
+    expected = source.correct_saved_entry(original, source.ground_profile)
+    assert source.accepts_saved_position(original, source.ground_profile)
+    assert not source.accepts_entry_position(original, source.ground_profile)
+    assert expected is not None
+    assert source.ground.cell_at(*expected[::2]) == source.ground.cell_at(*original[::2])
+    room, combat = test_phoenix_deadline.PhoenixDeadlineTest.timed_room()
+    launch = partial(
+        GlobalGameServer,
+        port=0,
+        scene=source,
+        extra_scenes=(room,),
+        combat=combat,
+        send_mask=fixture.SERVER_MASK,
+        scene_players=True,
+        starting_stats=fixture.LAB_STARTING_STATS,
+    )
+    server = partial(LocalWorldServer, tmp_path / "precision-origin.db", port=0, accounts=accounts)
+    account, role = entries[0]
+    with server() as web, launch(web) as game:
+        web.clock = lambda: 1000
+        for member_account, member in entries:
+            assert game.create_role(member_account, f"Visitor{member}", {2: 0, 3: 1}, [])["id"] == member
+        with web.transaction(write=True) as db:
+            party = local_party.create(db, role)
+            for _, member in entries[1:]:
+                local_party.join(db, member, party)
+            assert roles.update_role_position(db, account, role, original, source, source.ground_profile) == 1
+        assert game.persist_phoenix_admission(entries, room, ready_deadline=1050)
+        with web.transaction() as db:
+            visit = visits.current(db, role)
+            assert tuple(visit[axis] for axis in "xyz") == original
+
+    with server() as web, launch(web) as game:
+        web.clock = lambda: room.copy_deadline
+        saved = game.role(account, role)
+        restored = game.restore_group_visit(account, saved)
+        assert restored is not None
+        assert (restored["scene_class"], restored["scene_instance"]) == (SOURCE, source.instance)
+        assert tuple(restored[axis] for axis in "xyz") == expected
+        with web.transaction() as db:
+            assert visits.current(db, role) is None
+            assert visits.current(db, entries[1][1]) is not None
+        for member_account, member in entries[1:]:
+            returned = game.restore_group_visit(member_account, game.role(member_account, member))
+            assert tuple(returned[axis] for axis in "xyz") == source.spawn
+
+
 @pytest.fixture(params=[(1, 2, 3, 4), ()], ids=["named", "live"])
 def admitted_party(tmp_path, request):
     """Start three of four eligible characters in a timed room on a persistent world."""

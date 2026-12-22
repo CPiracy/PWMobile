@@ -157,7 +157,7 @@ def current(database, character_id):
 
 
 def return_point(visit, source):
-    """Prefer the personal origin, then the same instance's verified recovery point.
+    """Prefer the personal origin or its checked correction, then the instance's Safe.
 
     Args:
         visit: Persisted visit with its original scene, instance and position.
@@ -171,6 +171,9 @@ def return_point(visit, source):
     point = tuple(visit[axis] for axis in "xyz")
     if source.accepts_entry_position(point, source.ground_profile):
         return point
+    corrected = source.correct_saved_entry(point, source.ground_profile)
+    if corrected is not None:
+        return corrected
     safe = source.recovery_point
     if safe is not None and source.accepts_entry_position(safe, source.ground_profile):
         return safe

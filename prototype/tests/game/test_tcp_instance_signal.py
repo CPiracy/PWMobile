@@ -5,6 +5,7 @@ import unittest
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import replace
 from functools import partial
+from struct import unpack
 from time import monotonic, sleep
 from unittest.mock import patch
 
@@ -13,17 +14,20 @@ import test_global_practice as practice_fixture
 import test_phoenix_deadline
 from loopback_client import pending_packets
 from protocol.fixture_fields import integer, scalar_fields
+from sqlalchemy import select, update
 from test_local_world import request
 
-from pwm.db import copy_rewards, visits
+from pwm.db import copy_rewards, roles, visits
 from pwm.db.errors import IntegrityError
 from pwm.db.ground_items import Drop
+from pwm.db.query import execute
 from pwm.game import local_party
 from pwm.game.global_game import GameHandler, GlobalGameServer, Scene, SceneNpc
 from pwm.game.global_inventory import BagItem, BagProfile
 from pwm.game.global_phoenix import (
     ANSWER,
     DESTINATION,
+    NO,
     OPEN,
     OPEN_PAYLOAD,
     RETRY_BUFFER_SECONDS,
@@ -122,7 +126,9 @@ class TcpInstanceSignalTest(unittest.TestCase):
             self.assertEqual(tuple(restored[key] for key in "xyz"), origins[3])
 
     @contextmanager
-    def two_live_parties(self, *, named, renew=False, deadline=None, clock=None, floor_target=None):
+    def two_live_parties(
+        self, *, named, renew=False, deadline=None, clock=None, floor_target=None, prepare_zero_template=False
+    ):
         """Hold six live participants on one map while each group finishes separately.
 
         Args:
@@ -131,6 +137,7 @@ class TcpInstanceSignalTest(unittest.TestCase):
             deadline: Optional absolute room deadline in world seconds.
             clock: Optional time source installed before admitting either group.
             floor_target: Optional shared actor configuration for the secondary floor.
+            prepare_zero_template: Keep both parties in the world with a zero-instance room template.
 
         Yields:
             Web and game servers, connected clients, test identities and origin points.
@@ -149,6 +156,8 @@ class TcpInstanceSignalTest(unittest.TestCase):
             91, (7, 8, 9), exit_to=SOURCE, exit_position=(10, 11, 12), party_ground_loot=True, random_party_loot=renew
         )
         room, combat = test_phoenix_deadline.PhoenixDeadlineTest.timed_room()
+        if prepare_zero_template:
+            room = replace(room, instance=0)
         if floor_target is not None:
             actor = SceneNpc(floor_target["server_id"], 9221, floor.spawn, 1, 2)
             floor = replace(floor, npcs=(actor,))
@@ -192,6 +201,8 @@ class TcpInstanceSignalTest(unittest.TestCase):
                     party = local_party.create(db, leader)
                     for role in (leader + 1, leader + 2):
                         local_party.join(db, role, party)
+                if prepare_zero_template:
+                    continue
                 for index, command in enumerate((OPEN, ANSWER, ANSWER)):
                     client = clients[leader + index]
                     client.send(command, OPEN_PAYLOAD)
@@ -203,6 +214,141 @@ class TcpInstanceSignalTest(unittest.TestCase):
                     self.assign(clients[role], room if leader == 1 else replace(room, instance=38))
 
             yield web, game, clients, tokens, origins
+
+    def test_cancelled_readiness_and_zero_template_preserve_instance_identity(self):
+        """Allocate once per successful admission and reject a stale or zero saved room."""
+        now = 1000
+        with self.two_live_parties(named=False, clock=lambda: now, prepare_zero_template=True) as (
+            web,
+            game,
+            clients,
+            _,
+            origins,
+        ):
+            source, room = game.scenes[SOURCE], game.scenes[DESTINATION]
+            floor = game.scenes[91]
+
+            def storage(counter, assigned):
+                """Check the allocation counter, membership and every saved location.
+
+                Args:
+                    counter: Last allocated positive room number.
+                    assigned: Expected mapping from visiting roles to their live rooms.
+                """
+                with web.transaction() as db:
+                    self.assertEqual(db.scalars(select(visits.InstanceCounter.last_id)).one(), counter)
+                    self.assertEqual(
+                        {
+                            role: instance
+                            for role, instance in db.execute(select(visits.Visit.character_id, visits.Visit.instance))
+                        },
+                        assigned,
+                    )
+                    self.assertEqual(set(db.scalars(select(visits.RoomOwner.instance))), set(assigned.values()))
+                for role in clients:
+                    saved = game.role(f"user{role - 1}", role)
+                    self.assertEqual(
+                        (saved["scene_class"], saved["scene_instance"]),
+                        (DESTINATION, assigned[role]) if role in assigned else (SOURCE, source.instance),
+                    )
+                    point = room.spawn if role in assigned else origins[role]
+                    self.assertEqual(tuple(saved[axis] for axis in "xyz"), point)
+                    if role in assigned:
+                        self.assertEqual(game.group_copy_result(f"user{role - 1}", role)["status"], "active")
+
+            def readiness(roster, sender, opcode, states, payload=OPEN_PAYLOAD):
+                """Verify each member sees the same readiness result without a transfer.
+
+                Args:
+                    roster: Ordered party members.
+                    sender: Role sending the current response.
+                    opcode: Readiness action.
+                    states: Expected state for each member.
+                    payload: Encoded request or reply.
+                """
+                clients[sender].send(opcode, payload)
+                for role in (sender, *(role for role in roster if role != sender)):
+                    frames = self.replies(clients[role])
+                    self.assertNotIn(10954, dict(frames))
+                    ready = [list(scalar_fields(body)) for message, body in frames if message == 11354]
+                    self.assertEqual(len(ready), 1)
+                    self.assertEqual([value for field, value in ready[0] if field == 1], list(roster))
+                    self.assertEqual([value for field, value in ready[0] if field == 2], states)
+
+            def open_check(roster):
+                """Advance the given party to its last pending response."""
+                readiness(roster, roster[0], OPEN, [1, 0, 0])
+                readiness(roster, roster[1], ANSWER, [1, 1, 0])
+
+            def finish(roster, instance):
+                """Confirm the last response and verify the allocated room.
+
+                Args:
+                    roster: Ordered party members.
+                    instance: Expected room number for every participant.
+                """
+                clients[roster[-1]].send(ANSWER, OPEN_PAYLOAD)
+                for role in roster:
+                    self.assign(clients[role], replace(room, instance=instance))
+
+            first, second = (1, 2, 3), (4, 5, 6)
+            storage(0, {})
+            open_check(first)
+            finish(first, 1)
+            storage(1, dict.fromkeys(first, 1))
+            open_check(second)
+            readiness(second, second[-1], ANSWER, [4, 4, 4], integer(1, DESTINATION) + integer(2, NO))
+            storage(1, dict.fromkeys(first, 1))
+            clients[second[-1]].send(ANSWER, OPEN_PAYLOAD)
+            for role in second:
+                self.assertTrue({10954, 11354}.isdisjoint(dict(self.replies(clients[role]))))
+            storage(1, dict.fromkeys(first, 1))
+            now += WINDOW_SECONDS + RETRY_BUFFER_SECONDS
+            open_check(second)
+            finish(second, 2)
+            storage(2, dict.fromkeys(first, 1) | dict.fromkeys(second, 2))
+
+            for role in first:
+                clients[role].send(10449)
+                self.assign(clients[role], source)
+            storage(2, dict.fromkeys(second, 2))
+            now += WINDOW_SECONDS + RETRY_BUFFER_SECONDS
+            open_check(first)
+            finish(first, 3)
+            storage(3, dict.fromkeys(first, 3) | dict.fromkeys(second, 2))
+            with web.transaction(write=True) as db:
+                for role, stale in ((1, 2), (2, 0)):
+                    execute(db, update(visits.Visit).where(visits.Visit.character_id == role).values(instance=stale))
+                    execute(db, update(roles.Role).where(roles.Role.character_id == role).values(scene_instance=stale))
+
+        _, combat = test_phoenix_deadline.PhoenixDeadlineTest.timed_room()
+        with (
+            self.serve(
+                source,
+                extra_scenes=(room, floor),
+                bag=BagProfile(1, {11002: BagItem(5, False, pickup_bound=True)}),
+                combat=combat,
+                accounts=PARTY_ACCOUNTS,
+                starting_stats=fixture.LAB_STARTING_STATS,
+                game_factory=partial(GlobalGameServer, scene_players=True),
+            ) as (web, game),
+            ExitStack() as stack,
+        ):
+            web.clock = lambda: now
+            clients = {}
+            for role, key in enumerate(PARTY_ACCOUNTS.values(), 1):
+                client = stack.enter_context(self.connect(game, self.ticket(web, key)[1]))
+                clients[role] = client
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                expected = source if role in (1, 2) else replace(room, instance=3 if role == 3 else 2)
+                fields = self.wait_fields(client, 10954)
+                self.assertEqual((fields[1], fields[2]), (expected.class_id, expected.instance))
+                point = origins[role] if role in (1, 2) else room.spawn
+                self.assertEqual(tuple(unpack("<f", fields[field])[0] for field in (6, 7, 8)), point)
+                client.send(10276, integer(1, 1))
+                self.replies(client)
+            storage(3, {3: 3, 4: 2, 5: 2, 6: 2})
 
     def test_offline_completion_keeps_rooms_and_repeated_actor_ids_separate(self):
         """Keep four target states and two sets of receipts independent across reconnection."""

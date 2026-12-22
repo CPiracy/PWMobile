@@ -69,7 +69,9 @@ def trade_catalog_gaps(scene, options, *, economy=None, now=None):
         for name, (profile, count) in profiles.items()
     }
     gaps = [
-        f"{name}: missing catalogue" for name, (profile, _) in profiles.items() if profile is None and name != "auction"
+        f"{name}: missing catalogue"
+        for name, (profile, _) in profiles.items()
+        if profile is None and name in {"system_market", "market", "currency_exchange"}
     ]
 
     if mall is not None:
@@ -80,22 +82,10 @@ def trade_catalog_gaps(scene, options, *, economy=None, now=None):
         if not token.enabled:
             catalogs["token_shop"]["state"] = "disabled"
 
-    if exchange is not None:
-        missing = sorted({HERO_OFFER, *STONE_OFFERS} - exchange.offers.keys())
-        catalogs["exchange"]["missing_offers"] = missing
-        if missing:
-            gaps.append(f"exchange: missing offer IDs {missing}")
-    for name, configured, expected in (
-        ("limit_shop", daily_config, {ORDINARY_SHOP_TYPE, *TIMED_SHOP_TYPES}),
-        ("common_limit_shop", options.get("common_limit_shop"), {1, PAVILION_SHOP_TYPE}),
-    ):
-        if configured is None:
-            continue
-        types = Counter(offer["shop_type"] for offer in configured["offers"].values())
-        missing = sorted(expected - types.keys())
-        catalogs[name].update(offers_by_type=types, missing_types=missing)
-        if missing:
-            gaps.append(f"{name}: missing shop types {missing}")
+    components, details = storefront_gaps(options, trade)
+    gaps.extend(components)
+    for name, fields in details.items():
+        catalogs[name].update(fields)
     if daily_config is not None:
         if daily is None:
             catalogs["limit_shop"]["state"] = "disabled"
@@ -127,3 +117,40 @@ def trade_catalog_gaps(scene, options, *, economy=None, now=None):
         gaps.append("test_recharges: disable test checkout for virtual trade acceptance")
     record("trade_catalog_coverage", catalogs=catalogs, checkout=checkout, gaps=gaps)
     return gaps
+
+
+def storefront_gaps(options, trade):
+    """Check mandatory virtual storefronts independently of their opening times.
+
+    Args:
+        options: World inputs, including paused store definitions.
+        trade: Parsed profiles with item and wallet references.
+
+    Returns:
+        Missing storefronts and coverage details for the trade report.
+    """
+    daily_config = options.get("limit_shop")
+    exchange = trade["exchange"]
+    gaps = []
+    details = {}
+    for name in ("shop", "mall", "exchange", "token_shop", "common_limit_shop", "limit_shop"):
+        profile = daily_config if name == "limit_shop" else trade[name]
+        if profile is None:
+            gaps.append(f"{name}: missing catalogue")
+    if exchange is not None:
+        missing = sorted({HERO_OFFER, *STONE_OFFERS} - exchange.offers.keys())
+        details["exchange"] = dict(missing_offers=missing)
+        if missing:
+            gaps.append(f"exchange: missing offer IDs {missing}")
+    for name, configured, expected in (
+        ("limit_shop", daily_config, {ORDINARY_SHOP_TYPE, *TIMED_SHOP_TYPES}),
+        ("common_limit_shop", options.get("common_limit_shop"), {1, PAVILION_SHOP_TYPE}),
+    ):
+        if configured is None:
+            continue
+        types = Counter(offer["shop_type"] for offer in configured["offers"].values())
+        missing = sorted(expected - types.keys())
+        details[name] = dict(offers_by_type=types, missing_types=missing)
+        if missing:
+            gaps.append(f"{name}: missing shop types {missing}")
+    return gaps, details

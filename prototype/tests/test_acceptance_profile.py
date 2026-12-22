@@ -138,6 +138,8 @@ def test_acceptance_check_does_not_open_database(monkeypatch, tmp_path, mounted)
 )
 def test_complete_authored_profile_can_be_checked_without_start(monkeypatch, tmp_path, change, mall_balance, error):
     """Accept configured data without enabling checkout or opening listeners."""
+    from config.trade_examples import complete_catalogues
+
     from pwm import runtime
     from pwm.game.global_inventory import BagItem, BagProfile
     from pwm.game.global_mount_skins import MountSkin
@@ -201,6 +203,15 @@ def test_complete_authored_profile_can_be_checked_without_start(monkeypatch, tmp
             **change,
         },
     }
+    stores = complete_catalogues()
+    options["bag"].items.update(stores["bag"].items)
+    for name in ("shop", "mall", "exchange", "common_limit_shop", "limit_shop", "token_shop"):
+        options[name] = stores[name]
+    wallet = options["market"]["starting_balances"]
+    options["shop"].update(scene_class=1, npc_data_id=612, starting_balances={"0": wallet["0"]})
+    options["common_limit_shop"]["starting_silver"] = wallet["0"]
+    options["token_shop"]["starting_yuanbao"] = wallet["2"]
+    options["mall"]["starting_yuanbao"] = wallet["2"]
     if mall_balance is not None:
         offer = dict(
             item_id=24535, stack=1, price=5, discount=3, sell_start=-1, sell_end=-1, sale_start=-1, sale_end=-1

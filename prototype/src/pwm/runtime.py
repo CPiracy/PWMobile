@@ -158,6 +158,7 @@ def start_world(
                     loot=settings.loot if settings else None,
                     mission_root=args.game_profession_cdn_root,
                     scene_root=args.game_profession_cdn_root,
+                    require_trade_catalogs=True,
                 )
                 if gaps:
                     parser.error("Acceptance profile incomplete:\n  " + "\n  ".join(gaps))

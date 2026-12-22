@@ -1,5 +1,9 @@
 """Small authored examples accepted by the standalone game parsers."""
 
+from copy import deepcopy
+
+from pwm.game.global_inventory import BagItem, BagProfile
+
 TRADE = {
     "shop": {
         "shop_id": 1,
@@ -107,3 +111,49 @@ TRADE = {
         "starting_silver": 100,
     },
 }
+
+
+def complete_catalogues():
+    """Build compatible synthetic catalogs with a paused Time Store and expired Mall.
+
+    Returns:
+        Resolved game profile options without any required quest or paid checkout.
+    """
+    profiles = deepcopy(
+        {
+            key: TRADE[key]
+            for key in (
+                "shop",
+                "mall",
+                "exchange",
+                "token_shop",
+                "common_limit_shop",
+                "limit_shop",
+                "system_market",
+                "market",
+            )
+        }
+    )
+    profiles["bag"] = BagProfile(4, {item: BagItem(99, True) for item in (9, 2000, 2033)})
+    profiles["currency_exchange"] = {
+        "rate": 10,
+        "fee": 0,
+        "allow_silver_ingots": True,
+        "allow_gold_ingots": True,
+        "gold_coins_per_gold_ingot": 600,
+        "silver_ingots_per_gold_ingot": 10,
+    }
+    profiles["token_shop"].update(starting_yuanbao=200, enabled=False)
+    profiles["market"]["starting_balances"] = {"0": 1000, "2": 200}
+    common = profiles["common_limit_shop"]
+    common.update(starting_silver=1000, starting_zhenbao_coin=10)
+    common["offers"]["3"] = common["offers"]["2"] | {"shop_type": 2, "currency": 20}
+    limited = profiles["limit_shop"]
+    limited["enabled"] = False
+    for kind in (1, 3):
+        limited["offers"][str(kind)] = limited["offers"]["0"] | {"shop_type": kind}
+    hero = profiles["exchange"]["offers"]["1"]
+    for index, item, level in ((8, 2000, 27), (102, 2033, 55)):
+        profiles["exchange"]["offers"][str(index)] = hero | {"item_id": item, "min_level": level}
+    profiles["mall"]["offers"]["1"].update(sell_end=20260101000000)
+    return profiles

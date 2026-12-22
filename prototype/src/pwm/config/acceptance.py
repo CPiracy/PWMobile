@@ -8,6 +8,7 @@ from pwm.config.mission_rules import SERVER_ACTION_TYPES
 from pwm.config.quests import Immediate
 from pwm.config.recovery import recovery_routes_enabled
 from pwm.config.scene_sources import local_scene_sources, scene_route
+from pwm.config.trade_acceptance import storefront_gaps
 from pwm.config.trade_profiles import missing_currency_pairs, parse_trade_profiles, validate_trade_balances
 from pwm.events import record
 from pwm.game import global_eidolons, global_fate_charms, global_jump, global_practice
@@ -127,7 +128,9 @@ def automatic_level_gaps(automatic, limit, professions, stats, models, *, manual
     return gaps, through_level
 
 
-def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=None, scene_root=None):
+def acceptance_gaps(
+    scene, options, *, economy=None, loot=None, mission_root=None, scene_root=None, require_trade_catalogs=False
+):
     """Report missing authored components before opening the world.
 
     Args:
@@ -136,6 +139,7 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
         economy: Optional world rates and commission settings.
         loot: Optional world victory drop settings.
         mission_root: Mounted mission catalog, independent of the starter reward source.
+        require_trade_catalogs: Require virtual storefronts for the full world check.
         scene_root: Mounted source for the scene inventory, independent of mission loading.
 
     Returns:
@@ -328,6 +332,9 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
                     f"{level} for profession {profession}"
                 )
     trade = parse_trade_profiles(bag, registered, options, economy=economy)
+    if require_trade_catalogs:
+        missing, _ = storefront_gaps(options, trade)
+        gaps.extend(missing)
     conversions = trade["currency_exchange"]
     rates = conversions.rates if conversions else {}
     missing_pairs = missing_currency_pairs(conversions)

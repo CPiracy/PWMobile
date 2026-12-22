@@ -617,7 +617,7 @@ The example requires delivery of 312 or 316 on its respective route, then accept
 
 Use `--check-trade-catalogs` with the same ordered TOML files, database argument and game port as a normal launch. This read-only check runs before opening the database or starting listeners. It reports `trade_catalog_coverage` and exits with code 2 if a required catalogue or supported exchange pair is missing, or if the paid catalogue or test checkout is enabled.
 
-The check covers the NPC vendor, Mall, Hero and stone exchanges, Token, limited shops, common limited shops, system market, player stalls and virtual currency conversion. The auction is reported separately. An inactive sale window or configured pause does not imply missing stock. Check the schedule fields separately before a live session. The report does not verify client buttons or the availability of advanced exchanges at the starting level.
+The check covers the NPC vendor, Mall, Hero and stone exchanges, Token, limited shops, common limited shops, system market, player stalls and virtual currency conversion. Both `--check-acceptance-profile` and startup with `server.require_acceptance_profile = true` require these catalogues and shop types. Use the independent check to validate trading while other parts of the world are incomplete. The auction is reported separately. An inactive sale window or configured pause does not imply missing stock. Check the schedule fields separately before a live session. The report does not verify client buttons or the availability of advanced exchanges at the starting level.
 
 For the additional shop types use [the virtual offers](examples/acceptance-extra-shops.toml) and the [stone exchange setup](examples/acceptance-stone-exchanges.md).
 

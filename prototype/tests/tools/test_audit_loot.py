@@ -688,6 +688,7 @@ class AuditLootTest(unittest.TestCase):
                         self.assertIn("conflict with (102,)", rows[1]["reason"])
 
     def test_mission_copy_uses_its_own_level_and_profession(self):
+        """Match both individual and shared admission rules when checking rewards."""
         quest = {
             "scene_class": 11,
             "mission_id": 321,
@@ -697,8 +698,19 @@ class AuditLootTest(unittest.TestCase):
         }
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "report.json"
-            for profession, level, status in ((1, 30, 1), (3, 29, 1), (3, 30, 0)):
-                with self.subTest(profession=profession, level=level):
+            admission = quest["action"]["copy_scene"]
+            shared = {k: v for k, v in admission.items() if k != "profession"} | {"professions": [3, 4]}
+            for profession, level, status, grouped in (
+                (1, 30, 1, False),
+                (3, 29, 1, False),
+                (3, 30, 0, False),
+                (1, 30, 1, True),
+                (3, 30, 0, True),
+                (4, 29, 1, True),
+                (4, 30, 0, True),
+            ):
+                quest["action"]["copy_scene"] = shared if grouped else admission
+                with self.subTest(profession=profession, level=level, grouped=grouped):
                     profile = {
                         "catalog": {"1": "Completion reward"},
                         "available_targets": [],

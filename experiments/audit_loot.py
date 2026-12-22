@@ -478,7 +478,7 @@ def _profile_sources(manifest, bag, missions, victories, daily, scene, positions
         available = (bool(paths) and mission.mission_id in manifest.get("available_missions", [])
                      and (not mission.start_professions or role["profession"] in mission.start_professions)
                      and (not mission.client_accept or mission.client_accept.admits(role))
-                     and (not copy or (role["level"] >= copy.min_level and role["profession"] == copy.profession)))
+                     and (not copy or (role["level"] >= copy.min_level and role["profession"] in copy.allowed_professions)))
         if available and scene is not None:
             areas = [npc for npc in (mission.npc, mission.turn_in_npc) if npc is not None]
             available = all(npc.scene_class == scene.class_id and any(npc.area.contains(p) for p in positions)

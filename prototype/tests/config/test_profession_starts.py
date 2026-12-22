@@ -506,6 +506,33 @@ def test_localized_scene_fields_are_unambiguous(tmp_path, column):
             localized_rows(tmp_path, "SceneClass", None, fields)
 
 
+def test_extra_value_cannot_shift_a_profession_model(world):
+    """Reject an inserted field even if the resulting model IDs are valid in every locale.
+
+    Args:
+        world: Two matching sets of profession records.
+    """
+    for path in world.game_profession_cdn_root.rglob("*.txt"):
+        path.write_text(HEADER + ROWS.replace("0\t31\n", "7\t0\t31\n"))
+    with pytest.raises(ValueError, match=r"profession.*ProfessionConfig_Com_JD.txt:2"):
+        game_options(world)
+
+
+def test_extra_value_cannot_shift_safe_coordinates(tmp_path):
+    """Reject a shifted coordinate when selecting a specific map from the catalog.
+
+    Args:
+        tmp_path: Temporary input directory for the locale.
+    """
+    from pwm.config.mission_catalog import localized_rows
+
+    path = tmp_path / "UpdateResPackage/ResData/EN/Table/SceneClass_JD.txt"
+    path.parent.mkdir(parents=True)
+    path.write_text("Id\tSafe_x\tSafe_y\tSafe_z\n91\t100\t1\t2\t3\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=r"SceneClass.*SceneClass_JD.txt:2"):
+        localized_rows(tmp_path, "SceneClass", {91}, ("Safe_x", "Safe_y", "Safe_z"))
+
+
 @pytest.mark.parametrize("column", ["Id", "DefaultScenePosY", "DataId0"])
 def test_profession_starts_reject_duplicate_columns(world, column):
     """Reject ambiguous starter data before the last duplicate value can win."""

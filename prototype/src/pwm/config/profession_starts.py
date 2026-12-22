@@ -40,6 +40,8 @@ def read_starts(path):
             key = row["Id"]
             if key == "INT" or (key and key.startswith("#")):
                 continue
+            if None in row:
+                raise ValueError(f"Extra profession fields in {path}:{reader.line_num}")
             if not all(row[name] for name in COLUMNS):
                 raise ValueError(f"Incomplete profession row in {path}:{reader.line_num}")
             profession = int(key)

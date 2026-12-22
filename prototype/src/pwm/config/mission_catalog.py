@@ -75,6 +75,8 @@ def localized_rows(root, table, keys, columns, *, optional=False, integers=False
                 key = row.get("Id")
                 if not key or not key.isdecimal() or (keys is not None and int(key) not in keys):
                     continue
+                if None in row:
+                    raise ValueError(f"Extra {table} fields in {path}:{reader.line_num}")
                 values = {column: row.get(column) for column in columns}
                 if int(key) in rows or (not all(values.values()) and (not optional or any(values.values()))):
                     raise ValueError(f"Invalid {table} row {key} in {path}")

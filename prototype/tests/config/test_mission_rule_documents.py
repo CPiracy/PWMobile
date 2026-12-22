@@ -141,6 +141,64 @@ def test_explicit_selectors_check_exact_source_references(tmp_path, selector, co
         select_mission_rules(rows, read_mission_rules(path), configured)
 
 
+@pytest.mark.parametrize("explicit", [False, True])
+@pytest.mark.parametrize("actual_bonus", ["0903001", "903002", "0", "-1", None])
+def test_expected_bonus_reference_matches_selected_row(tmp_path, explicit, actual_bonus):
+    """Check a source reward reference even for a uniquely selected limit.
+
+    Args:
+        tmp_path: Disposable directory for a rule file.
+        explicit: Whether the rule selects its exact mission ID.
+        actual_bonus: Mounted bonus reference or a missing source field.
+    """
+    mission_id = 7001
+    entry = rule(901001) | {"logic_id": 902001, "bonus_id": 903001}
+    if explicit:
+        entry["mission_id"] = mission_id
+    path = tmp_path / "rule.json"
+    path.write_text(json.dumps([entry]), encoding="utf-8")
+    row = {"LimitID": "901001", "LogicID0": "902001"}
+    if actual_bonus is not None:
+        row["BonusID"] = actual_bonus
+    rows = {mission_id: row}
+    rules = read_mission_rules(path)
+    if actual_bonus == "0903001":
+        assert list(select_mission_rules(rows, rules)) == [mission_id]
+    else:
+        with pytest.raises(ValueError, match=r"Incompatible bonus reference.*7001.*903001"):
+            select_mission_rules(rows, rules)
+    del entry["bonus_id"]
+    path.write_text(json.dumps([entry]), encoding="utf-8")
+    assert list(select_mission_rules(rows, read_mission_rules(path))) == [mission_id]
+
+
+@pytest.mark.parametrize("bonus_id", [0, -1, 2**31, "903001", 903001.0, True])
+def test_expected_bonus_reference_requires_positive_integer(tmp_path, bonus_id):
+    """Reject invalid expected bonus identifiers during rule document validation.
+
+    Args:
+        tmp_path: Disposable directory for a rule file.
+        bonus_id: Invalid expected bonus reference.
+    """
+    path = tmp_path / "rule.json"
+    path.write_text(json.dumps([rule(901001) | {"bonus_id": bonus_id}]), encoding="utf-8")
+    with pytest.raises(ValueError, match="bonus_id"):
+        read_mission_rules(path)
+
+
+def test_expected_bonus_reference_cannot_use_fallback(tmp_path):
+    """Keep positive fixed reward references mutually exclusive with inline rewards.
+
+    Args:
+        tmp_path: Disposable directory for a rule file.
+    """
+    path = tmp_path / "rule.json"
+    entry = rule(901001) | {"bonus_id": 903001, "fallback_reward": {"experience": 2, "silver": 5}}
+    path.write_text(json.dumps([entry]), encoding="utf-8")
+    with pytest.raises(ValueError, match="bonus_id.*fallback_reward"):
+        read_mission_rules(path)
+
+
 def test_json_leading_zero_is_not_an_integer_alias(tmp_path):
     """Reject an invalid JSON integer with its source path before rule validation.
 

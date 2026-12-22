@@ -499,8 +499,11 @@ a fixed local `fallback_reward` in its rule, for example
 `{"experience": 2, "silver": 5}`. Both amounts are required. Optional
 `skill_soul`, `items` and `title_id` use the ordinary mission reward
 formats. A positive bonus reference still requires the separate fixed
-reward profile and rejects an inline fallback. No reward is generated
-implicitly for an absent reference.
+reward profile and rejects an inline fallback. An optional positive
+`bonus_id` on an authored rule verifies that the selected catalog row still
+uses that reward reference. It cannot be combined with `fallback_reward`.
+Rules without an expected bonus ID retain their ordinary reward lookup.
+No reward is generated implicitly for an absent reference.
 
 For a defeat objective, author the required count and credit per defeat.
 Supply enough distinct private opponents. Each spawn has a local server ID

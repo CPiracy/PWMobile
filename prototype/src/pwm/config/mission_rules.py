@@ -4,7 +4,7 @@ from dataclasses import replace
 from graphlib import TopologicalSorter
 from typing import Annotated, Literal
 
-from pydantic import Field, TypeAdapter, ValidationError
+from pydantic import Field, TypeAdapter, ValidationError, model_validator
 
 from pwm.config.base import Model, Name
 from pwm.config.mission_catalog import (
@@ -88,6 +88,7 @@ class Rule(Model):
     limit_id: Id
     logic_id: Id
     mission_id: MissionId | None = None
+    bonus_id: Id | None = None
     action: LootAction | ReachAction | Copy | Immediate | Wait
     client_accept: ClientAccept | None = None
     client_copy: bool = False
@@ -103,6 +104,20 @@ class Rule(Model):
     script_id: Id | None = None
     event_id: Id | None = None
     fallback_reward: FallbackReward | None = None
+
+    @model_validator(mode="after")
+    def exclusive_reward_reference(self):
+        """Keep expected fixed reward references separate from inline fallbacks.
+
+        Returns:
+            Rule with one compatible reward selection.
+
+        Raises:
+            ValueError: A positive expected bonus conflicts with an inline reward.
+        """
+        if self.bonus_id is not None and self.fallback_reward is not None:
+            raise ValueError("bonus_id cannot be combined with fallback_reward")
+        return self
 
 
 SERVER_ACTION_TYPES = {
@@ -207,6 +222,10 @@ def select_mission_rules(rows, rules, configured=()):
         if key in existing:
             raise ValueError(f"Already configured mission selector {key}")
         selected[key] = rule
+    for key, rule in selected.items():
+        actual = rows[key].get("BonusID")
+        if rule.bonus_id is not None and (actual is None or int(actual) != rule.bonus_id):
+            raise ValueError(f"Incompatible bonus reference for authored mission {key}: expected {rule.bonus_id}")
     return {key: selected[key] for key in rows if key in selected}
 
 

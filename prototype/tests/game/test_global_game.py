@@ -182,6 +182,7 @@ class GlobalGameTest(LoopbackCase):
                 **({"activeness": activeness} if activeness is not None else {}),
             ) as game:
                 web.game = game
+                game.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                 with running_listeners(web, game):
                     yield web, game
 

@@ -115,7 +115,13 @@ def test_invalid_profession_world(world, change):
 
 @pytest.mark.parametrize("catalog", ["valid", "missing", "no_fields", "empty", "outside"])
 def test_recovery_source_per_scene(world, catalog, capsys):
-    """Prefer a usable localized point and never change the normal spawn."""
+    """Prefer a usable localized point and report fallback reasons without changing spawn.
+
+    Args:
+        world: Launch options for two grounded scenes.
+        catalog: Recovery data variation.
+        capsys: Captured readiness diagnostics.
+    """
     world.game_scene["require_ground_contact"] = True
     world.game_extra_scene[0]["require_ground_contact"] = True
     original, _ = game_options(world)
@@ -134,6 +140,8 @@ def test_recovery_source_per_scene(world, catalog, capsys):
     assert not capsys.readouterr().out
     scene, options = game_options(world, report_recovery=True)
     reports = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    diagnostic = next(r for r in reports if r["event"] == "acceptance_recovery" and r["scene"] == 17)
+    assert diagnostic.get("catalog_error") == ("Entry is outside the navigation grid" if catalog == "outside" else None)
     status = {"valid": "usable", "outside": "unusable"}.get(catalog, "missing")
     assert [(r["scene"], r["catalog"], r["source"]) for r in reports if r["event"] == "acceptance_recovery"] == [
         (17, status, "catalog" if catalog == "valid" else "fallback"),

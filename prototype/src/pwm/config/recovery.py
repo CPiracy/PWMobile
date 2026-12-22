@@ -124,17 +124,30 @@ def resolve_recovery_points(root, scenes, *, report_recovery=False):
         row = rows.get(scene.class_id) if scene.require_ground_contact else None
         status = "missing" if row is None else "unusable"
         selected = "none"
+        catalog_error = None
         fallback = scene.safe_point_fallback
         for catalog, source in ((True, row), (False, fallback)):
             if source is None:
                 continue
             try:
-                point = tuple(float(row[key]) for key in columns) if catalog else fallback
+                if catalog:
+                    try:
+                        point = tuple(float(row[key]) for key in columns)
+                    except ValueError:
+                        catalog_error = "Invalid Safe coordinate"
+                        continue
+                else:
+                    point = fallback
                 report = inspect_point(scene, point, catalog=catalog)
-                if not (report["restorable"] and report["valid_return"] and report["round_trip_steps"]):
+                if not report["restorable"]:
+                    raise ValueError("Safe cannot be restored after entry")
+                if not report["valid_return"]:
+                    raise ValueError("Safe cannot be represented by a position correction")
+                if not report["round_trip_steps"]:
                     raise ValueError("No restorable round trip")
             except ValueError as error:
                 if catalog:
+                    catalog_error = str(error)
                     continue
                 raise ValueError(f"Invalid safe_point_fallback for scene {scene.class_id}: {error}") from error
             scene = replace(scene, recovery_point=report["position"])
@@ -143,7 +156,13 @@ def resolve_recovery_points(root, scenes, *, report_recovery=False):
                 status = "usable"
             break
         if report_recovery and scene.require_ground_contact:
-            record("acceptance_recovery", scene=scene.class_id, catalog=status, source=selected)
+            record(
+                "acceptance_recovery",
+                scene=scene.class_id,
+                catalog=status,
+                source=selected,
+                catalog_error=catalog_error,
+            )
         result.append(scene)
     return result
 

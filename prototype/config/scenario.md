@@ -120,6 +120,9 @@ private template only if its mounted point is missing or unusable. Replace
 the example with coordinates verified on that map. The fallback uses the
 normal entry height tolerance. The loader prefers usable mounted data.
 Changing this setting leaves character creation and saved positions intact.
+For an unusable mounted point, the `acceptance_recovery` event includes
+`catalog_error` even if the configured fallback passed. Check the floor,
+restoration, correction precision or reversible steps as indicated.
 For Stuck, the server reads the preparation time in milliseconds from
 `SkillXmlBase` row 9009, field `LoadTime`. When the table or row is absent,
 set `recovery_cast_fallback_ms` under `[scenario]` to the duration verified

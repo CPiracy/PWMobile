@@ -2,6 +2,7 @@
 
 import math
 import os
+import socket
 import struct
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -132,6 +133,58 @@ def wait_for(client, command, *, repeated=False):
     return list(fields) if repeated else dict(fields)
 
 
+def finish_connection(client):
+    """Complete queued test responses before closing a successful TCP session.
+
+    A final heartbeat confirms pending requests have been handled. Shut down
+    the write side, then read the remaining responses until the server closes
+    its side. Keep a single drain deadline and propagate any transport error.
+
+    Args:
+        client: Connected loopback acceptance client.
+
+    Raises:
+        AssertionError: A movement correction or repeated introduction arrived.
+        TimeoutError: The final heartbeat or orderly shutdown missed the deadline.
+        OSError: The underlying connection failed.
+    """
+    client.send(1)
+    assert wait_for(client, 2) == {}
+    client.socket.shutdown(socket.SHUT_WR)
+    deadline = monotonic() + 10
+    timeout = client.socket.gettimeout()
+    while True:
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Timed out draining the acceptance connection")
+        client.socket.settimeout(remaining if timeout is None else min(timeout, remaining))
+        packet = client.receive()
+        if monotonic() >= deadline:
+            raise TimeoutError("Timed out draining the acceptance connection")
+        if packet is None:
+            return
+        opcode, _ = packet
+        assert opcode != 11370, "Unexpected introduction"
+        assert opcode != 10049, "Server corrected a validated walking step"
+
+
+@contextmanager
+def acceptance_connection(case, game, ticket):
+    """Close a successful acceptance connection after its pending responses.
+
+    Args:
+        case: Loopback test fixture.
+        game: Local game listener.
+        ticket: Ticket issued by the isolated world.
+
+    Yields:
+        The connected test client. A failure inside the test propagates directly.
+    """
+    with case.connect(game, ticket) as client:
+        yield client
+        finish_connection(client)
+
+
 def check_reach_after_walk(client, mission, web, role):
     """Check completion of a reached objective.
 
@@ -211,7 +264,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
         key = f"{job}:{sex}"
         scene = scenes[job]
         (mission,) = (m for m in missions.values() if job in m.start_professions)
-        with case.connect(game, case.ticket(web, accounts[account])[1]) as client:
+        with acceptance_connection(case, game, case.ticket(web, accounts[account])[1]) as client:
             case.take(client, 10003)
             name = f"Trial{chr(65 + job)}{chr(65 + sex)}"
             if model not in allowed:
@@ -283,7 +336,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             Connected client after the first attribute update.
         """
         account, role, expected, saved, _, _ = state
-        with case.connect(game, case.ticket(web, accounts[account])[1]) as client:
+        with acceptance_connection(case, game, case.ticket(web, accounts[account])[1]) as client:
             case.take(client, 10003)
             client.send(11271, integer(1, role))
             case.take(client, 12354)

@@ -1,0 +1,39 @@
+# Additive local shop catalog for the levels4-tower acceptance profile.
+# The selected items are already in its backpack profile. Prices, quantities,
+# availability and quotas below are authored integration settings.
+# Include this file with the existing vendor-trade.toml.
+
+[scenario.profiles.limit_shop.offers.101]
+item_id = 2080
+stack = 1
+price = 5
+discount = 3
+limit = 1
+starts_at = 0
+expires_at = 1900000000
+show_sort = 2
+shop_type = 1
+
+[scenario.profiles.limit_shop.offers.102]
+item_id = 718
+stack = 1
+price = 6
+discount = 4
+limit = 1
+starts_at = 0
+expires_at = 1900000060
+show_sort = 3
+shop_type = 3
+
+[scenario.profiles.common_limit_shop]
+starting_zhenbao_coin = 20
+
+[scenario.profiles.common_limit_shop.offers.3]
+shop_type = 2
+tab_type = 1
+item_id = 1297
+price = 5
+limit = 1
+expires_at = -1
+min_level = 1
+currency = 20

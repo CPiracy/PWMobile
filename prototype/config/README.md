@@ -580,3 +580,16 @@ Set `enabled = false` on a prepared `limit_shop` to hide Timed Offer and reject 
 ### Mounted scene coverage
 
 With `profession_cdn_root`, the acceptance check compares scene metadata across mounted languages. Inspect `acceptance_scene_coverage` for source maps absent from the profile and configured classes outside the catalog. The source count covers local block 0, type 1, original-world rows that reference themselves and have no copy. It is an inventory for review. This check neither starts instances nor makes the listed scenes public.
+
+### Additional virtual shop catalogs
+
+Append [acceptance-extra-shops.toml](examples/acceptance-extra-shops.toml) after the base vendor and trade profile. The base bag must include items 2080, 718 and 1297. The example uses local prices, purchase limits and test balances. It adds Time Store types 1 and 3 and Treasure Pavilion type 2. It leaves checkout disabled. Offer indices 101 and 102 in `limit_shop` and 3 in `common_limit_shop` must be free.
+
+From `prototype`, with the base acceptance profile already selected on Linux, run
+
+```sh
+PWM_ACCEPTANCE_PROFILE="${PWM_ACCEPTANCE_PROFILE:?}:$PWD/config/examples/acceptance-extra-shops.toml" \
+  uv run --locked python -m pytest -q tests/game/acceptance_extended_shops.py
+```
+
+The test uses a fixed date inside the configured sale window and a disposable database. For live testing after the window closes, set new UTC deadlines in your copy of the profile.

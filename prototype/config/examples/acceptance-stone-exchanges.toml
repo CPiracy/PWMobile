@@ -1,0 +1,19 @@
+# Additive local stone-exchange terms for the mounted acceptance profile.
+# These are the previously exercised study values. The level requirements,
+# output IDs and currencies follow the existing server exchange definitions.
+
+[scenario.profiles.exchange.offers.8]
+item_id = 2000
+price = 100
+daily_limit = 40
+max_purchase = 40
+min_level = 27
+bound = true
+
+[scenario.profiles.exchange.offers.102]
+item_id = 2033
+price = 360
+daily_limit = 1
+max_purchase = 1
+min_level = 55
+bound = true

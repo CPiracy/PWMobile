@@ -154,7 +154,7 @@ def claim_weekly_bonus(database, account_id, role_id, week, bonus, bag, payload,
         account_id: Account owning the checkout history and reward.
         role_id: Current role owned by the account.
         week: Start of the authored Monday UTC interval.
-        bonus: Configured test tab, charge thresholds, and reward item.
+        bonus: Configured test tab, charge thresholds, and reward item, or None if disabled.
         bag: Backpack catalog for the configured reward item.
         payload: Protobuf request containing the selected test tab ID.
         grant: Deliver the bonus in the same transaction as the claim.
@@ -164,8 +164,10 @@ def claim_weekly_bonus(database, account_id, role_id, week, bonus, bag, payload,
         The changed backpack slots and the current weekly snapshot.
 
     Raises:
+        RuleError: The weekly checkout bonus is disabled.
         IntegrityError: A reward item or claim record could not be saved.
     """
+    require(bonus is not None, "test_recharge_disabled", 404)
     claimed, total, credit = weekly_snapshot(database, account_id, week)
     if decoded is None:
         decoded = request(CLAIM_WEEKLY_REWARD, payload)

@@ -80,7 +80,6 @@ def _return_to_bag(database, role_id, slot, stack):
 def move_contents(database, role_id, container_guid, slot, stack, *, deposit):
     """Move one whole stack across the container boundary, keeping its identity."""
     if deposit:
-        inventory.set_quantity(database, role_id, stack.guid, 0)
         query = insert(ContainerStack).values(
             guid=stack.guid,
             container_guid=container_guid,
@@ -90,12 +89,13 @@ def move_contents(database, role_id, container_guid, slot, stack, *, deposit):
             quantity=stack.quantity,
         )
         change_one(database, query, "Could not deposit the container stack")
+        inventory.set_quantity(database, role_id, stack.guid, 0)
     else:
+        _return_to_bag(database, role_id, slot, stack)
         query = delete(ContainerStack).where(
             ContainerStack.container_guid == container_guid, ContainerStack.guid == stack.guid
         )
         change_one(database, query, "Could not withdraw the container stack")
-        _return_to_bag(database, role_id, slot, stack)
 
 
 def _remove_equipment(database, role_id, guid):

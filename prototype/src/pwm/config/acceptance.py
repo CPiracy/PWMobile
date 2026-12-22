@@ -3,8 +3,9 @@
 import time
 from collections import Counter, deque
 
-from pwm.config.mission_catalog import read_mission_links
+from pwm.config.mission_catalog import localized_rows, read_mission_links
 from pwm.config.mission_rules import SERVER_ACTION_TYPES
+from pwm.config.quests import Immediate
 from pwm.config.recovery import recovery_routes_enabled
 from pwm.config.scene_sources import local_scene_sources, scene_route
 from pwm.events import record
@@ -477,6 +478,57 @@ def starting_chain_frontiers(catalog, missions, *, by_profession=False, configur
     return frontiers, missing_rows, missing_profiles
 
 
+def continuation_modes(root, catalog, candidates):
+    """Narrow type matches by trigger flags before operators author a route.
+
+    This counts possible modes only. Even a matching interaction still
+    needs placement, reward and admission checks in the profile loader.
+
+    Args:
+        root: Mounted resource directory.
+        catalog: Validated mission links with type pairs.
+        candidates: Missing server missions with a known action type.
+
+    Returns:
+        Counts and up to ten example IDs per mode.
+    """
+    counts, examples = Counter(), {}
+    if not candidates:
+        return counts, examples
+    flags = localized_rows(root, "MisBase", candidates, ("AutoAccept", "AutoComit"), optional=True, integers=True)
+    automatic = {key for key, row in flags.items() if row["AutoAccept"] == "1"}
+    triggers = (
+        localized_rows(root, "MisBase", automatic, ("AutoAcceptTrigerType",), optional=True, integers=True)
+        if automatic
+        else {}
+    )
+    for key in sorted(candidates):
+        row = flags.get(key)
+        pair = catalog[key][2]
+        if not row or any(value not in ("0", "1") for value in row.values()):
+            mode = "unknown"
+        elif key in automatic and row["AutoComit"] == "1":
+            mode = "automatic_both"
+        elif key in automatic:
+            if pair not in SERVER_ACTION_TYPES[Immediate]:
+                mode = "unsupported_automatic"
+            elif key not in triggers:
+                mode = "unknown"
+            elif triggers[key]["AutoAcceptTrigerType"] != "1":
+                mode = "unsupported_trigger"
+            else:
+                mode = "automatic_delivery"
+        elif row["AutoComit"] == "1":
+            mode = "area_interaction" if pair == (2, 3) else "unsupported_turn_in"
+        else:
+            mode = "manual"
+        counts[mode] += 1
+        sample = examples.setdefault(mode, [])
+        if len(sample) < 10:
+            sample.append(key)
+    return counts, examples
+
+
 def mission_chain_gaps(root, missions):
     """Identify broken starting branches and unconfigured server missions.
 
@@ -511,6 +563,8 @@ def mission_chain_gaps(root, missions):
             continuation_types["candidate"] += count
         else:
             continuation_types["unsupported"] += count
+    candidates = {key for key in missing if catalog[key][2] in server_types}
+    modes, mode_examples = continuation_modes(root, catalog, candidates)
     frontiers, missing_rows, missing_profiles = starting_chain_frontiers(catalog, missions)
     profession_frontiers, _, _ = starting_chain_frontiers(catalog, missions, by_profession=True)
     configured_route_frontiers, _, _ = starting_chain_frontiers(
@@ -524,6 +578,8 @@ def mission_chain_gaps(root, missions):
         server_configured=len(server.intersection(missions)),
         server_missing=len(missing),
         missing_server_continuation_types=continuation_types,
+        candidate_modes=modes,
+        candidate_mode_examples=mode_examples,
         server_missing_by_type=[
             {"mis_type": mis_type, "logic_type": logic_type, "count": count}
             for (mis_type, logic_type), count in sorted(missing_by_type.items())

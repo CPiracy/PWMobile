@@ -624,6 +624,44 @@ def test_mission_coverage_separates_client_and_authored_entries(tmp_path, capsys
     assert event["configured_client_only_examples"] == [12]
 
 
+def test_missing_continuation_types_are_refined_by_automatic_flags(tmp_path, capsys):
+    """Distinguish a known action type from a supported trigger combination."""
+    import json
+
+    from pwm.config.acceptance import mission_chain_gaps
+
+    path = tmp_path / "UpdateResPackage/ResData/EN/Table/MisBase_JD.txt"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "Id\tIsClientMis\tNextMisID0\tMisType\tLogicType\tAutoAccept\tAutoComit\tAutoAcceptTrigerType\n"
+        "11\t0\t12\t2\t3\t0\t0\t1\n"
+        "12\t0\t0\t2\t7\t1\t1\t1\n"
+        "13\t0\t0\t2\t7\t0\t0\t1\n"
+        "14\t0\t0\t2\t3\t1\t0\t1\n"
+        "15\t0\t0\t2\t3\t1\t0\t11\n"
+        "16\t0\t0\t2\t3\t0\t1\t1\n"
+        "17\t0\t0\t2\t6\t0\t1\t1\n"
+        "18\t0\t0\t2\t3\t1\t1\t1\n"
+        "19\t0\t0\t2\t5\t0\t0\t1\n"
+        "20\t1\t0\t2\t3\t0\t0\t1\n"
+        "21\t0\t0\t2\t7\t1\t0\t1\n",
+        encoding="utf-8",
+    )
+    mission_chain_gaps(tmp_path, {11: SimpleNamespace(start_professions=(1,))})
+    event = json.loads(capsys.readouterr().out)
+    assert event["missing_server_continuation_types"] == {"candidate": 8, "unsupported": 1}
+    assert event["candidate_modes"] == {
+        "manual": 1,
+        "automatic_delivery": 1,
+        "area_interaction": 1,
+        "unsupported_trigger": 1,
+        "unsupported_automatic": 1,
+        "unsupported_turn_in": 1,
+        "automatic_both": 2,
+    }
+    assert event["candidate_mode_examples"]["automatic_both"] == [12, 18]
+
+
 def test_mission_coverage_groups_missing_server_entries(tmp_path, capsys):
     """Classify only missing server rows by their mounted mission and logic types."""
     import json
@@ -642,6 +680,7 @@ def test_mission_coverage_groups_missing_server_entries(tmp_path, capsys):
     mission_chain_gaps(tmp_path, missions)
     event = json.loads(capsys.readouterr().out)
     assert event["server_missing"] == 4
+    assert event["candidate_modes"] == {"unknown": 2}
     assert event["starting_chain_frontiers"][0]["examples"] == [
         {"kind": "server_mission", "mission_id": 13, "path": [11, 12, 13], "mis_type": 2, "logic_type": 3}
     ]

@@ -42,6 +42,40 @@ def test_wall_slide_checks_the_resulting_height_after_the_horizontal_projection(
     assert valid_return(scene, point, scene.ground_correction(point))
 
 
+@pytest.mark.parametrize("x, expected", [(0.504, True), (0.506, False), (0.508, True)])
+def test_wall_slide_requires_a_reversible_centimetre_correction(x, expected):
+    """Reject a projected step if its correction cannot return to the saved side."""
+    x = wire_height(x)
+    start, end = (x, 1, 0.25), (0.375, 1, 0.375)
+    walls = plane(wire_height(0.506), 0.5, 2) + plane(0.45, 0.5, 2)
+    scene = scene_with_wall(2, 2, [100] * 4, start, walls)
+    projected = (x, 1, 0.375)
+    assert not scene.accepts_move(start, end)
+    assert scene.accepts_move(start, projected) and scene.accepts_move(projected, start)
+    corrected = tuple(wire_height(value / 100) for value in scene.ground_correction(projected))
+    assert scene.accepts_move(projected, corrected)
+    assert scene.accepts_move(corrected, projected) is expected
+    assert scene.wall_slide(start, end) == (projected if expected else None)
+
+
+@pytest.mark.parametrize("x, requested_x, centimetre", [(0.001, -0.01, 0), (0.999, 1.01, 99)])
+def test_wall_slide_keeps_short_steps_inside_the_outer_boundary(x, requested_x, centimetre):
+    """Keep the allowed component while a short outward diagonal touches the map edge."""
+    low = struct.pack("<IBBHH", 0, 1, 0, 100, 50)
+    ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1, 1, 4, 2, 2) + low * 4)
+    start = (wire_height(x), 1, 0.25)
+    scene = Scene(7, start, ground=ground, require_ground_contact=True)
+    end = (requested_x, 1, 0.256)
+    assert not scene.accepts_move(start, end)
+    projected = scene.wall_slide(start, end)
+    assert projected == (start[0], 1, end[2])
+    correction = scene.ground_correction(projected)
+    assert correction == (centimetre, 100, 26)
+    assert valid_return(scene, projected, correction)
+    corner = (start[0], 1, wire_height(0.999))
+    assert scene.wall_slide(corner, (requested_x, 1, 1.01)) is None
+
+
 @pytest.mark.parametrize("x, expected", [(0.506, 50), (0.508, 51)])
 def test_ground_correction_keeps_the_nearest_walkable_centimetre_on_the_same_side(x, expected):
     """A centimetre of rounding cannot carry the actor across a thin obstacle."""

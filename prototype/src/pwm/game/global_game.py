@@ -2258,7 +2258,11 @@ class Scene:
             if not self.accepts_saved_position(point, self.ground_profile):
                 continue
             restored = tuple(wire_height(value / 100) for value in self.ground_correction(point))
-            if not self.accepts_move(point, restored) or not self.accepts_saved_position(restored, self.ground_profile):
+            if (
+                not self.accepts_move(point, restored)
+                or not self.accepts_move(restored, point)
+                or not self.accepts_saved_position(restored, self.ground_profile)
+            ):
                 continue
             candidates.append(point)
         return candidates[0] if len(candidates) == 1 else None

@@ -2973,7 +2973,7 @@ class RecoveryCast:
     skill_id = 9009 * NORMAL_SKILL_ID_RADIX + 1
 
 
-def diagnose_request(server, message, reason=None, *, accepted_transition=None):
+def diagnose_request(server, message, reason=None, *, accepted_transition=None, contact=None):
     """Report a request outcome without including request fields or session details.
 
     Args:
@@ -2982,6 +2982,7 @@ def diagnose_request(server, message, reason=None, *, accepted_transition=None):
         reason: Fixed reason if known; otherwise distinguish unknown commands
             from malformed requests based on reviewed schemas.
         accepted_transition: The state transition on successful acceptance.
+        contact: Optional authoritative position and target area for a refused interaction.
     """
     diagnostics = getattr(server, "request_diagnostics", None)
     if diagnostics is None:
@@ -3021,6 +3022,7 @@ def diagnose_request(server, message, reason=None, *, accepted_transition=None):
             reason=reason,
             unsupported=message if reason == "unsupported_command" else None,
             transition="unchanged" if message == MISSION_ACCEPT else None,
+            **({"proximity": (math.dist(contact[0], contact[1].position), contact[1].radius)} if contact else {}),
         )
 
 
@@ -10305,6 +10307,7 @@ class GameHandler(BaseRequestHandler):
         commit = message == MISSION_COMMIT
         result = None
         reason = "mission_not_available"
+        contact = None
         if quest is None:
             reason = "mission_not_found"
         elif not self.scene_acknowledged:
@@ -10347,10 +10350,11 @@ class GameHandler(BaseRequestHandler):
                     reason = "wrong_scene"
                 else:
                     reason = "path_blocked" if npc.area.contains(self.position) else "out_of_range"
+                    contact = (self.position, npc.area)
             elif self.scene.class_id != quest.scene_class:
                 reason = "wrong_scene"
         if result is None:
-            diagnose_request(self.server, message, reason)
+            diagnose_request(self.server, message, reason, contact=contact)
         if not commit:
             if isinstance(result, dict):
                 self.publish_mission_acceptance(quest, entering_copy=True)
@@ -10899,7 +10903,7 @@ class GameHandler(BaseRequestHandler):
             return diagnose_request(self.server, MISSION_STATE_REQUEST, "wrong_scene")
         if not self.scene.reaches_objective(self.position, quest.action, inclusive=False):
             reason = "path_blocked" if quest.action.contains(self.position, inclusive=False) else "out_of_range"
-            return diagnose_request(self.server, MISSION_STATE_REQUEST, reason)
+            return diagnose_request(self.server, MISSION_STATE_REQUEST, reason, contact=(self.position, quest.action))
         if quest.turn_in_on_interaction:
             try:
                 result = self.server.change_mission(

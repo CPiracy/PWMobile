@@ -1,5 +1,6 @@
 """Check mission contacts against the same surface as movement."""
 
+import math
 import struct
 from contextlib import contextmanager
 from dataclasses import replace
@@ -296,6 +297,7 @@ def test_interaction_requires_a_reachable_target_strictly_inside_radius(tmp_path
                 operation="mission_interaction",
                 result="rejected",
                 reason="mission_not_available" if allowed else reason,
+                **({} if allowed else {"distance": round(math.dist(point, target), 5), "radius": 0.5}),
             )
 
         with game.world.transaction() as db:

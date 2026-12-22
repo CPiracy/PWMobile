@@ -323,7 +323,12 @@ def test_mission_access_refusal(monkeypatch, ready, scene, distance, reason):
     handler.server.change_mission.assert_not_called()
     handler.reply.assert_called_once_with(MISSION_ACCEPT_RESULT, AcceptMissionResult(result=0).SerializeToString())
     events.assert_called_once_with(
-        "game_request_rejected", operation="mission_accept", result="rejected", reason=reason, transition="unchanged"
+        "game_request_rejected",
+        operation="mission_accept",
+        result="rejected",
+        reason=reason,
+        transition="unchanged",
+        **({"distance": 0.99, "radius": 0.5} if reason == "out_of_range" else {}),
     )
 
 

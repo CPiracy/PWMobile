@@ -42,7 +42,7 @@ class RequestDiagnostics:
         self.seen.clear()
         self.until = 0
 
-    def report(self, operation, result, *, reason=None, transition=None, unsupported=None):
+    def report(self, operation, result, *, reason=None, transition=None, unsupported=None, proximity=None):
         """Report a distinct outcome, up to 20 events per 60 seconds.
 
         Args:
@@ -51,6 +51,7 @@ class RequestDiagnostics:
             reason: A fixed description of the reason the request was refused.
             transition: The state change caused by the request, when known.
             unsupported: Numeric command without a handler to count for this window.
+            proximity: Optional server-measured distance and required radius for a refused contact.
         """
         with self.lock:
             now = monotonic()
@@ -72,4 +73,5 @@ class RequestDiagnostics:
                 result=result,
                 **({"reason": reason} if reason is not None else {}),
                 **({"transition": transition} if transition is not None else {}),
+                **({"distance": round(proximity[0], 5), "radius": proximity[1]} if proximity else {}),
             )

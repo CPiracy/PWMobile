@@ -3047,6 +3047,7 @@ class GameHandler(BaseRequestHandler):
         self.copy_victory = None
         self.next_practice_counter_buff_deadline = None
         self.bag_slots = set()
+        self.entry_bag_updates = None
         self.bag_capacity = 0
         self.kitbag_slots = set()
         self.depot_slots = set()
@@ -5093,12 +5094,15 @@ class GameHandler(BaseRequestHandler):
                     ride.early_ack = body
                 return
             first_ack = False
+            entry_bag = None
             role = self.server.role(self.account.id, self.role_id)
             if first_argument(decoded) == 1:
                 with self.send_lock:
                     first_ack = not self.scene_acknowledged
                     self.scene_acknowledged = True
                     self.role_selection_pending = False
+                    if first_ack and self.server.bag is not None:
+                        self.entry_bag_updates = set()
                 record("game_scene_acknowledged", role_id=self.role_id, scene=self.scene.class_id)
                 if first_ack:
                     if self.restore_birth_intro_flag:
@@ -5185,7 +5189,7 @@ class GameHandler(BaseRequestHandler):
                         self.sync_practice_battle(role)
                         self.sync_combat_skills(role)
                     if self.server.bag is not None:
-                        self.sync_bag()
+                        entry_bag = self.sync_bag()
                         if self.server.wardrobe_enabled:
                             skins = self.sync_mount_wardrobe(int(self.server.world.clock()))
                             auto_mount = next((skin.auto_mount_id for skin in skins if skin.auto_mount_id), 0)
@@ -5343,6 +5347,13 @@ class GameHandler(BaseRequestHandler):
                     self.server.refresh_team(self.role_id)
                     self.server.refresh_team_invite(self)
             if first_ack:
+                if entry_bag is not None:
+                    with self.send_lock:
+                        pending_bag_updates = bool(self.entry_bag_updates)
+                        if not pending_bag_updates:
+                            self.entry_bag_updates = None
+                    if pending_bag_updates:
+                        self.publish_bag_slots(entry_bag, recipient_id=self.role_id, entry_refresh=True)
                 if role is not None:
                     self.sync_tournament_lottery_option()
                     self.set_friend_presence(self.role_id)
@@ -7793,7 +7804,11 @@ class GameHandler(BaseRequestHandler):
                 self.mail_expirations.pop(update, None)
 
     def sync_bag(self):
-        """Publish the selected role's inventory and active item cooldowns."""
+        """Publish the selected role's inventory and active item cooldowns.
+
+        Returns:
+            Published backpack slots for comparison with deliveries committed during entry.
+        """
         buyback = None
         depot = None
         depot_flags = None
@@ -7858,6 +7873,7 @@ class GameHandler(BaseRequestHandler):
             self.reply(UPDATE_COOLDOWN, cooldown_message(cooldown_id, milliseconds))
         for drop in drops:
             self.reply(DROP_ITEM_INFO, drop.packet())
+        return slots
 
     def refinement_levels(self, stacks, *, database=None):
         """Read saved refinement once for a set of inventory updates.
@@ -7893,12 +7909,24 @@ class GameHandler(BaseRequestHandler):
             level = role_store.level(reader, self.role_id)
             return rule.wire_items(reader, self.role_id, stacks, level=level if level is not None else 1)
 
-    def publish_bag_slots(self, slots, *, kitbag=False, refinement_levels=None, recipient_id=None, fate_items=None):
+    def publish_bag_slots(
+        self,
+        slots,
+        *,
+        kitbag=False,
+        refinement_levels=None,
+        recipient_id=None,
+        fate_items=None,
+        entry_refresh=False,
+        defer_entry=False,
+    ):
         """Send changed slots from the selected role's backpack or Knapsack.
 
         Another session may deliver notifications out of commit order. Read
         its affected slots under the recipient's send lock and finish the
-        read transaction before writing to the socket.
+        read transaction before writing to the socket. When requested, defer
+        physical stack changes during entry until the initial snapshot has
+        been published and the scene player is ready.
 
         Args:
             slots: Changed stacks keyed by slot, with None for cleared slots.
@@ -7906,6 +7934,8 @@ class GameHandler(BaseRequestHandler):
             refinement_levels: Previously read refinement ranks by GUID for the main backpack.
             recipient_id: When publishing for another session, the exact role that may receive these slots.
             fate_items: Native Fate data read in the inventory transaction.
+            entry_refresh: Reconcile deferred changes against the published entry snapshot.
+            defer_entry: Defer a physical backpack change while the recipient is entering.
         """
         with self.send_lock if recipient_id is not None else nullcontext():
             player = None
@@ -7918,13 +7948,26 @@ class GameHandler(BaseRequestHandler):
                     or not self.server.session_valid(self.account, self.token)
                 ):
                     return
+                pending = self.entry_bag_updates
+                if entry_refresh:
+                    self.entry_bag_updates = None
+                    if not pending:
+                        return
+                elif defer_entry and pending is not None:
+                    pending.update(slots)
+                    return
                 player = self.scene_player
                 if self.scene_update_thread is not None and player is None:
                     return
                 try:
                     with self.server.world.transaction() as database:
                         current = load_bag(database, recipient_id, kitbag=kitbag)
-                        slots = {slot: current.get(slot) for slot in slots}
+                        if entry_refresh:
+                            slots = {
+                                slot: current.get(slot) for slot in pending if current.get(slot) != slots.get(slot)
+                            }
+                        else:
+                            slots = {slot: current.get(slot) for slot in slots}
                         refinement_levels = {} if kitbag else self.refinement_levels(slots.values(), database=database)
                         fate_items = {} if kitbag else self.fate_bag_items(slots.values(), database=database)
                 except storage_errors.OperationalError as error:
@@ -11796,6 +11839,7 @@ class GameHandler(BaseRequestHandler):
         had_scene_player = self.scene_player is not None
         with self.send_lock:
             self.scene_acknowledged = False
+            self.entry_bag_updates = None
             self.restore_birth_intro_flag = False
             self.home_decoration_guid = None
             self.star_shift_draft = None
@@ -12747,6 +12791,7 @@ class GameHandler(BaseRequestHandler):
         with self.send_lock:
             clear_environment = self.scene_acknowledged and self.scene.environment_id is not None
             self.scene_acknowledged = False
+            self.entry_bag_updates = None
             self.restore_birth_intro_flag = False
             self.home_decoration_guid = None
             self.star_shift_draft = None
@@ -18230,7 +18275,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 if isinstance(delivered, Mail):
                     handler.sync_deliveries([delivered], delivered.sent_at)
                 else:
-                    handler.publish_bag_slots(delivered, recipient_id=role_id)
+                    handler.publish_bag_slots(delivered, recipient_id=role_id, defer_entry=True)
 
     def buy_out_auction(self, account, role_id, lot_id, price, *, item_id=None):
         """Commit a local auction buyout and publish both roles' updates.

@@ -12,7 +12,7 @@ import test_global_practice as practice_fixture
 from protocol.fixture_fields import integer, scalar_fields
 
 from pwm.game import local_auction_bid
-from pwm.game.global_game import GlobalGameServer
+from pwm.game.global_game import GameHandler, GlobalGameServer
 from pwm.game.global_inventory import load_bag
 from pwm.game.global_shop import YUANBAO, wallet_balance
 
@@ -27,6 +27,158 @@ class AuctionDeliveryOrderTest(unittest.TestCase):
     create = fixture.GlobalGameTest.create
     read_scene = fixture.GlobalGameTest.read_scene
     replies = practice_fixture.GlobalPracticeTest.replies
+
+    def test_expired_return_during_second_entry_reaches_the_seller_bag(self):
+        """Reconcile returns before and after the snapshot, including queued scene updates."""
+        for scene_players in (False, True):
+            for before_read in (False, True):
+                with self.subTest(scene_players=scene_players, before_read=before_read):
+                    self.database = self.directory / f"return-{scene_players}-{before_read}.sqlite3"
+                    self.check_expired_return_during_second_entry(scene_players=scene_players, before_read=before_read)
+
+    def check_expired_return_during_second_entry(self, *, scene_players, before_read):
+        """Settle a personal return at either side of the seller's inventory read.
+
+        Args:
+            scene_players: Enable queued scene updates.
+            before_read: Settle before reading the initial bag snapshot.
+        """
+        item = 820702
+        bag = {"slots": 1, "items": {str(item): {"bound": False, "max_stack": 5}}}
+        factory = partial(GlobalGameServer, test_bid_credits=100, scene_players=scene_players)
+        with self.serve(bag=bag, game_factory=factory) as (web, game):
+            web.clock = lambda: 100
+
+            def action(token, role, operation, **fields):
+                """Request a synthetic auction operation for an owned role.
+
+                Args:
+                    token: Local fixture account token.
+                    role: Character performing the action.
+                    operation: Test auction action.
+                    **fields: Action parameters.
+
+                Returns:
+                    HTTP status and parsed result.
+                """
+                return fixture.request(
+                    web.server_port,
+                    "POST",
+                    f"/characters/{role}/auction/test-bids",
+                    token,
+                    {"action": operation, **fields},
+                )
+
+            token, ticket = self.ticket(web, fixture.TEST_KEY)
+            with self.connect(game, ticket) as seller:
+                self.take(seller, 10003)
+                role = self.create(seller, "ReturningSeller")
+                self.read_scene(seller, role)
+                seller.send(10276, integer(1, 1))
+                self.replies(seller)
+                self.assertTrue(game.grant_item("local", role, item, 2))
+                stack = dict(scalar_fields(self.take(seller, 10408)[3]))
+                status, created = action(token, role, "create", expires_at=200, item_guid=stack[2])
+                self.assertEqual(status, 200)
+                self.assertEqual(dict(scalar_fields(self.take(seller, 10408)[3]))[4], 1)
+
+            observer_token, _ = self.ticket(web, fixture.OTHER_KEY)
+            observer = game.create_role("second", "ExpiryObserver", {2: 0, 3: 1}, [])["id"]
+            sibling = game.create_role("local", "SellerSibling", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+            _, ticket = self.ticket(web, fixture.TEST_KEY)
+            web.clock = lambda: 200
+            paused, release = Event(), Event()
+            sync, publish = GameHandler.sync_bag, GameHandler.publish_bag_slots
+
+            def pause():
+                """Wait until the independent observer has committed the return."""
+                if not paused.is_set():
+                    paused.set()
+                    if not release.wait(5):
+                        raise TimeoutError("Test did not release the entry snapshot")
+
+            def pause_before_read(handler):
+                """Delay the original inventory read.
+
+                Args:
+                    handler: Seller connection under test.
+
+                Returns:
+                    The published inventory snapshot.
+                """
+                if handler.role_id == role:
+                    pause()
+                return sync(handler)
+
+            def pause_after_read(handler, slots, **kwargs):
+                """Delay the entry snapshot after its original inventory read.
+
+                Args:
+                    handler: Selected game connection.
+                    slots: Published inventory changes.
+                    **kwargs: Publication options forwarded to the original handler.
+                """
+                if handler.role_id == role and kwargs.get("recipient_id") is None:
+                    pause()
+                return publish(handler, slots, **kwargs)
+
+            def bag_quantities(client):
+                """Collect bag quantities until the acknowledged heartbeat.
+
+                Args:
+                    client: Seller connection.
+
+                Returns:
+                    Reported stack counts in delivery order.
+                """
+                return [
+                    dict(scalar_fields(dict(scalar_fields(body))[3]))[4]
+                    for command, body in self.replies(client)
+                    if command == 10408
+                ]
+
+            def select(client, selected):
+                """Wait for the selected role's fresh scene before acknowledging entry.
+
+                Args:
+                    client: Seller connection.
+                    selected: Character ID to enter.
+                """
+                client.send(11271, integer(1, selected))
+                self.take(client, 12354)
+                self.read_scene(client, selected)
+
+            with self.connect(game, ticket) as seller:
+                self.take(seller, 10003)
+                select(seller, role)
+                barrier = (
+                    patch.object(GameHandler, "sync_bag", pause_before_read)
+                    if before_read
+                    else patch.object(GameHandler, "publish_bag_slots", pause_after_read)
+                )
+                with barrier:
+                    seller.send(10276, integer(1, 1))
+                    try:
+                        self.assertTrue(paused.wait(3))
+                        status, outcome = action(observer_token, observer, "read", lot_id=created["lot_id"])
+                        self.assertEqual((status, outcome["closure"]), (200, "expired"))
+                        with web.transaction() as database:
+                            self.assertEqual(load_bag(database, role)[0].quantity, 2)
+                    finally:
+                        release.set()
+                    quantities = bag_quantities(seller)
+                self.assertEqual(quantities, [2] if before_read else [1, 2])
+                seller.send(10276, integer(1, 1))
+                self.assertEqual(bag_quantities(seller), [])
+                self.assertEqual(action(observer_token, observer, "read", lot_id=created["lot_id"])[0], 200)
+                self.assertEqual(bag_quantities(seller), [])
+                for selected, expected in ((sibling, [0]), (role, [2])):
+                    seller.send(11386, integer(1, 2))
+                    self.assertIn(12737, dict(self.replies(seller)))
+                    select(seller, selected)
+                    seller.send(10276, integer(1, 1))
+                    self.assertEqual(bag_quantities(seller), expected)
+                    self.assertEqual(bag_quantities(seller), [])
 
     def test_two_expired_bids_never_rewind_the_buyers_bag_snapshot(self):
         """Settle distinct lots while the first post-commit delivery is delayed."""

@@ -41,13 +41,16 @@ def route_to(scene, start, area, *, require_step=False):
     if end == start:
         if not require_step:
             return []
+        swimming = scene.allow_pole_swim and ground.in_water(start)
         for delta in (min(step / 2, area.radius / 2), step / 2):
             for dx, dz in ((delta, 0), (-delta, 0), (0, delta), (0, -delta)):
                 x, y, z = start
-                try:
-                    point = ground.resolve_entry((x + dx, y, z + dz))
-                except ValueError:
-                    continue
+                point = x + dx, y, z + dz
+                if not swimming or not ground.in_water(point):
+                    try:
+                        point = ground.resolve_entry(point)
+                    except ValueError:
+                        continue
                 if scene.accepts_move(start, point):
                     if scene.reaches_objective(point, area, inclusive=False):
                         return [point]

@@ -9,6 +9,7 @@ from acceptance_starts import check_reach_after_walk, wait_for
 from loopback_client import integer, position
 
 from pwm.db import missions as mission_store
+from pwm.db import roles
 from pwm.game.global_game import Scene
 from pwm.game.global_missions import MISSION_STATE, MissionArea
 from pwm.game.navigation import PoleGrid
@@ -81,6 +82,36 @@ def test_checked_route_to_submerged_objective(swim, gap):
         assert scene.accepts_move(end, start)
 
 
+def submerged_scene(swim):
+    """Create a shore and a water-only area with no unconditional base floor."""
+    header = pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10, 3, 1)
+    shore = pack("<IBBHH", 0, 1, 0, 400, 350)
+    water = pack("<IBBHH", 0, 0, 1, 400, 100)
+    grid = PoleGrid(header + shore + water * 2)
+    return Scene(11, (0.25, 4.0, 0.25), ground=grid, require_ground_contact=True, allow_pole_swim=swim)
+
+
+@pytest.mark.parametrize("swim", [False, True])
+def test_required_step_from_submerged_objective(swim):
+    """Trigger the objective with a real supported movement at the saved water depth."""
+    scene = submerged_scene(swim)
+    grid = scene.ground
+    point = (1.25, 1.75, 0.25)
+    area = MissionArea(point, 0.1)
+    if not swim:
+        with pytest.raises(AssertionError, match="No checked route"):
+            route_to(scene, point, area, require_step=True)
+        return
+    assert scene.reaches_objective(point, area, inclusive=False)
+    assert route_to(scene, point, area) == []
+    route = route_to(scene, point, area, require_step=True)
+    assert route and route[0] != point
+    assert all(candidate[1] == point[1] for candidate in route)
+    assert all(grid.in_water(candidate) for candidate in route)
+    assert all(scene.accepts_move(start, end) for start, end in zip((point, *route[:-1]), route, strict=True))
+    assert scene.reaches_objective(route[-1], area, inclusive=False)
+
+
 def test_route_does_not_skip_a_ground_gap():
     """Reject the exact final step when an unsupported cell separates both floors."""
     scene = flat_scene(3, gap=True)
@@ -93,11 +124,19 @@ def test_route_does_not_skip_a_ground_gap():
 
 
 @pytest.mark.parametrize(
-    "interaction, start_inside, turn_in_on_interaction",
-    [(False, False, False), (False, True, False), (True, False, False), (True, False, True)],
-    ids=["walk", "walk-already-inside", "interact", "interact-and-turn-in"],
+    "interaction, start_inside, turn_in_on_interaction, submerged",
+    [
+        (False, False, False, False),
+        (False, True, False, False),
+        (True, False, False, False),
+        (True, False, True, False),
+        (False, True, False, True),
+    ],
+    ids=["walk", "walk-already-inside", "interact", "interact-and-turn-in", "swim-already-inside"],
 )
-def test_wait_for_a_reached_mission_after_heartbeat(tmp_path, interaction, start_inside, turn_in_on_interaction):
+def test_wait_for_a_reached_mission_after_heartbeat(
+    tmp_path, interaction, start_inside, turn_in_on_interaction, submerged
+):
     """A walking objective is complete before the heartbeat; interaction still needs a request.
 
     Args:
@@ -105,9 +144,11 @@ def test_wait_for_a_reached_mission_after_heartbeat(tmp_path, interaction, start
         interaction: Whether the authored objective requires a separate interaction.
         start_inside: Whether an accepted walking mission already contains the spawn.
         turn_in_on_interaction: Whether interaction includes the reward.
+        submerged: Whether the saved role starts inside a water objective.
     """
-    scene = flat_scene(3)
-    target = scene.spawn if start_inside else (0.75, 2.5, 0.25)
+    scene = submerged_scene(True) if submerged else flat_scene(3)
+    start = (1.25, 1.75, 0.25) if submerged else scene.spawn
+    target = start if start_inside else (0.75, 2.5, 0.25)
     quest = {
         "scene_class": scene.class_id,
         "mission_id": 701,
@@ -122,22 +163,27 @@ def test_wait_for_a_reached_mission_after_heartbeat(tmp_path, interaction, start
     with case.serve(scene, quest=quest, starting_stats=fixture.LAB_STARTING_STATS) as (web, game):
         role = game.create_role("local", "ReachReview", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
         mission = game.missions[701]
+        if submerged:
+            with web.transaction(write=True) as db:
+                assert roles.update_role_position(db, "local", role, start, scene, scene.ground_profile) == 1
         with case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
             case.take(client, 10003)
             client.send(11271, integer(1, role))
             case.take(client, 12354)
-            assert case.read_scene(client, role) == scene.spawn
+            assert case.read_scene(client, role) == start
             client.send(10276, integer(1, 1))
             client.send(1)
             wait_for(client, 2)
-            path = route_to(scene, scene.spawn, mission.action, require_step=not interaction)
-            assert path and path[0] != scene.spawn
+            path = route_to(scene, start, mission.action, require_step=not interaction)
+            assert path and path[0] != start
             for point in path:
                 client.send(13032, position(point))
             if not interaction:
                 assert wait_for(client, MISSION_STATE) == {1: 701, 2: 0, 3: 2}
             client.send(1)
             wait_for(client, 2)
+            saved = game.role("local", role)
+            assert tuple(saved[axis] for axis in "xyz") == pytest.approx(path[-1], abs=1e-6)
             with web.transaction() as db:
                 expected = mission_store.ACCEPTED if interaction else mission_store.COMPLETED
                 assert mission_store.mission_stage(db, role, 701) == expected

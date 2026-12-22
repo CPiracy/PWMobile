@@ -1153,3 +1153,51 @@ def test_preflight_validates_mission_reward_delivery_capacity(policy, quantities
     else:
         with pytest.raises(ValueError, match="Mission reward.*17"):
             acceptance_gaps(scene, options, economy=economy)
+
+
+@pytest.mark.parametrize(
+    ("target_id", "exit_to", "missing"),
+    [(None, 11, "target 7002"), (7001, 11, "target 7002"), (7002, 12, "return to scene 11"), (7002, 11, None)],
+)
+def test_preflight_checks_copy_victory_before_starting_the_world(target_id, exit_to, missing):
+    """Report a broken battle route even when no mission needs dropped items.
+
+    Args:
+        target_id: Configured enemy, or None to omit the combat profile.
+        exit_to: Return scene selected by the operator.
+        missing: Expected diagnostic fragment for a broken route.
+    """
+    from pwm.config.acceptance import acceptance_gaps
+    from pwm.game.global_game import Scene, SceneNpc
+
+    position = (0.25, 2.5, 0.25)
+    source = Scene(11, position)
+    trial = Scene(185, position, exit_to=exit_to, npcs=tuple(SceneNpc(i, 6292, position, 1, 3) for i in (7001, 7002)))
+    quest = {
+        "mission_id": 713,
+        "scene_class": 11,
+        "npc": {"data_id": 5657, "position": list(position), "radius": 2},
+        "action": {
+            "copy_scene": {
+                "scene_class": 185,
+                "min_level": 1,
+                "profession": 4,
+                "excluded_missions": [],
+                "defeat_targets": [7002],
+                "return_position": list(position),
+            }
+        },
+    }
+    options = {"extra_scenes": (trial,), "quest": quest}
+    if target_id is not None:
+        options["combat"] = {
+            "attacks": [
+                {"profession": 4, "skill_id": 42001, "min_level": 1, "damage": 10, "radius": 2.5, "cooldown_ms": 1000}
+            ],
+            "targets": [{"scene_class": 185, "server_id": target_id, "hp": 10, "requires_mission": 713}],
+        }
+    gaps = [gap for gap in acceptance_gaps(source, options) if "mission 713" in gap]
+    if missing is None:
+        assert not gaps
+    else:
+        assert len(gaps) == 1 and missing in gaps[0]

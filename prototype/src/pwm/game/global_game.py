@@ -160,6 +160,7 @@ from pwm.game.global_combat import (
     attack_arguments,
     attack_is_ready,
     ball_skill_action,
+    copy_victory_gaps,
     known_skill_message,
     load_practice_skill_ranks,
     load_shared_spawns,
@@ -14476,11 +14477,8 @@ class GlobalGameServer(ThreadingTCPServer):
             if copy is None or not copy.defeat_targets:
                 continue
             self.copy_battle_missions.setdefault(copy.scene_class, set()).add(quest.mission_id)
-            targets = (self.combat_targets.get((copy.scene_class, target)) for target in copy.defeat_targets)
-            if self.scenes[copy.scene_class].exit_to != quest.copy_source_scene_class or any(
-                target is None or target.requires_mission != quest.mission_id for target in targets
-            ):
-                raise ValueError("A copy scene victory requires registered mission targets and a checked return route")
+            if gaps := copy_victory_gaps(quest, self.scenes[copy.scene_class], self.combat_targets):
+                raise ValueError("; ".join(gaps))
         if self.activeness is not None:
             rule = self.activeness.rule
             if rule.mission_id is not None:

@@ -10,7 +10,7 @@ from pwm.events import record
 from pwm.game import global_currency_exchange, global_eidolons, global_fate_charms, global_practice
 from pwm.game.global_auction import parse_auction
 from pwm.game.global_character_names import read_name_table
-from pwm.game.global_combat import mission_loot_gaps, parse_combat
+from pwm.game.global_combat import copy_victory_gaps, mission_loot_gaps, parse_combat
 from pwm.game.global_common_limit_shop import parse_common_limit_shop
 from pwm.game.global_costumes import dye_depot_enabled
 from pwm.game.global_exchange import parse_exchange
@@ -165,12 +165,18 @@ def acceptance_gaps(scene, options, *, economy=None, loot=None, mission_root=Non
         gaps.append("--game-quest: missing starting missions for professions " + ", ".join(map(str, sorted(missing))))
 
     validate_mission_rewards(missions, bag, delivery=economy.delivery.get("reward", "bag") if economy else "bag")
-    if any(mission.loot is not None for mission in missions.values()):
+    battles = [mission for mission in missions.values() if mission.copy_scene and mission.copy_scene.defeat_targets]
+    needs_loot = any(mission.loot is not None for mission in missions.values())
+    if battles or needs_loot:
         combat = options.get("combat")
         if isinstance(combat, dict) and "auto_probe" in combat:
             combat = {key: value for key, value in combat.items() if key != "auto_probe"}
         _, targets, _ = parse_combat(combat, registered, missions, loot=loot)
-        gaps.extend(mission_loot_gaps(missions, registered, targets))
+        for mission in battles:
+            if destination := registered.get(mission.copy_scene.scene_class):
+                gaps.extend(copy_victory_gaps(mission, destination, targets))
+        if needs_loot:
+            gaps.extend(mission_loot_gaps(missions, registered, targets))
     global_currency_exchange.parse_profile(
         options.get("currency_exchange"), silver_per_ingot=economy.silver_per_ingot if economy else None
     )

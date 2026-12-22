@@ -602,6 +602,28 @@ def requires_predecessor(missions, mission_id, predecessor):
     return True
 
 
+def copy_victory_gaps(quest, destination, targets):
+    """Check that the battle can be won and exited on the configured route.
+
+    Args:
+        quest: Mission requiring defeats in a copy scene.
+        destination: Registered battle scene.
+        targets: Parsed combat targets indexed by scene and instance ID.
+
+    Returns:
+        Diagnostics for an incorrect exit or missing mission-bound enemies.
+    """
+    prefix = f"--game-combat: mission {quest.mission_id} in scene {destination.class_id}"
+    gaps = []
+    if destination.exit_to != quest.copy_source_scene_class:
+        gaps.append(f"{prefix} must return to scene {quest.copy_source_scene_class}")
+    for enemy in quest.copy_scene.defeat_targets:
+        target = targets.get((destination.class_id, enemy))
+        if target is None or target.requires_mission != quest.mission_id:
+            gaps.append(f"{prefix} requires mission-bound target {enemy}")
+    return gaps
+
+
 def mission_loot_gaps(missions, scenes, targets):
     """Report loot objectives without any possible private defeat source.
 

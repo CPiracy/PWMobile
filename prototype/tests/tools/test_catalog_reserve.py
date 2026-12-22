@@ -46,6 +46,20 @@ def test_reserve_keeps_price_floors_and_spares_existing_paths():
     assert all(v["item_id"] == int(k) and v["min_level"] == 1 for k, v in profile["offers"].items())
 
 
+@pytest.mark.parametrize(
+    "change",
+    [{"disabled_item": [4]}, {"base_price": True}, {"prices": {"4": 0}}, {"per_class": {"01": 3}}],
+)
+def test_invalid_policy_rejected_even_with_empty_selection(change):
+    """Reject silent configuration errors before affected goods enter rotation.
+
+    Args:
+        change: Malformed operator override.
+    """
+    with pytest.raises(ValueError):
+        build_reserve([], BagProfile(1, {}), SimpleNamespace(resale={}), POLICY | change)
+
+
 def test_unpriced_currency_is_not_a_cheap_item():
     """Reject missing conversion policy before publishing any offers."""
     bag = BagProfile(1, {8: BagItem(1, True, wallet_credit=(2, 100))})

@@ -73,6 +73,13 @@ uv run --locked python ../experiments/audit_catalog_reserve.py \
   --tables "$tables" --output "$out/paths.json"
 ```
 
+Для повторной сборки отредактировать `$out/policy.json`. Указать этот файл
+в `--policy`, предыдущий `$out/bag.json` в `--bag` и новый каталог в `--output`.
+Настройки переносятся и для временно отсутствующих товаров. Если цена
+ниже номинала или суммы перепродажи, генератор поднимает только цену
+в `reserve.json`. Значение оператора в `policy.json` сохраняется.
+Неизвестные параметры и повторяющиеся поля останавливают сборку.
+
 Для запуска мира подключить `--game-bag-data`, `--game-bag` (bag.json),
 `--game-shop`, `--game-common-limit-shop` (reserve.json),
 `--game-scene-players` и `--game-combat` с той же сценой.

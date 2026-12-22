@@ -3,11 +3,33 @@
 import argparse
 import json
 from pathlib import Path
+from typing import Literal
 
-from pwm.game.global_common_limit_shop import PAVILION_SHOP_TYPE, parse_common_limit_shop
+from pwm.config.base import Model, read_json_profile
+from pwm.config.profile_fields import Count, Id, IdKey, IndexKey
+from pwm.config.trade import ShopRotation
+from pwm.game.global_common_limit_shop import (
+    PAVILION_SHOP_TYPE,
+    parse_common_limit_shop,
+)
 from pwm.game.global_inventory import positive_item_integer
 from pwm.game.global_item_data import backpack_from_tables
 from pwm.game.global_shop import SILVER_COIN, parse_shop
+
+
+class ReservePolicy(Model):
+    """Operator settings retained across changes to the selected catalog."""
+
+    scope: Literal["missing", "all"] = "missing"
+    disabled_items: list[Id] = []
+    rotation: ShopRotation
+    base_price: Id
+    per_level: Count
+    per_class: dict[IndexKey, Id]
+    prices: dict[IdKey, Id]
+    currency_rates: dict[IndexKey, Id]
+    limit: Id
+    min_level: Id
 
 
 def build_reserve(rows, bag, vendor, policy):
@@ -25,20 +47,15 @@ def build_reserve(rows, bag, vendor, policy):
     Raises:
         ValueError: A price, item or currency is ambiguous or invalid.
     """
-    scope = policy.get("scope", "missing")
-    if scope not in ("missing", "all"):
-        raise ValueError("Invalid reserve scope")
-    disabled = policy.get("disabled_items", [])
-    if not isinstance(disabled, list) or not all(map(positive_item_integer, disabled)):
-        raise ValueError("Invalid disabled items")
-    disabled = set(disabled)
+    policy = ReservePolicy.model_validate(policy)
+    disabled = set(policy.disabled_items)
     offers = {}
-    rates = policy["currency_rates"]
-    if rates.get(str(SILVER_COIN)) != 1 or not all(map(positive_item_integer, rates.values())):
+    rates = policy.currency_rates
+    if rates.get(str(SILVER_COIN)) != 1:
         raise ValueError("Invalid silver conversion rates")
     for row in rows:
         status = row["availability"]["status"]
-        if status == "excluded" or (scope == "missing" and status == "reachable"):
+        if status == "excluded" or (policy.scope == "missing" and status == "reachable"):
             continue
         item = row["item_id"]
         if item in disabled:
@@ -46,8 +63,8 @@ def build_reserve(rows, bag, vendor, policy):
         key = str(item)
         if status not in ("reachable", "missing", "unreviewed") or key in offers or item not in bag.items:
             raise ValueError(f"Invalid reserve candidate {item}")
-        base = policy["per_class"].get(str(row["class_id"]), policy["base_price"])
-        price = policy["prices"].get(key, base + policy["per_level"] * max(0, row["min_level"]))
+        base = policy.per_class.get(str(row["class_id"]), policy.base_price)
+        price = policy.prices.get(key, base + policy.per_level * max(0, row["min_level"]))
         if not positive_item_integer(price):
             raise ValueError(f"Invalid price for {item}")
         for credit in (bag.items[item].wallet_credit, vendor.resale.get(item)):
@@ -58,10 +75,17 @@ def build_reserve(rows, bag, vendor, policy):
                 price = max(price, value * rates[str(currency)])
         if not positive_item_integer(price):
             raise ValueError(f"Price out of range for {item}")
-        offers[key] = {"shop_type": PAVILION_SHOP_TYPE, "tab_type": 1, "item_id": item,
-                       "price": price, "limit": policy["limit"], "expires_at": -1,
-                       "min_level": policy["min_level"], "currency": SILVER_COIN}
-    return {"offers": offers, "rotation": policy["rotation"], "starting_silver": 0}
+        offers[key] = {
+            "shop_type": PAVILION_SHOP_TYPE,
+            "tab_type": 1,
+            "item_id": item,
+            "price": price,
+            "limit": policy.limit,
+            "expires_at": -1,
+            "min_level": policy.min_level,
+            "currency": SILVER_COIN,
+        }
+    return {"offers": offers, "rotation": policy.rotation.model_dump(), "starting_silver": 0}
 
 
 def main():
@@ -70,17 +94,18 @@ def main():
     for name in ("catalog", "bag", "shop", "policy", "tables", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     args = parser.parse_args()
-    rows = json.loads(args.catalog.read_bytes())["items"]
-    selection = json.loads(args.bag.read_bytes())
+    rows = read_json_profile(args.catalog, encoding="utf-8-sig")["items"]
+    selection = read_json_profile(args.bag, encoding="utf-8-sig")
     for row in rows:
         if row["availability"]["status"] != "excluded":
             selection["items"].setdefault(str(row["item_id"]), {"bound": True})
     bag = backpack_from_tables(args.tables, selection)
-    vendor = parse_shop(json.loads(args.shop.read_bytes()), bag)
-    profile = build_reserve(rows, bag, vendor, json.loads(args.policy.read_bytes()))
+    vendor = parse_shop(read_json_profile(args.shop, encoding="utf-8-sig"), bag)
+    policy = read_json_profile(args.policy, encoding="utf-8-sig")
+    profile = build_reserve(rows, bag, vendor, policy)
     parse_common_limit_shop(profile, bag)
     args.output.mkdir()
-    for name, data in (("bag", selection), ("reserve", profile)):
+    for name, data in (("bag", selection), ("reserve", profile), ("policy", policy)):
         with (args.output / f"{name}.json").open("x", encoding="utf-8", newline="\n") as stream:
             json.dump(data, stream, sort_keys=True, separators=(",", ":"))
             stream.write("\n")

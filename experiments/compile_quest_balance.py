@@ -3,7 +3,7 @@
 import argparse
 import json
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from compile_authored_mission_rules import compile_plan, export_toml
 from draft_mission_worklist import draft_worklist
@@ -44,6 +44,9 @@ class Offer(Model):
     event_id: Id | None = None
     script_id: Id | None = None
     time_limit_seconds: Id | None = None
+    reach_point: Literal["target", "delivery"] | None = None
+    correct_contact_height: Literal["giver", "delivery", "both"] | None = None
+    client_steps: DistinctMissionIds | None = None
 
 
 class BalancePlan(Model):
@@ -55,7 +58,7 @@ class BalancePlan(Model):
 
 
 def offer_action(goal, offer=None):
-    """Convert only reviewed contact and delay objectives without dropping requirements.
+    """Convert reviewed objectives without dropping requirements.
 
     Args:
         goal: Authored goal selected for publication.
@@ -69,9 +72,19 @@ def offer_action(goal, offer=None):
     """
     parameters = goal.model_fields_set - {"kind", "pay", "ids"}
     if offer and offer.time_limit_seconds:
-        if goal.kind == "fish" and parameters == {"radius"} and goal.radius and offer.script_id:
+        if (
+            goal.kind == "fish"
+            and parameters == {"radius"}
+            and goal.radius
+            and offer.script_id
+            and not offer.reach_point
+        ):
             return {"submerged_radius": goal.radius, "time_limit_seconds": offer.time_limit_seconds}
         raise ValueError(f"Unsupported timed objective: {goal.kind}")
+    if offer and offer.reach_point:
+        if goal.kind in {"reach", "survey"} and parameters == {"radius"} and goal.radius:
+            return {"reach": {"point": offer.reach_point, "radius": goal.radius, "requires_interaction": False}}
+        raise ValueError(f"Unsupported waypoint objective: {goal.kind}")
     if goal.kind == "wait" and parameters == {"seconds"} and goal.seconds:
         return {"countdown_seconds": goal.seconds}
     if goal.kind in {"speak", "deliver", "inspect"} and not parameters:
@@ -124,7 +137,7 @@ def compile_balance(report, document):
         templates[identifier] = {
             "rule": {
                 "action": offer_action(goal, offer),
-                **offer.model_dump(exclude_defaults=True, exclude={"time_limit_seconds"}),
+                **offer.model_dump(exclude_defaults=True, exclude={"time_limit_seconds", "reach_point"}),
             },
             "reward": plan.payouts[goal.pay].model_dump(),
         }

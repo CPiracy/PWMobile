@@ -99,6 +99,7 @@ class Rule(Model):
     action: LootAction | ReachAction | Copy | Immediate | Wait | SubmergedInteraction
     client_accept: ClientAccept | None = None
     open_at_npc: bool = False
+    correct_contact_height: Literal["giver", "delivery", "both"] | None = None
     client_copy: bool = False
     client_action: bool = False
     client_steps: Annotated[DistinctIds, Field(min_length=1)] | None = None
@@ -130,7 +131,7 @@ class Rule(Model):
 
 SERVER_ACTION_TYPES = {
     LootAction: ((2, 6),),
-    ReachAction: ((2, 3), (2, 7), (2, 12)),
+    ReachAction: ((2, 3), (2, 5), (2, 7), (2, 12), (4, 5)),
     Copy: ((2, 7),),
     Immediate: ((2, 3), (4, 3)),
     Wait: ((2, 12), (4, 12)),
@@ -372,7 +373,19 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
             raise ValueError(f"Unconfigured cross-map route for mission {key}")
         if any(int(placement[field]) for field in ("AceptIsFly", "ComitIsFly", "TarPosIsFly0")):
             raise ValueError(f"Unsupported flying objective for mission {key}")
-        giver = None if giverless else contact(key, placement, city, "Acept", scenes, actors)
+        giver = (
+            None
+            if giverless
+            else contact(
+                key,
+                placement,
+                city,
+                "Acept",
+                scenes,
+                actors,
+                correct_height=rule.correct_contact_height in ("giver", "both"),
+            )
+        )
         if rule.client_action:
             if any(int(placement[field]) > 0 for field in ("ComitNpcSceneID", "ComitNpcDataID")):
                 raise ValueError(f"Client area action has an incompatible delivery for mission {key}")
@@ -384,7 +397,16 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
                 raise ValueError(f"Client area action has an incompatible target for mission {key}")
             delivery = None
         else:
-            delivery = contact(key, placement, city, "Comit", scenes, actors, allow_area=True)
+            delivery = contact(
+                key,
+                placement,
+                city,
+                "Comit",
+                scenes,
+                actors,
+                allow_area=True,
+                correct_height=rule.correct_contact_height in ("delivery", "both"),
+            )
         if rule.fallback_reward is not None:
             if int(row["BonusID"]) > 0:
                 raise ValueError(f"Fallback reward conflicts with bonus reference for mission {key}")
@@ -445,6 +467,22 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
             mission["action"] = rule.action.model_dump()
         else:
             reach = rule.action.reach
+            if catalog[key][2][1] == 5:
+                target = [float(placement[f"TarPos{axis}0"]) for axis in "XYZ"]
+                if reach.point == "delivery":
+                    if (
+                        not delivery
+                        or "data_id" not in delivery
+                        or target != [-1.0, -1.0, -1.0]
+                        or not direct_contact
+                        or (
+                            int(placement["TarNpcSceneID0"]) > 0
+                            and int(placement["TarNpcDataID0"]) != delivery["data_id"]
+                        )
+                    ):
+                        raise ValueError(f"Missing unambiguous delivery objective for mission {key}")
+                elif target in ([-1.0, -1.0, -1.0], [0.0, 0.0, 0.0]):
+                    raise ValueError(f"Missing local target coordinates for mission {key}")
             if reach.point == "delivery":
                 point = delivery["position"]
             else:
@@ -486,7 +524,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
     return additions
 
 
-def contact(key, placement, city, prefix, cities, actors, *, allow_area=False):
+def contact(key, placement, city, prefix, cities, actors, *, allow_area=False, correct_height=False):
     """Bind a mounted contact on supported ground and register its actor.
 
     Args:
@@ -497,6 +535,7 @@ def contact(key, placement, city, prefix, cities, actors, *, allow_area=False):
         cities: Registered scenes, updated if the actor is missing.
         actors: Mounted NPC level, force and dialogue radius by data ID.
         allow_area: Permit a delivery location without an NPC.
+        correct_height: Permit a stale NPC height within one map unit on a unique surface.
 
     Returns:
         A runtime contact or delivery area.
@@ -508,9 +547,17 @@ def contact(key, placement, city, prefix, cities, actors, *, allow_area=False):
     position = tuple(float(placement[prefix + "Pos" + axis]) for axis in "XYZ")
     if int(placement[prefix + "NpcSceneID"]) != city or scene is None or scene.ground is None:
         raise ValueError(f"Missing mission contact scene for {key}")
-    if not scene.ground.on_surface(position):
-        raise ValueError(f"Mission contact lacks ground support for {key}")
     actor_id = int(placement[prefix + "NpcDataID"])
+    if not scene.ground.on_surface(position):
+        if not correct_height or actor_id <= 0 or position in ((-1, -1, -1), (0, 0, 0)):
+            raise ValueError(f"Mission contact lacks ground support for {key}")
+        x, y, z = position
+        heights = set(scene.ground.surfaces_at(x, z))
+        if len(heights) != 1 or abs(y - min(heights)) > 1:
+            raise ValueError(f"Mission contact lacks ground support for {key}")
+        position = scene.ground.resolve_entry((x, min(heights), z))
+        if not scene.accepts_saved_position(position, scene.ground_profile):
+            raise ValueError(f"Mission contact lacks ground support for {key}")
     if actor_id <= 0:
         if not allow_area:
             raise ValueError(f"Missing acceptance actor for mission {key}")

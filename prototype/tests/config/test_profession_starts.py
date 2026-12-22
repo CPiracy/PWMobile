@@ -1634,6 +1634,8 @@ targets = [
         ("immediate", 3, 3.5, None),
         ("wait", 12, 3.5, None),
         ("reach", 3, 3.5, None),
+        ("reach", 5, 3.5, None),
+        ("reach", 5, 3.5001, "Unreachable mission objective"),
         ("reach", 3, 3.5001, "Unreachable mission objective"),
         ("wait", 7, 3.5, "Unsupported authored action"),
         ("wait_without_delivery", 12, 3.5, "Invalid acceptance or countdown objective"),
@@ -1691,6 +1693,109 @@ def test_generic_authored_action_rules_bind_arbitrary_references(
         assert mission.action.position == (0.75, 2.5, 0.25)
         assert mission.action.radius == 0.125
         assert not mission.requires_interaction
+
+
+@pytest.mark.parametrize(
+    ("target", "target_id", "error"),
+    [
+        ((-1, -1, -1), -1, None),
+        ((-1, -1, -1), 39, None),
+        ((-1, -1, -1), 52, "Missing unambiguous delivery objective"),
+        ((0.75, 2.5, 0.25), 39, "Missing unambiguous delivery objective"),
+        ((0, 0, 0), -1, "Missing unambiguous delivery objective"),
+    ],
+)
+def test_authored_reach_delivery_requires_unique_destination(world, tmp_path, target, target_id, error):
+    """Preserve an identified movement goal and reject a conflicting mounted target.
+
+    Args:
+        world: Launch options for synthetic cities.
+        tmp_path: Isolated catalog and rule documents.
+        target: Mounted target coordinates or their absence sentinel.
+        target_id: Mounted optional target actor.
+        error: Expected failure diagnostic or None.
+    """
+    from pwm.game.global_missions import parse_missions
+
+    setup_guide_deliveries(world, tmp_path)
+    world.game_guide_delivery_limits = [71]
+    add_synthetic_continuation(tmp_path, 831, 7105, 901015, 902015, 5, 2.5, target_npc_id=target_id)
+    for path in tmp_path.rglob("MisDictionary_JD.txt"):
+        header, *data = [line.split("\t") for line in path.read_text().splitlines()]
+        row = next(row for row in data if row[0] == "7105")
+        for axis, value in zip("XYZ", target, strict=True):
+            row[header.index(f"TarPos{axis}0")] = str(value)
+        if target_id <= 0:
+            row[header.index("TarNpcSceneID0")] = "-1"
+        path.write_text("\n".join("\t".join(row) for row in [header, *data]) + "\n")
+    world.game_mission_rules = tmp_path / "reach-rules.json"
+    world.game_mission_rules.write_text(
+        json.dumps(
+            [
+                {
+                    "limit_id": 901015,
+                    "logic_id": 902015,
+                    "action": {"reach": {"point": "delivery", "radius": 0.5, "requires_interaction": False}},
+                }
+            ]
+        )
+    )
+    if error:
+        with pytest.raises(ValueError, match=error):
+            game_options(world)
+        return
+    _, options = game_options(world)
+    mission = parse_missions(options["quest"])[7105]
+    assert mission.prerequisites == (831,)
+    assert mission.action.position == mission.turn_in_npc.area.position
+    assert mission.action.radius == 0.5 and not mission.complete_on_accept
+
+
+@pytest.mark.parametrize(
+    ("height", "correction", "error"),
+    [
+        (3.4, "delivery", None),
+        (3.6, "delivery", "Mission contact lacks ground support"),
+        (3.4, None, "Mission contact lacks ground support"),
+        (-1, "delivery", "Mission contact lacks ground support"),
+    ],
+)
+def test_authored_contact_height_correction_is_bounded(world, tmp_path, height, correction, error):
+    """Correct an explicitly selected stale contact only on nearby unique terrain.
+
+    Args:
+        world: Launch options for synthetic cities.
+        tmp_path: Isolated catalog and rule documents.
+        height: Mounted delivery height.
+        correction: Explicit contact selection or None.
+        error: Expected failure diagnostic or None.
+    """
+    from pwm.game.global_missions import parse_missions
+
+    setup_guide_deliveries(world, tmp_path)
+    world.game_guide_delivery_limits = [71]
+    add_synthetic_continuation(tmp_path, 831, 7105, 901015, 902015, 5, 2.5, target_npc_id=-1)
+    for path in tmp_path.rglob("MisDictionary_JD.txt"):
+        header, *data = [line.split("\t") for line in path.read_text().splitlines()]
+        row = next(row for row in data if row[0] == "7105")
+        row[header.index("ComitPosY")] = str(height)
+        path.write_text("\n".join("\t".join(row) for row in [header, *data]) + "\n")
+    rule = {
+        "limit_id": 901015,
+        "logic_id": 902015,
+        "action": {"reach": {"point": "target", "radius": 0.5, "requires_interaction": False}},
+    }
+    if correction:
+        rule["correct_contact_height"] = correction
+    world.game_mission_rules = tmp_path / "reach-rules.json"
+    world.game_mission_rules.write_text(json.dumps([rule]))
+    if error:
+        with pytest.raises(ValueError, match=error):
+            game_options(world)
+        return
+    _, options = game_options(world)
+    mission = parse_missions(options["quest"])[7105]
+    assert mission.turn_in_npc.area.position[1] == 2.5
 
 
 @pytest.mark.parametrize(
@@ -2517,6 +2622,8 @@ def test_authored_fallback_reward_requires_missing_bonus_reference(world, tmp_pa
     ("logic_type", "open_at_npc", "linked", "target_id", "error"),
     [
         (3, True, False, 39, None),
+        (5, True, False, 0, None),
+        (5, True, True, 0, "Independent NPC mission"),
         (12, True, False, 39, None),
         (3, False, True, 39, None),
         (3, False, False, 39, "Missing prerequisite route"),
@@ -2550,6 +2657,8 @@ def test_independent_npc_offers(world, tmp_path, logic_type, open_at_npc, linked
             parent[header.index("NextMisID0")] = "-1"
         path.write_text("\n".join("\t".join(row) for row in [header, *data]) + "\n")
     action = "countdown_seconds = 6" if logic_type == 12 else "complete_on_accept = true"
+    if logic_type == 5:
+        action = 'reach = { point = "target", radius = 0.5, requires_interaction = false }'
     world.game_mission_rules = tmp_path / "offers.toml"
     world.game_mission_rules.write_text(
         "[[rules]]\nmission_id = 7411\nlimit_id = 960101\nlogic_id = 960102\n"

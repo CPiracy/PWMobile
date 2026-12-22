@@ -744,6 +744,8 @@ return = { experience = 0, silver = 2 }
 2853 = { open_at_npc = true }
 2858 = { open_at_npc = true }
 2889 = { open_at_npc = true }
+# Walk to the ecologist. At this contact the single ground layer is 0.73 below the marker.
+2890 = { reach_point="delivery", correct_contact_height="delivery" }
 2914 = { open_at_npc = true }
 2948 = { open_at_npc = true, event_id = 2948 }
 2949 = { event_id = 2949 }

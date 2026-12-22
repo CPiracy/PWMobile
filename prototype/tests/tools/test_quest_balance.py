@@ -162,3 +162,27 @@ def test_fishing_offer_keeps_the_script_and_requires_one_underwater_action(repor
     rule = compile_balance(report, plan)["rules"][-1]
     assert rule["script_id"] == 751
     assert rule["action"] == {"submerged_radius": 0.5, "time_limit_seconds": 600}
+
+
+@pytest.mark.parametrize("point", ["target", "delivery"])
+def test_balance_requires_the_reviewed_waypoint(report, plan, point):
+    """Keep the contact fix and preceding client steps separate from the goal.
+
+    Args:
+        report: Numeric references for three sample tasks.
+        plan: Local playtest choices.
+        point: Mounted endpoint selected by the author.
+    """
+    goal = plan["goals"][2]
+    goal.update(kind="reach", radius=0.5)
+    plan["offers"]["22"] = {"reach_point": point, "correct_contact_height": "delivery", "client_steps": [75]}
+    with pytest.raises(ValueError, match="Unsupported"):
+        compile_balance(report, plan)
+    del goal["counts"]
+    rule = compile_balance(report, plan)["rules"][-1]
+    assert rule["client_steps"] == [75]
+    assert rule["correct_contact_height"] == "delivery"
+    assert rule["action"]["reach"] == {"point": point, "radius": 0.5, "requires_interaction": False}
+    del plan["offers"]["22"]["reach_point"]
+    with pytest.raises(ValueError, match="Unsupported"):
+        compile_balance(report, plan)

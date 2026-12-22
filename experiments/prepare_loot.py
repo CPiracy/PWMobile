@@ -5,6 +5,7 @@ import csv
 import json
 from pathlib import Path
 
+from pwm.config.base import read_json_profile
 from pwm.game.global_combat import VictoryDropPool
 from pwm.game.global_game import load_scene
 
@@ -133,8 +134,12 @@ def main():
         scenes[scene.class_id] = scene
     with args.npc_table.open(encoding="utf-8-sig", newline="") as stream:
         models = read_models(stream)
-    result = generate(json.loads(args.combat.read_text(encoding="utf-8")), scenes, models,
-                      json.loads(args.rules.read_text(encoding="utf-8")), bounties=bounties)
+    try:
+        result = generate(
+            read_json_profile(args.combat), scenes, models, read_json_profile(args.rules), bounties=bounties
+        )
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
     with args.output.open("x", encoding="utf-8", newline="\n") as stream:
         json.dump(result, stream, sort_keys=True, indent=2)
         stream.write("\n")

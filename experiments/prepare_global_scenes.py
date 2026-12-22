@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
+from pwm.config.base import read_json_profile
 from pwm.game.global_game import Scene
 from pwm.game.navigation import PoleGrid
 from verify_cdn_cache import CATALOGS, index_entries
@@ -95,7 +96,7 @@ def prepare(resources, audit, output, positions, environments):
             if row["entry_status"] in READY:
                 groups[row["poles"]].append(row)
     catalog = poles_catalog(root, groups)
-    archosaur = json.loads((EXPERIMENTS / "scene_profiles/global-archosaur-city.json").read_text(encoding="utf-8"))
+    archosaur = read_json_profile(EXPERIMENTS / "scene_profiles/global-archosaur-city.json")
     profiles = {}
     for name, group in groups.items():
         source, grid = read_catalog_pole(root, *catalog[name])

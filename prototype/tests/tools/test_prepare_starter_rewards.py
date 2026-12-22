@@ -58,7 +58,7 @@ def test_export_rejects_missing_or_conditional_reward(local_tables, rows):
         starter_rewards(local_tables, [0], rows)
 
 
-def test_cli_writes_local_json_only_after_validation(local_tables):
+def test_cli_writes_local_json_only_after_validation(local_tables, capsys):
     """Emit the selected reward mapping and leave the input unchanged."""
     from prepare_starter_rewards import main
 
@@ -74,4 +74,9 @@ def test_cli_writes_local_json_only_after_validation(local_tables):
     with pytest.raises(SystemExit) as failure:
         main(args + ["--profession", "2"])
     assert failure.value.code == 2
+    source.write_text(original.replace('"m_Exp": 10', '"m_Exp": 10, "m_Exp": 900'), encoding="utf-8-sig")
+    with pytest.raises(SystemExit) as failure:
+        main(args)
+    assert failure.value.code == 2
+    assert "Duplicate JSON field 'm_Exp'" in capsys.readouterr().err
     assert json.loads(output.read_text(encoding="utf-8")) == expected

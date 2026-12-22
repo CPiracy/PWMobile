@@ -8,7 +8,7 @@ from typing import Annotated
 
 from pydantic import Field
 
-from pwm.config.base import Model
+from pwm.config.base import Model, read_json_profile
 from pwm.config.mission_catalog import localized_rows
 from pwm.config.profile_fields import Distance, Id, Point
 from pwm.game.global_game import parse_scene
@@ -156,7 +156,7 @@ def main(argv=None):
             raise ValueError("Use a separate output file")
         if output.is_relative_to(args.cdn_root.resolve()):
             raise ValueError("Write generated scene profiles outside the mounted resource tree")
-        profile = copy_scene_profile(args.cdn_root, json.loads(args.layout.read_text(encoding="utf-8")))
+        profile = copy_scene_profile(args.cdn_root, read_json_profile(args.layout))
         args.output.write_text(json.dumps(profile, indent=2) + "\n", encoding="utf-8")
     except (OSError, ValueError) as error:
         parser.error(str(error))

@@ -7,6 +7,7 @@ from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
 from inspect_dungeon_catalog import read_table
+from pwm.config.base import read_json_profile
 from pwm.game.global_game import (
     MAX_EXPERIENCE,
     MAX_STAT,
@@ -63,7 +64,7 @@ def catalog_progression(level_rows, policy):
     default = policy["default_stat_increases"]
     parse_progression({"1": {"exp_required": 1, "stat_increases": default}})
 
-    early = json.loads(EARLY_PROFILE.read_text(encoding="utf-8"))["automatic"]["levels"]
+    early = read_json_profile(EARLY_PROFILE)["automatic"]["levels"]
     keys = [str(profession) for profession in professions]
     levels = {}
     for level in range(1, auto):
@@ -102,7 +103,7 @@ def main():
 
     try:
         schema = args.schema.read_text(encoding="utf-8-sig")
-        policy = json.loads(args.policy.read_text(encoding="utf-8"))
+        policy = read_json_profile(args.policy)
         with ZipFile(args.apk) as apk:
             archive = UnityPy.load(apk.read(BUNDLE_PATH))
         rows, _ = read_table(archive, schema, "LevelUp", "JD")

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from build_global_quest_reward_profile import fixed_rewards
 
+from pwm.config.base import read_json_profile
 from pwm.config.mission_catalog import localized_rows
 
 
@@ -80,7 +81,7 @@ def main(argv=None):
     try:
         if args.bonus_rows.resolve() == args.output.resolve():
             raise ValueError("Use a separate output file")
-        bonuses = json.loads(args.bonus_rows.read_text(encoding="utf-8-sig"))
+        bonuses = read_json_profile(args.bonus_rows, encoding="utf-8-sig")
         rewards = starter_rewards(args.cdn_root, args.profession, bonuses)
         args.output.write_text(json.dumps(rewards, indent=2) + "\n", encoding="utf-8")
     except (OSError, ValueError) as error:

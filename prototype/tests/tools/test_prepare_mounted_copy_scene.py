@@ -93,7 +93,7 @@ def test_prepared_copy_water_movement_respects_explicit_opt_in(copy_tables, swim
     assert not scene.accepts_entry_position((0.75, 3.0, 0.25), scene.ground_profile)
 
 
-def test_prepare_copy_cli_preserves_its_authored_layout(copy_tables):
+def test_prepare_copy_cli_preserves_its_authored_layout(copy_tables, capsys):
     """Export only the generated profile and reject overwriting the input layout."""
     from prepare_mounted_copy_scene import main
 
@@ -117,6 +117,13 @@ def test_prepare_copy_cli_preserves_its_authored_layout(copy_tables):
         main([*arguments, str(layout)])
     assert failure.value.code == 2
     assert layout.read_text() == original
+    previous = output.read_bytes()
+    layout.write_text('{"allow_pole_swim":false,"allow_pole_swim":true,' + original[1:])
+    with pytest.raises(SystemExit) as failure:
+        main([*arguments, str(output)])
+    assert failure.value.code == 2
+    assert "Duplicate JSON field 'allow_pole_swim'" in capsys.readouterr().err
+    assert output.read_bytes() == previous
 
 
 @pytest.mark.parametrize("entry", [[0.75, 2.4, 0.25], [2, 2.5, 0.25], [0.75, 5, 0.25]])

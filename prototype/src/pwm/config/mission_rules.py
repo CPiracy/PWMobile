@@ -4,7 +4,7 @@ from dataclasses import replace
 from graphlib import TopologicalSorter
 from typing import Annotated, Literal
 
-from pydantic import Field, TypeAdapter
+from pydantic import Field, TypeAdapter, ValidationError
 
 from pwm.config.base import Model, Name
 from pwm.config.mission_catalog import (
@@ -115,12 +115,18 @@ def read_mission_rules(path):
         ValueError: A file is invalid or a limit ID appears more than once.
     """
     adapter = TypeAdapter(Annotated[list[Rule], Field(min_length=1)])
-    rules = []
-    for _, entries in mission_documents(path):
-        rules.extend(adapter.validate_python(entries))
-    by_limit = {rule.limit_id: rule for rule in rules}
-    if len(by_limit) != len(rules):
-        raise ValueError("Duplicate authored mission limit")
+    by_limit, sources = {}, {}
+    for source, entries in mission_documents(path):
+        try:
+            rules = adapter.validate_python(entries)
+        except ValidationError as error:
+            raise ValueError(f"{source}: {error}") from error
+        for rule in rules:
+            limit = rule.limit_id
+            if limit in by_limit:
+                raise ValueError(f"{source}: Duplicate authored mission limit {limit} (already in {sources[limit]})")
+            by_limit[limit] = rule
+            sources[limit] = source
     return by_limit
 
 
@@ -149,7 +155,14 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
         or {rule.limit_id for rule in selected.values()} != by_limit.keys()
         or selected.keys() & resolved.keys()
     ):
-        raise ValueError("Missing or ambiguous authored mission rule")
+        matches = {}
+        for key, rule in selected.items():
+            matches.setdefault(rule.limit_id, []).append(key)
+        ambiguous = {limit: sorted(keys) for limit, keys in sorted(matches.items()) if len(keys) > 1}
+        raise ValueError(
+            f"Missing or ambiguous authored mission rule: missing limits {sorted(by_limit.keys() - matches.keys())}; "
+            f"ambiguous limits {ambiguous}; already configured missions {sorted(selected.keys() & resolved.keys())}"
+        )
     incoming = authored_predecessors(catalog, selected, resolved.keys())
     automatic_ids = {key for key, rule in selected.items() if rule.automatic_from is not None}
     if automatic_ids:

@@ -9,6 +9,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
+from threading import Lock
 from time import monotonic, sleep
 
 import pytest
@@ -420,11 +421,19 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             persisted = check_reward(state, mission, before, balance)
             return account, role, state[2], tuple(persisted[k] for k in "xyz"), state[4], key
 
+    routes = {}
+    route_lock = Lock()
+
     def walk_area(client, state, scene, start, area, *, require_step=False):
-        """Follow accepted ground steps and verify the resulting saved location."""
+        """Share path planning across roles in this fixed profile and verify each walk independently."""
         account, role, *_ = state
         last = start
-        for index, point in enumerate(route_to(scene, start, area, require_step=require_step), 1):
+        key = scene.class_id, tuple(start), tuple(area.position), area.radius, require_step
+        with route_lock:
+            if key not in routes:
+                routes[key] = route_to(scene, start, area, require_step=require_step)
+            path = routes[key]
+        for index, point in enumerate(path, 1):
             if point == last:
                 continue
             if clock.soak:

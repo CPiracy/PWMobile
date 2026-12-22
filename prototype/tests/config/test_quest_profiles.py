@@ -292,3 +292,36 @@ def test_prerequisite_route_requires_one_profession_and_compatible_exclusions(ta
     else:
         with pytest.raises(ValueError, match="prerequisite route"):
             parse_missions([*starters, intermediate, target])
+
+
+@pytest.mark.parametrize(
+    ("restrictions", "valid"),
+    [
+        ({"prerequisite_any_of": [101]}, True),
+        ({"prerequisite_any_of": [101, 102]}, True),
+        ({"prerequisite_any_of": []}, False),
+        ({"prerequisite_any_of": [101, 101]}, False),
+        ({"prerequisite_id": 101, "prerequisite_any_of": [102]}, False),
+        ({"prerequisite_id": {"json_null": True}, "prerequisite_any_of": [102]}, False),
+    ],
+)
+def test_prerequisite_alternatives_match_runtime_validation(restrictions, valid):
+    """Check distinct nonempty alternatives and their exclusive use in authored profiles."""
+    profile = {
+        "scene_class": 11,
+        "mission_id": 103,
+        "npc": {"data_id": 1, "position": [1, 0, 0], "radius": 1},
+        "action": {"complete_on_accept": True},
+        **restrictions,
+    }
+    runtime = profile.copy()
+    if runtime.get("prerequisite_id") == {"json_null": True}:
+        runtime["prerequisite_id"] = None
+    if valid:
+        assert Profiles(quest=profile).model_dump(exclude_none=True)["quest"] == profile
+        assert parse_mission(runtime, None).prerequisites == tuple(restrictions["prerequisite_any_of"])
+    else:
+        with pytest.raises(ValueError, match="prerequisite alternatives"):
+            parse_mission(runtime, None)
+        with pytest.raises(ValidationError, match="prerequisite alternatives"):
+            Profiles(quest=profile)

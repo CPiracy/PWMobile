@@ -183,3 +183,22 @@ class Quest(Model):
     unlock_function_min_level: Id | None = None
     turn_in_on_interaction: bool | None = None
     enter_scene_on_turn_in: Id | None = None
+
+    @model_validator(mode="after")
+    def distinct_prerequisites(self):
+        """Require distinct alternatives in place of a single prerequisite.
+
+        Returns:
+            The validated quest profile.
+
+        Raises:
+            ValueError: Alternatives are empty, repeated or combined with a single prerequisite.
+        """
+        alternatives = self.prerequisite_any_of
+        if alternatives is not None and (
+            not alternatives or len(set(alternatives)) != len(alternatives) or self.prerequisite_id is not None
+        ):
+            raise ValueError(
+                "Mission prerequisite alternatives require distinct mission IDs and no single prerequisite"
+            )
+        return self

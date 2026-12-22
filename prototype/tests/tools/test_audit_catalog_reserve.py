@@ -61,6 +61,13 @@ def test_repeat_sales_and_purchase_after_three_trips(level, expected):
     rows = list(replay(scene, combat, manifest, bag, vendor, offers, 6000))
     assert [(r["item_id"], r["status"]) for r in rows] == [(6202, expected), (6203, expected)]
     assert all(row["source_type"] == "reserve" for row in rows)
+    cfg["starting_zhenbao_coin"] = 0
+    cfg["offers"]["6202"]["currency"] = 20
+    mixed = parse_common_limit_shop(cfg, bag)
+    results = {r["item_id"]: r for r in replay(scene, combat, manifest, bag, vendor, mixed, 6000)}
+    assert results[6202]["status"] == "missing"
+    assert ("currency 20" if level == 1 else "Offer not displayed") in results[6202]["reason"]
+    assert results[6203]["status"] == expected
     if level == 1:
         assert "3 trips" in rows[0]["reason"]
         assert "page 2" in rows[1]["reason"]

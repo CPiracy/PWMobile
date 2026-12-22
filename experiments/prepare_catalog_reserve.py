@@ -14,7 +14,7 @@ from pwm.game.global_common_limit_shop import (
 )
 from pwm.game.global_inventory import positive_item_integer
 from pwm.game.global_item_data import backpack_from_tables
-from pwm.game.global_shop import SILVER_COIN, parse_shop
+from pwm.game.global_shop import SILVER_COIN, ZHENBAO_COIN, parse_shop
 
 
 class ReservePolicy(Model):
@@ -27,6 +27,7 @@ class ReservePolicy(Model):
     per_level: Count
     per_class: dict[IndexKey, Id]
     prices: dict[IdKey, Id]
+    currencies: dict[IdKey, Count] = {}
     currency_rates: dict[IndexKey, Id]
     limit: Id
     min_level: Id
@@ -54,6 +55,9 @@ def build_reserve(rows, bag, vendor, policy, *, pricing=None):
     rates = policy.currency_rates
     if rates.get(str(SILVER_COIN)) != 1:
         raise ValueError("Invalid silver conversion rates")
+    for tender in set(policy.currencies.values()):
+        if tender not in (SILVER_COIN, ZHENBAO_COIN) or str(tender) not in rates:
+            raise ValueError(f"Unsupported or unpriced reserve currency {tender}")
     for row in rows:
         status = row["availability"]["status"]
         if status == "excluded" or (policy.scope == "missing" and status == "reachable"):
@@ -85,6 +89,9 @@ def build_reserve(rows, bag, vendor, policy, *, pricing=None):
                 price = max(price, value * rate)
         if not positive_item_integer(price):
             raise ValueError(f"Price out of range for {item}")
+        tender = policy.currencies.get(key, SILVER_COIN)
+        rate = rates[str(tender)]
+        units = (price + rate - 1) // rate
         if pricing is not None:
             pricing[key] = {
                 "source": source,
@@ -92,19 +99,25 @@ def build_reserve(rows, bag, vendor, policy, *, pricing=None):
                 "requested": requested,
                 "floors": floors,
                 "raised_by": [name for name, floor in floors.items() if floor["silver"] == price > requested],
-                "price": price,
+                "silver": price,
+                "currency": tender,
+                "rate": rate,
+                "price": units,
             }
         offers[key] = {
             "shop_type": PAVILION_SHOP_TYPE,
             "tab_type": 1,
             "item_id": item,
-            "price": price,
+            "price": units,
             "limit": policy.limit,
             "expires_at": -1,
             "min_level": policy.min_level,
-            "currency": SILVER_COIN,
+            "currency": tender,
         }
-    return {"offers": offers, "rotation": policy.rotation.model_dump(), "starting_silver": 0}
+    profile = {"offers": offers, "rotation": policy.rotation.model_dump(), "starting_silver": 0}
+    if any(offer["currency"] == ZHENBAO_COIN for offer in offers.values()):
+        profile["starting_zhenbao_coin"] = 0
+    return profile
 
 
 def main():

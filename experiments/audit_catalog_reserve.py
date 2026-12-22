@@ -119,14 +119,21 @@ def replay(scene, combat, manifest, bag, vendor, shop, material):
             db.execute(schema)
         db.commit()
         for offset, (index, offer) in enumerate(sorted(shop.offers.items())):
-            if offer.shop_type != PAVILION_SHOP_TYPE or offer.currency != SILVER_COIN or index != offer.item_id:
-                raise ValueError("Expected silver Pavilion offers indexed by item ID")
+            if offer.shop_type != PAVILION_SHOP_TYPE or index != offer.item_id:
+                raise ValueError("Expected Pavilion offers indexed by item ID")
             page = offset // rotation.page_size
             now = rotation.starts_at + page * rotation.period_seconds
             if offset % rotation.page_size == 0:
                 shown = displayed_items(shop.snapshot(db, role, PAVILION_SHOP_TYPE, now))
             if shown.get(index) != index:
                 yield {"item_id": index, "source_type": "reserve", "status": "missing", "reason": "Offer not displayed"}
+            elif offer.currency != SILVER_COIN:
+                yield {
+                    "item_id": index,
+                    "source_type": "reserve",
+                    "status": "missing",
+                    "reason": f"Silver sale does not fund currency {offer.currency}",
+                }
             else:
                 prices[offer.price].append((index, page, now))
         for price, candidates in prices.items():

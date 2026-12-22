@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 from prepare_catalog_reserve import build_reserve
 
+from pwm.game.global_common_limit_shop import parse_common_limit_shop
 from pwm.game.global_inventory import BagItem, BagProfile
 
 POLICY = {
@@ -43,6 +44,9 @@ def test_reserve_keeps_price_floors_and_spares_existing_paths():
         "source": "manual",
         "level_increment": 0,
         "requested": 90,
+        "silver": 200,
+        "currency": 0,
+        "rate": 1,
         "floors": {"wallet_credit": {"currency": 1, "amount": 20, "rate": 10, "silver": 200}},
         "raised_by": ["wallet_credit"],
         "price": 200,
@@ -77,6 +81,24 @@ def test_invalid_policy_rejected_even_with_empty_selection(change):
     """
     with pytest.raises(ValueError):
         build_reserve([], BagProfile(1, {}), SimpleNamespace(resale={}), POLICY | change)
+
+
+def test_reserve_rounds_up_only_after_applying_all_silver_floors():
+    """Convert to the actual virtual tender without undercutting a resale floor."""
+    rows = [{"item_id": i, "class_id": 1, "min_level": 7, "availability": {"status": "missing"}} for i in [3, 4, 5]]
+    bag = BagProfile(5, {i: BagItem(1, True) for i in (3, 4, 5)})
+    vendor = SimpleNamespace(resale={4: (0, 101), 5: (0, 100)})
+    policy = POLICY | {"currencies": {"4": 20, "5": 20}, "currency_rates": {"0": 1, "20": 10}}
+    report = {}
+    shop = parse_common_limit_shop(build_reserve(rows, bag, vendor, policy, pricing=report), bag)
+    assert shop.starting_zhenbao_coin == 0
+    assert [(o.currency, o.price) for o in shop.offers.values()] == [(0, 54), (20, 11), (20, 10)]
+    assert report["4"]["raised_by"] == ["resale"]
+    assert report["4"]["silver"] == 101 and report["4"]["rate"] == 10
+    assert report["4"]["currency"] == 20 and report["4"]["price"] == 11
+    for changes in ({"currencies": {"6": 1}}, {"currencies": {"4": False}}, {"currency_rates": {"0": 1}}):
+        with pytest.raises(ValueError):
+            build_reserve([], bag, vendor, policy | changes)
 
 
 def test_unpriced_currency_is_not_a_cheap_item():

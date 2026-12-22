@@ -83,8 +83,15 @@ first routing condition. Copy references, other types, the original-world
 flag, a different source class and an external block take precedence over
 automatic local loading, in that order. Compare `routing_counts` with
 `registered_by_route` to see which scenes have server profiles. The
-`unregistered_examples` field lists up to ten IDs per category. The
-`mission_copy_templates`, `practice_admission_templates` and
+`unregistered_examples` field lists up to ten IDs per category.
+`unselected_derivatives` lists every remaining derived scene, its source
+ID, the source routing category and whether that source has a registered
+profile. The selection reason uses the same routing rule as explicit
+`local_derivatives`: `local_source` is eligible, `missing_source` means
+the source row is absent, `nonlocal_source` means the row has another
+routing category, and `other_block` excludes the variant itself. This
+inventory reports routing eligibility before terrain and access checks.
+The `mission_copy_templates`, `practice_admission_templates` and
 `group_visit_templates` fields list registered destinations with restricted
 recovery. Local sources listed in `local_sources_as_copy_templates` or
 `local_sources_as_admission_templates` fail acceptance because ordinary public

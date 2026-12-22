@@ -48,6 +48,28 @@ def local_scene_sources(root):
     return rows, sources
 
 
+def derivative_selection_reason(key, rows, sources):
+    """Classify eligibility for the existing explicit local derivative selection.
+
+    Args:
+        key: Catalog scene ID.
+        rows: Validated numeric routing records by scene ID.
+        sources: Locally loadable primary source IDs.
+
+    Returns:
+        Local-source eligibility or the first condition preventing selection.
+    """
+    row = rows.get(key)
+    if row is None or scene_route(key, row) != "derived":
+        return "not_derivative"
+    if int(row["BlockID"]) != 0:
+        return "other_block"
+    source = int(row["SourceSceneClass"])
+    if source not in rows:
+        return "missing_source"
+    return "local_source" if source in sources else "nonlocal_source"
+
+
 def terrain_file_index(directory):
     """Group available navigation files by their case-insensitive name.
 
@@ -94,13 +116,7 @@ def discover_scenes(root, configured, grids, *, derivatives=()):
     if len(set(derivatives)) != len(derivatives) or existing.intersection(derivatives):
         raise ValueError("Duplicate local derivative")
     for key in derivatives:
-        row = rows.get(key)
-        if (
-            row is None
-            or scene_route(key, row) != "derived"
-            or int(row["BlockID"]) != 0
-            or int(row["SourceSceneClass"]) not in sources
-        ):
+        if derivative_selection_reason(key, rows, sources) != "local_source":
             raise ValueError(f"Invalid local derivative {key}")
     missing = (sources | set(derivatives)) - existing
     if not missing:

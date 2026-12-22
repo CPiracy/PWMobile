@@ -7,7 +7,7 @@ from pwm.config.mission_catalog import localized_rows, predecessor_links, read_m
 from pwm.config.mission_rules import SERVER_ACTION_TYPES
 from pwm.config.quests import Immediate
 from pwm.config.recovery import recovery_routes_enabled
-from pwm.config.scene_sources import local_scene_sources, scene_route
+from pwm.config.scene_sources import derivative_selection_reason, local_scene_sources, scene_route
 from pwm.config.trade_acceptance import limit_shop_coverage, storefront_gaps, system_market_coverage
 from pwm.config.trade_profiles import missing_currency_pairs, parse_trade_profiles, validate_trade_balances
 from pwm.events import record
@@ -66,10 +66,22 @@ def report_scene_coverage(root, registered, home, missions):
     routes = {key: scene_route(key, row) for key, row in rows.items()}
     counts = Counter(routes.values())
     examples = {}
+    unselected_derivatives = []
     for key in sorted(routes.keys() - configured):
         sample = examples.setdefault(routes[key], [])
         if len(sample) < 10:
             sample.append(key)
+        if routes[key] == "derived":
+            source = int(rows[key]["SourceSceneClass"])
+            unselected_derivatives.append(
+                {
+                    "class_id": key,
+                    "source_class_id": source,
+                    "source_route": routes.get(source),
+                    "selection_reason": derivative_selection_reason(key, rows, sources),
+                    "source_registered": source in registered,
+                }
+            )
     record(
         "acceptance_scene_coverage",
         state="mounted",
@@ -78,6 +90,7 @@ def report_scene_coverage(root, registered, home, missions):
         routing_counts=counts,
         registered_by_route=Counter(routes[key] for key in registered.keys() & routes.keys()),
         unregistered_examples=examples,
+        unselected_derivatives=unselected_derivatives,
         local_sources=len(sources),
         home_template=home.class_id if home is not None else None,
         mission_copy_templates=sorted(copy_templates),

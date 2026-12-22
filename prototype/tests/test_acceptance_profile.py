@@ -1397,6 +1397,54 @@ def test_admission_template_does_not_cover_a_permanent_source(tmp_path, capsys, 
     assert event["local_sources_as_admission_templates"] == ([candidate] if local_source else [])
 
 
+def test_scene_coverage_lists_unselected_derivative_sources(tmp_path, capsys):
+    """Distinguish optional local variants from aliases with unavailable sources."""
+    import json
+
+    from pwm.config.acceptance import acceptance_gaps
+    from pwm.game.global_game import Scene
+
+    header = "Id\tType\tIsOriginalWorldLoad\tCopySceneID\tSourceSceneClass\tBlockID\n"
+    rows = [
+        (11, 1, 1, 0, 11, 0),
+        (12, 1, 1, 0, 12, 0),
+        (13, 1, 1, 0, 13, 5),
+        (14, 1, 1, 7, 14, 0),
+        *[(key, 1, 1, 0, 11, 0) for key in range(50, 62)],
+        (62, 1, 1, 0, 12, 0),
+        (63, 1, 1, 0, 99, 0),
+        (64, 1, 1, 0, 13, 0),
+        (65, 1, 1, 0, 14, 0),
+        (66, 1, 1, 0, 50, 0),
+        (67, 1, 1, 0, 11, 7),
+        (68, 1, 1, 0, 11, 0),
+        (69, 1, 1, 0, 11, 0),
+    ]
+    path = tmp_path / "UpdateResPackage/ResData/EN/Table/SceneClass_JD.txt"
+    path.parent.mkdir(parents=True)
+    path.write_text(header + "".join("\t".join(map(str, row)) + "\n" for row in rows))
+    scene, selected, home = (Scene(key, (0, 0, 0)) for key in (11, 68, 69))
+    gaps = acceptance_gaps(scene, {"extra_scenes": [selected], "home_scene": home}, scene_root=tmp_path)
+    assert [gap for gap in gaps if "local source scene" in gap] == ["Missing local source scene 12"]
+    events = map(json.loads, capsys.readouterr().out.splitlines())
+    (event,) = (r for r in events if r["event"] == "acceptance_scene_coverage")
+    assert len(event["unregistered_examples"]["derived"]) == 10
+    derivatives = event["unselected_derivatives"]
+    assert [entry["class_id"] for entry in derivatives] == list(range(50, 68))
+    assert [
+        (entry["source_class_id"], entry["source_route"], entry["selection_reason"], entry["source_registered"])
+        for entry in derivatives
+    ] == [
+        *[(11, "local_source", "local_source", True) for _ in range(12)],
+        (12, "local_source", "local_source", False),
+        (99, None, "missing_source", False),
+        (13, "other_block", "nonlocal_source", False),
+        (14, "copy", "nonlocal_source", False),
+        (50, "derived", "nonlocal_source", False),
+        (11, "local_source", "other_block", True),
+    ]
+
+
 def test_mounted_acceptance_requires_verified_recovery_on_every_configured_scene(tmp_path):
     """Report unverified public, additional and home scenes before opening a mounted world.
 

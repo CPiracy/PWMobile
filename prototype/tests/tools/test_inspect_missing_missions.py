@@ -216,6 +216,60 @@ def test_reference_report_rejects_partially_defined_columns(catalog_root):
         missing_missions(catalog_root, read_mission_links(catalog_root), {11}, include_references=True)
 
 
+@pytest.mark.parametrize(
+    ("left", "right", "expected", "error"),
+    [
+        (("93", "701", "901"), ("93", "701", "901"), (93, 701, 901), None),
+        (("93", "701", "901"), ("093", "0701", "+901"), (93, 701, 901), None),
+        (("0", "-1", "0"), ("0", "-1", "0"), (None, None, None), None),
+        (("0", "-1", "0"), ("-0", "-01", "00"), (None, None, None), None),
+        (("93", "701", "901"), ("94", "701", "901"), None, "inconsistent MisBase records"),
+        (("93", "0", "-1"), ("93", "-1", "-1"), None, "inconsistent MisBase records"),
+        (None, None, None, None),
+        (None, ("93", "701", "901"), None, "inconsistent MisBase records"),
+        (("93", "701", "901"), None, None, "Inconsistent MisBase columns"),
+        (("93", "701", "901"), ("93",), None, "Missing or duplicate MisBase columns"),
+        (("93", "701", "901"), ("93", "", "901"), None, "Invalid MisBase field LogicID0"),
+        (("93", "701", "901"), ("93", "unknown", "901"), None, "Invalid MisBase field LogicID0"),
+    ],
+)
+def test_reference_locales_require_numeric_agreement(tmp_path, left, right, expected, error):
+    """Report agreed numeric references and reject incomplete or incompatible evidence.
+
+    Args:
+        tmp_path: Disposable directory for two synthetic localized tables.
+        left: Reference strings in the first table, or None for absent metadata.
+        right: Reference strings in the second table, or None for absent metadata.
+        expected: Normalized positive references, or None for an absent group.
+        error: Expected diagnostic for an inconsistent or malformed table.
+    """
+    header = "Id\tIsClientMis\tNextMisID0\tMisType\tLogicType\tAutoAccept\tAutoComit"
+    for language, refs in (("EN", left), ("RU", right)):
+        table = tmp_path / f"UpdateResPackage/ResData/{language}/Table/MisBase_JD.txt"
+        table.parent.mkdir(parents=True)
+        suffix = ("LimitID", "LogicID0", "BonusID")[: len(refs)] if refs is not None else ()
+        rows = [
+            ("11", "0", "21", "2", "3", "0", "0", *("1" for _ in suffix)),
+            ("21", "0", "0", "2", "3", "0", "0", *(refs or ())),
+        ]
+        table.write_text(
+            "\t".join((header, *suffix)) + "\n" + "".join("\t".join(row) + "\n" for row in rows),
+            encoding="utf-8",
+        )
+    catalog = read_mission_links(tmp_path)
+    if error is not None:
+        with pytest.raises(ValueError, match=error):
+            missing_missions(tmp_path, catalog, {11}, include_references=True)
+        return
+    report = missing_missions(tmp_path, catalog, {11}, include_references=True)
+    assert report["admission"] == "unverified"
+    (row,) = report["missions"]
+    normalized = (
+        dict(zip(("limit_id", "logic_id", "bonus_id"), expected, strict=True)) if expected is not None else None
+    )
+    assert row["references"] == normalized
+
+
 @pytest.mark.parametrize("include_references", [False, True])
 def test_cli_resolves_ordered_profile_documents(catalog_root, capsys, include_references):
     """Use the normal configuration loader and report JSON without opening listeners.

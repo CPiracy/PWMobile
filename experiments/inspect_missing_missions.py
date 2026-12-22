@@ -147,7 +147,7 @@ def missing_missions(
             {row["mission_id"] for row in rows},
             tuple(columns.values()),
             optional=True,
-            integers=True,
+            canonical_integers=True,
         )
         for row in rows:
             values = references.get(row["mission_id"])

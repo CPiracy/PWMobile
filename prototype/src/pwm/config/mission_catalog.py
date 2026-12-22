@@ -40,7 +40,7 @@ def integer_rows(reader, path, label, columns):
         yield row
 
 
-def localized_rows(root, table, keys, columns, *, optional=False, integers=False):
+def localized_rows(root, table, keys, columns, *, optional=False, integers=False, canonical_integers=False):
     """Select gameplay fields and require agreement between available languages.
 
     Args:
@@ -50,6 +50,7 @@ def localized_rows(root, table, keys, columns, *, optional=False, integers=False
         columns: Required numeric columns, excluding the row ID.
         optional: Permit absent rows or an entirely missing field group.
         integers: Validate every row before filtering the numeric catalog.
+        canonical_integers: Validate all integer cells and compare canonical decimal values.
 
     Returns:
         Selected numeric strings indexed by ID.
@@ -70,7 +71,7 @@ def localized_rows(root, table, keys, columns, *, optional=False, integers=False
                 continue
             if any(headers.count(name) != 1 for name in ("Id", *columns)):
                 raise ValueError(f"Missing or duplicate {table} columns in {path}")
-            records = integer_rows(reader, path, table, columns) if integers else reader
+            records = integer_rows(reader, path, table, columns) if integers or canonical_integers else reader
             for row in records:
                 key = row.get("Id")
                 if not key or not key.isdecimal() or (keys is not None and int(key) not in keys):
@@ -78,6 +79,8 @@ def localized_rows(root, table, keys, columns, *, optional=False, integers=False
                 if None in row:
                     raise ValueError(f"Extra {table} fields in {path}:{reader.line_num}")
                 values = {column: row.get(column) for column in columns}
+                if canonical_integers:
+                    values = {column: str(int(value)) for column, value in values.items()}
                 if int(key) in rows or (not all(values.values()) and (not optional or any(values.values()))):
                     raise ValueError(f"Invalid {table} row {key} in {path}")
                 rows[int(key)] = values

@@ -1,6 +1,7 @@
 """Verify the published original synthetic quest world and its full reward chain."""
 
 import json
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
@@ -9,6 +10,7 @@ from typer.testing import CliRunner
 
 from pwm import cli
 from pwm.api.local_world import LocalWorldServer
+from pwm.config.acceptance import acceptance_gaps
 from pwm.config.documents import ConfigFiles
 from pwm.config.scenario import resolve_scenario
 from pwm.config.world import game_options, parse_options
@@ -177,3 +179,60 @@ def test_original_quest_world_completes_each_reward_once(quest_profiles, tmp_pat
                     (972301, 2),
                     (972302, 1),
                 ]
+
+
+@pytest.mark.parametrize(
+    ("variant", "shortage"),
+    [
+        ("complete", False),
+        ("one_target", True),
+        ("later_gate", True),
+        ("shared_target", True),
+        ("two_per_defeat", False),
+        ("additional_line", False),
+        ("separate_exit", False),
+    ],
+)
+def test_original_quest_world_requires_enough_fixed_defeat_sources(quest_profiles, variant, shortage):
+    """Report only a proved shortage of defeats in an ordinary fixed scene.
+
+    Args:
+        quest_profiles: Published example inputs.
+        variant: Change one local target, objective or scene configuration.
+        shortage: Whether the ordinary scene cannot supply the required loot.
+    """
+    profiles, mask = quest_profiles
+    files = ConfigFiles.load(profiles)
+    _, args = parse_options(
+        ["--game-send-mask-file", str(mask)],
+        database=":memory:",
+        api_port=0,
+        game_port=0,
+        allow_registration=False,
+        require_game=True,
+        scenario=resolve_scenario(files),
+    )
+    primary, options = game_options(args)
+    combat = options["combat"]
+    if variant in {"one_target", "two_per_defeat", "additional_line", "separate_exit"}:
+        combat["targets"] = combat["targets"][:1]
+    if variant == "later_gate":
+        combat["targets"][1]["requires_mission"] = 7525
+    elif variant == "shared_target":
+        combat["targets"][1].pop("requires_mission")
+        combat["targets"][1]["shared_respawn_ms"] = 1000
+    elif variant == "two_per_defeat":
+        next(quest for quest in options["quest"] if quest["mission_id"] == 7524)["action"]["loot"]["per_defeat"] = 2
+    elif variant in {"additional_line", "separate_exit"}:
+        (room,) = options["extra_scenes"]
+        change = {"extra_lines": 1} if variant == "additional_line" else {"exit_to": primary.class_id}
+        options["extra_scenes"] = (replace(room, **change),)
+    gaps = acceptance_gaps(
+        primary, options, economy=files.model.economy, loot=files.model.loot, require_trade_catalogs=True
+    )
+    count_gaps = [gap for gap in gaps if "mission 7524" in gap and "loot units" in gap]
+    assert count_gaps == (
+        ["--game-combat: mission 7524 can supply at most 1 of 2 loot units from private defeats in scene 972001"]
+        if shortage
+        else []
+    )

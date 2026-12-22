@@ -1,6 +1,6 @@
 """Authored combat profiles for the local Global game server."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from graphlib import TopologicalSorter
 from random import random, randrange
@@ -654,28 +654,31 @@ def copy_victory_gaps(quest, destination, targets, *, scripted_quest=None):
     return gaps
 
 
-def mission_loot_gaps(missions, scenes, targets):
-    """Report loot objectives without any possible private defeat source.
+def mission_loot_gaps(missions, scenes, targets, *, fixed_instance_scenes=()):
+    """Report unreachable loot sources and proved shortages of one-time defeats.
 
     Shared targets skip mission defeat credit. A target gated by a mission
     completed on acceptance, a mandatory predecessor or a dependent mission
     cannot be defeated while the loot objective is active. Independent or
-    alternative gates may be compatible.
+    alternative gates may be compatible. In fixed instances, each compatible
+    private target adds at most one defeat, even across a restart.
+    Counting all compatible gates gives an upper bound on the available credit.
 
     Args:
         missions: Validated missions in prerequisite order.
         scenes: Configured scenes indexed by class ID.
         targets: Parsed combat targets indexed by scene and instance ID.
+        fixed_instance_scenes: Ordinary maps without another instance or reset route.
 
     Returns:
-        Strict acceptance diagnostics for objectives without a possible source.
+        Strict acceptance diagnostics for objectives without enough possible sources.
     """
-    sources = defaultdict(set)
+    sources = defaultdict(Counter)
     for scene in scenes.values():
         for actor in scene.npcs:
             target = targets.get((scene.class_id, actor.server_id))
             if target is not None and target.shared_respawn_ms is None:
-                sources[scene.class_id, actor.data_id].add(target.requires_mission)
+                sources[scene.class_id, actor.data_id][target.requires_mission] += 1
 
     order = {key: index for index, key in enumerate(missions)}
     gaps = []
@@ -683,30 +686,51 @@ def mission_loot_gaps(missions, scenes, targets):
         if mission.loot is None:
             continue
         gates = sources[mission.scene_class, mission.loot.npc_data_id]
-        if None in gates or mission.mission_id in gates:
+        direct = gates[None] + gates[mission.mission_id]
+        fixed_instance = mission.scene_class in fixed_instance_scenes
+        if direct and (not fixed_instance or direct * mission.loot.per_defeat >= mission.loot.count):
             continue
-        candidates = [missions[key] for key in gates if not missions[key].complete_on_accept]
+        candidates = [
+            missions[key]
+            for key in gates
+            if key is not None and key != mission.mission_id and not missions[key].complete_on_accept
+        ]
         prefix = (
             f"--game-combat: mission {mission.mission_id} has no possible private defeat source "
             f"for loot NPC {mission.loot.npc_data_id} in scene {mission.scene_class}"
         )
         if mission.start_professions:
-            missing = [
-                str(job)
-                for job in sorted(mission.start_professions)
-                if not any(
-                    has_prerequisite_route(gate, missions, order, profession=job, active_starter=mission.mission_id)
+            availability = {
+                job: direct
+                + sum(
+                    gates[gate.mission_id]
                     for gate in candidates
+                    if has_prerequisite_route(gate, missions, order, profession=job, active_starter=mission.mission_id)
                 )
-            ]
+                for job in sorted(mission.start_professions)
+            }
+            missing = [str(job) for job, defeats in availability.items() if not defeats]
             if missing:
                 gaps.append(f"{prefix} for professions " + ", ".join(missing))
-        elif not any(
-            not requires_predecessor(missions, mission.mission_id, gate.mission_id)
-            and not requires_predecessor(missions, gate.mission_id, mission.mission_id)
-            for gate in candidates
-        ):
-            gaps.append(prefix)
+        else:
+            defeats = direct + sum(
+                gates[gate.mission_id]
+                for gate in candidates
+                if not requires_predecessor(missions, mission.mission_id, gate.mission_id)
+                and not requires_predecessor(missions, gate.mission_id, mission.mission_id)
+            )
+            availability = {None: defeats}
+            if not defeats:
+                gaps.append(prefix)
+        if fixed_instance:
+            for job, defeats in availability.items():
+                units = defeats * mission.loot.per_defeat
+                if 0 < units < mission.loot.count:
+                    label = f" for profession {job}" if job is not None else ""
+                    gaps.append(
+                        f"--game-combat: mission {mission.mission_id} can supply at most {units} of {mission.loot.count} "
+                        f"loot units from private defeats in scene {mission.scene_class}{label}"
+                    )
     return gaps
 
 

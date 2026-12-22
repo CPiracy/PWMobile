@@ -214,7 +214,7 @@ def acceptance_gaps(
         gaps.append("Missing SkillXmlBase 9009 LoadTime or recovery_cast_fallback_ms")
     missions = parse_missions(options.get("quest") or None)
     parse_cultivation(options.get("cultivation"), missions)
-    admissions, _, visit_maps = scene_instance_routes(registered, missions)
+    admissions, copy_maps, visit_maps = scene_instance_routes(registered, missions)
     gaps.extend(practice_group_route_issues(registered, admissions, visit_maps))
     if scene_root is not None:
         gaps.extend(report_scene_coverage(scene_root, registered, home, missions))
@@ -368,7 +368,15 @@ def acceptance_gaps(
                     )
                 )
         if loot_missions:
-            gaps.extend(mission_loot_gaps(missions, registered, targets))
+            instance_maps = copy_maps | visit_maps | {admission.scene_class for admission in admissions.values()}
+            fixed_instances = {
+                key
+                for key, profile in registered.items()
+                if key not in instance_maps
+                and getattr(profile, "supports_public_lines", False)
+                and not getattr(profile, "extra_lines", 0)
+            }
+            gaps.extend(mission_loot_gaps(missions, registered, targets, fixed_instance_scenes=fixed_instances))
     if gate is not None and gate.required_mission is not None:
         required = missions[gate.required_mission]
         order = {key: index for index, key in enumerate(missions)}

@@ -13,7 +13,7 @@ QUEST = {
     "mission_id": 901,
     "scene_class": 11,
     "npc": GUIDE,
-    "action": {"loot": {"npc_data_id": 2002, "count": 2, "per_defeat": 1}},
+    "action": {"loot": {"npc_data_id": 2002, "count": 1, "per_defeat": 1}},
 }
 ROOT = dict(QUEST, mission_id=898, action={"position": [0, 0, 0], "radius": 1}, prerequisite_id=None)
 PREVIOUS = dict(ROOT, mission_id=900, prerequisite_id=898)
@@ -194,6 +194,46 @@ def test_starter_loot_requires_a_gate_compatible_with_the_active_objective(block
     }
     gaps = acceptance_gaps(scene, options)
     assert any("mission 901 has no possible private defeat source" in gap for gap in gaps) is not possible
+
+
+def test_starter_loot_capacity_respects_the_profession_of_a_gated_source():
+    """Only add a second gated defeat for the profession admitted by that gate."""
+    scene = Scene(
+        11,
+        (0, 0, 0),
+        start_professions=(1, 2),
+        npcs=(SceneNpc(1002, 2002, (1, 0, 0), 1, 2), SceneNpc(1003, 2002, (2, 0, 0), 1, 2)),
+    )
+    starter = dict(
+        QUEST,
+        npc=None,
+        start_professions=[1, 2],
+        turn_in_npc=GUIDE,
+        action={"loot": {"npc_data_id": 2002, "count": 2, "per_defeat": 1}},
+    )
+    gate = dict(
+        ROOT,
+        mission_id=899,
+        prerequisite_id=898,
+        npc=None,
+        action={"position": [0, 0, 0], "radius": 1, "requires_interaction": True},
+        client_accept={"logic_id": 900001, "min_level": 1, "profession": 1},
+        turn_in_npc=GUIDE,
+    )
+    options = {
+        "quest": [starter, ROOT, gate],
+        "combat": {
+            "attacks": [ATTACK],
+            "targets": [
+                dict(TARGET, requires_mission=901),
+                dict(TARGET, server_id=1003, requires_mission=gate["mission_id"]),
+            ],
+        },
+    }
+    gaps = [gap for gap in acceptance_gaps(scene, options) if "loot units" in gap]
+    assert gaps == [
+        "--game-combat: mission 901 can supply at most 1 of 2 loot units from private defeats in scene 11 for profession 2"
+    ]
 
 
 @pytest.mark.parametrize("kind", ["loot", "battle"])

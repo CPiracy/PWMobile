@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from rich.text import Text
 from typer.testing import CliRunner
 
 from pwm import cli
@@ -217,12 +218,12 @@ def test_acceptance_check_reports_invalid_configured_cdn_root(tmp_path, monkeypa
         ["--config", str(server), "--config", str(owner), "--config", str(profile), "--check-acceptance-profile"],
     )
     assert result.exit_code == 2, result.output
-    message = "".join(result.output.replace("│", "").split())
-    assert str(owner) in message and "server.cdn_root" in message, result.output
+    message = "".join(Text.from_ansi(result.output).plain.replace("│", "").split())
+    assert "".join(str(owner).split()) in message and "server.cdn_root" in message, result.output
     if case == "invalid_name":
         assert "bad" in message and "volume" in message and "\x00" not in result.output
     else:
-        assert str(target) in message, result.output
+        assert "".join(str(target).split()) in message, result.output
     assert not (tmp_path / "state.db").exists()
     start.assert_not_called()
 

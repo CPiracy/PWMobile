@@ -174,6 +174,26 @@ class Wait(Model):
     countdown_seconds: Id
 
 
+class Speak(Model):
+    """Objective completed by dialogue with the delivery contact."""
+
+    speak: bool
+
+    @model_validator(mode="after")
+    def requires_dialogue(self):
+        """Require a genuine NPC dialogue objective.
+
+        Returns:
+            The validated speaking objective.
+
+        Raises:
+            ValueError: Dialogue was disabled.
+        """
+        if not self.speak:
+            raise ValueError("A speaking objective requires speak=true")
+        return self
+
+
 class Immediate(Model):
     """Objective completed at acceptance."""
 
@@ -200,7 +220,7 @@ class Quest(Model):
     scene_class: Id
     mission_id: MissionId
     npc: Contact | NullMarker
-    action: Copy | Loot | Reach | Wait | Immediate
+    action: Copy | Loot | Reach | Wait | Speak | Immediate
     experience: Balance | None = None
     items: list[ItemAmount] | None = None
     turn_in_npc: Destination | None = None

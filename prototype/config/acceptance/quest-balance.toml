@@ -759,3 +759,19 @@ return = { experience = 0, silver = 2 }
 
 # One local catch at the mounted underwater point. Return and report to the giver.
 5607 = { script_id = 4736, time_limit_seconds = 1200 }
+
+# Unlinked conversations start at the mounted recipient. Speak to the actual NPC
+# before reporting back. The two follow-ups keep their catalogue prerequisites.
+2481 = { open_at_delivery = true }
+2730 = { open_at_delivery = true }
+2790 = { open_at_delivery = true }
+2836 = { open_at_delivery = true }
+2902 = { open_at_delivery = true }
+2985 = { open_at_delivery = true }
+2996 = { open_at_delivery = true }
+3463 = { open_at_delivery = true }
+4139 = { open_at_delivery = true }
+4140 = { dialogue = true }
+4250 = { open_at_delivery = true }
+4795 = { open_at_delivery = true }
+4796 = { dialogue = true }

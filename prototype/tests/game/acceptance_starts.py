@@ -31,6 +31,7 @@ from pwm.game.global_inventory import load_bag
 from pwm.game.global_missions import (
     MISSION_ABANDON,
     MISSION_ABANDON_RESULT,
+    MISSION_OPERATE_NPC,
     MISSION_PARAM,
     MISSION_SPECIAL_OPERATE,
     MISSION_STATE,
@@ -256,7 +257,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
         rules = read_mission_rules(args.game_mission_rules)
         rows = read_mission_server_rows(args.game_profession_cdn_root)
         selected_rules = select_mission_rules(rows, rules)
-    independent = [key for key, rule in selected_rules.items() if rule.open_at_npc]
+    independent = [key for key, rule in selected_rules.items() if rule.open_at_npc or rule.open_at_delivery]
     accounts.update({f"offer{key}": f"local-independent-offer-{key}-synthetic" for key in independent})
     case = fixture.GlobalGameTest()
     case.database = tmp_path / "starts.sqlite3"
@@ -834,6 +835,18 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                 saved, deadline = complete_story_copy(client, state, mission, scene)
             elif mission.copy_scene:
                 saved, deadline = defeat_copy_targets(client, state, mission, scene)
+            elif mission.speak:
+                contact = mission.turn_in_npc
+                saved = walk_area(client, state, scene, saved, contact.area)
+                (actor,) = (
+                    npc
+                    for npc in scene.npcs
+                    if npc.data_id == contact.data_id and npc.position[::2] == contact.area.position[::2]
+                )
+                client.send(
+                    MISSION_OPERATE_NPC, integer(1, mission.mission_id) + integer(3, 3) + integer(4, actor.server_id)
+                )
+                assert wait_for(client, MISSION_STATE) == {1: mission.mission_id, 2: 0, 3: 2}, state
             elif mission.loot:
                 saved = defeat_targets(client, state, mission, scene, saved)
             elif not ready:

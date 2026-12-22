@@ -186,3 +186,21 @@ def test_balance_requires_the_reviewed_waypoint(report, plan, point):
     del plan["offers"]["22"]["reach_point"]
     with pytest.raises(ValueError, match="Unsupported"):
         compile_balance(report, plan)
+
+
+def test_balance_requires_dialogue_for_a_delivery_offer(report, plan):
+    """Distinguish a conversation from a task ready on acceptance.
+
+    Args:
+        report: Numeric references for the local profile.
+        plan: Local playtest choices.
+    """
+    plan["offers"]["20"] = {"open_at_delivery": True}
+    rule = compile_balance(report, plan)["rules"][0]
+    assert rule["action"] == {"speak": True}
+    assert rule["open_at_delivery"]
+    plan["offers"]["20"] = {"dialogue": True}
+    assert compile_balance(report, plan)["rules"][0]["action"] == {"speak": True}
+    plan["goals"][0]["kind"] = "deliver"
+    with pytest.raises(ValueError, match="Unsupported"):
+        compile_balance(report, plan)

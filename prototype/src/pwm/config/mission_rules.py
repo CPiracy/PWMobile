@@ -15,7 +15,7 @@ from pwm.config.mission_catalog import (
     unconditional_predecessors,
 )
 from pwm.config.profile_fields import Balance, Count, Distance, Id, ItemAmount
-from pwm.config.quests import ClientAccept, Copy, DistinctIds, Immediate, MissionId, Wait
+from pwm.config.quests import ClientAccept, Copy, DistinctIds, Immediate, MissionId, Speak, Wait
 from pwm.config.scenario import decode_nulls
 from pwm.config.starter_missions import fixed_reward, grounded_objective, mission_documents
 from pwm.events import record
@@ -96,10 +96,11 @@ class Rule(Model):
     logic_id: Id
     mission_id: MissionId | None = None
     bonus_id: Id | None = None
-    action: LootAction | ReachAction | Copy | Immediate | Wait | SubmergedInteraction
+    action: LootAction | ReachAction | Copy | Immediate | Wait | SubmergedInteraction | Speak
     client_accept: ClientAccept | None = None
     open_at_npc: bool = False
     correct_contact_height: Literal["giver", "delivery", "both"] | None = None
+    open_at_delivery: bool = False
     client_copy: bool = False
     client_action: bool = False
     client_steps: Annotated[DistinctIds, Field(min_length=1)] | None = None
@@ -135,6 +136,7 @@ SERVER_ACTION_TYPES = {
     Copy: ((2, 7),),
     Immediate: ((2, 3), (4, 3)),
     Wait: ((2, 12), (4, 12)),
+    Speak: ((2, 3), (3, 3), (4, 3)),
 }
 
 
@@ -265,6 +267,10 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
         for key, trigger in triggers.items():
             if trigger["AutoAcceptTrigerType"] != "1":
                 raise ValueError(f"Unsupported automatic trigger for mission {key}")
+    delivery_roots = {key for key, rule in selected.items() if rule.open_at_delivery}
+    delivery_triggers = (
+        localized_rows(root, "MisBase", delivery_roots, ("AutoAcceptTrigerType",)) if delivery_roots else {}
+    )
     placements = read_mission_contacts(root, selected.keys())
     contacts = {
         int(row[prefix + "NpcDataID"])
@@ -296,7 +302,9 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
     for key in TopologicalSorter(incoming).static_order():
         if key in resolved:
             continue
-        if key not in selected or (not incoming[key] and not selected[key].open_at_npc):
+        if key not in selected or (
+            not incoming[key] and not (selected[key].open_at_npc or selected[key].open_at_delivery)
+        ):
             raise ValueError(f"Missing prerequisite route for mission rule {key}")
         rule, row, placement = selected[key], rows[key], placements[key]
         parents = sorted(incoming[key])
@@ -306,6 +314,21 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
         side_job = catalog[key][2][0] == 4
         if rule.open_at_npc and (incoming[key] or rule.mission_id is None or not side_job):
             raise ValueError(f"Independent NPC mission {key} requires an explicit, unlinked side job")
+        if rule.open_at_delivery and (
+            rule.open_at_npc
+            or incoming[key]
+            or rule.mission_id is None
+            or catalog[key][2] != (4, 3)
+            or not isinstance(rule.action, Speak)
+            or any(int(placement[field]) > 0 for field in ("AceptNpcSceneID", "AceptNpcDataID"))
+            or any(float(placement[f"AceptPos{axis}"]) != -1 for axis in "XYZ")
+            or delivery_triggers[key]["AutoAcceptTrigerType"] not in ("0", "1")
+            or int(row["EventTriggerID"]) > 0
+            or int(row["ScriptID"]) > 0
+            or int(row["AutoAccept"]) != 0
+            or int(row["AutoComit"]) != 0
+        ):
+            raise ValueError(f"Independent delivery mission {key} requires an explicit ordinary dialogue side job")
         supported_types = SERVER_ACTION_TYPES[type(rule.action)]
         invitation_mode = rule.client_accept is not None
         automatic = rule.automatic_from is not None
@@ -368,14 +391,14 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
             raise ValueError(f"Unsupported authored action for mission {key}")
         if rule.client_steps and any(resolved[parent].get("auto_accept_next") == key for parent in parents):
             raise ValueError(f"Automatic acceptance conflicts with client steps for mission {key}")
-        city = int(placement["ComitNpcSceneID"] if giverless else placement["AceptNpcSceneID"])
+        city = int(placement["ComitNpcSceneID"] if giverless or rule.open_at_delivery else placement["AceptNpcSceneID"])
         if any(resolved[parent]["scene_class"] != city for parent in parents):
             raise ValueError(f"Unconfigured cross-map route for mission {key}")
         if any(int(placement[field]) for field in ("AceptIsFly", "ComitIsFly", "TarPosIsFly0")):
             raise ValueError(f"Unsupported flying objective for mission {key}")
         giver = (
             None
-            if giverless
+            if giverless or rule.open_at_delivery
             else contact(
                 key,
                 placement,
@@ -421,6 +444,10 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
                 allow_area=True,
                 correct_height=rule.correct_contact_height in ("delivery", "both"),
             )
+        if rule.open_at_delivery:
+            if "data_id" not in delivery:
+                raise ValueError(f"Missing delivery actor for mission {key}")
+            giver = delivery
         if rule.fallback_reward is not None:
             if int(row["BonusID"]) > 0:
                 raise ValueError(f"Fallback reward conflicts with bonus reference for mission {key}")
@@ -475,6 +502,22 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
             validate_copy_route(root, key, placement, scenes, city, copy, rule)
             mission["action"] = decode_nulls(rule.action.model_dump(exclude_none=True))
             professions = admitted
+        elif isinstance(rule.action, Speak):
+            if (
+                "data_id" not in delivery
+                or not direct_contact
+                or (
+                    int(placement["TarNpcSceneID0"]) > 0
+                    and (
+                        int(placement["TarNpcSceneID0"]) != city
+                        or any(
+                            float(placement[f"TarPos{axis}0"]) != float(placement[f"ComitPos{axis}"]) for axis in "XZ"
+                        )
+                    )
+                )
+            ):
+                raise ValueError(f"Invalid dialogue contact for mission {key}")
+            mission["action"] = rule.action.model_dump()
         elif isinstance(rule.action, (Immediate, Wait)):
             if (isinstance(rule.action, Immediate) and not rule.action.complete_on_accept) or "data_id" not in delivery:
                 raise ValueError(f"Invalid acceptance or countdown objective for mission {key}")

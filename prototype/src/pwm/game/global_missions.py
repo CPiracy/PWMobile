@@ -283,6 +283,7 @@ class MissionProfile:
     prerequisite_any_of: tuple[int, ...] = ()
     excluded_missions: tuple[int, ...] = ()
     allow_npc_talk: bool = False
+    speak: bool = False
 
     @property
     def prerequisites(self):
@@ -901,6 +902,7 @@ def parse_mission(profile, previous_mission_id):
     copy_scene = None
     complete_on_accept = False
     countdown_seconds = None
+    speak = False
     if action.keys() == {"loot"}:
         values = action["loot"]
         if (
@@ -1003,6 +1005,11 @@ def parse_mission(profile, previous_mission_id):
         )
     elif action.keys() == {"complete_on_accept"} and action["complete_on_accept"] is True:
         complete_on_accept = True
+    elif action.keys() == {"speak"} and action["speak"] is True:
+        if turn_in_npc is None or turn_in_npc.data_id is None or turn_in_npc.scene_class != scene_class:
+            raise ValueError("A speaking objective requires a local delivery NPC")
+        area = turn_in_npc.area
+        speak = True
     elif action.keys() == {"countdown_seconds"}:
         countdown_seconds = action["countdown_seconds"]
         if not positive_item_integer(countdown_seconds):
@@ -1080,7 +1087,8 @@ def parse_mission(profile, previous_mission_id):
         prerequisite_id,
         items=tuple((item["item_id"], item["quantity"]) for item in items),
         requires_interaction=requires_interaction,
-        allow_npc_talk=allow_npc_talk,
+        allow_npc_talk=allow_npc_talk or speak,
+        speak=speak,
         silver=silver,
         skill_soul=skill_soul,
         loot=loot,

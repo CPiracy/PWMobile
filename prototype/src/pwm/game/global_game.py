@@ -10960,23 +10960,26 @@ class GameHandler(BaseRequestHandler):
             diagnose_request(self.server, MISSION_OPERATE_NPC, "scene_not_ready")
             return
         actor = next((npc for npc in self.scene.npcs if npc.server_id == fields[4]), None)
+        contact = quest.turn_in_npc if quest.speak else quest.npc
         if (
             quest.scene_class != self.scene.class_id
             or actor is None
-            or actor.data_id != quest.npc.data_id
+            or actor.data_id != contact.data_id
             or actor.position[::2] != quest.action.position[::2]
             or not self.scene.reaches_objective(actor.position, quest.action)
         ):
             diagnose_request(self.server, MISSION_OPERATE_NPC, "wrong_contact")
             return
-        if not quest.npc.area.contains(self.position) or not quest.action.contains(self.position):
+        if not contact.area.contains(self.position) or not quest.action.contains(self.position):
             diagnose_request(self.server, MISSION_OPERATE_NPC, "out_of_range")
             return
         if not self.scene.reaches_objective(self.position, quest.action):
             diagnose_request(self.server, MISSION_OPERATE_NPC, "path_blocked")
             return
         with self.server.world.transaction(write=True) as database:
-            updated = quest.advance(database, self.role_id, ACCEPTED, COMPLETED)
+            updated = (not quest.speak or quest.prerequisite_met(database, self.role_id)) and quest.advance(
+                database, self.role_id, ACCEPTED, COMPLETED
+            )
         if updated:
             self.publish_completed_mission(quest.mission_id)
             diagnose_request(self.server, MISSION_OPERATE_NPC, accepted_transition="accepted_to_completed")
@@ -20237,6 +20240,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 for quest in self.missions.values()
                 if quest.action is not None
                 and not quest.requires_interaction
+                and not quest.speak
                 and quest.scene_class == scene.class_id
                 and scene.reaches_objective(position, quest.action)
             )

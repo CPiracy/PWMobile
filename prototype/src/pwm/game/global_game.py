@@ -21414,7 +21414,8 @@ class GlobalGameServer(ThreadingTCPServer):
             if upgraded is not None:
                 pack, slot, stack, previous_level = upgraded
                 level = state["level"]
-                mission_store.extend_refinement(database, role_id, stack.guid, previous_level, level)
+                if self.refinement_missions:
+                    mission_store.extend_refinement(database, role_id, stack.guid, previous_level, level)
                 completed = [
                     mission.mission_id
                     for mission in self.refinement_missions

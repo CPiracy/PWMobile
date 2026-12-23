@@ -12,6 +12,7 @@ from pydantic import Field
 from pwm.config.base import Model, Name
 from pwm.config.mission_catalog import localized_rows, predecessor_links, profession_column
 from pwm.config.mission_dialogues import mounted_dialogue_events
+from pwm.config.mission_rules import travels_with_reporter
 from pwm.config.mission_training import training_route, training_script
 from pwm.config.profile_fields import Count, Id, IdKey
 from pwm.config.quests import DistinctIds, DistinctMissionIds, Instance
@@ -41,6 +42,7 @@ class Admissions(Model):
     """Supply only verified roots, missing gate data and unrecognized branch names."""
 
     transfer_after_report: bool = False
+    travel_with_reporter: bool = False
     independent: DistinctMissionIds = Field(default_factory=list)
     dialogue_events: DistinctMissionIds = Field(default_factory=list)
     professions: dict[Name, Count] = Field(default_factory=dict)
@@ -242,6 +244,14 @@ def resolve_routes(catalog, rows, policy, configured, *, root=None, steps=None):
     routes, auto_targets = {}, defaultdict(set)
     for key in sorted(rows):
         route = catalog_route(key, incoming[key], catalog, bridges.get(key), professions, rows[key])
+        if (
+            policy.travel_with_reporter
+            and route.source == "direct"
+            and len(route.parents) == 1
+            and not route.blocked
+            and travels_with_reporter(catalog[key][2], rows[key])
+        ):
+            route = replace(route, fields=route.fields | {"public_transfer": True})
         if (
             policy.transfer_after_report
             and route.source == "profession"

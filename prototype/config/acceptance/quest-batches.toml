@@ -6,6 +6,11 @@
 # A profession branch may carry a private report into a public city.
 # Require the same mounted script on both sides and the actual reporting NPC.
 transfer_after_report = true
+
+# Local travel policy. A public escort must start with the previous
+# report NPC and end in conversation with that actor on a second map.
+# Acceptance moves the role to the destination map's regular entry.
+travel_with_reporter = true
 # A listed self-event requires matching contact coordinates and NPC dialogue
 # membership in every mounted locale. The character must accept, speak and
 # deliver through the ordinary quest flow.

@@ -32,6 +32,7 @@ from pwm.config.mission_rules import (
     inspection_at_target,
     load_continuations,
     reports_at_target,
+    travels_with_reporter,
 )
 from pwm.config.quests import Copy, PaySilver, ReachLevel, RefineGear, Speak, Wait
 from pwm.config.scenario import resolve_scenario
@@ -166,6 +167,9 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
     delivery = int(row["ComitNpcDataID"])
     if goal.kind == "inspect" and (not automatic or pair != (4, 3) or not inspection_at_target(row)):
         raise ValueError("unverified_inspection")
+    shared_transfer = conditions.get("public_transfer", False)
+    if shared_transfer and (independent or goal.kind != "speak" or not travels_with_reporter(pair, row)):
+        raise ValueError("unverified_public_transfer")
     if "branch" in conditions and goal.kind != "clear_instance" and not (transfer or training):
         raise ValueError("profession_requires_copy")
     if interaction:
@@ -193,9 +197,13 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
             raise ValueError("missing_delivery")
         if giver <= 0 and not automatic and not (independent and goal.kind == "speak" and pair == (4, 3)):
             raise ValueError("missing_giver")
-        if giver > 0 and row["AceptNpcSceneID"] != row["ComitNpcSceneID"] and not transfer:
+        if giver > 0 and row["AceptNpcSceneID"] != row["ComitNpcSceneID"] and not (transfer or shared_transfer):
             raise ValueError("transfer")
-        if giver == delivery and any(float(row[f"AceptPos{axis}"]) != float(row[f"ComitPos{axis}"]) for axis in "XZ"):
+        if (
+            not shared_transfer
+            and giver == delivery
+            and any(float(row[f"AceptPos{axis}"]) != float(row[f"ComitPos{axis}"]) for axis in "XZ")
+        ):
             raise ValueError("moving_contact")
         point = None
         if goal.kind == "reach":

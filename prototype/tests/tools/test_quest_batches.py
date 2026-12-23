@@ -329,3 +329,32 @@ def test_report_transfer_preserves_branch_and_mounted_script(direct, profession)
     ]:
         route = resolve_routes(graph, {890: request}, gate, {40}, steps=steps | {40: source})[890]
         assert "script_id" not in route.fields
+
+
+def test_travel_with_reporter_requires_one_manual_intercity_talk(direct):
+    """Infer an authored transfer only when the same NPC escorts the role.
+
+    Args:
+        direct: A direct manual conversation between two ordinary contacts.
+    """
+    goal = Goal(ids=[21], kind="speak", pay="local")
+    graph = {20: (False, {"NextMisID0": 21}, (3, 3)), 21: (False, {}, (3, 3))}
+    row = direct | {"ComitNpcSceneID": "70", "TarNpcSceneID0": "70", "ComitNpcDataID": "300", "TarNpcDataID0": "300"}
+    policy = Admissions(travel_with_reporter=True)
+    route = resolve_routes(graph, {21: row}, policy, {20})[21]
+    assert route.fields == {"public_transfer": True}
+    offer = infer_offer(goal, (3, 3), row, independent=False, conditions=route.fields)
+    assert offer.public_transfer
+    assert offer_action(goal, offer) == {"speak": True}
+    with pytest.raises(ValueError, match="transfer"):
+        infer_offer(goal, (3, 3), row, independent=False)
+    for conflict in (
+        {"ComitNpcDataID": "301"},
+        {"TarNpcSceneID0": "40"},
+        {"AutoAccept": "1"},
+        {"ScriptID": "4"},
+        {"EventTriggerID": "21"},
+    ):
+        changed = row | conflict
+        route = resolve_routes(graph, {21: changed}, policy, {20})[21]
+        assert not route.fields.get("public_transfer")

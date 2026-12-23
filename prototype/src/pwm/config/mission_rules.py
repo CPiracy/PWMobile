@@ -116,6 +116,7 @@ class Dependencies(Model):
     open_at_npc: bool = False
     open_at_delivery: bool = False
     dialogue_event: bool = False
+    public_transfer: bool = False
     prerequisite_id: MissionId | None = None
     turn_in_trigger: Literal[3] | None = None
     prerequisite_any_of: Annotated[DistinctMissionIds, Field(min_length=1)] | None = None
@@ -358,6 +359,31 @@ def select_mission_rules(rows, rules, configured=()):
     return {key: selected[key] for key in rows if key in selected}
 
 
+def travels_with_reporter(pair, fields):
+    """Recognize a manual dialogue carried by the same actor between two maps.
+
+    Args:
+        pair: Mounted mission and logic types.
+        fields: Numeric flags, trigger and mounted contact fields.
+
+    Returns:
+        Whether the report and destination identify a single eligible escort.
+    """
+    return (
+        pair == (3, 3)
+        and fields["AutoAcceptTrigerType"] in ("0", "1")
+        and all(
+            int(fields[name]) == 0 for name in ("AutoAccept", "AutoComit", "AceptIsFly", "ComitIsFly", "TarPosIsFly0")
+        )
+        and all(int(fields[name]) <= 0 for name in ("ScriptID", "EventTriggerID", "LogicID1", "LogicID2"))
+        and int(fields["AceptNpcDataID"]) > 0
+        and fields["AceptNpcDataID"] == fields["ComitNpcDataID"] == fields["TarNpcDataID0"]
+        and fields["AceptNpcSceneID"] != fields["ComitNpcSceneID"] == fields["TarNpcSceneID0"]
+        and min(int(fields[name]) for name in ("AceptNpcSceneID", "ComitNpcSceneID")) > 0
+        and all(float(fields["ComitPos" + axis]) == float(fields[f"TarPos{axis}0"]) for axis in "XZ")
+    )
+
+
 def reports_at_target(placement):
     """Recognize a local search with no separate delivery position or actor.
 
@@ -419,7 +445,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
     manual_ids = {
         key
         for key, rule in selected.items()
-        if rule.open_at_delivery or (rule.report_at_area and catalog[key][2] == (4, 5))
+        if rule.open_at_delivery or rule.public_transfer or (rule.report_at_area and catalog[key][2] == (4, 5))
     }
     trials = {key: rule.client_steps for key, rule in selected.items() if rule.branch and rule.client_steps}
     trial_steps = {step for steps in trials.values() for step in steps}
@@ -750,7 +776,28 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
                 correct_height=rule.correct_contact_height in ("giver", "both"),
             )
         )
-        if rule.branch and isinstance(rule.action, Speak):
+        if rule.public_transfer:
+            destination = int(placement["ComitNpcSceneID"])
+            if (
+                len(parents) != 1
+                or not giver
+                or not isinstance(rule.action, Speak)
+                or rule.branch
+                or rule.client_steps
+                or rule.local_parents
+                or rule.move_recipient
+                or not travels_with_reporter(catalog[key][2], row | placement | triggers[key])
+                or not scenes[city].supports_public_return
+                or destination not in scenes
+                or not scenes[destination].supports_public_return
+                or not scenes[destination].accepts_entry_position(
+                    scenes[destination].spawn, scenes[destination].ground_profile
+                )
+            ):
+                raise ValueError(f"Incompatible public delivery for mission {key}")
+            giver["scene_class"] = city
+            city = destination
+        elif rule.branch and isinstance(rule.action, Speak):
             destination = int(placement["ComitNpcSceneID"])
             if (
                 len(parents) != 1
@@ -940,6 +987,8 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             mission["action"] = rule.action.model_dump(exclude_none=True)
             if rule.branch:
                 mission["transfer_profession"] = rule.branch.profession
+            elif rule.public_transfer:
+                mission["public_transfer"] = True
             if automatic_dialogue:
                 visit = automatic_dialogue_visit(
                     key, rule, placement, city, scenes, actors, resolved, parents, delivery, speech_step_placements

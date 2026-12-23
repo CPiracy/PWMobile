@@ -1,0 +1,6 @@
+# Use the mounted private scene and preserve its grounded entry.
+class_id = 258
+exit_to = 11
+move_speed = 3.6
+arrival_only = true
+return_to_source = true

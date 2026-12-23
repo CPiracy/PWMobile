@@ -238,3 +238,61 @@ def test_prepare_shared_arrival_profile(copy_tables, valid):
     assert scene.arrival_only and scene.exit_to == 17
     assert tuple(scene.spawn) == (0.25, 2.4, 0.25)
     assert scene.accepts_entry_position(scene.spawn, scene.ground_profile)
+
+
+@pytest.mark.parametrize(
+    ("height", "source", "expected"),
+    [(2.4, 17, 2.4), (1.8, 17, 2.5), (1.4, 17, None), (1.8, -1, None), (1.8, 18, None)],
+)
+def test_private_arrival_corrects_only_small_verified_height_errors(copy_tables, height, source, expected):
+    """Keep the original horizontal entry and allow only a unique nearby floor.
+
+    Args:
+        copy_tables: Synthetic copy with a registered entry surface.
+        height: Mounted entry height.
+        source: Mounted source scene.
+        expected: Expected entry height or None if the profile is invalid.
+    """
+    from prepare_mounted_copy_scene import copy_scene_profile
+
+    for path in copy_tables.rglob("SceneClass_JD.txt"):
+        path.write_text(path.read_text().replace("19\t2\t17", f"19\t2\t{source}").replace("\t2.4\t", f"\t{height}\t"))
+    layout = {
+        "class_id": 19,
+        "exit_to": 17,
+        "move_speed": 3.6,
+        "arrival_only": True,
+        "return_to_source": True,
+    }
+    if expected is None:
+        with pytest.raises(ValueError):
+            copy_scene_profile(copy_tables, layout)
+        return
+    scene = parse_scene(copy_scene_profile(copy_tables, layout))
+    assert scene.arrival_only and scene.exit_to == 17
+    assert tuple(scene.spawn) == (0.25, expected, 0.25)
+    assert scene.accepts_entry_position(scene.spawn, scene.ground_profile)
+
+
+def test_private_arrival_refuses_ambiguous_ground_correction(copy_tables):
+    """A height correction cannot choose between two mounted ground layers.
+
+    Args:
+        copy_tables: Synthetic catalog and an entry whose grid has two floors.
+    """
+    from prepare_mounted_copy_scene import copy_scene_profile
+
+    for path in copy_tables.rglob("SceneClass_JD.txt"):
+        path.write_text(path.read_text().replace("\t2.4\t", "\t1.8\t"))
+    maps = copy_tables / "SubResPackage" / "Map"
+    floor = struct.pack("<IBBHHHH", 0, 2, 0, 250, 200, 400, 350)
+    (maps / "trial.poles").write_bytes(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1, 0.5, 10, 2, 1) + floor * 2)
+    layout = {
+        "class_id": 19,
+        "exit_to": 17,
+        "move_speed": 3.6,
+        "arrival_only": True,
+        "return_to_source": True,
+    }
+    with pytest.raises(ValueError):
+        copy_scene_profile(copy_tables, layout)

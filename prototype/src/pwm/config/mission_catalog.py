@@ -429,6 +429,29 @@ def linearize_prerequisites(incoming, alternatives, *, existing=(), blocked=()):
     return result
 
 
+def private_arrival_point(ground, entry, scene_id):
+    """Keep the mounted entry or correct a nearby unambiguous floor.
+
+    Args:
+        ground: Navigation grid for the private scene.
+        entry: Mounted position in scene coordinates.
+        scene_id: Destination ID for diagnostics.
+
+    Returns:
+        The original position or its projection onto the only safe floor.
+
+    Raises:
+        ValueError: The entry is ambiguous, conditional or too far from the ground.
+    """
+    if ground.on_surface(entry):
+        return tuple(entry)
+    x, y, z = entry
+    heights = set(ground.surfaces_at(x, z))
+    if len(heights) != 1 or abs(min(heights) - y) > 1:
+        raise ValueError(f"Unverified mounted arrival height for scene {scene_id}")
+    return ground.resolve_entry((x, min(heights), z))
+
+
 def predecessor_links(catalog, keys):
     """Index all direct incoming links for the selected mission IDs.
 

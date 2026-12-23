@@ -1,0 +1,6 @@
+# Use the mounted private scene and its unique nearby floor for the entry.
+class_id = 256
+exit_to = 91
+move_speed = 3.6
+arrival_only = true
+return_to_source = true

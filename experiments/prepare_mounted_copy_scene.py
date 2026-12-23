@@ -10,7 +10,7 @@ import tomlkit
 from pydantic import Field, TypeAdapter
 
 from pwm.config.base import Model, read_profile_document
-from pwm.config.mission_catalog import localized_rows
+from pwm.config.mission_catalog import localized_rows, private_arrival_point
 from pwm.config.profile_fields import Distance, Id, Point
 from pwm.config.scenes import Portal
 from pwm.game.global_game import parse_scene
@@ -46,12 +46,13 @@ class Layout(Model):
 
 
 class ArrivalLayout(Model):
-    """Shared private journey destination with one public exit."""
+    """Private journey destination with one public exit."""
 
     class_id: Id
     exit_to: Id
     move_speed: Distance
     arrival_only: Literal[True]
+    return_to_source: bool = False
     mission_portal: list[Portal] = Field(default_factory=list)
 
 
@@ -70,8 +71,11 @@ def copy_scene_profile(root, layout):
         OSError: A required local terrain file cannot be read.
     """
     layout = TypeAdapter(Layout | ArrivalLayout).validate_python(layout)
-    shared_arrival = isinstance(layout, ArrivalLayout)
-    expected_source = -1 if shared_arrival else layout.source_scene
+    is_arrival = isinstance(layout, ArrivalLayout)
+    if is_arrival:
+        expected_source = layout.exit_to if layout.return_to_source else -1
+    else:
+        expected_source = layout.source_scene
     columns = ("Type", "SourceSceneClass", "CopySceneID", "ScenePolesInfo", "Entry_x", "Entry_y", "Entry_z")
     row = localized_rows(root, "SceneClass", {layout.class_id}, columns)[layout.class_id]
     if int(row["Type"]) != 2 or int(row["CopySceneID"]) <= 0 or int(row["SourceSceneClass"]) != expected_source:
@@ -82,7 +86,9 @@ def copy_scene_profile(root, layout):
         raise ValueError(f"Invalid mounted terrain for scene {layout.class_id}")
     ground = PoleGrid(poles.read_bytes())
     entry = [float(row[f"Entry_{axis}"]) for axis in "xyz"]
-    if shared_arrival:
+    if is_arrival:
+        if layout.return_to_source:
+            entry = list(private_arrival_point(ground, entry, layout.class_id))
         profile = dict(
             class_id=layout.class_id,
             exit_to=layout.exit_to,

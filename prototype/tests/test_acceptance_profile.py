@@ -949,9 +949,9 @@ def test_missing_continuation_types_are_refined_by_automatic_flags(tmp_path, cap
     )
     mission_chain_gaps(tmp_path, {11: SimpleNamespace(start_professions=(1,))})
     event = json.loads(capsys.readouterr().out)
-    assert event["missing_server_continuation_types"] == {"candidate": 9, "unsupported": 1}
+    assert event["missing_server_continuation_types"] == {"candidate": 10}
     assert event["candidate_modes"] == {
-        "manual": 2,
+        "manual": 3,
         "automatic_delivery": 1,
         "area_interaction": 1,
         "unsupported_trigger": 1,
@@ -960,6 +960,7 @@ def test_missing_continuation_types_are_refined_by_automatic_flags(tmp_path, cap
         "automatic_both": 2,
     }
     assert event["candidate_mode_examples"]["automatic_both"] == [12, 18]
+    assert event["candidate_mode_examples"]["manual"] == [13, 19, 22]
 
 
 def test_candidate_parent_coverage_counts_unique_missions_and_direct_links(tmp_path, capsys):
@@ -1864,13 +1865,16 @@ def test_portal_needs_a_mission_that_can_remain_accepted(action, issue):
     ("type_pair", "category"),
     [
         (None, "unknown"),
+        ((2, 2), "candidate"),
         ((2, 3), "candidate"),
         ((2, 6), "candidate"),
         ((2, 7), "candidate"),
         ((2, 12), "candidate"),
         ((2, 14), "unsupported"),
-        ((2, 13), "unsupported"),
+        ((2, 13), "candidate"),
         ((1, 3), "unsupported"),
+        ((3, 2), "unsupported"),
+        ((4, 2), "unsupported"),
         ((2, 5), "candidate"),
         ((4, 5), "candidate"),
         ((3, 3), "candidate"),

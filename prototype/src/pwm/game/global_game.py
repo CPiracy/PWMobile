@@ -11414,9 +11414,9 @@ class GameHandler(BaseRequestHandler):
                     self.pickup_attempt = None
                     record("game_mission_pickup_failed", role_id=self.role_id, reason=type(error).__name__)
                 return
-        if (selection := choice_interaction(payload)) is not None:
-            owner = self.server.missions.get(selection[0])
-            if owner is not None and owner.choice is not None:
+        choice_quests = getattr(self.server, "choice_quests", {})
+        if choice_quests and (selection := choice_interaction(payload)) is not None:
+            if (owner := choice_quests.get(selection[0])) is not None:
                 return self.select_mission_choice(owner, selection[1])
         mission_id = interaction_mission_id(payload)
         copy_quest = self.server.copy_event_quests.get(self.scene.class_id)
@@ -14913,6 +14913,7 @@ class GlobalGameServer(ThreadingTCPServer):
         for profile in profiles:
             if issue := global_jump.landing_issue(profile.jump_landing, self.missions, self.scene_players):
                 raise ValueError(f"Scene {profile.class_id} jump landing: {issue}")
+        self.choice_quests = {}
         self.pickup_quests = {}
         self.arrival_quests = {}
         self.arrival_walk_quests = {}
@@ -14944,6 +14945,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     )
                 ):
                     raise ValueError(f"Mission {quest.mission_id}: a local choice requires its public dialogue NPC")
+                self.choice_quests[quest.mission_id] = quest
             if quest.pickup_prerequisite is not None:
                 validate_pickup_scene(quest, self.scenes)
                 self.pickup_quests[quest.pickup_prerequisite.pickup_mission_id] = quest

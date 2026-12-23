@@ -608,6 +608,7 @@ class MissionProfile:
     read_message: bool = False
     personal_level_report: bool = False
     access: MissionAccess | None = None
+    public_walk_scene: int | None = None
 
     @property
     def transfers_on_accept(self):
@@ -1298,6 +1299,7 @@ def validate_arrival_walk(quest, scenes):
 def validate_public_walk(quest, scenes):
     """Require a checked public contact and surface movement objective.
 
+    The giver and objective may be in different public scenes.
     A swim-enabled public journey can finish at its mapped water surface.
     Deeper underwater objectives require their own interaction mechanism.
 
@@ -1315,7 +1317,6 @@ def validate_public_walk(quest, scenes):
         or not scene.supports_public_return
         or not scene.require_ground_contact
         or not scene.reaches_objective(quest.npc.area.position, quest.npc.area)
-        or not scene.reaches_objective(quest.action.position, quest.action)
         or sum(
             npc.data_id == quest.npc.data_id
             and npc.position[::2] == quest.npc.area.position[::2]
@@ -1325,6 +1326,15 @@ def validate_public_walk(quest, scenes):
         != 1
     ):
         raise ValueError("A public walking mission requires a checked public scene and ground contact")
+    scene = scenes.get(quest.public_walk_scene)
+    if (
+        scene is None
+        or scene.arrival_only
+        or not scene.supports_public_return
+        or not scene.require_ground_contact
+        or not scene.reaches_objective(quest.action.position, quest.action)
+    ):
+        raise ValueError("A public walking mission requires a checked public destination")
     x, y, z = quest.action.position
     if scene.ground.in_water(quest.action.position) and not (
         scene.allow_pole_swim and any(abs(y - surface) <= 0.001 for _, surface in scene.ground.water_layers(x, z))
@@ -1658,6 +1668,7 @@ def parse_mission(profile, previous_mission_id):
         "turn_in_on_move",
         "accept_in_arrival",
         "turn_in_on_public_move",
+        "public_walk_scene",
         "turn_in_on_defeat",
         "arrival_report",
         "transfer_profession",
@@ -1738,6 +1749,9 @@ def parse_mission(profile, previous_mission_id):
             "An automatic starting mission requires unique professions and no acceptance NPC or prerequisite"
         )
     public_move = profile.get("turn_in_on_public_move", False)
+    walk_scene = profile.get("public_walk_scene", scene_class if public_move else None)
+    if "public_walk_scene" in profile and (not public_move or type(walk_scene) is not int or walk_scene <= 0):
+        raise ValueError("A public walk destination requires a positive scene class and movement objective")
     turn_in_npc = (
         None
         if arrival_objective or read_message or personal_level_report or (public_move and "turn_in_npc" not in profile)
@@ -2315,6 +2329,7 @@ def parse_mission(profile, previous_mission_id):
         turn_in_on_move=turn_in_on_move,
         accept_in_arrival=accept_in_arrival,
         turn_in_on_public_move=public_move,
+        public_walk_scene=walk_scene,
         turn_in_on_defeat=turn_in_on_defeat,
         arrival_report=arrival_report,
         transfer_profession=transfer_profession,

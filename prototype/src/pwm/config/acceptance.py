@@ -369,8 +369,9 @@ def acceptance_gaps(
             if mission.npc is not None:
                 centers.append(("acceptance", mission.npc.scene_class, mission.npc.area))
             if mission.action is not None:
-                centers.append(("objective", mission.scene_class, mission.action))
-                destinations.add(mission.scene_class)
+                objective_scene = mission.public_walk_scene or mission.scene_class
+                centers.append(("objective", objective_scene, mission.action))
+                destinations.add(objective_scene)
             if mission.visit_before_speech is not None:
                 centers.append(("dialogue waypoint", mission.scene_class, mission.visit_before_speech))
             delivery = mission.turn_in_npc

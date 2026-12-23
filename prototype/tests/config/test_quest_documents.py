@@ -186,3 +186,25 @@ def test_inline_dialogue_objective_preserves_arrival_settings(enabled, tmp_path)
     mission = parse_missions(profile)[101]
     assert mission.allow_npc_talk is enabled
     assert mission.action.radius == 0.5
+
+
+def test_inline_quest_public_walk_destination_is_preserved(tmp_path):
+    """Preserve the authored destination scene independently of the giver.
+
+    Args:
+        tmp_path: Directory for the synthetic mission document.
+    """
+    source = tmp_path / "scenario.toml"
+    source.write_text(
+        "[[scenario.profiles.quest]]\n"
+        "scene_class=11\nnpc={data_id=1,position=[1,0,0],radius=1}\naction={complete_on_accept=true}\n"
+        "mission_id=101\n"
+        "[[scenario.profiles.quest]]\n"
+        "scene_class=11\nnpc={data_id=1,position=[1,0,0],radius=1}\n"
+        "action={position=[2,0,0],radius=1}\n"
+        "mission_id=102\nturn_in_on_public_move=true\npublic_walk_scene=12\n"
+    )
+    files = ConfigFiles.load([source])
+    missions = parse_missions(resolve_scenario(files)["game_quest"])
+    assert missions[102].scene_class == 11
+    assert missions[102].public_walk_scene == 12

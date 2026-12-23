@@ -15185,15 +15185,16 @@ class GlobalGameServer(ThreadingTCPServer):
                 self.arrival_walk_quests.setdefault(quest.scene_class, []).append(quest)
             if quest.turn_in_on_public_move:
                 validate_public_walk(quest, self.scenes)
-                if (
-                    quest.scene_class in admission_counts.keys() | copy_destinations | self.visit_maps
+                if any(
+                    scene_class in admission_counts.keys() | copy_destinations | self.visit_maps
                     or home_scene is not None
-                    and quest.scene_class == home_scene.class_id
+                    and scene_class == home_scene.class_id
                     or self.wedding_route is not None
-                    and self.scenes[quest.scene_class] is self.wedding_route[1]
+                    and self.scenes[scene_class] is self.wedding_route[1]
+                    for scene_class in (quest.scene_class, quest.public_walk_scene)
                 ):
                     raise ValueError("A public walking mission cannot require separate scene admission")
-                self.public_walk_quests.setdefault(quest.scene_class, []).append(quest)
+                self.public_walk_quests.setdefault(quest.public_walk_scene, []).append(quest)
             if quest.arrival_report:
                 validate_arrival_walk(quest, self.scenes)
                 if quest.remote_arrival_report:
@@ -20122,7 +20123,15 @@ class GlobalGameServer(ThreadingTCPServer):
                     not commit
                     or from_arrival
                     or from_interaction
-                    or not self.public_walk_contact(database, role, quest, contact_scene, quest.action, inclusive=False)
+                    or not self.public_walk_contact(
+                        database,
+                        role,
+                        quest,
+                        contact_scene,
+                        quest.action,
+                        inclusive=False,
+                        contact_scene_class=quest.public_walk_scene,
+                    )
                 ):
                     return None
             elif from_move:

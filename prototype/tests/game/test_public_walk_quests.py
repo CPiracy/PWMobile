@@ -209,3 +209,109 @@ def test_public_walk_requires_registered_actor():
     quest = parse_missions(quest_profile())[WALK]
     with pytest.raises(ValueError):
         validate_public_walk(quest, {scene.class_id: scene})
+
+
+def test_public_walk_in_another_scene_rewards_only_checked_movement(tmp_path):
+    """Keep the objective active through a map change and award only checked movement.
+
+    Args:
+        tmp_path: Isolated database reused after reconnecting.
+    """
+    source = scene_profile(False)
+    destination = replace(source, class_id=42, spawn=TARGET, npcs=())
+    quests = quest_profile()
+    quests[1]["public_walk_scene"] = destination.class_id
+    case = fixture.GlobalGameTest()
+    case.database = tmp_path / "journey.sqlite3"
+    options = dict(quest=quests, starting_stats=fixture.LAB_STARTING_STATS, extra_scenes=(destination,))
+    with case.serve(source, **options) as (web, game):
+        with case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
+            case.take(client, 10003)
+            role = case.create(client, "MapJourney")
+            case.read_scene(client, role, class_id=source.class_id)
+            client.send(10276, integer(1, 1))
+            client.send(1)
+            wait_for(client, 2)
+            client.send(11257, integer(1, PRIOR))
+            assert wait_for(client, 10482)[2] == 1
+            client.send(12895, integer(1, PRIOR))
+            assert wait_for(client, 12550) == {1: PRIOR, 2: 1}
+            client.send(11257, integer(1, WALK))
+            assert wait_for(client, 10482)[2] == 1
+            client.send(13032, position(TARGET))
+            client.send(1)
+            wait_for(client, 2)
+            with web.transaction() as database:
+                assert mission_store.mission_stage(database, role, WALK) == mission_store.ACCEPTED
+
+            assert tuple(game.role("local", role)[axis] for axis in "xyz") == TARGET
+            assert game.transfer_role("local", role, destination.class_id)
+            case.read_scene(client, role, class_id=destination.class_id, include_config=False)
+            client.send(13032, position((1.75, 4.0, 0.25)))
+            client.send(13032, position(TARGET))
+            client.send(10276, integer(1, 1))
+            client.send(1)
+            wait_for(client, 2)
+            with web.transaction() as database:
+                assert mission_store.mission_stage(database, role, WALK) == mission_store.ACCEPTED
+
+        with case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
+            case.take(client, 10003)
+            client.send(11271, integer(1, role))
+            assert case.take(client, 12354)[1] == 0
+            case.read_scene(client, role, class_id=destination.class_id)
+            client.send(10276, integer(1, 1))
+            client.send(1)
+            wait_for(client, 2)
+            client.send(12895, integer(1, WALK))
+            assert wait_for(client, 12550) == {1: WALK, 2: 0}
+            client.send(13032, position(TARGET))
+            client.send(1)
+            wait_for(client, 2)
+            with web.transaction() as database:
+                assert mission_store.mission_stage(database, role, WALK) == mission_store.ACCEPTED
+            client.send(13032, position((1.75, 4.0, 0.25)))
+            client.send(13032, position(TARGET))
+            assert wait_for(client, MISSION_STATE) == {1: WALK, 2: 0, 3: 2}
+            assert wait_for(client, 12550) == {1: WALK, 2: 1}
+            client.send(13032, position((1.75, 4.0, 0.25)))
+            client.send(13032, position(TARGET))
+            client.send(12895, integer(1, WALK))
+            assert wait_for(client, 12550) == {1: WALK, 2: 0}
+            with web.transaction() as database:
+                assert mission_store.mission_stage(database, role, WALK) == mission_store.TURNED_IN
+            assert game.role("local", role)["experience"] == 3
+
+
+@pytest.mark.parametrize("destination", [False, 0, -1, "42"])
+def test_public_walk_requires_valid_destination(destination):
+    """Reject invalid scene identifiers before registering the movement rule.
+
+    Args:
+        destination: Invalid explicit destination identifier.
+    """
+    profiles = quest_profile()
+    profiles[1]["public_walk_scene"] = destination
+    with pytest.raises(ValueError):
+        parse_missions(profiles)
+
+
+def test_public_walk_destination_requires_a_movement_objective():
+    """Reject a destination on an unrelated mission action."""
+    profiles = quest_profile()
+    profiles[0]["public_walk_scene"] = 42
+    with pytest.raises(ValueError):
+        parse_missions(profiles)
+
+
+def test_public_walk_requires_checked_public_destination():
+    """Reject missing and ungrounded destination scenes."""
+    source = scene_profile(False)
+    profiles = quest_profile()
+    profiles[1]["public_walk_scene"] = 42
+    walk = parse_missions(profiles)[WALK]
+    with pytest.raises(ValueError):
+        validate_public_walk(walk, {source.class_id: source})
+    target = replace(source, class_id=42, require_ground_contact=False)
+    with pytest.raises(ValueError):
+        validate_public_walk(walk, {source.class_id: source, target.class_id: target})

@@ -2007,6 +2007,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
         account, role, _, _, _, key = state
         scene = game.scenes[mission.scene_class]
         if mission.turn_in_on_return:
+            assert wait_for(client, 12550) == {1: mission.mission_id, 2: 1}, state
             client.send(12895, integer(1, mission.mission_id))
             assert wait_for(client, 12550) == {1: mission.mission_id, 2: 0}, state
             with web.transaction() as database:

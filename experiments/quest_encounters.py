@@ -70,6 +70,8 @@ def encounter_fields(key, actor, pair, row, route, gate):
     Raises:
         ValueError: The goal has extra requirements or lacks a complete admission rule.
     """
+    automatic = row["AutoComit"] == "1"
+    event = int(row["EventTriggerID"])
     if (
         pair != (2, 7)
         or route.source != "direct"
@@ -81,8 +83,17 @@ def encounter_fields(key, actor, pair, row, route, gate):
         or gate["any_of"] != list(route.parents)
         or row["AutoAccept"] != "0"
         or row["AutoAcceptTrigerType"] not in ("0", "1")
-        or row["AutoComit"] != "0"
-        or any(int(row[f]) > 0 for f in ("LogicID1", "LogicID2", "ScriptID", "EventTriggerID"))
+        or row["AutoComit"] not in ("0", "1")
+        or (not automatic and event > 0)
+        or (
+            automatic
+            and (
+                event != key
+                or row["AceptNpcDataID"] != row["ComitNpcDataID"]
+                or any(float(row["AceptPos" + axis]) != float(row["ComitPos" + axis]) for axis in "XYZ")
+            )
+        )
+        or any(int(row[f]) > 0 for f in ("LogicID1", "LogicID2", "ScriptID"))
         or any(row[f] != "0" for f in ("AceptIsFly", "ComitIsFly", "TarPosIsFly0"))
         or any(
             int(row[f]) <= 0
@@ -103,4 +114,5 @@ def encounter_fields(key, actor, pair, row, route, gate):
         entry_source="scene",
         return_point="giver",
         correct_contact_height="both",
+        **({"turn_in_on_return": True, "event_id": key} if automatic else {}),
     )

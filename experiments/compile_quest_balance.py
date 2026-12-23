@@ -51,6 +51,7 @@ class Offer(Dependencies):
     turn_in_on_move: bool = False
     turn_in_on_public_move: bool = False
     turn_in_on_defeat: bool = False
+    turn_in_on_return: bool = False
     arrival_report: bool = False
     defeat_spawn: list[Spawn | SourceSpawn] | None = None
     open_defeat_type: OpenDefeatType | None = None
@@ -248,10 +249,13 @@ def offer_action(goal, offer=None):
     if offer and offer.copy_scene:
         if goal.kind == "combat_encounter":
             trial = offer.copy_scene
+            required = {"entry_source", "return_point", "copy_scene", "correct_contact_height"}
+            if offer.turn_in_on_return:
+                required.update(("turn_in_on_return", "event_id"))
             if (
                 parameters
-                or offer.model_dump(exclude_defaults=True).keys()
-                != {"entry_source", "return_point", "copy_scene", "correct_contact_height"}
+                or offer.model_dump(exclude_defaults=True).keys() != required
+                or (offer.turn_in_on_return and offer.event_id not in goal.ids)
                 or offer.return_point != "giver"
                 or offer.correct_contact_height != "both"
                 or trial.model_dump(exclude_none=True).keys()

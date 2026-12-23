@@ -21,7 +21,7 @@ shared_copies = [1975]
 [encounters]
 hp = 40
 move_speed = 3.6
-actors = {"294" = 21001871}
+actors = {"294" = 21001871, "1985" = 21001881}
 
 # Complete missing professions from the basic skill slot and its linked hits.
 # Keep authored attacks intact. Test damage and timing match the starter trials.

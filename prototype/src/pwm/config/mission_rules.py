@@ -374,6 +374,7 @@ class Rule(Dependencies):
     turn_in_on_move: bool = False
     turn_in_on_public_move: bool = False
     turn_in_on_defeat: bool = False
+    turn_in_on_return: bool = False
     arrival_report: bool = False
     mounted_target_scene: int | None = None
     entry_source: Literal["catalog", "scene"] = "catalog"
@@ -433,6 +434,18 @@ class Rule(Dependencies):
             or not MissionAccess.parse(self.access, self.mission_id)
         ):
             raise ValueError("Mission access requires an explicit manual offer")
+        if self.turn_in_on_return and (
+            not isinstance(self.action, Copy)
+            or self.mission_id is None
+            or self.event_id != self.mission_id
+            or self.script_id
+            or self.client_steps
+            or self.automatic_from
+            or self.return_point != "giver"
+            or self.entry_source != "scene"
+            or self.correct_contact_height != "both"
+        ):
+            raise ValueError("An automatic copy return requires a dedicated self-event at the giver")
         if self.grounded_if_unspecified and (
             not isinstance(self.action, ReachAction)
             or self.action.reach.point != "target"
@@ -1698,6 +1711,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             != int(
                 rule.turn_in_on_interaction
                 or rule.story_entry
+                or rule.turn_in_on_return
                 or travel
                 or mount_ride
                 or arrival_walk
@@ -2079,6 +2093,8 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
                 contact_point = giver if rule.return_point == "giver" else delivery
                 copy.return_position = list(scenes[city].ground.resolve_entry(contact_point["position"]))
             validate_copy_route(root, key, placement, scenes, city, copy, rule)
+            if rule.turn_in_on_return:
+                mission["turn_in_on_return"] = True
             mission["action"] = decode_nulls(rule.action.model_dump(exclude_none=True))
             professions = admitted
         elif isinstance(rule.action, Speak):

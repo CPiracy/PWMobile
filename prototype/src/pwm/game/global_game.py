@@ -5639,7 +5639,6 @@ class GameHandler(BaseRequestHandler):
                 self.complete_arrival_missions()
             if first_ack:
                 self.complete_return_missions()
-            if first_ack:
                 if entry_bag is not None:
                     with self.send_lock:
                         pending_bag_updates = bool(self.entry_bag_updates)

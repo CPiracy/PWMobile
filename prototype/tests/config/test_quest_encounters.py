@@ -99,6 +99,33 @@ def test_encounter_needs_matching_admission(route, gate):
         encounters.encounter_fields(81, 3221, (2, 7), contacts(), route, gate)
 
 
+def test_automatic_return_requires_matching_report_and_event():
+    """Keep automatic settlement exclusive to the one public return contact."""
+    row = contacts(
+        AutoComit="1", EventTriggerID="81", ComitNpcDataID="302", ComitPosX="3", ComitPosY="8", ComitPosZ="2"
+    )
+    fields = encounters.encounter_fields(81, 3221, (2, 7), row, ROUTE, GATE)
+    goal = Goal(kind="combat_encounter", pay="elite", ids=[81])
+    offer = infer_offer(goal, (2, 7), row, independent=False, conditions=fields)
+    assert offer.turn_in_on_return and offer.event_id == 81
+    action = offer_action(goal, offer)
+    Rule(
+        mission_id=81,
+        limit_id=74,
+        logic_id=11,
+        action=action,
+        access=GATE,
+        turn_in_on_return=True,
+        event_id=81,
+        entry_source="scene",
+        return_point="giver",
+        correct_contact_height="both",
+    )
+    for changed in ({"ComitNpcDataID": "303"}, {"ComitPosX": "4"}, {"EventTriggerID": "82"}, {"AutoComit": "0"}):
+        with pytest.raises(ValueError, match="encounter"):
+            encounters.encounter_fields(81, 3221, (2, 7), row | changed, ROUTE, GATE)
+
+
 def test_encounter_offer_has_one_gated_battle():
     """Bind the mission opponent once and award no repeatable combat experience."""
     row = contacts()

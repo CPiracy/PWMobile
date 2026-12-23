@@ -114,6 +114,7 @@ class BalancePlan(Model):
 
     completion: dict[Name, Completion] | None = None
     payouts: dict[Name, FallbackReward]
+    cultivation_fallback: dict[IdKey, Id] = Field(default_factory=dict)
     goals: list[Goal]
     offers: Annotated[dict[IdKey, Offer], Field(min_length=1)]
 
@@ -414,6 +415,9 @@ def compile_balance(report, document):
             by_id[key] = goal
     if missing := by_id.keys() ^ {row["mission_id"] for row in rows}:
         raise ValueError(f"Balance coverage mismatch: {sorted(missing)}")
+    for key in plan.cultivation_fallback:
+        if int(key) not in by_id or by_id[int(key)].kind != "cultivation_rank":
+            raise ValueError(f"Rank assignment requires a cultivation goal for mission {key}")
     rewards, fallbacks = {}, {}
     for row in rows:
         key, bonus = row["mission_id"], row["bonus_id"]

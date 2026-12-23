@@ -70,6 +70,9 @@ ACTIONS = {
 }
 
 
+SKIP_ACTION_PREFIXES = ("dialogue_", "choice_", "catalog_turn_in_", "reviewed_dialogue_")
+
+
 def workshop_offer(key, goal, route, row, missions, workshop):
     """Match the first rank to the equipment and stone on the preceding report.
 
@@ -575,9 +578,7 @@ def assemble(baseline, document, admissions, profiles):
     open_defeats = plan_open_defeats(defeat_rows, scenes, objectives, policy.open_defeats)
     candidates, reasons = {}, {}
     for key in sorted(pending):
-        if (blocked := dependencies[key].blocked) and blocked.startswith(
-            ("dialogue_", "choice_", "catalog_turn_in_", "reviewed_dialogue_")
-        ):
+        if (blocked := dependencies[key].blocked) and blocked.startswith(SKIP_ACTION_PREFIXES):
             reasons[key] = blocked
             continue
         try:

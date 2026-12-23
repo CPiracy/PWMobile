@@ -831,6 +831,18 @@ visit_house = { proof = "Verify entry to eligible housing and count distinct req
 wait = { proof = "Reach the persisted server deadline after acceptance and report to the designated recipient.", required = ["seconds"] }
 watch_fireworks = { proof = "Remain in the viewing area until the assigned display reaches its completion event." }
 
+# Local rank assignments for missing trial links. Read thresholds and paths
+# from the mounted rank catalog. No rank assignment grants admission or XP.
+# The final neutral rank for 1954 is a playtest choice. Its translated name
+# can also describe two much later ranks on opposing paths.
+[cultivation_fallback]
+"338" = 1
+"358" = 1
+"377" = 1
+"2212" = 1
+"1953" = 2
+"1954" = 6
+
 # Conservative test values. Short contact, then travel bands at 4, 40 and 150 map units.
 # Checked walking distance takes precedence over straight-line estimates.
 # Two journeys over 300 units share a rate. Timed fishing adds a silver premium.

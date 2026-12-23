@@ -139,6 +139,9 @@ def attach(office, role_id):
 def snapshot(office, role_id):
     """Read the trial character's persisted exchange state together.
 
+    Select the journal for the latest attempt's start day, including an
+    unfinished attempt carried over across midnight.
+
     Args:
         office: Active trade office and its world.
         role_id: Synthetic character whose state is being checked.
@@ -152,18 +155,24 @@ def snapshot(office, role_id):
     with game.world.transaction() as database:
         role = owned_role(database, ACCOUNT, role_id)
         journal = mission_periods.CompletedStep
-        receipts = execute(
-            database,
-            select(journal.mission_id, journal.token_guid).where(
-                journal.role_id == role_id,
-                journal.family_id == family,
-            ),
-        ).fetchall()
+        state = mission_periods.latest(database, role_id, family)
+        receipts = (
+            execute(
+                database,
+                select(journal.mission_id, journal.token_guid).where(
+                    journal.role_id == role_id,
+                    journal.family_id == family,
+                    journal.start_day == state.start_day.isoformat(),
+                ),
+            ).fetchall()
+            if state is not None
+            else []
+        )
         return (
             load_bag(database, role_id),
             wallet_balance(database, role_id, SILVER_COIN, game.wallet_defaults[SILVER_COIN]),
             role["experience"],
-            mission_periods.latest(database, role_id, family),
+            state,
             dict(receipts),
         )
 

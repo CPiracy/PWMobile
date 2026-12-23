@@ -870,6 +870,80 @@ Use a full checkout with the protocol and progression test fixtures.
 A run with `-j3` can shorten the three independent scenarios on an idle
 host. Keep the full regression separate when checking network deadlines.
 
+### Rebuild and compare the quest world
+
+Run [prepare_quest_release.py](../../experiments/prepare_quest_release.py) from
+`prototype` in the activated environment. Use the same `BASE`, `MASK` and
+`CDN` as in [the initial build](#price-and-release-local-npc-jobs).
+Set `PREVIOUS` to an audited batch directory, such as the preceding release's
+`batch/`. The comparison needs its balance, batch and audit. For a first
+build without an audited package use [the individual steps](#admit-npc-jobs-in-batches).
+
+Use the matching local numeric reference package (`APK`) and table field
+declarations (`SCHEMA`) for missing tables. The server reads its mounted
+resources first. The offline checks compare shared fields before using a
+reference. Keep these inputs and the generated reports outside the repository.
+The comparison hashes the exact schema input. Keep the same declarations for
+repeat builds, including `LevelUp` for the optional experience review.
+
+```bash
+set -euo pipefail
+out=$(mktemp -d)
+release="$out/release"
+extra=("$MASK" "$BASE/vendor-trade.toml" "$BASE/acceptance-extra-shops.toml" "$BASE/acceptance-stone-exchanges.toml")
+args=()
+for file in "${extra[@]}"; do args+=(--profile "$file"); done
+python ../experiments/prepare_quest_release.py --apk "$APK" --schema - \
+    --maps "$BASE/maps.toml" --missions "$BASE/lab-missions.toml" \
+    --previous "$PREVIOUS" --policy-dir config/acceptance --level 4 \
+    --output-dir "$release" "${args[@]}" < "$SCHEMA"
+batch="$release/batch"
+review="$release/review"
+world=("$batch/maps.toml" "$batch/lab-missions.toml" "${extra[@]}")
+export PWM_ACCEPTANCE_PROFILE=$(IFS=:; echo "${world[*]}")
+```
+
+The original scenario selects the mounted root. The command checks the previous
+target positions, prepares the [admission policy](acceptance/quest-access.toml)
+and builds passes until the next pass adds no offers. It loads the result,
+recomputes the source conditions and compares the two inventories. A lost
+offer, failed check or source disagreement prevents publication. Use a new
+destination on each run. Keep its relative location to the original resources.
+
+- Read `comparison.json` for additions, removals, changed rules and payouts.
+- Inspect `review/catalog.json` for each ID's stage, action, constraints and
+  evidence. `loaded` means the loader found the offer. A `draft` is a held rule.
+  An `unbound` goal still needs an action binding. Only the server tests can
+  show which of the loaded missions a specific role actually delivered.
+- Keep `gates/admission-review.toml`, `review/review.toml`, and the two
+  reserve files out of the launch profile. They contain overlapping evidence.
+  The loaded world uses `batch/maps.toml` and `batch/lab-missions.toml`.
+- Treat `review/targets.json` entries under `client_copies` as intermediate
+  steps. A shared actor and callback identify a group for investigation.
+  They do not prove a spawn, a kill or an additional reward.
+
+Run the server scenarios in a separate directory. These tests use independent
+databases. Use one log per scenario and preserve order across reconnects.
+
+```bash
+reports="$out/tcp"
+mkdir "$reports"
+make -j3 acceptance-coverage EXTRA_SHOPS=1 REPORTS="$reports"
+logs=()
+for suite in activities direct restart; do logs+=(--log "$reports/acceptance-$suite.log"); done
+python ../experiments/quest_access_replay.py --package "$batch" \
+    --admissions "$review/admission-checks.json" "${logs[@]}" > "$out/replay.json"
+python ../experiments/quest_reward_replay.py --package "$batch" \
+    --baseline "$release/base.json" "${logs[@]}" > "$out/receipts.json"
+```
+
+Pass `--rates` with a separate TOML file to the last command to test a change
+such as `[local]` followed by `silver = 4`. A fixed history keeps choices and
+purchase order constant. An increase can change eligibility in real play.
+The [v6 review](../../research/quest-batch-v6.md) includes the observed limits.
+Run the [strict check](#price-and-release-local-npc-jobs) separately before
+using a batch as a complete world.
+
 ### Draft an author worklist
 
 From `prototype`, turn an existing JSON report produced with `--references`

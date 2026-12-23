@@ -2197,7 +2197,12 @@ class Scene:
 
     @property
     def supports_public_recovery(self):
-        """Identify open maps without a separate exit, instance or outcome."""
+        """Identify public maps permitting the ordinary recovery skill."""
+        return self.supports_public_return and not self.mission_portal
+
+    @property
+    def supports_public_return(self):
+        """Identify ordinary public maps allowing a previously admitted role to return."""
         return not (
             self.exit_to is not None
             or self.copy_deadline is not None
@@ -2210,7 +2215,6 @@ class Scene:
             or self.practice_maze
             or self.practice_admission is not None
             or self.wedding_scene_class is not None
-            or self.mission_portal
         )
 
     def accepts_saved_position(self, position, ground_profile):
@@ -12082,14 +12086,18 @@ class GameHandler(BaseRequestHandler):
                 return
             saved_class = role["scene_class"]
         home = self.server.home_scene
+        arrival_return = None
         if (
             saved_class is not None
             and saved_class not in self.server.scenes
             and (home is None or home.class_id != saved_class)
         ):
-            record("game_saved_scene_unavailable", role_id=role_id, scene_class=saved_class)
-            self.reply(SELECT_ROLE_RESULT, command_type(SELECT_ROLE_RESULT)(f1=1))
-            return
+            with self.server.world.transaction() as database:
+                arrival_return = self.server.removed_arrival_return(database, role)
+            if arrival_return is None:
+                record("game_saved_scene_unavailable", role_id=role_id, scene_class=saved_class)
+                self.reply(SELECT_ROLE_RESULT, command_type(SELECT_ROLE_RESULT)(f1=1))
+                return
         if self.role_id is not None and self.role_id != role_id:
             self.server.clear_world_chat_links_for_handler(self)
         if self.server.shop is not None and self.server.shop.buyback:
@@ -12102,7 +12110,10 @@ class GameHandler(BaseRequestHandler):
         self.set_scene_player(None)
         self.reply(SELECT_ROLE_RESULT, command_type(SELECT_ROLE_RESULT)(f1=0, f2=role_id))
         record("game_role_selected", role_id=role_id)
-        self.enter_scene(role)
+        if arrival_return is None:
+            self.enter_scene(role)
+        else:
+            self.enter_scene(role, arrival_return=arrival_return)
         origin = self.server.start_scenes.get(role["profession"], self.server.scene)
         self.restore_birth_intro_flag = self.scene is origin and origin.intro_cutscene is not None
         self.entry_friend_list = self.full_friend_list(role_id)
@@ -12993,6 +13004,7 @@ class GameHandler(BaseRequestHandler):
         practice_lobby=None,
         observe_match=False,
         explicit_leave=False,
+        arrival_return=None,
     ):
         """Persist the scene entry and publish it to the client.
 
@@ -13012,6 +13024,7 @@ class GameHandler(BaseRequestHandler):
             practice_lobby: Source profile whose admission applies to a new match entry.
             observe_match: Whether a server transfer records entry to the current timed match.
             explicit_leave: Whether the player requested a retryable exit from the current scene.
+            arrival_return: Verified public source of a private map removed from the profile.
 
         Raises:
             storage_errors.Error: Scene entry failed outside the retryable write.
@@ -13035,6 +13048,8 @@ class GameHandler(BaseRequestHandler):
         home_guid = None
         home_can_settle = False
         scene = destination or self.server.scenes.get(saved_class, self.server.scene)
+        if arrival_return is not None:
+            scene, entry_position = arrival_return
         if scene.arrival_only:
             if destination is None:
                 with self.server.world.transaction() as database:
@@ -13170,6 +13185,7 @@ class GameHandler(BaseRequestHandler):
                 observe_match=observe_match,
                 explicit_leave=explicit_leave,
                 arrival_mission_id=copy_mission_id if scene.arrival_only else None,
+                **({"restoring_removed_arrival": True} if arrival_return is not None else {}),
             )
         except storage_errors.Error as error:
             if not explicit_leave and airbus_ride is None:
@@ -17687,6 +17703,42 @@ class GlobalGameServer(ThreadingTCPServer):
                 return lobbies[origin]
         return lobbies.get(arena.exit_to) or next(iter(lobbies.values()))
 
+    def removed_arrival_return(self, database, role):
+        """Recover only a removed private arrival with a retained public origin.
+
+        Args:
+            database: Transaction reading the role's saved arrival receipt.
+            role: Stored character position and instance.
+
+        Returns:
+            Registered public source and its checked origin or recovery point, or None.
+        """
+        if role["scene_class"] in self.scenes or role["scene_instance"] != role["id"]:
+            return None
+        receipt = mission_store.arrival_origin(database, role["id"], role["scene_class"])
+        if receipt is None:
+            return None
+        source_id, instance, *point = receipt
+        if type(source_id) is not int or type(instance) is not int or not valid_position(point):
+            return None
+        source = self.scenes.get(source_id)
+        if (
+            source is None
+            or source.arrival_only
+            or not source.require_ground_contact
+            or not source.supports_public_return
+            or source_id in self.restricted_recovery_maps
+        ):
+            return None
+        original = source if source.instance == instance else self.public_line_scene(source, instance)
+        if original is not None and original.accepts_entry_position(point, original.ground_profile):
+            return original, tuple(point)
+        if source.recovery_point is not None and source.accepts_entry_position(
+            source.recovery_point, source.ground_profile
+        ):
+            return source, tuple(source.recovery_point)
+        return None
+
     def can_restore_arrival(self, database, role, scene):
         """Check ownership and the retained entry mission before restoring an arrival instance.
 
@@ -17760,6 +17812,7 @@ class GlobalGameServer(ThreadingTCPServer):
         observe_match=False,
         explicit_leave=False,
         arrival_mission_id=None,
+        restoring_removed_arrival=False,
     ):
         """Save the destination and reconcile travel state before sending scene packets.
 
@@ -17775,6 +17828,7 @@ class GlobalGameServer(ThreadingTCPServer):
             observe_match: Whether a server transfer records entry to the current timed match.
             explicit_leave: Whether to apply the existing round leave action during native Leave.
             arrival_mission_id: Accepted arrival mission granting a new entry.
+            restoring_removed_arrival: Whether to verify the retained receipt before returning.
 
         Returns:
             The selected mount appearance and Cuju round to publish after explicit Leave, or
@@ -17798,12 +17852,20 @@ class GlobalGameServer(ThreadingTCPServer):
             return None, None
         leaving_cuju_round_id = None
         with self.world.transaction(write=True) as database:
+            if restoring_removed_arrival:
+                current = owned_role(database, account_id, role["id"])
+                expected = None if current is None else self.removed_arrival_return(database, current)
+                if expected is None or (scene, tuple(position)) != expected:
+                    raise storage_errors.IntegrityError("Removed arrival return changed before scene entry")
             if scene.arrival_only:
                 current = owned_role(database, account_id, role["id"])
                 if not self.arrival_entry_allowed(database, current, scene, arrival_mission_id):
                     return PRACTICE_ADMISSION_DENIED
                 if arrival_mission_id is not None:
-                    mission_store.record_arrival(database, role["id"], arrival_mission_id, scene.class_id)
+                    origin = current
+                    if origin["scene_instance"] is None:
+                        origin = dict(origin, scene_instance=self.scenes[origin["scene_class"]].instance)
+                    mission_store.record_arrival(database, role["id"], arrival_mission_id, scene.class_id, origin)
             if practice_lobby is not None:
                 admission = practice_lobby.practice_admission
                 if (

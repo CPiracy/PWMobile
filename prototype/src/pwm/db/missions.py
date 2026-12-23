@@ -1,5 +1,7 @@
 """Persist per-character mission progress and deadlines in the world transaction."""
 
+import json
+
 from sqlalchemy import REAL, CheckConstraint, ForeignKey, case, delete, func, select, update
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -28,6 +30,7 @@ class Progress(Base):
     copy_result_until: Mapped[int | None]
     copy_deadline: Mapped[int | None]
     arrival_scene: Mapped[int | None]
+    arrival_origin: Mapped[str | None]
 
 
 MISSION_SCHEMA = create_table(Progress)
@@ -51,6 +54,8 @@ def initialize_missions(database):
         add_column(database, Progress.copy_result_until)
     if "arrival_scene" not in columns:
         add_column(database, Progress.arrival_scene)
+    if "arrival_origin" not in columns:
+        add_column(database, Progress.arrival_origin)
 
 
 def _key(role_id, mission_id):
@@ -148,10 +153,54 @@ def mission_arrival(database, role_id, mission_id):
     return _read(database, Progress.arrival_scene, _key(role_id, mission_id))
 
 
-def record_arrival(database, role_id, mission_id, scene_class):
-    """Record an accepted mission's arrival inside the scene entry transaction."""
-    statement = update(Progress.__table__).where(_active(role_id, mission_id)).values(arrival_scene=scene_class)
+def record_arrival(database, role_id, mission_id, scene_class, origin):
+    """Record entry and its actual public source point before moving the role.
+
+    Args:
+        database: Transaction saving the admitted private instance.
+        role_id: Character entering the arrival scene.
+        mission_id: Accepted mission granting the entry.
+        scene_class: Destination template class.
+        origin: Current stored role from the admission check.
+    """
+    source = json.dumps([origin["scene_class"], origin["scene_instance"], *(origin[axis] for axis in "xyz")])
+    statement = (
+        update(Progress.__table__)
+        .where(_active(role_id, mission_id))
+        .values(arrival_scene=scene_class, arrival_origin=source)
+    )
     change_one(database, statement, "Could not record mission arrival")
+
+
+def arrival_origin(database, role_id, scene_class):
+    """Resolve the unique retained source of an admitted private arrival.
+
+    Args:
+        database: Transaction reading the saved mission receipts.
+        role_id: Character whose private arrival is missing.
+        scene_class: Previously recorded arrival destination.
+
+    Returns:
+        The origin scene, instance and XYZ, or None for absent, legacy or conflicting receipts.
+    """
+    if "arrival_origin" not in table_columns(database, Progress.__tablename__):
+        return None
+    rows = execute(
+        database,
+        select(Progress.arrival_origin).where(
+            Progress.character_id == role_id,
+            Progress.arrival_scene == scene_class,
+            Progress.stage.in_((ACCEPTED, TURNED_IN)),
+        ),
+    )
+    origins = {row[0] for row in rows}
+    if len(origins) != 1 or None in origins:
+        return None
+    try:
+        origin = json.loads(origins.pop())
+    except (TypeError, ValueError):
+        return None
+    return tuple(origin) if isinstance(origin, list) and len(origin) == 5 else None
 
 
 def clear_arrivals(database, role_id, scene_class):
@@ -162,12 +211,16 @@ def clear_arrivals(database, role_id, scene_class):
         role_id: Character leaving the instance.
         scene_class: Previous scene recorded for the character.
     """
-    if "arrival_scene" not in table_columns(database, Progress.__tablename__):
+    columns = table_columns(database, Progress.__tablename__)
+    if "arrival_scene" not in columns:
         return
+    values = {"arrival_scene": None}
+    if "arrival_origin" in columns:
+        values["arrival_origin"] = None
     statement = (
         update(Progress.__table__)
         .where(Progress.character_id == role_id, Progress.arrival_scene == scene_class)
-        .values(arrival_scene=None)
+        .values(**values)
     )
     execute(database, statement)
 

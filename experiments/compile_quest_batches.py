@@ -26,6 +26,7 @@ from pwm.config.mission_catalog import (
 )
 from pwm.config.mission_destinations import locate_mission_destinations
 from pwm.config.mission_dialogues import REVIEWED_DIALOGUE_TYPES, dialogue_event_npcs, reviewed_dialogue_npcs
+from pwm.config.mission_escorts import escort_routes, load_escort_prerequisites
 from pwm.config.mission_letters import read_letter_sources
 from pwm.config.mission_rules import (
     CATALOG_TURN_IN_DIALOGUE_TYPES,
@@ -143,6 +144,21 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
         ValueError: A required condition cannot be expressed safely.
     """
     conditions = conditions or {}
+    if conditions.get("escort"):
+        if (
+            independent
+            or pair != (2, 5)
+            or conditions.keys() != {"escort"}
+            or row["AutoAccept"] != "1"
+            or row["AutoAcceptTrigerType"] != "1"
+            or row["AutoComit"] != "0"
+            or any(int(row[f]) > 0 for f in ("LogicID1", "LogicID2"))
+            or any(int(row[f]) <= 0 for f in ("ScriptID", "EventTriggerID"))
+        ):
+            raise ValueError("unverified_escort")
+        offer = Offer(escort=True, script_id=int(row["ScriptID"]), event_id=int(row["EventTriggerID"]))
+        offer_action(goal, offer)
+        return offer
     if goal.kind == "read_message":
         if (
             independent
@@ -399,7 +415,7 @@ def walk(scene, mission, start, kind, *, source=None, defeat_targets=()):
     elif kind == "survey" and mission.turn_in_on_move:
         visits.append((mission.action, True))
     visits.extend((MissionArea(actor.position, 0.5), False) for actor in defeat_targets)
-    if mission.turn_in_npc:
+    if mission.turn_in_npc and not getattr(mission, "remote_arrival_report", False):
         visits.append((mission.turn_in_npc.area, False))
     for index, (area, require_step) in enumerate(visits):
         if mission.copy_scene and index == len(visits) - 1:
@@ -534,8 +550,17 @@ def bind_chains(root, routes, goals, candidates, draft, scenes, quests, tables):
             if mission.arrival_scene:
                 validate_arrival_scene(mission, trial)
                 trial_endpoints[member] = {tuple(trial[mission.arrival_scene].spawn)}
-            if mission.turn_in_on_move:
+            if mission.turn_in_on_move or mission.remote_arrival_report:
                 validate_arrival_walk(mission, trial)
+            if mission.remote_arrival_report:
+                private = trial[mission.scene_class]
+                public = trial[private.exit_to]
+                landing = private.exit_position or public.spawn
+                try:
+                    path = route_to(public, landing, mission.turn_in_npc.area)
+                except AssertionError as error:
+                    raise ValueError("no_public_report_route") from error
+                trial_endpoints[member] = {path[-1] if path else landing}
             trial_silver[member] = available + mission.silver - (mission.pay_silver or 0)
         endpoints.update(trial_endpoints)
         silver.update(trial_silver)
@@ -698,6 +723,11 @@ def assemble(baseline, document, admissions, profiles):
         choices=choices,
         reviewed_dialogues=reviewed_dialogues,
         letters=verified_letters,
+        escorts=load_escort_prerequisites(
+            root,
+            escort_routes(catalog, {key for key, fields in candidates.items() if fields.get("escort")}),
+            catalog=catalog,
+        ),
     )
     admitted, held = bind_chains(root, dependencies, goals, candidates, draft, scenes, quests.copy(), tables)
     reasons.update(held)

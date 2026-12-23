@@ -10642,7 +10642,9 @@ class GameHandler(BaseRequestHandler):
                         self.role_id,
                         quest,
                         commit=commit,
-                        contact_scene=self.scene if quest.turn_in_on_public_move or arrival_accept else None,
+                        contact_scene=self.scene
+                        if quest.turn_in_on_public_move or arrival_accept or quest.remote_arrival_report
+                        else None,
                     )
                 else:
                     try:
@@ -11427,7 +11429,7 @@ class GameHandler(BaseRequestHandler):
         self.publish_mission_turn_in(quest, result)
 
     def confirm_mission_area(self, quest, target_index, state):
-        """Start or finish one area action by the current role in its public map.
+        """Start or finish one area action by the current role in its approved map.
 
         A positive duration requires one uninterrupted stationary attempt on
         this connection. An untimed area still requires explicit completion.
@@ -11458,8 +11460,18 @@ class GameHandler(BaseRequestHandler):
         definition = quest.area_definition()
         with self.server.world.transaction(write=True) as database:
             role = owned_role(database, self.account.id, self.role_id)
+            reached = (
+                self.server.private_arrival_role(database, role, quest, scene)
+                and scene.reaches_objective(tuple(role[axis] for axis in "xyz"), area, inclusive=False)
+                if quest.remote_arrival_report
+                else self.server.public_walk_contact(database, role, quest, scene, area, inclusive=False)
+            )
             if (
-                not self.server.public_walk_contact(database, role, quest, scene, area, inclusive=False)
+                not reached
+                or (
+                    quest.remote_arrival_report
+                    and (self.scene is not scene or not self.scene_acknowledged or self.role_selection_pending)
+                )
                 or tuple(role[axis] for axis in "xyz") != self.position
                 or not self.server.permits_room_action(database, role, scene)
                 or mission_stage(database, self.role_id, quest.mission_id) is not None
@@ -13017,8 +13029,9 @@ class GameHandler(BaseRequestHandler):
     def leave_scene(self):
         """Return the active role to the current scene's configured exit.
 
-        Keep accepted copy missions waiting for reentry. Use the validated
-        return position when the profile specifies one for the Leave action.
+        Keep unfinished copy missions waiting for reentry. Completed remote
+        reports remain available for delivery outside the private scene. Use
+        the validated return position if one is configured for the Leave action.
         """
         if self.scene.exit_to is None or self.copy_victory is not None:
             return
@@ -13044,7 +13057,8 @@ class GameHandler(BaseRequestHandler):
                 ) + tuple(
                     mission.mission_id
                     for mission in report_missions
-                    if mission_stage(database, self.role_id, mission.mission_id) in (ACCEPTED, COMPLETED)
+                    if mission_stage(database, self.role_id, mission.mission_id)
+                    in ((ACCEPTED,) if mission.remote_arrival_report else (ACCEPTED, COMPLETED))
                 )
         copy_quest = self.server.copy_event_quests.get(self.scene.class_id)
         entry_position = self.server.copy_leave_positions.get(self.scene.class_id, self.scene.exit_position)
@@ -13681,9 +13695,10 @@ class GameHandler(BaseRequestHandler):
             if self.server.missions[copy_mission_id].arrival_report:
                 with self.server.world.transaction() as database:
                     copy_stage = mission_stage(database, role["id"], copy_mission_id)
-            copy_state = mission_target_state(copy_mission_id, copy_stage)
-            if scene.class_id not in self.server.copy_event_quests:
-                self.reply(MISSION_STATE, copy_state)
+            if copy_stage is not None:
+                copy_state = mission_target_state(copy_mission_id, copy_stage)
+                if scene.class_id not in self.server.copy_event_quests:
+                    self.reply(MISSION_STATE, copy_state)
         self.area_attempt = None
         self.pickup_attempt = None
         self.role_id = role["id"]
@@ -15128,7 +15143,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 validate_area_scene(quest, self.scenes)
                 prerequisite = quest.area_prerequisite
                 if (
-                    prerequisite.scene_class in admission_counts.keys() | copy_destinations | self.visit_maps
+                    prerequisite.scene_class in admission_counts.keys() | self.visit_maps
+                    or not quest.remote_arrival_report
+                    and prerequisite.scene_class in copy_destinations
                     or home_scene is not None
                     and prerequisite.scene_class == home_scene.class_id
                     or self.wedding_route is not None
@@ -15173,6 +15190,16 @@ class GlobalGameServer(ThreadingTCPServer):
                 self.public_walk_quests.setdefault(quest.scene_class, []).append(quest)
             if quest.arrival_report:
                 validate_arrival_walk(quest, self.scenes)
+                if quest.remote_arrival_report:
+                    destination = quest.turn_in_npc.scene_class
+                    if (
+                        destination in admission_counts.keys() | copy_destinations | self.visit_maps
+                        or home_scene is not None
+                        and destination == home_scene.class_id
+                        or self.wedding_route is not None
+                        and self.scenes[destination] is self.wedding_route[1]
+                    ):
+                        raise ValueError("A remote arrival report requires an ordinary public recipient")
                 self.arrival_report_quests.setdefault(quest.scene_class, []).append(quest)
             if quest.turn_in_on_defeat:
                 validate_arrival_defeat(quest, self.scenes)
@@ -19796,26 +19823,53 @@ class GlobalGameServer(ThreadingTCPServer):
             and all(mission_stage(database, role["id"], key) is None for key in quest.choice)
         )
 
-    def public_walk_contact(self, database, role, quest, scene, area, *, inclusive):
+    def private_arrival_role(self, database, role, quest, scene):
+        """Require an owned private journey and a valid persisted ground position.
+
+        Args:
+            database: Transaction containing current mission and role state.
+            role: Stored character snapshot or None.
+            quest: Objective requiring its approved private arrival.
+            scene: Live private scene instance.
+
+        Returns:
+            Whether the role owns the instance and its current predecessor permits action.
+        """
+        return (
+            role is not None
+            and scene is not None
+            and scene.arrival_only
+            and bool(role["hp"])
+            and role["scene_class"] == scene.class_id == quest.scene_class
+            and role["scene_instance"] == scene.instance == role["id"]
+            and self.can_restore_arrival(database, role, self.scenes[scene.class_id])
+            and valid_position(tuple(role[axis] for axis in "xyz"))
+            and scene.accepts_saved_position(tuple(role[axis] for axis in "xyz"), role["ground_profile"])
+            and quest.prerequisite_met(database, role["id"])
+        )
+
+    def public_walk_contact(self, database, role, quest, scene, area, *, inclusive, contact_scene_class=None):
         """Check the persisted public role and its current mission contact.
 
         Args:
             database: Transaction containing the character and mission state.
             role: Stored character at the proposed contact.
-            quest: Public movement mission with a required previous turn-in.
+            quest: Mission whose positive requirements must be met.
             scene: Live acknowledged public scene.
-            area: Acceptance NPC or final movement area.
+            area: Acceptance NPC, movement area or public reporting contact.
             inclusive: Whether contact at the exact radius boundary is valid.
+            contact_scene_class: Override the mission's scene for an explicit remote delivery.
 
         Returns:
             Whether the role has the local contact and its actual prerequisites.
         """
-        registered = self.scenes[quest.scene_class]
+        contact_scene_class = quest.scene_class if contact_scene_class is None else contact_scene_class
+        registered = self.scenes[contact_scene_class]
         return (
             role is not None
             and scene is not None
             and bool(role["hp"])
-            and role["scene_class"] == scene.class_id == quest.scene_class
+            and role["scene_class"] == scene.class_id == contact_scene_class
             and (scene is registered or self.public_line_scene(registered, scene.instance) is scene)
             and (role["scene_instance"] == scene.instance or (role["scene_instance"] is None and scene is registered))
             and role["ground_profile"] == scene.ground_profile
@@ -19915,7 +19969,7 @@ class GlobalGameServer(ThreadingTCPServer):
             from_move: Whether a validated saved walk completes the movement objective.
             from_defeat: Whether a verified final defeat completes the private objective.
             database: Optional existing write transaction for a checked movement, mount transition or defeat.
-            contact_scene: Acknowledged live scene for a transfer or branch choice.
+            contact_scene: Acknowledged live scene for a checked contact or transfer.
             choice_selection: Explicit successor selected for a branch-choice mission.
             choice_position: Live position used to recheck the selected branch contact.
             reading_handler: Authenticated connection submitting an explicit read-message commit.
@@ -19948,7 +20002,8 @@ class GlobalGameServer(ThreadingTCPServer):
             return None
         if (from_move or from_defeat) and database is None:
             raise ValueError("A private mission requires the action transaction")
-        if not commit and quest.accept_in_arrival:
+        handler = None
+        if (not commit and quest.accept_in_arrival) or (commit and quest.remote_arrival_report):
             account = self.world.account_for_session(account_id)
             handler = self.active_handler(account, role_id) if account is not None else None
             if handler is None or handler.scene is not contact_scene or handler.role_selection_pending:
@@ -19964,6 +20019,30 @@ class GlobalGameServer(ThreadingTCPServer):
                 return None
             if not quest.pickup_met(database, role_id) or not quest.area_met(database, role_id):
                 return None
+            if quest.remote_arrival_report:
+                if (
+                    handler is None
+                    or handler.account.game_socket is not handler.request
+                    or handler.role_id != role_id
+                    or not handler.scene_acknowledged
+                    or handler.role_selection_pending
+                    or handler.scene is not contact_scene
+                    or tuple(role[axis] for axis in "xyz") != handler.position
+                ):
+                    return None
+                if commit:
+                    if not self.public_walk_contact(
+                        database,
+                        role,
+                        quest,
+                        contact_scene,
+                        quest.turn_in_npc.area,
+                        inclusive=True,
+                        contact_scene_class=quest.turn_in_npc.scene_class,
+                    ):
+                        return None
+                elif not self.private_arrival_role(database, role, quest, contact_scene):
+                    return None
             if quest.choice is not None and commit:
                 if not self.choice_contact_reached(
                     database, role, quest, contact_scene, choice_position, choice_selection
@@ -19984,6 +20063,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if (
                 commit
                 and quest.arrival_report
+                and not quest.remote_arrival_report
                 and (
                     role["scene_class"] != quest.scene_class
                     or role["scene_instance"] != role_id
@@ -21731,6 +21811,8 @@ class GlobalGameServer(ThreadingTCPServer):
     ):
         """Store a position before publishing it and advance any reached objectives.
 
+        Remote arrival reports advance only for the owner's checked active walk.
+
         Args:
             account_id: Account expected to own the character.
             role_id: Character whose position is being saved.
@@ -21750,6 +21832,14 @@ class GlobalGameServer(ThreadingTCPServer):
             storage_errors.IntegrityError: The position update did not affect exactly one row.
         """
         scene = scene or self.scene
+        report_handler = None
+        if (
+            mission_progress
+            and scene.arrival_only
+            and any(quest.remote_arrival_report for quest in self.arrival_report_quests.get(scene.class_id, ()))
+        ):
+            account = self.world.account_for_session(account_id)
+            report_handler = self.active_handler(account, role_id) if account is not None else None
         quests, speech_visits = (), ()
         if mission_progress:
             quests = tuple(
@@ -21811,6 +21901,18 @@ class GlobalGameServer(ThreadingTCPServer):
                         for quest in self.arrival_report_quests.get(scene.class_id, ())
                         if mission_stage(database, role_id, quest.mission_id) == ACCEPTED
                         and scene.reaches_objective(position, quest.action, inclusive=False)
+                        and (
+                            not quest.remote_arrival_report
+                            or report_handler is not None
+                            and report_handler.scene is scene
+                            and report_handler.role_id == role_id
+                            and report_handler.scene_acknowledged
+                            and not report_handler.role_selection_pending
+                            and report_handler.request is report_handler.account.game_socket
+                            and tuple(role[axis] for axis in "xyz") == report_handler.position
+                            and self.private_arrival_role(database, role, quest, scene)
+                            and quest.area_met(database, role_id)
+                        )
                     )
             if public_walk and scene.class_id in self.public_walk_quests:
                 role = owned_role(database, account_id, role_id)

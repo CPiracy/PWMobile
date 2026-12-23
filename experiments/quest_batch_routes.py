@@ -19,6 +19,7 @@ from pwm.config.mission_catalog import (
 )
 from pwm.config.mission_choices import mounted_choice_routes
 from pwm.config.mission_dialogues import review_dialogue_events, review_manual_dialogues
+from pwm.config.mission_escorts import escort_routes
 from pwm.config.mission_pickups import PickupAction
 from pwm.config.mission_rules import PickupCounts, review_catalog_turn_in_dialogues, travels_with_reporter
 from pwm.config.mission_training import training_route, training_script
@@ -28,6 +29,7 @@ from pwm.config.quests import DistinctIds, DistinctMissionIds, Instance
 
 BRANCH = re.compile(r"Next([A-Za-z]+)MisID[0-9]+")
 LOCAL_FIELDS = {
+    "escort",
     "portal_entry",
     "area_action",
     "accept_in_arrival",
@@ -363,6 +365,7 @@ def resolve_routes(catalog, rows, policy, configured, *, root=None, steps=None, 
     ):
         raise ValueError("Local pickup counts require a mounted client collection step")
     professions = profession_columns(root, catalog, policy.professions)
+    escorts = escort_routes(catalog, {int(k) for k, v in policy.conditions.items() if v.escort})
     routes, auto_targets = {}, defaultdict(set)
     for key in sorted(rows):
         route = catalog_route(key, incoming[key], catalog, bridges.get(key), professions, rows[key])
@@ -474,6 +477,10 @@ def resolve_routes(catalog, rows, policy, configured, *, root=None, steps=None, 
         if settings:
             if settings.model_fields_set - LOCAL_FIELDS:
                 raise ValueError(f"Only missing local conditions may be configured for mission {key}")
+            if settings.escort:
+                if settings.model_fields_set != {"escort"}:
+                    raise ValueError(f"A rescue requires its full mounted route for mission {key}")
+                route = Route("escort", (escorts[key][0],))
             if settings.accept_in_arrival and (
                 settings.model_fields_set != {"accept_in_arrival"}
                 or route.source != "direct"

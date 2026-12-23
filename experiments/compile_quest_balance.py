@@ -133,6 +133,17 @@ def offer_action(goal, offer=None):
         ValueError: The goal requires any other completion signal.
     """
     parameters = goal.model_fields_set - {"kind", "pay", "ids"}
+    if offer and offer.escort:
+        if (
+            goal.kind != "reach"
+            or parameters != {"radius"}
+            or not goal.radius
+            or offer.model_fields_set != {"escort", "script_id", "event_id"}
+            or not offer.script_id
+            or not offer.event_id
+        ):
+            raise ValueError("A rescue requires one checked endpoint and a scripted public exit")
+        return {"reach": {"point": "target", "radius": goal.radius, "requires_interaction": False}}
     if goal.kind == "read_message" or (offer and offer.turn_in_trigger == 11):
         if (
             goal.kind != "read_message"

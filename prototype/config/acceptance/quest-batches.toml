@@ -73,6 +73,18 @@ accept_in_arrival = true
 [conditions.218]
 accept_in_arrival = true
 
+# Rescue practice. Finish the survey, complete the timed carry and walk
+# to the private endpoint. Only the public contact can grant the reward.
+# Ignore the earlier secondary links that point straight to the report.
+[conditions.207]
+escort = true
+
+[conditions.214]
+escort = true
+
+[conditions.221]
+escort = true
+
 # Require a fresh arrival acknowledgement at a destination corroborated by
 # the next objective. For the first route, finish every mounted action first.
 [conditions.2377]

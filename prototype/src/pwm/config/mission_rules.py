@@ -33,6 +33,7 @@ from pwm.config.mission_dialogues import (
     review_manual_dialogues,
     reviewed_dialogue_npcs,
 )
+from pwm.config.mission_escorts import escort_routes, load_escort_prerequisites
 from pwm.config.mission_letters import read_letter_sources
 from pwm.config.mission_pickups import PickupAction, load_pickup_prerequisites
 from pwm.config.mission_training import training_contacts, training_route
@@ -166,6 +167,7 @@ class Dependencies(Model):
     open_at_delivery: bool = False
     accept_at_report: MissionId | None = None
     accept_in_arrival: bool = False
+    escort: bool = False
     dialogue_event: bool = False
     reviewed_dialogue: bool = False
     public_transfer: bool = False
@@ -340,6 +342,19 @@ class Rule(Dependencies):
         Raises:
             ValueError: Reward sources conflict or a return requires a missing giver.
         """
+        if self.escort:
+            allowed = {"limit_id", "logic_id", "bonus_id", "mission_id", "action", "escort", "script_id", "event_id"}
+            if (
+                self.model_fields_set - allowed
+                or not self.script_id
+                or not self.event_id
+                or not isinstance(self.action, ReachAction)
+                or self.action.reach.point != "target"
+                or self.action.reach.requires_interaction
+                or self.action.reach.target_kind != "area"
+                or self.action.reach.target_height is not None
+            ):
+                raise ValueError("A rescue requires its original endpoint, action and public report")
         if isinstance(self.action, ReadMessage) or self.turn_in_trigger == 11:
             allowed = {
                 "limit_id",
@@ -646,6 +661,7 @@ class MissionTables:
     completion_dialogues: frozenset[int] = frozenset()
     reviewed_dialogues: frozenset[int] = frozenset()
     letters: frozenset[int] = frozenset()
+    escorts: dict | None = None
 
 
 def bind_letter(key, rule, row, parents, resolved, scenes, rewards):
@@ -690,6 +706,72 @@ def bind_letter(key, rule, row, parents, resolved, scenes, rewards):
     )
 
 
+def bind_escort(key, rule, route, evidence, resolved, scenes, placement, actors):
+    """Keep the timed rescue and endpoint private until an explicit public report.
+
+    Args:
+        key: Approved report ID.
+        rule: Authored movement radius and mounted script references.
+        route: Ordered survey and client action IDs.
+        evidence: Verified action, endpoint and public actor metadata.
+        resolved: Already bound missions in prerequisite order.
+        scenes: Available copies and public scenes, updated for a missing actor.
+        placement: Numeric target and contact fields.
+        actors: Mounted public actor attributes.
+
+    Returns:
+        A private walking objective with one timed area and a public recipient.
+
+    Raises:
+        ValueError: A prior walk, instance, script or actor has changed.
+    """
+    parent, step = route
+    if not evidence or rule.mission_id != key or (evidence["parent_id"], evidence["client_mission_id"]) != route:
+        raise ValueError(f"Missing verified rescue for mission {key}")
+    prior = resolved.get(evidence["previous_id"], {})
+    survey = resolved[parent]
+    copy = evidence["scene_class"]
+    city = evidence["public_scene_class"]
+    private, public = scenes.get(copy), scenes.get(city)
+    if (
+        not private
+        or not private.arrival_only
+        or private.exit_to != city
+        or not private.require_ground_contact
+        or not public
+        or not public.supports_public_return
+        or not public.require_ground_contact
+        or prior.get("auto_accept_next") != parent
+        or survey.get("auto_accept_next")
+        or not prior.get("turn_in_on_move")
+        or not survey.get("turn_in_on_move")
+        or prior.get("scene_class") != copy
+        or survey.get("scene_class") != copy
+        or prior["action"].get("position") != evidence["previous_position"]
+        or survey["action"].get("position") != evidence["parent_position"]
+        or rule.script_id != evidence["script_id"]
+        or rule.event_id != evidence["event_id"]
+        or rule.logic_id != evidence["endpoint"]["logic_id"]
+        or int(placement["ComitNpcDataID"]) != evidence["delivery"]["npc_data_id"]
+        or [float(placement["ComitPos" + axis]) for axis in "XYZ"] != evidence["delivery"]["position"]
+    ):
+        raise ValueError(f"Incompatible private survey or public delivery for rescue {key}")
+    delivery = contact(key, placement, city, "Comit", scenes, actors, correct_height=True)
+    area = {name: evidence["action"][name] for name in ("position", "radius", "seconds")}
+    return dict(
+        mission_id=key,
+        scene_class=copy,
+        prerequisite_any_of=[parent],
+        npc=None,
+        action=dict(position=evidence["endpoint"]["position"], radius=rule.action.reach.radius),
+        arrival_report=True,
+        accept_in_arrival=True,
+        can_abandon=False,
+        turn_in_npc=delivery | {"scene_class": city},
+        area_prerequisite=dict(area_mission_id=step, scene_class=copy, areas=[area]),
+    )
+
+
 def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
     """Resolve authored objectives and register their required contacts.
 
@@ -722,6 +804,12 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             raise ValueError(f"Unverified quest letters {sorted(letters - verified)}")
     active_followups = {key: row["auto_accept_next"] for key, row in resolved.items() if row.get("auto_accept_next")}
     incoming = authored_predecessors(catalog, selected, resolved.keys(), active_followups=active_followups)
+    escorts = escort_routes(catalog, {key for key, rule in selected.items() if rule.escort})
+    rescue_sources = (
+        tables.escorts
+        if tables and tables.escorts is not None
+        else load_escort_prerequisites(root, escorts, catalog=catalog)
+    )
     portals = {key: rule for key, rule in selected.items() if rule.portal_entry}
     portal_parents = predecessor_links(catalog, set(portals)) if portals else {}
     for key, rule in portals.items():
@@ -935,9 +1023,15 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         rule, row, placement = selected[key], rows[key], placements[key]
         parents = sorted(incoming[key])
         professions = set().union(*(reachable[parent] for parent in parents))
-        if key in letters:
-            mission = bind_letter(key, rule, row, parents, resolved, scenes, rewards)
-            resolved[parents[0]]["auto_accept_next"] = key
+        if key in escorts or key in letters:
+            if key in escorts:
+                mission = bind_escort(
+                    key, rule, escorts[key], rescue_sources.get(key), resolved, scenes, placement, actors
+                )
+                mission.update(fixed_reward(rewards, row, key))
+            else:
+                mission = bind_letter(key, rule, row, parents, resolved, scenes, rewards)
+                resolved[parents[0]]["auto_accept_next"] = key
             resolved[key] = mission
             reachable[key] = professions
             additions.append(mission)
@@ -2183,6 +2277,7 @@ def authored_predecessors(catalog, selected, existing, *, active_followups=None)
         if rule.client_accept is not None or rule.client_copy or rule.client_action or key in automatic
     }
     configured = existing | selected.keys()
+    escorts = escort_routes(catalog, {key for key, rule in selected.items() if rule.escort})
     routes = {key: rule.client_steps for key, rule in selected.items() if rule.client_steps}
     automatic_dialogue_routes = {
         key for key in routes.keys() & automatic.keys() if isinstance(selected[key].action, Speak)
@@ -2222,6 +2317,7 @@ def authored_predecessors(catalog, selected, existing, *, active_followups=None)
                 for key in selected
                 if key not in branches
                 and key not in automatic
+                and key not in escorts
                 and key not in alternatives
                 and key not in routes
                 and key not in choice_parents
@@ -2231,6 +2327,10 @@ def authored_predecessors(catalog, selected, existing, *, active_followups=None)
         )
     )
     incoming.update({key: [parent] for key, parent in choice_parents.items()})
+    for key, (parent, step) in escorts.items():
+        if parent not in configured or step in configured:
+            raise ValueError(f"Missing survey or competing action for rescue {key}")
+        incoming[key] = [parent]
     for key, edges in automatic.items():
         if key in automatic_dialogue_routes:
             continue

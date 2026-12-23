@@ -616,6 +616,11 @@ class MissionProfile:
         return self.turn_in_on_move or self.turn_in_on_defeat or self.arrival_report
 
     @property
+    def remote_arrival_report(self):
+        """Identify a private movement objective delivered at a public recipient."""
+        return self.arrival_report and self.turn_in_npc is not None and self.turn_in_npc.scene_class != self.scene_class
+
+    @property
     def prerequisites(self):
         """Return the missions that can independently satisfy the prerequisite."""
         return (self.prerequisite_id,) if self.prerequisite_id is not None else self.prerequisite_any_of
@@ -626,12 +631,22 @@ class MissionProfile:
         return self.npc.scene_class if self.npc is not None else self.scene_class
 
     def entry(self, state, loot_count=0, *, scene_class=None):
+        """Encode a mission's stage for the character's current scene.
+
+        Args:
+            state: Persisted mission stage.
+            loot_count: Current objective count.
+            scene_class: Current map to determine whether entry is still required.
+
+        Returns:
+            Native mission list entry with the appropriate objective state.
+        """
         destination = self.copy_scene.scene_class if self.copy_scene is not None else self.arrival_scene
         if self.arrival_continuation:
             destination = self.scene_class
         if (
             destination is not None
-            and (state == ACCEPTED or self.arrival_report and state == COMPLETED)
+            and (state == ACCEPTED or self.arrival_report and not self.remote_arrival_report and state == COMPLETED)
             and destination != scene_class
         ):
             state = WAIT_ENTER_COPY_SCENE
@@ -1066,15 +1081,23 @@ def parse_missions(profile):
             prerequisite = mission.area_prerequisite
             step_id = prerequisite.area_mission_id
             parent = missions[mission.prerequisites[0]]
+            parent_in_scene = (
+                parent.turn_in_on_move and parent.scene_class == prerequisite.scene_class
+                if mission.remote_arrival_report
+                else parent.turn_in_npc is not None and parent.turn_in_npc.scene_class == prerequisite.scene_class
+            )
             if (
                 step_id in missions
                 or step_id in local_ids
                 or parent.auto_accept_next is not None
                 or parent.choice is not None
-                or parent.turn_in_npc is None
-                or parent.turn_in_npc.scene_class != prerequisite.scene_class
+                or not parent_in_scene
             ):
-                raise ValueError("An area prerequisite requires a unique local ID and its delivery predecessor")
+                raise ValueError(
+                    "A remote arrival area requires a unique local ID and its private walking predecessor"
+                    if mission.remote_arrival_report
+                    else "An area prerequisite requires a unique local ID and its delivery predecessor"
+                )
             local_ids.add(step_id)
         if mission.transfer_profession is not None:
             for parent in mission.prerequisites:
@@ -1197,6 +1220,8 @@ def validate_arrival_scene(quest, scenes):
 def validate_arrival_walk(quest, scenes):
     """Require a grounded objective in a private arrival scene.
 
+    A remote report also requires a real recipient at the registered public exit.
+
     Args:
         quest: Parsed private walking objective.
         scenes: All registered scene profiles.
@@ -1207,6 +1232,24 @@ def validate_arrival_walk(quest, scenes):
     scene = scenes.get(quest.scene_class)
     if scene is None or not scene.arrival_only or not scene.reaches_objective(quest.action.position, quest.action):
         raise ValueError("A private walking mission requires an arrival-only scene with checked ground")
+    if quest.remote_arrival_report:
+        contact = quest.turn_in_npc
+        destination = scenes.get(contact.scene_class)
+        if (
+            destination is None
+            or scene.exit_to != destination.class_id
+            or not destination.supports_public_return
+            or not destination.require_ground_contact
+            or not destination.reaches_objective(contact.area.position, contact.area)
+            or sum(
+                actor.data_id == contact.data_id
+                and actor.position[::2] == contact.area.position[::2]
+                and destination.reaches_objective(actor.position, contact.area)
+                for actor in destination.npcs
+            )
+            != 1
+        ):
+            raise ValueError("A remote arrival report requires a checked public exit recipient")
 
 
 def validate_public_walk(quest, scenes):
@@ -1280,7 +1323,7 @@ def validate_pickup_scene(quest, scenes):
 
 
 def validate_area_scene(quest, scenes):
-    """Require a grounded public map and a supported point in each local area.
+    """Require grounded, reachable client interaction points in the approved scene.
 
     Args:
         quest: Parsed owning mission with an area prerequisite.
@@ -1293,11 +1336,15 @@ def validate_area_scene(quest, scenes):
     scene = scenes.get(prerequisite.scene_class)
     if (
         scene is None
-        or not scene.supports_public_return
+        or (not scene.arrival_only if quest.remote_arrival_report else not scene.supports_public_return)
         or not scene.require_ground_contact
         or any(not scene.reaches_objective(area.position, area) for area in prerequisite.areas)
     ):
-        raise ValueError("An area prerequisite requires checked points on a public scene")
+        raise ValueError(
+            "A remote arrival area requires checked points in its private scene"
+            if quest.remote_arrival_report
+            else "An area prerequisite requires checked points on a public scene"
+        )
 
 
 def validate_transfer_scene(quest, scenes):
@@ -1660,6 +1707,7 @@ def parse_mission(profile, previous_mission_id):
     ):
         raise ValueError("Automatic movement and defeat settings must be boolean")
 
+    remote_arrival_report = arrival_report and turn_in_npc is not None and turn_in_npc.scene_class != scene_class
     if type(turn_in_on_interaction) is not bool:
         raise ValueError("Mission turn_in_on_interaction must be a boolean")
     arrival_scene = profile.get("enter_scene_on_turn_in")
@@ -1962,14 +2010,14 @@ def parse_mission(profile, previous_mission_id):
     ):
         raise ValueError("A private walking mission requires an automatic predecessor and movement objective")
     if accept_in_arrival and (
-        not turn_in_on_move
+        not (turn_in_on_move or remote_arrival_report)
         or len(prerequisites) != 1
         or npc is not None
-        or "turn_in_npc" in profile
+        or ("turn_in_npc" in profile and not remote_arrival_report)
         or start_professions
         or public_move
         or turn_in_on_defeat
-        or arrival_report
+        or (arrival_report and not remote_arrival_report)
         or turn_in_on_interaction
         or action.keys() - {"position", "radius", "requires_interaction"}
         or profile.keys()
@@ -2006,8 +2054,11 @@ def parse_mission(profile, previous_mission_id):
         or npc is not None
         or turn_in_npc is None
         or turn_in_npc.data_id is None
-        or turn_in_npc.scene_class != scene_class
-        or area.position != turn_in_npc.area.position
+        or (
+            (not accept_in_arrival or "area_prerequisite" not in profile)
+            if remote_arrival_report
+            else area.position != turn_in_npc.area.position
+        )
         or not prerequisites
         or can_abandon
         or turn_in_on_move
@@ -2015,7 +2066,11 @@ def parse_mission(profile, previous_mission_id):
         or turn_in_on_interaction
         or "client_accept" in profile
     ):
-        raise ValueError("A private report requires a local recipient and automatic predecessor")
+        raise ValueError(
+            "A remote arrival report requires an explicitly accepted, area-gated private objective"
+            if remote_arrival_report
+            else "A private report requires a local recipient and automatic predecessor"
+        )
     if turn_in_on_defeat and (
         loot is None
         or loot.per_defeat != 1
@@ -2093,12 +2148,22 @@ def parse_mission(profile, previous_mission_id):
     area_prerequisite = None
     if "area_prerequisite" in profile:
         area_prerequisite = parse_area_prerequisite(profile["area_prerequisite"])
+        if remote_arrival_report:
+            rescue = area_prerequisite.areas[0]
+            local_acceptance = (
+                accept_in_arrival
+                and len(area_prerequisite.areas) == 1
+                and rescue.seconds > 0
+                and dist(rescue.position, area.position) > rescue.radius + area.radius
+            )
+        else:
+            local_acceptance = (
+                npc is not None and npc.data_id is not None and npc.scene_class == scene_class and not accept_in_arrival
+            )
         if (
             len(prerequisites) != 1
-            or npc is None
-            or npc.data_id is None
-            or npc.scene_class != area_prerequisite.scene_class
             or scene_class != area_prerequisite.scene_class
+            or not local_acceptance
             or start_professions
             or client_accept is not None
             or pickup is not None
@@ -2106,7 +2171,6 @@ def parse_mission(profile, previous_mission_id):
             or copy_scene is not None
             or public_transfer
             or transfer_profession is not None
-            or accept_in_arrival
             or "choice_prerequisite" in profile
         ):
             raise ValueError("A client area step requires one predecessor and manual local acceptance")

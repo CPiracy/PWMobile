@@ -69,7 +69,10 @@ def leaves_source_scene(mission):
         Whether completing the mission leaves its source scene.
     """
     return (
-        mission.arrival_scene is not None or mission.transfers_on_accept or mission.enter_scene_on_turn_in is not None
+        mission.arrival_scene is not None
+        or mission.transfers_on_accept
+        or mission.enter_scene_on_turn_in is not None
+        or getattr(mission, "remote_arrival_report", False)
     )
 
 
@@ -572,7 +575,8 @@ def collect_area_prerequisite(state, mission, web, game, clock, select_role, wal
                 verify_progress()
         remaining = [index for index in range(len(prerequisite.areas)) if index not in collected]
         if remaining:
-            saved = walk_area(client, state, scene, saved, mission.npc.area)
+            if not mission.remote_arrival_report:
+                saved = walk_area(client, state, scene, saved, mission.npc.area)
             client.send(11257, integer(1, mission.mission_id))
             assert wait_for(client, 10482) == {2: 0}, state
             client.send(12895, integer(1, mission.mission_id))
@@ -1587,7 +1591,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
         return account, role, scene.class_id, saved, mission.mission_id, key
 
     def complete_arrival_report(client, state, mission, saved, before, balance):
-        """Keep a reached private report unpaid through exit, reentry and a second walk."""
+        """Verify that a private endpoint cannot pay until the correct recipient is reached."""
         account, role, _, _, _, key = state
         scene = game.scenes[mission.scene_class]
         client.send(12895, integer(1, mission.mission_id))
@@ -1597,6 +1601,18 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
         with web.transaction() as database:
             assert mission_store.mission_stage(database, role, mission.mission_id) == mission_store.COMPLETED, state
         client.send(LEAVE_COPY_SCENE)
+        if mission.remote_arrival_report:
+            public = game.scenes[scene.exit_to]
+            saved = copy_assignment(client, state, public, scene.exit_position or public.spawn)
+            assert holdings(role, mission) == balance, state
+            client.send(12895, integer(1, mission.mission_id))
+            assert wait_for(client, 12550) == {1: mission.mission_id, 2: 0}, state
+            saved = walk_area(client, state, public, saved, mission.turn_in_npc.area)
+            turn_in(client, mission.mission_id, key)
+            check_reward(state, mission, before, balance)
+            with web.transaction() as database:
+                assert mission_store.mission_stage(database, role, mission.mission_id) == mission_store.TURNED_IN, state
+            return account, role, public.class_id, saved, mission.mission_id, key
         assert wait_for(client, 10954)[1] == scene.exit_to, state
         wait_for(client, 12507)
         client.send(10276, integer(1, 1))

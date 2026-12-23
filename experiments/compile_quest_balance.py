@@ -49,6 +49,7 @@ class Offer(Dependencies):
     client_accept: ClientAccept | None = None
     move_recipient: bool = False
     report_at_area: bool = False
+    turn_in_on_interaction: bool = False
     turn_in_on_move: bool = False
     turn_in_on_defeat: bool = False
     arrival_report: bool = False
@@ -116,6 +117,16 @@ def offer_action(goal, offer=None):
         ValueError: The goal requires any other completion signal.
     """
     parameters = goal.model_fields_set - {"kind", "pay", "ids"}
+    if offer and offer.turn_in_on_interaction:
+        if (
+            goal.kind != "reach"
+            or parameters != {"radius"}
+            or offer.reach_point != "delivery"
+            or offer.model_fields_set
+            - {"turn_in_on_interaction", "reach_point", "correct_contact_height", "excluded_missions"}
+        ):
+            raise ValueError("An area interaction requires one manual destination")
+        return {"reach": {"point": "delivery", "radius": goal.radius, "requires_interaction": True}}
     if offer and offer.copy_scene:
         if (
             goal.kind != "clear_instance"

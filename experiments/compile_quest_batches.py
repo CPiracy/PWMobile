@@ -67,10 +67,11 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
         raise ValueError("other_mechanic")
     conditions = conditions or {}
     automatic = bool(conditions.get("automatic_from"))
+    interaction = bool(conditions.get("turn_in_on_interaction"))
     triggers = ("1",) if automatic else ("0", "1")
     if (
         row["AutoAccept"] != str(int(automatic))
-        or row["AutoComit"] != "0"
+        or row["AutoComit"] != str(int(interaction))
         or row["AutoAcceptTrigerType"] not in triggers
     ):
         raise ValueError("trigger")
@@ -86,7 +87,11 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
         raise ValueError("unverified_inspection")
     if "branch" in conditions and goal.kind != "clear_instance":
         raise ValueError("profession_requires_copy")
-    if goal.kind == "clear_instance":
+    if interaction:
+        if pair != (2, 3) or independent or automatic or giver <= 0 or delivery > 0:
+            raise ValueError("unverified_area_interaction")
+        offer = Offer(reach_point="delivery", correct_contact_height="giver", **conditions)
+    elif goal.kind == "clear_instance":
         if not conditions.get("copy_scene") or independent:
             raise ValueError("missing_copy")
         offer = Offer(**conditions)

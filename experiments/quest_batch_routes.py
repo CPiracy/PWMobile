@@ -73,6 +73,7 @@ class Route:
     parents: tuple[int, ...] = ()
     fields: dict = field(default_factory=dict)
     blocked: str | None = None
+    automatic_sibling: int | None = None
 
 
 def profession_columns(root, catalog, fallback):
@@ -154,6 +155,10 @@ def catalog_route(key, edges, catalog, bridge, professions, row):
         if len({professions[name] for name in columns}) != 1 or any(column not in slots for slots in edges.values()):
             return Route("profession", parents, blocked="ambiguous_profession")
         return Route("profession", parents, {"branch": {"column": column, "profession": professions[column]}})
+    if len(parents) == 1 and row.get("AutoComit") == "1" and catalog[key][2] == (2, 3):
+        links = catalog[parents[0]][1]
+        if set(links) == {"NextMisID0", "NextMisID1"} and links["NextMisID0"] == key != links["NextMisID1"]:
+            return Route("split", parents, {"turn_in_on_interaction": True}, automatic_sibling=links["NextMisID1"])
     if any(catalog[parent][1] != {"NextMisID0": key} for parent in parents):
         return Route("conditional", parents, blocked="conditional_link")
     if len(parents) > 1:
@@ -239,7 +244,11 @@ def select_chains(routes, candidates, check, *, existing=()):
     """
     enabled = set(existing)
     ids = set(candidates)
-    pending = TopologicalSorter({key: ids.intersection(routes[key].parents) for key in sorted(ids)})
+    pending = TopologicalSorter()
+    for key in sorted(ids):
+        route = routes[key]
+        required = ids.intersection((*route.parents, route.automatic_sibling))
+        pending.add(key, *sorted(required))
     try:
         pending.prepare()
     except CycleError:
@@ -251,6 +260,9 @@ def select_chains(routes, candidates, check, *, existing=()):
             route = routes[key]
             if route.blocked:
                 held[key] = route.blocked
+                continue
+            if route.automatic_sibling is not None and route.automatic_sibling not in enabled:
+                held[key] = "pending_automatic"
                 continue
             parents = tuple(parent for parent in route.parents if parent in enabled)
             alternatives = "prerequisite_alternatives" in route.fields or "prerequisite_any_of" in route.fields

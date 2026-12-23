@@ -189,3 +189,79 @@ def test_repeat_batch_accepts_matching_existing_gates_only(batch_world, monkeypa
     with pytest.raises(SystemExit):
         compile_batches()
     assert "conflict" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("automatic", [True, False])
+def test_manual_area_beside_an_automatic_branch(batch_world, monkeypatch, capsys, automatic):
+    """Require a proven automatic sibling before admitting a split area interaction.
+
+    Args:
+        batch_world: Isolated catalog and starter offers.
+        monkeypatch: Set the command line.
+        capsys: Collect the exact pre-batch catalog.
+        automatic: Whether the companion is configured to start at the shared parent.
+    """
+    argv, output = batch_world
+    data = output.parent
+    for table in data.rglob("MisBase_JD.txt"):
+        header, *rows = [line.split("\t") for line in table.read_text().splitlines()]
+        header.append("NextMisID1")
+        for row in rows:
+            row.append("7132" if row[0] == "7130" else "-1")
+            if row[0] in ("7131", "7132"):
+                row[header.index("MisType")] = "2"
+                row[header.index("NextMisID0")] = "-1"
+            if row[0] == "7131":
+                row[header.index("AutoComit")] = "1"
+            if row[0] == "7132":
+                row[header.index("AutoAccept")] = "1" if automatic else "0"
+                row[header.index("EventTriggerID")] = "-1"
+                row[header.index("LogicType")] = "8"
+        table.write_text("\n".join("\t".join(row) for row in [header, *rows]) + "\n")
+        table = table.with_name("MisDictionary_JD.txt")
+        header, *rows = [line.split("\t") for line in table.read_text().splitlines()]
+        for row in rows:
+            if row[0] == "7131":
+                row[header.index("ComitNpcDataID")] = "-1"
+                for name in ("NpcDataID", "NpcSceneID", "PosX", "PosY", "PosZ"):
+                    row[header.index("Tar" + name + "0")] = row[header.index("Comit" + name)]
+            if row[0] == "7132":
+                for name in ("NpcDataID", "NpcSceneID", "PosX", "PosY", "PosZ"):
+                    row[header.index("Acept" + name)] = "-1"
+        table.write_text("\n".join("\t".join(row) for row in [header, *rows]) + "\n")
+    inspect([*argv[:2], "--profile", str(data / "base.toml"), "--references"])
+    (data / "baseline.json").write_text(capsys.readouterr().out)
+    (data / "balance.toml").write_text("""
+goals = [
+    {kind="speak", pay="local", ids=[7100,7130,7133]},
+    {kind="reach", pay="local", ids=[7131], radius=0.5},
+    {kind="reach_level", pay="gate", ids=[7132], level=1, stage=0},
+]
+[payouts.local]
+experience=2
+silver=5
+[payouts.gate]
+experience=0
+silver=5
+[offers]
+7100={}
+""")
+    monkeypatch.setattr(sys, "argv", ["compile_quest_batches", *argv])
+    compile_batches()
+    batch = json.loads((output / "batch.json").read_text())
+    assert batch["added"] == ([7130, 7132, 7131] if automatic else [7130])
+    if not automatic:
+        assert batch["pending"]["7131"]["reason"] == "pending_automatic"
+        return
+    rules = {rule.mission_id: rule for rule in read_mission_rules(output / "rules.toml").values()}
+    assert rules[7131].turn_in_on_interaction and rules[7131].action.reach.requires_interaction
+    assert rules[7132].automatic_from[0].mission_id == 7130
+    assert rules[7132].automatic_from[0].column == "NextMisID1"
+    world = output / "world.toml"
+    world.write_text(
+        "[scenario]\nguide_delivery_limits=[71,72]\n[scenario.inputs]\n"
+        'starter_rewards=["../rewards.json","rewards.toml"]\nmission_rules=["rules.toml"]\n'
+    )
+    capsys.readouterr()
+    inspect([*argv[:2], "--profile", str(world), "--references"])
+    assert [row["mission_id"] for row in json.loads(capsys.readouterr().out)["missions"]] == [7133]

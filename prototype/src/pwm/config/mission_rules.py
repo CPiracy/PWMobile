@@ -356,7 +356,8 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
     rows = read_mission_server_rows(root)
     resolved = {quest["mission_id"]: quest for quest in quests}
     selected = select_mission_rules(rows, by_limit, resolved)
-    incoming = authored_predecessors(catalog, selected, resolved.keys())
+    active_followups = {key: row["auto_accept_next"] for key, row in resolved.items() if row.get("auto_accept_next")}
+    incoming = authored_predecessors(catalog, selected, resolved.keys(), active_followups=active_followups)
     automatic_ids = {key for key, rule in selected.items() if rule.automatic_from is not None}
     if automatic_ids:
         triggers = localized_rows(root, "MisBase", automatic_ids, ("AutoAcceptTrigerType",))
@@ -1121,13 +1122,14 @@ def client_route_parent(catalog, configured, key, steps):
     return parents[0]
 
 
-def authored_predecessors(catalog, selected, existing):
+def authored_predecessors(catalog, selected, existing, *, active_followups=None):
     """Bind authored rules to unconditional, gated and explicitly selected links.
 
     Args:
         catalog: Validated source mission links.
         selected: Authored rules indexed by mission ID.
         existing: Previously configured mission IDs.
+        active_followups: Automatic successors already validated in the loaded world.
 
     Returns:
         Predecessor IDs in source order for each selected rule.
@@ -1168,21 +1170,22 @@ def authored_predecessors(catalog, selected, existing):
     ):
         raise ValueError("Explicit client steps require a manual NPC route or automatic speaking waypoint")
     manual_catalog = catalog.copy()
+    siblings = dict(active_followups or {})
     for key, edges in automatic.items():
-        for edge in edges:
-            if edge.mission_id not in catalog:
-                continue
-            client, links, kind = catalog[edge.mission_id]
-            manual = links.get("NextMisID0")
-            if (
-                len(links) == 2
-                and edge.column == "NextMisID1"
-                and links.get(edge.column) == key
-                and manual in selected
-                and selected[manual].turn_in_on_interaction
-                and not selected[manual].client_action
-            ):
-                manual_catalog[edge.mission_id] = client, {"NextMisID0": manual}, kind
+        siblings.update({edge.mission_id: key for edge in edges if edge.column == "NextMisID1"})
+    for previous, key in siblings.items():
+        if previous not in catalog:
+            continue
+        client, links, kind = catalog[previous]
+        manual = links.get("NextMisID0")
+        if (
+            len(links) == 2
+            and links.get("NextMisID1") == key
+            and manual in selected
+            and selected[manual].turn_in_on_interaction
+            and not selected[manual].client_action
+        ):
+            manual_catalog[previous] = client, {"NextMisID0": manual}, kind
     incoming = {key: [] for key in selected}
     incoming.update(
         unconditional_predecessors(

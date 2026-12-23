@@ -379,6 +379,7 @@ class Quest(Model):
     turn_in_on_public_move: bool | None = None
     public_walk_scene: Id | None = None
     turn_in_on_defeat: bool | None = None
+    turn_in_on_return: bool | None = None
     arrival_report: bool | None = None
     enter_scene_on_turn_in: Id | None = None
 

@@ -5638,6 +5638,8 @@ class GameHandler(BaseRequestHandler):
             if first_argument(decoded) == 1 and self.scene.arrival_only:
                 self.complete_arrival_missions()
             if first_ack:
+                self.complete_return_missions()
+            if first_ack:
                 if entry_bag is not None:
                     with self.send_lock:
                         pending_bag_updates = bool(self.entry_bag_updates)
@@ -11153,6 +11155,20 @@ class GameHandler(BaseRequestHandler):
                 record("game_mission_turned_in", role_id=self.role_id, mission_id=quest.mission_id)
                 self.publish_mission_turn_in(quest, result)
 
+    def complete_return_missions(self):
+        """Claim completed copy missions at their acknowledged public return contact."""
+        for quest in self.server.return_quests.get(self.scene.class_id, ()):
+            try:
+                result = self.server.change_mission(
+                    self.account.id, self.role_id, quest, commit=True, return_handler=self
+                )
+            except storage_errors.Error as error:
+                record("game_mission_return_write_rejected", role_id=self.role_id, reason=type(error).__name__)
+                continue
+            if result is not None:
+                record("game_mission_turned_in", role_id=self.role_id, mission_id=quest.mission_id)
+                self.publish_mission_turn_in(quest, result)
+
     def publish_copy_event(self, copy, phase, previous_npc_ids=(), *, include_start=True):
         """Publish the active actors and, when needed, the event start.
 
@@ -15110,6 +15126,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.area_quests = {}
         self.pickup_quests = {}
         self.arrival_quests = {}
+        self.return_quests = {}
         self.arrival_walk_quests = {}
         self.public_walk_quests = {}
         self.arrival_defeat_quests = {}
@@ -15227,6 +15244,17 @@ class GlobalGameServer(ThreadingTCPServer):
                 if destination is None or not destination.accepts_turn_in_from(quest.scene_class):
                     raise ValueError("Interaction destination must return to the mission scene")
             register_copy_route(quest, self.scenes, self.copy_event_quests, self.copy_leave_positions)
+            if quest.turn_in_on_return:
+                if (
+                    quest.copy_scene.scene_class in admission_counts.keys() | self.visit_maps
+                    or quest.scene_class in admission_counts.keys() | copy_destinations | self.visit_maps
+                    or home_scene is not None
+                    and quest.scene_class == home_scene.class_id
+                    or self.wedding_route is not None
+                    and self.scenes[quest.scene_class] is self.wedding_route[1]
+                ):
+                    raise ValueError("Automatic return turn-in requires an ordinary copy route")
+                self.return_quests.setdefault(quest.scene_class, []).append(quest)
         if self.depot is not None and (
             self.bag is None
             or not any(npc.data_id in self.depot.npc_radii for profile in profiles for npc in profile.npcs)
@@ -19916,7 +19944,7 @@ class GlobalGameServer(ThreadingTCPServer):
         Args:
             database: Transaction containing the saved role and mission state.
             role: Stored role owned by the requesting account.
-            quest: Personal objective, anchored to one scene only for a reading dialogue.
+            quest: Objective anchored to one scene unless it is a personal level report.
             handler: Current connection identified before the write transaction.
 
         Returns:
@@ -19992,6 +20020,7 @@ class GlobalGameServer(ThreadingTCPServer):
         choice_selection=None,
         choice_position=None,
         reading_handler=None,
+        return_handler=None,
     ):
         """Accept a mission or commit one turn-in and its rewards.
 
@@ -20016,6 +20045,7 @@ class GlobalGameServer(ThreadingTCPServer):
             choice_selection: Explicit successor selected for a branch-choice mission.
             choice_position: Live position used to recheck the selected branch contact.
             reading_handler: Authenticated connection submitting an explicit personal mission commit.
+            return_handler: Live connection confirming its assignment after a copy return.
 
         Returns:
             True for acceptance, a role dictionary for immediate scene entry,
@@ -20024,6 +20054,25 @@ class GlobalGameServer(ThreadingTCPServer):
         Raises:
             storage_errors.Error: A database operation in the transaction failed.
         """
+        if return_handler is not None:
+            if (
+                not commit
+                or not quest.turn_in_on_return
+                or self.missions.get(quest.mission_id) is not quest
+                or return_handler.account is None
+                or return_handler.account.id != account_id
+                or self.active_handler(return_handler.account, role_id) is not return_handler
+                or from_interaction
+                or from_arrival
+                or from_mount is not None
+                or from_move
+                or from_defeat
+                or choice_selection is not None
+                or database is not None
+            ):
+                return None
+        elif commit and quest.turn_in_on_return:
+            return None
         if quest.read_message or quest.personal_level_report:
             if (
                 not commit
@@ -20055,6 +20104,12 @@ class GlobalGameServer(ThreadingTCPServer):
         with self.world.transaction(write=True) if database is None else nullcontext(database) as database:
             role = owned_role(database, account_id, role_id)
             if role is None:
+                return None
+            if return_handler is not None and (
+                mission_stage(database, role_id, quest.mission_id) != COMPLETED
+                or not self.personal_report_context_valid(database, role, quest, return_handler)
+                or not return_handler.scene.reaches_objective(return_handler.position, quest.turn_in_npc.area)
+            ):
                 return None
             if quest.read_message and (
                 mission_stage(database, role_id, quest.mission_id) != COMPLETED

@@ -612,6 +612,7 @@ class MissionProfile:
     access: MissionAccess | None = None
     public_walk_scene: int | None = None
     arrival_entry: MissionArea | None = None
+    turn_in_on_return: bool = False
 
     @property
     def arrival_contact(self):
@@ -1490,6 +1491,20 @@ def register_copy_route(quest, scenes, scripted_quests, leave_positions):
         or (quest.npc is not None and not source.accepts_saved_position(quest.npc.area.position, source.ground_profile))
     ):
         raise ValueError("Mission copy scene requires a registered route with checked ground at both ends")
+    if quest.turn_in_on_return and (
+        not source.supports_public_return
+        or source.arrival_only
+        or destination.requires_solo_admission
+        or destination.copy_deadline is not None
+        or not source.accepts_entry_position(copy.return_position, source.ground_profile)
+        or not source.reaches_objective(copy.return_position, quest.npc.area)
+        or not (
+            source.ground.on_surface(copy.return_position)
+            or source.ground_mesh is not None
+            and source.ground_mesh.supports(source.ground, copy.return_position, copy.return_position)
+        )
+    ):
+        raise ValueError("Automatic return turn-in requires a checked public return to its source NPC")
     if copy.entry_area is not None:
         if destination.requires_solo_admission:
             raise ValueError("A solo challenge cannot use a mission copy entry_area")
@@ -1704,6 +1719,7 @@ def parse_mission(profile, previous_mission_id):
         "turn_in_on_public_move",
         "public_walk_scene",
         "turn_in_on_defeat",
+        "turn_in_on_return",
         "arrival_report",
         "transfer_profession",
         "public_transfer",
@@ -1797,6 +1813,9 @@ def parse_mission(profile, previous_mission_id):
     turn_in_on_move = profile.get("turn_in_on_move", False)
     accept_in_arrival = profile.get("accept_in_arrival", False)
     turn_in_on_defeat = profile.get("turn_in_on_defeat", False)
+    turn_in_on_return = profile.get("turn_in_on_return", False)
+    if type(turn_in_on_return) is not bool:
+        raise ValueError("Mission turn_in_on_return must be a boolean")
     arrival_report = profile.get("arrival_report", False)
     if any(
         type(flag) is not bool
@@ -2237,6 +2256,21 @@ def parse_mission(profile, previous_mission_id):
         or "client_accept" in profile
     ):
         raise ValueError("A private defeat mission requires an automatic predecessor and defeat objective")
+    if turn_in_on_return and (
+        copy_scene is None
+        or len(copy_scene.defeat_targets) != 1
+        or copy_scene.events
+        or copy_scene.return_position is None
+        or copy_scene.victory_exit_seconds is not None
+        or copy_scene.time_limit_seconds is not None
+        or npc is None
+        or npc.data_id is None
+        or npc != turn_in_npc
+        or npc.scene_class != scene_class
+        or move_recipient
+        or "client_accept" in profile
+    ):
+        raise ValueError("Automatic return turn-in requires one untimed copy target and its source NPC")
     if turn_in_on_interaction and not requires_interaction:
         raise ValueError("Mission turn_in_on_interaction requires an interaction objective")
     client_accept = None
@@ -2393,6 +2427,7 @@ def parse_mission(profile, previous_mission_id):
         turn_in_on_public_move=public_move,
         public_walk_scene=walk_scene,
         turn_in_on_defeat=turn_in_on_defeat,
+        turn_in_on_return=turn_in_on_return,
         arrival_report=arrival_report,
         transfer_profession=transfer_profession,
         public_transfer=public_transfer,

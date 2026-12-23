@@ -13,6 +13,7 @@ from build_global_quest_reward_profile import fixed_rewards
 from compile_quest_access import GatePolicy, compile_gate, load_races
 from compile_quest_balance import BalancePlan
 from quest_progression_routes import level_capacity
+from quest_xp_supply import level_costs, read_xp_witnesses, verify_xp_supply
 
 from pwm.config.base import read_json_profile, read_profile_document
 from pwm.config.documents import ConfigFiles
@@ -20,24 +21,9 @@ from pwm.config.mission_catalog import predecessor_links, read_mission_links
 from pwm.config.scenario import resolve_scenario
 from pwm.config.world import game_options, parse_options
 from pwm.db.missions import TURNED_IN
-from pwm.game.global_game import MAX_EXPERIENCE
 from pwm.game.global_missions import parse_missions
 
 CAPS = (4, 59, 120, 165, 260, 599, 799)
-
-
-def level_costs(level_rows):
-    """Return the cumulative raw threshold to reach each contiguous catalog level."""
-    if not level_rows or set(level_rows) != set(range(1, max(level_rows) + 1)):
-        raise ValueError("LevelUp must cover every level from one to the catalog ceiling")
-    costs, total = {}, 0
-    for level, row in sorted(level_rows.items()):
-        needed = row.get("m_ExpNeed")
-        if row.get("m_Id") != level or type(needed) is not int or not 1 <= needed <= MAX_EXPERIENCE:
-            raise ValueError(f"Invalid LevelUp threshold for {level}")
-        costs[level] = total
-        total += needed
-    return costs
 
 
 def level_for_budget(amount, costs):
@@ -459,6 +445,9 @@ def main(argv=None):
         "--profile", type=Path, required=True, action="append", help="Resolved game profile in load order"
     )
     parser.add_argument("--progression-report", type=Path, help="Optional independent rank and level route diagnostics")
+    parser.add_argument(
+        "--xp-witness-log", type=Path, action="append", default=[], help="Natural career acceptance logs"
+    )
     args = parser.parse_args(argv)
     try:
         schema = sys.stdin.read() if args.schema == Path("-") else args.schema.read_text(encoding="utf-8-sig")
@@ -477,7 +466,7 @@ def main(argv=None):
             root = options.game_profession_cdn_root
             if root is None:
                 raise ValueError("Missing mounted progression catalog")
-            _, settings = game_options(options)
+            primary, settings = game_options(options)
             missions = parse_missions(settings.get("quest") or None)
             decoded = load_tables(args.apk, schema, ("MisBase", "MisLimit", "MisBonus", "LevelUp"))
             planned, records = build_records(
@@ -492,6 +481,10 @@ def main(argv=None):
                 settings,
                 progression=read_json_profile(args.progression_report) if args.progression_report else None,
             )
+            if args.xp_witness_log:
+                report["live_verified_supply"] = verify_xp_supply(
+                    primary, settings, decoded["LevelUp"][0], read_xp_witnesses(args.xp_witness_log)
+                )
             costs = level_costs(decoded["LevelUp"][0])
             report["live_positive_bound"] = {
                 "scope": "Quest XP only, using reference level costs. Excludes outside XP, repeated awards and paid progression. Ignores negative side conditions, items, geography and actions.",

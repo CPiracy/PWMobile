@@ -1,5 +1,6 @@
 """Run explicitly against a local four-city acceptance profile and disposable accounts."""
 
+import json
 import math
 import os
 import socket
@@ -19,6 +20,7 @@ from acceptance_navigation import route_to
 from acceptance_profile import load_profile, serve_profile
 from loopback_client import integer, pending_packets, position, text
 from protocol.fixture_fields import scalar_fields
+from quest_xp_supply import reward_receipt, xp_profile_id
 
 from pwm.config.acceptance import acceptance_gaps
 from pwm.config.mission_catalog import localized_rows, read_mission_server_rows
@@ -832,6 +834,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
     allowed = options.get("creation_models", set(models))
     assert {job for job, _ in allowed} == set(scenes)
     accounts = {f"role{job}x{sex}": f"local-role-acceptance-profile-{job}-{sex}-synthetic" for job, sex in models}
+    natural_receipts = {account: [] for account in accounts}
     selected_rules = {}
     if interrupt and args.game_mission_rules:
         rules = read_mission_rules(args.game_mission_rules)
@@ -1041,6 +1044,9 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
         if mission.title_id is not None:
             titles.add(mission.title_id)
         assert holdings(role, mission) == (silver + mission.silver - (mission.pay_silver or 0), items, titles), state
+        if account in natural_receipts:
+            with web.transaction() as database:
+                natural_receipts[account].append(reward_receipt(database, role, mission, before, persisted))
         return persisted
 
     def check_starter_reward(client, mission, account, role, key):
@@ -2309,3 +2315,20 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                 moved = list(pool.map(lambda pair: reject_continuation(pair, reach_giver=True), denied))
                 completed.update({state[0]: state for state in moved})
             print(f"Rejected missing alternative for {mission_id} across {len(denied)} roles", flush=True)
+
+    identity = xp_profile_id(primary, options)
+    with serve() as (_, game):
+        for account, role, _, _, _, model in states:
+            current = game.role(account, role)
+            print(
+                json.dumps(
+                    {
+                        "event": "game_xp_supply_witness",
+                        "profile_id": identity,
+                        "model": model,
+                        "receipts": natural_receipts[account],
+                        "final": [current["level"], current["experience"]],
+                    }
+                ),
+                flush=True,
+            )

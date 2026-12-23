@@ -507,8 +507,8 @@ def test_mission_interaction_rejects_before_distance_check(monkeypatch, target, 
         request_diagnostics=RequestDiagnostics(),
         copy_event_quests={},
         missions={
-            701: SimpleNamespace(requires_interaction=False),
-            703: SimpleNamespace(requires_interaction=True, scene_class=42),
+            701: SimpleNamespace(requires_interaction=False, read_message=False),
+            703: SimpleNamespace(requires_interaction=True, scene_class=42, read_message=False),
         },
     )
     handler.complete_mission_interaction(b"" if target is None else mission_target_state(target, COMPLETED))

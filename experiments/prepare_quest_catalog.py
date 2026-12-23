@@ -58,11 +58,16 @@ def build_index(package, gates, review):
             raise ValueError(f"Stale enabled admission for {key}")
     facts = defaultdict(list)
     for name, items in sorted(review.items()):
-        if name != "mode":
-            for key in items:
-                if int(key) not in package.remaining:
-                    raise ValueError(f"Unexpected held evidence for {key}")
-                facts[int(key)].append(name)
+        if name == "mode":
+            continue
+        if name == "trades":
+            keys = held_trade_steps(items, package)
+        else:
+            keys = set(map(int, items))
+        if not keys <= package.remaining:
+            raise ValueError(f"Unexpected held evidence in {name}")
+        for key in keys:
+            facts[key].append(name)
     stages = Counter()
     goals = defaultdict(Counter)
     missions = {}
@@ -79,15 +84,52 @@ def build_index(package, gates, review):
             nominal=package.plan.payouts[goal.pay].model_dump(mode="json", exclude_none=True),
             facts=sections,
             reason=package.pending.get(key, {}).get("reason"),
-            enabled_access=str(key) in package.plan.access,
+            declared_access=str(key) in package.plan.access,
+            enabled_access=key in package.active and str(key) in package.plan.access,
             admission_blocks=gates[key]["blocked"],
         )
     return dict(
         mode="review_only",
         version=1,
-        summary=dict(stages=stages, goals=dict(goals), prepared=prepared),
+        summary=dict(
+            stages=stages,
+            goals=dict(goals),
+            review_toml_ids=prepared,
+            declared_access=len(package.plan.access),
+            enabled_access=sum(row["enabled_access"] for row in missions.values()),
+        ),
         missions=missions,
     )
+
+
+def held_trade_steps(series, package):
+    """Expand each trade root to its exact held steps, allowing an already loaded prefix.
+
+    Args:
+        series: Review tables indexed by variant root ID.
+        package: Loaded and held selectors from one compilation.
+
+    Returns:
+        Unique pending IDs with trade evidence.
+
+    Raises:
+        ValueError: A chain overlaps, refers outside the batch or claims a loaded step.
+    """
+    seen = set()
+    for root, entry in series.items():
+        steps = [step["mission_id"] for step in entry["steps"]]
+        if (
+            not steps
+            or steps[0] != int(root)
+            or entry["root_mission_id"] != steps[0]
+            or len(steps) != len(set(steps))
+            or seen.intersection(steps)
+            or set(steps) - package.goals.keys()
+            or entry["pending_steps"] != [k for k in steps if k in package.remaining]
+        ):
+            raise ValueError(f"Inconsistent trade evidence for {root}")
+        seen.update(steps)
+    return seen & package.remaining
 
 
 def prepare(root, output, compile_all):
@@ -128,6 +170,13 @@ def compile_catalog(args, directory):
     root, apk = args.catalog_root, args.apk
     schema = sys.stdin.read() if args.schema == Path("-") else args.schema.read_text(encoding="utf-8-sig")
     package = read_package(args.package)
+    rules = read_profile_document(args.package / "rules.toml")["rules"]
+    if (
+        len(rules) != len(package.active)
+        or {r["mission_id"] for r in rules} != package.active
+        or any(rule.get("access") != package.plan.access.get(str(rule["mission_id"])) for rule in rules)
+    ):
+        raise ValueError("Enabled admissions disagree with the saved runtime rules")
     gate_policy = GatePolicy.model_validate(read_profile_document(args.access_policy))
     repeat_policy = RepeatPolicy.model_validate(read_profile_document(args.repeat_policy))
     gates = build_records(apk, schema, root, set(package.goals), gate_policy)
@@ -145,17 +194,36 @@ def compile_catalog(args, directory):
         root, apk, schema, {k for k, g in package.goals.items() if g.kind == "change_scene"}
     )
     targets = audit(apk, schema, root, args.baseline, args.package, check_ground=True)
+    for plan in speech.plans:
+        index["missions"][plan.mission_id]["speaker"] = dict(
+            contact_confirmed=plan.contact_source_confirmed, ready_to_bind=plan.ready_to_bind, blockers=plan.blockers
+        )
+    for move in moves.plans:
+        index["missions"][move.mission_id]["transition"] = dict(source=move.source_kind, blockers=move.blockers)
     summary = index["summary"]
     summary.update(
         admissions=sum(not row["blocked"] for row in gates.values()),
         conditions_only=dict(level=args.level, **paths["summary"]),
         speakers=dict(
+            selected=len(speech.selected_ids),
+            rejected=len(speech.rejected),
             plans=len(speech.plans),
             contacts=len(speech.confirmed_contacts()),
             ready_to_bind=sum(p.ready_to_bind for p in speech.plans),
         ),
-        client_actions=dict(plans=len(actions.plans), source_complete=sum(p.source_complete for p in actions.plans)),
-        destinations=len(moves.plans),
+        client_actions=dict(
+            scope="all_client_actions",
+            selected=len(actions.selected_ids),
+            rejected=len(actions.rejected),
+            plans=len(actions.plans),
+            source_complete=sum(p.source_complete for p in actions.plans),
+        ),
+        destinations=dict(
+            selected=len(moves.selected_ids),
+            plans=len(moves.plans),
+            rejected=len(moves.rejected),
+            blocked=sum(bool(p.blockers) for p in moves.plans),
+        ),
         repeats=summarize(repeats),
         targets=len(targets["missions"]),
     )
@@ -174,6 +242,10 @@ def compile_catalog(args, directory):
             json.dumps(report, sort_keys=True, allow_nan=False) + "\n", encoding="utf-8"
         )
     index["sha256"] = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(directory.iterdir())}
+    index["profile_sha256"] = {
+        name: hashlib.sha256((args.package / name).read_bytes()).hexdigest()
+        for name in ("balance.toml", "rules.toml", "rewards.toml", "batch.json", "audit.json")
+    }
     (directory / "catalog.json").write_text(
         json.dumps(index, sort_keys=True, indent=2, allow_nan=False) + "\n", encoding="utf-8"
     )

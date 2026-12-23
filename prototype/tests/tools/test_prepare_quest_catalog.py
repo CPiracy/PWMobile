@@ -38,7 +38,7 @@ def test_overlapping_drafts_and_evidence_count_once(scenario):
     index = build_index(*scenario)
     assert index["mode"] == "review_only"
     assert index["summary"]["stages"] == {"loaded": 1, "draft": 1, "unbound": 1}
-    assert index["summary"]["prepared"] == 2
+    assert index["summary"]["review_toml_ids"] == 2
     assert index["summary"]["goals"]["speak"] == index["summary"]["stages"]
     assert index["missions"][10]["enabled_access"]
     assert not index["missions"][20]["enabled_access"]
@@ -47,6 +47,46 @@ def test_overlapping_drafts_and_evidence_count_once(scenario):
     assert index["missions"][30]["admission_blocks"] == ["client_required"]
     assert index["missions"][30]["nominal"] == {"experience": 7, "silver": 11}
     assert index["missions"][30]["stage"] == "unbound"
+
+
+def test_staged_access_does_not_authorize_an_unloaded_mission(scenario):
+    """Keep operator selections distinct from gates installed in runtime rules."""
+    package, gates, review = scenario
+    package.plan.access["20"] = gates[20]["access"]
+    result = build_index(package, gates, review)
+    assert not result["missions"][20]["enabled_access"]
+    assert result["missions"][20]["declared_access"]
+    assert result["summary"]["declared_access"] == 2
+    assert result["summary"]["enabled_access"] == 1
+
+
+@pytest.mark.parametrize("steps", [[20, 30], [20, 10], [20, 20], [30, 20], []])
+def test_trade_scope_covers_each_linked_step(scenario, steps):
+    """Count each verified trade step, including nonroot contacts, without inflating drafts."""
+    _, _, review = scenario
+    review.pop("speakers")
+    review["trades"] = {
+        "20": {"root_mission_id": 20, "pending_steps": steps, "steps": [{"mission_id": k} for k in steps]}
+    }
+    if steps != [20, 30]:
+        with pytest.raises(ValueError):
+            build_index(*scenario)
+        return
+    data = build_index(*scenario)
+    assert data["missions"][30]["facts"] == ["trades"]
+    assert data["missions"][20]["facts"] == ["drafts", "trades"]
+    assert data["summary"]["review_toml_ids"] == 2
+
+
+def test_loaded_trade_root_does_not_hide_held_descendants(scenario):
+    """Include exactly the pending steps even after a root has become playable."""
+    _, _, review = scenario
+    review["trades"] = {
+        "10": {"root_mission_id": 10, "pending_steps": [30], "steps": [{"mission_id": 10}, {"mission_id": 30}]}
+    }
+    data = build_index(*scenario)
+    assert data["missions"][10]["facts"] == []
+    assert data["missions"][30]["facts"] == ["speakers", "trades"]
 
 
 def test_published_admissions_are_replayable(scenario):

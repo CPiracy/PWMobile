@@ -133,6 +133,7 @@ class Portal(Model):
     destination: Point
     requires_clear: bool | None = None
     active_defeats: NonNegativeInt | None = None
+    destination_scene: Id | None = None
 
 
 class Upgrade(Model):

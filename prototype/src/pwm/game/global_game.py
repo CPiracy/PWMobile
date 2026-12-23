@@ -1717,7 +1717,7 @@ class PositionSaveResult:
 
 @dataclass(frozen=True)
 class MissionPortal:
-    """Define the entrance and destination of one same-scene mission transfer."""
+    """Define the entrance and destination of a mission transfer."""
 
     portal_id: int
     mission_id: int
@@ -1725,6 +1725,7 @@ class MissionPortal:
     destination: tuple[float, float, float]
     requires_clear: bool = False
     active_defeats: int | None = None
+    destination_scene: int | None = None
 
     @property
     def uses_copy_progress(self):
@@ -1742,17 +1743,17 @@ class MissionPortal:
         """Validate a scene profile's portal IDs, entrance, and destination.
 
         Args:
-            profile: Portal IDs and positions, with an optional shared fight requirement.
+            profile: Portal IDs and positions, an optional destination scene or shared fight requirement.
 
         Returns:
-            A portal with a normalized entrance and a destination outside it.
+            A portal with a normalized entrance and a distinct destination.
 
         Raises:
             ValueError: The route is invalid or could be repeated at its destination.
         """
         if (
             not isinstance(profile, dict)
-            or profile.keys() - {"requires_clear", "active_defeats"}
+            or profile.keys() - {"requires_clear", "active_defeats", "destination_scene"}
             != {"portal_id", "mission_id", "source", "radius", "destination"}
             or not positive_item_integer(profile["portal_id"])
             or not positive_item_integer(profile["mission_id"])
@@ -1767,11 +1768,12 @@ class MissionPortal:
                 )
             )
             or not valid_position(profile["destination"])
+            or ("destination_scene" in profile and not positive_item_integer(profile["destination_scene"]))
         ):
             raise ValueError("Invalid mission portal profile")
         entrance = parse_area(profile["source"], profile["radius"])
         destination = tuple(profile["destination"])
-        if entrance.contains(destination):
+        if "destination_scene" not in profile and entrance.contains(destination):
             raise ValueError("Mission portal destination must be outside its entrance")
         return cls(
             profile["portal_id"],
@@ -1780,6 +1782,7 @@ class MissionPortal:
             destination,
             requires_clear=profile.get("requires_clear", False),
             active_defeats=profile.get("active_defeats"),
+            destination_scene=profile.get("destination_scene"),
         )
 
 
@@ -2163,9 +2166,15 @@ class Scene:
             if self.ground is None or not all(
                 self.ground.on_surface(point)
                 for portal in portals
-                for point in (portal.entrance.position, portal.destination)
+                for point in (
+                    (portal.entrance.position, portal.destination)
+                    if portal.destination_scene is None
+                    else (portal.entrance.position,)
+                )
             ):
                 raise ValueError("Mission portal requires ground surfaces at both ends")
+            if any(portal.destination_scene == self.class_id for portal in portals):
+                raise ValueError("A cross-map mission portal requires a different scene")
             object.__setattr__(self, "mission_portal", portals[0] if len(portals) == 1 else portals)
         if self.home_function_upgrade is not None and not isinstance(self.home_function_upgrade, HomeFunctionUpgrade):
             object.__setattr__(self, "home_function_upgrade", HomeFunctionUpgrade.parse(self.home_function_upgrade))
@@ -2215,7 +2224,9 @@ class Scene:
     @property
     def supports_public_recovery(self):
         """Identify public maps permitting the ordinary recovery skill."""
-        return self.supports_public_return and not self.mission_portal
+        return self.supports_public_return and all(
+            portal.destination_scene is not None for portal in self.mission_portals
+        )
 
     @property
     def supports_public_return(self):
@@ -13144,11 +13155,12 @@ class GameHandler(BaseRequestHandler):
             record("game_maze_scene_write_rejected", role_id=self.role_id, reason=type(error).__name__)
 
     def use_mission_portal(self, portal_id):
-        """Move the active role within its scene after confirming mission eligibility.
+        """Move the active role through a portal after confirming mission eligibility.
 
         Persist the destination in the same transaction that checks the
-        mission and any shared victory requirement. Publish the position
-        and the next client movement serial without advancing the objective.
+        mission and any shared victory requirement. A map change publishes an
+        ordinary scene assignment. A local portal publishes the position and
+        the next client movement serial. Neither advances the mission objective.
 
         Args:
             portal_id: Requested portal ID or None for invalid input.
@@ -13166,6 +13178,8 @@ class GameHandler(BaseRequestHandler):
             or self.server.active_handler(self.account, role_id) is not self
         ):
             return
+        arrival_scene = self.server.scenes[portal.destination_scene] if portal.destination_scene is not None else None
+        saved = None
         try:
             with self.server.world.transaction(write=True) as database:
                 role = owned_role(database, self.account.id, role_id)
@@ -13190,7 +13204,18 @@ class GameHandler(BaseRequestHandler):
                         return
                     if not portal.opens_at(self.server._group_copy_progress(database, scene)):
                         return
-                if (
+                if arrival_scene is not None:
+                    if (
+                        tuple(role[axis] for axis in "xyz") != self.position
+                        or role["ground_profile"] != scene.ground_profile
+                        or not scene.reaches_objective(self.position, portal.entrance)
+                        or not portal_quest.prerequisite_met(database, role_id)
+                    ):
+                        return
+                    saved = self.server.save_copy_position(
+                        database, self.account.id, role, arrival_scene, position=portal.destination
+                    )
+                elif (
                     role_store.update_role_position(
                         database, self.account.id, role_id, portal.destination, scene, scene.ground_profile
                     )
@@ -13199,6 +13224,9 @@ class GameHandler(BaseRequestHandler):
                     return
         except storage_errors.Error as error:
             record("game_mission_portal_write_rejected", role_id=role_id, reason=type(error).__name__)
+            return
+        if saved is not None:
+            self.enter_scene(saved, destination=arrival_scene, entry_position=portal.destination)
             return
         self.area_attempt = None
         self.pickup_attempt = None
@@ -15262,6 +15290,40 @@ class GlobalGameServer(ThreadingTCPServer):
         self.restricted_recovery_maps = admission_counts.keys() | copy_destinations | self.visit_maps
         if home_scene is not None:
             self.restricted_recovery_maps.add(home_scene.class_id)
+        for profile in profiles:
+            for portal in profile.mission_portals:
+                if portal.destination_scene is None:
+                    continue
+                destination = self.scenes.get(portal.destination_scene)
+                mission = self.missions.get(portal.mission_id)
+                if (
+                    destination is None
+                    or mission is None
+                    or portal.uses_copy_progress
+                    or any(
+                        not endpoint.require_ground_contact
+                        or not endpoint.supports_public_return
+                        or endpoint.class_id in self.restricted_recovery_maps
+                        or (self.wedding_route is not None and endpoint is self.wedding_route[1])
+                        for endpoint in (profile, destination)
+                    )
+                    or mission.npc is not None
+                    or mission.action is None
+                    or mission.requires_interaction
+                    or mission.turn_in_npc is None
+                    or mission.scene_class != destination.class_id
+                    or mission.turn_in_npc.scene_class != destination.class_id
+                    or not any(
+                        self.missions[parent].scene_class == profile.class_id for parent in mission.prerequisites
+                    )
+                    or not destination.accepts_entry_position(portal.destination, destination.ground_profile)
+                    or not destination.ground.on_surface(portal.destination)
+                    or not destination.reaches_objective(mission.action.position, mission.action)
+                    or not destination.reaches_objective(mission.turn_in_npc.area.position, mission.turn_in_npc.area)
+                    or mission.action.contains(portal.destination)
+                    or mission.action.contains(tuple(wire_height(value) for value in portal.destination))
+                ):
+                    raise ValueError("Cross-map mission portal requires a checked public journey outside its target")
         self.airbus = parse_airbus(
             airbus, self.scenes, self.missions, admission_scenes=admission_counts.keys() | copy_destinations
         )

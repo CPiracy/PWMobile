@@ -1019,6 +1019,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             raise ValueError(f"Unsupported flying objective for mission {key}")
         if arrival_continuation and (city not in scenes or not scenes[city].arrival_only):
             raise ValueError(f"Mission {key} requires a private arrival scene")
+        personal = inherited_contacts(resolved, parents, city) if not rule.public_transfer and not rule.branch else {}
         giver = (
             None
             if giverless or rule.open_at_delivery
@@ -1029,6 +1030,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
                 "Acept",
                 scenes,
                 actors,
+                personal=personal,
                 correct_height=rule.correct_contact_height in ("giver", "both"),
             )
         )
@@ -1129,6 +1131,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
                 actors,
                 allow_area=True,
                 move_recipient=rule.move_recipient,
+                personal=personal,
                 correct_height=rule.correct_contact_height in ("delivery", "both"),
             )
         if rule.open_at_delivery:
@@ -1551,8 +1554,44 @@ def automatic_dialogue_visit(key, rule, placement, city, scenes, actors, resolve
     return contact(key, placement, city, "Acept", scenes, actors, allow_area=True)
 
 
+def inherited_contacts(resolved, parents, city):
+    """Find personal locations guaranteed by a chain of mandatory same-scene reports.
+
+    Args:
+        resolved: Already loaded runtime quests in dependency order.
+        parents: Alternative prerequisite IDs for this step.
+        city: Current map.
+
+    Returns:
+        Personal destination coordinates keyed by NPC data ID. Stop at an
+        alternative or map boundary because the role's path may differ there.
+    """
+    contacts = {}
+    while len(parents) == 1:
+        previous = resolved[parents[0]]
+        if previous["scene_class"] != city:
+            break
+        if previous.get("move_recipient"):
+            npc = previous["turn_in_npc"]
+            contacts[npc["data_id"]] = tuple(npc["position"])
+        parents = previous.get("prerequisite_any_of") or (
+            [previous["prerequisite_id"]] if previous.get("prerequisite_id") else []
+        )
+    return contacts
+
+
 def contact(
-    key, placement, city, prefix, cities, actors, *, allow_area=False, correct_height=False, move_recipient=False
+    key,
+    placement,
+    city,
+    prefix,
+    cities,
+    actors,
+    *,
+    allow_area=False,
+    correct_height=False,
+    move_recipient=False,
+    personal=None,
 ):
     """Bind a mounted contact on supported ground and register its actor.
 
@@ -1565,6 +1604,7 @@ def contact(
         actors: Mounted NPC level, force and dialogue radius by data ID.
         allow_area: Permit a delivery location without an NPC.
         move_recipient: Resolve a second personal location for an existing contact.
+        personal: Positions already established by mandatory earlier missions.
         correct_height: Permit a stale NPC height within one map unit on a unique surface.
 
     Returns:
@@ -1594,7 +1634,10 @@ def contact(
         return dict(position=list(position), radius=0.5)
     matches = [actor for actor in scene.npcs if actor.data_id == actor_id]
     attrs = actors[actor_id]
-    if move_recipient:
+    if personal and actor_id in personal:
+        if move_recipient or len(matches) != 1 or personal[actor_id] != position:
+            raise ValueError(f"Conflicting personal contact {actor_id} for mission {key}")
+    elif move_recipient:
         if (
             len(matches) != 1
             or matches[0].position[::2] == position[::2]

@@ -230,11 +230,15 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
             raise ValueError("missing_giver")
         if giver > 0 and row["AceptNpcSceneID"] != row["ComitNpcSceneID"] and not (transfer or shared_transfer):
             raise ValueError("transfer")
-        if (
+        moving = (
             not shared_transfer
             and giver == delivery
             and any(float(row[f"AceptPos{axis}"]) != float(row[f"ComitPos{axis}"]) for axis in "XZ")
-        ):
+        )
+        if conditions.get("move_recipient"):
+            if not moving or independent or automatic or pair != (4, 5) or goal.kind != "reach":
+                raise ValueError("invalid_moving_contact")
+        elif moving:
             raise ValueError("moving_contact")
         point = None
         if goal.kind == "reach":
@@ -330,7 +334,7 @@ def bind_chains(root, routes, goals, candidates, draft, scenes, quests, tables):
     endpoints = {
         key: {mission.turn_in_npc.area.position}
         for key, mission in existing.items()
-        if mission.turn_in_npc and not mission.move_recipient and not mission.enter_scene_on_turn_in
+        if mission.turn_in_npc and not mission.enter_scene_on_turn_in
     }
     endpoints.update(
         {key: {mission.action.position} for key, mission in existing.items() if mission.turn_in_on_public_move}

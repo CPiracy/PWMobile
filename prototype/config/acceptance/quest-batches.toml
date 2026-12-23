@@ -56,6 +56,11 @@ turn_in_trigger = 3
 prerequisite_id = 2909
 turn_in_trigger = 3
 
+# The stage is a new personal location for the same host. Only this
+# character sees the host move, and later reports must use the stage.
+[conditions.4141]
+move_recipient = true
+
 # Local practice. The NPC invitation and all presentation steps form
 # one role-specific combat run. Only a victory can unlock the report.
 [practice.1999]

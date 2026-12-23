@@ -486,3 +486,48 @@ def test_catalog_completion_never_treats_a_client_only_parent_as_server_report()
     assert review_catalog_turn_in_dialogues(None, catalog, {2390: {}}, {2390: 2370}) == {
         2390: "catalog_turn_in_dependency"
     }
+
+
+@pytest.mark.parametrize("authorized", [True, False])
+def test_follow_the_same_personal_recipient_across_handoffs(batch_world, monkeypatch, capsys, authorized):
+    """Use a moved actor only for dependent jobs at the new location and only after approval."""
+    argv, output = batch_world
+    data = output.parent
+    for table in data.rglob("MisBase_JD.txt"):
+        set_field(table, 7131, "LogicType", 5)
+        set_field(table, 7132, "EventTriggerID", -1)
+        places = table.with_name("MisDictionary_JD.txt")
+        for field in ("ComitPosX", "TarPosX0"):
+            set_field(places, 7131, field, 0.25)
+            set_field(places, 7132, field, 0.25)
+        set_field(places, 7132, "AceptPosX", 0.25)
+    inspect([*argv[:2], "--profile", str(data / "base.toml"), "--references"])
+    (data / "baseline.json").write_text(capsys.readouterr().out)
+    balance = data / "balance.toml"
+    balance.write_text(
+        balance.read_text().replace(
+            "ids=[7100,7130,7131,7132,7133]",
+            'ids=[7100,7130,7132,7133]},{kind="reach", pay="local", radius=0.5, ids=[7131]',
+        )
+    )
+    if authorized:
+        (data / "roots.toml").write_text("independent=[7130]\n[conditions.7131]\nmove_recipient=true\n")
+    monkeypatch.setattr(sys, "argv", ["compile_quest_batches", *argv])
+    compile_batches()
+    capsys.readouterr()
+    batch = json.loads((output / "batch.json").read_text())
+    if not authorized:
+        assert batch["added"] == [7130]
+        assert batch["pending"]["7131"]["reason"] == "moving_contact"
+        return
+    assert batch["added"] == [7130, 7131, 7132], batch["pending"]
+    assert "7133" in batch["pending"]
+    rules = {rule.mission_id: rule for rule in read_mission_rules(output / "rules.toml").values()}
+    assert rules[7131].move_recipient and not rules[7132].move_recipient
+    profile = output / "world.toml"
+    profile.write_text(
+        "[scenario]\nguide_delivery_limits=[71,72]\n[scenario.inputs]\n"
+        'starter_rewards=["../rewards.json","rewards.toml"]\nmission_rules=["rules.toml"]\n'
+    )
+    inspect([*argv[:2], "--profile", str(profile), "--references"])
+    assert [row["mission_id"] for row in json.loads(capsys.readouterr().out)["missions"]] == [7133]

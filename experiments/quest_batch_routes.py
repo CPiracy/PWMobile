@@ -552,3 +552,39 @@ def select_chains(routes, candidates, check, *, existing=()):
     for key in ids - enabled - held.keys():
         held[key] = "cyclic_dependency"
     return admitted, held
+
+
+def forecast_dependencies(routes, reasons, existing):
+    """Count pending action templates that would reach review after one blocker is resolved.
+
+    Reuse the admission graph for alternatives and mandatory sibling branches.
+    These projections never run geometry, NPC, reward or world validation.
+
+    Args:
+        routes: Candidate dependency evidence for each pending quest.
+        reasons: Unassigned server quests and the first reason for each refusal.
+        existing: Server missions actually enabled in this pass.
+
+    Returns:
+        Candidate IDs by blocker, a deduplicated total, and remaining dependencies.
+    """
+    waiting = {key for key, reason in reasons.items() if reason in ("pending_parent", "pending_automatic")}
+    blockers = {
+        blocker
+        for key in waiting
+        for blocker in (*routes[key].parents, routes[key].automatic_sibling)
+        if blocker in reasons and blocker not in waiting
+    }
+    groups = {}
+    covered = set()
+    for blocker in sorted(blockers):
+        admitted, _ = select_chains(routes, waiting, lambda *_: None, existing=existing | {blocker})
+        if admitted:
+            groups[blocker] = sorted(admitted)
+            covered.update(admitted)
+    return {
+        "waiting": len(waiting),
+        "distinct": len(covered),
+        "by_blocker": dict(sorted(groups.items(), key=lambda item: (-len(item[1]), item[0]))),
+        "requires_more": sorted(waiting - covered),
+    }

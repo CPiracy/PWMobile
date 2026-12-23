@@ -187,3 +187,31 @@ def test_catalog_and_local_automatic_targets_cannot_race():
     assert planned[8].parents == (4,)
     with pytest.raises(ValueError, match="Local trigger"):
         resolve_routes(graph | {9: node(8)}, rows, policy, {4, 9})
+
+
+def test_forecast_counts_only_prepared_descendants_after_a_single_repair():
+    """Distinct alternatives can overlap, while unrelated gates and client-only IDs stay closed."""
+    from quest_batch_routes import Route, forecast_dependencies
+
+    graph = {
+        11: Route("direct", (10,)),
+        12: Route("direct", (11,)),
+        13: Route("direct", (12,), blocked="client_condition"),
+        14: Route("direct", (13,)),
+        15: Route("local", (10, 20), {"prerequisite_any_of": [10, 20]}),
+        16: Route("direct", (10, 20)),
+        17: Route("direct", (999,)),
+        18: Route("direct", (5,), automatic_sibling=11),
+        19: Route("automatic", (15,)),
+        21: Route("direct", (5,)),
+    }
+    reasons = {key: "pending_parent" for key in graph}
+    reasons.update(
+        {10: "trigger", 20: "other_mechanic", 13: "client_condition", 18: "pending_automatic", 21: "no_ground_route"}
+    )
+    assert forecast_dependencies(graph, reasons, {5}) == {
+        "waiting": 8,
+        "distinct": 6,
+        "by_blocker": {10: [11, 12, 15, 18, 19], 13: [14], 20: [15, 19]},
+        "requires_more": [16, 17],
+    }

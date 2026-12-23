@@ -104,6 +104,10 @@ def test_compiled_chain_preserves_blocked_entries_and_rewards(batch_world, monke
     assert batch["added"] == [7130, 7131]
     assert batch["pending"]["7132"]["reason"] == "script_or_secondary_action"
     assert batch["pending"]["7133"]["reason"] == "pending_parent"
+    assert batch["matched"] == len(batch["added"]) + sum(row["offer"] is not None for row in batch["pending"].values())
+    assert batch["reasons"] == Counter(row["reason"] for row in batch["pending"].values())
+    assert batch["forecast"]["by_blocker"] == {"7132": [7133]}
+    assert sum(batch["frontier"]["groups"].values()) + len(batch["frontier"]["unresolved"]) == batch["remaining"]
     assert "operator's comment" in (output / "balance.toml").read_text()
     rules = {rule.mission_id: rule for rule in read_mission_rules(output / "rules.toml").values()}
     assert rules[7130].open_at_npc and rules[7130].action.speak

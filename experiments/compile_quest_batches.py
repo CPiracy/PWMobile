@@ -13,7 +13,7 @@ from acceptance_navigation import route_to
 from audit_quest_balance import report_missions, summarize_graph
 from compile_authored_mission_rules import export_toml
 from compile_quest_balance import BalancePlan, Offer, compile_balance, offer_action
-from quest_batch_routes import Admissions, resolve_routes, select_chains
+from quest_batch_routes import Admissions, forecast_dependencies, resolve_routes, select_chains
 
 from pwm.config.base import read_json_profile, read_profile_document
 from pwm.config.documents import ConfigFiles
@@ -591,6 +591,7 @@ def assemble(baseline, document, admissions, profiles):
     return combined, {
         **({"open_defeats": open_defeats} if admissions.open_defeats is not None else {}),
         "frontier": routes,
+        "forecast": forecast_dependencies(dependencies, reasons, configured | set(admitted)),
         "previous": len(plan.offers),
         "matched": len(candidates),
         "dependencies": dict(Counter(route.source for route in dependencies.values()).most_common()),

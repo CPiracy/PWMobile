@@ -61,6 +61,7 @@ class Admissions(Model):
     transfer_after_report: bool = False
     travel_with_reporter: bool = False
     report_only_dialogues: bool = False
+    profession_report_entries: bool = False
     independent: DistinctMissionIds = Field(default_factory=list)
     dialogue_events: DistinctMissionIds = Field(default_factory=list)
     reviewed_dialogues: DistinctMissionIds = Field(default_factory=list)
@@ -300,8 +301,44 @@ def catalog_route(key, edges, catalog, bridge, professions, row):
     return Route("direct", parents)
 
 
+def profession_report_entry(node, row, gate):
+    """Recognize a first-level, profession-bound side report with no giver.
+
+    Args:
+        node: Current mounted mission, successor columns and type pair.
+        row: Mounted contacts and acceptance mode.
+        gate: Validated access constraint from the authored balance.
+
+    Returns:
+        Whether a manual report may be proposed for normal route validation.
+    """
+    return bool(
+        gate
+        and gate.keys() == {"professions", "min_level"}
+        and gate["min_level"] == 1
+        and gate["professions"]
+        and not node[0]
+        and node[2] == (4, 3)
+        and row["AutoAccept"] == "0"
+        and row["AutoComit"] == "0"
+        and row["AutoAcceptTrigerType"] in ("0", "1")
+        and int(row["AceptNpcDataID"]) == -1
+        and int(row["ComitNpcDataID"]) > 0
+        and all(int(row[key]) in (-1, 0) for key in ("ScriptID", "EventTriggerID"))
+    )
+
+
 def resolve_routes(
-    catalog, rows, policy, configured, *, root=None, steps=None, letters=frozenset(), report_only_dialogues=frozenset()
+    catalog,
+    rows,
+    policy,
+    configured,
+    *,
+    root=None,
+    steps=None,
+    letters=frozenset(),
+    report_only_dialogues=frozenset(),
+    access=None,
 ):
     """Add missing local constraints without overriding catalog conditions.
 
@@ -314,6 +351,7 @@ def resolve_routes(
         steps: Mounted numeric rows for checking intermediate client actions.
         letters: Reviewed self-dialogue objectives with checked trigger 11.
         report_only_dialogues: Verified automatic report contacts selected by the local family policy.
+        access: Explicit author access conditions by decimal mission ID.
 
     Returns:
         One route for every pending server mission.
@@ -572,7 +610,16 @@ def resolve_routes(
                 route = replace(route, blocked="report_only_dialogue_dependency")
             else:
                 route = replace(route, fields=route.fields | {"report_only_dialogue": True})
-        if route.source == "root" and key not in roots and not route.blocked:
+        if (
+            route.source == "root"
+            and key not in roots
+            and not route.blocked
+            and not (
+                policy.profession_report_entries
+                and not incoming[key]
+                and profession_report_entry(catalog[key], rows[key], (access or {}).get(str(key)))
+            )
+        ):
             route = replace(route, blocked="unapproved_entry")
         if route.fields.get("turn_in_trigger") and route.fields.get("prerequisite_id"):
             auto_targets[route.fields["prerequisite_id"]].add(key)

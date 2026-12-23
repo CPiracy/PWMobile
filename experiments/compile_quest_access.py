@@ -28,6 +28,7 @@ class GatePolicy(Model):
     level_if_unset: Id | None = None
     allow_server_subset: bool = False
     manual_handoffs: bool = False
+    profession_starts: bool = False
     activate: list[Literal["private_walk", "rescue"]] = Field(default_factory=list)
 
 
@@ -201,13 +202,25 @@ def apply_gates(policy, families, records, current):
     if set(policy.activate) - set(families.values()) or len(policy.activate) != len(set(policy.activate)):
         raise ValueError("Expected distinct nonempty admission families")
     required = {key for key, family in families.items() if family in policy.activate}
-    selected = required.copy()
+    starts = set()
+    if policy.profession_starts:
+        starts = {
+            key
+            for key, row in records.items()
+            if row.get("manual")
+            and not row.get("local")
+            and not row["blocked"]
+            and row["relation"] == "no_parents"
+            and row["access"].keys() == {"min_level", "professions"}
+            and row["access"]["min_level"] == 1
+        }
+    selected = required | starts
     if policy.manual_handoffs:
         selected.update(key for key, row in records.items() if row.get("manual") and not row.get("local"))
     result = {}
     for key in sorted(selected):
         entry = records.get(key)
-        if (
+        if key not in starts and (
             not entry
             or entry["blocked"]
             or entry["relation"] != "same_parents"

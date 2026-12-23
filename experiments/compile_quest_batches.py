@@ -756,6 +756,7 @@ def assemble(baseline, document, admissions, profiles):
         steps=rows,
         letters=verified_letters,
         report_only_dialogues=report_only,
+        access=plan.access,
     )
     portals = {key for key, route in dependencies.items() if route.fields.get("portal_entry")}
     destinations = locate_mission_destinations(root, portals, catalog=catalog) if portals else {}

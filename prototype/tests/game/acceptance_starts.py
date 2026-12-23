@@ -204,6 +204,26 @@ def next_continuation(
     return pending.pop(index), denied
 
 
+def independent_model(mission, allowed):
+    """Pick a concrete playable model for one independent side mission.
+
+    Args:
+        mission: First task of a separate role's scenario.
+        allowed: Profession and sex pairs supported by this profile.
+
+    Returns:
+        The first allowed pair in the mission's profession set.
+
+    Raises:
+        ValueError: No available character can test this offer.
+    """
+    professions = mission.access.professions if mission.access else ()
+    candidates = [pair for pair in allowed if not professions or pair[0] in professions]
+    if not candidates:
+        raise ValueError(f"No eligible model for independent mission {mission.mission_id}")
+    return min(candidates)
+
+
 def independent_choice_roots(missions, independent):
     """Find standalone test routes requiring a second character for an alternative choice."""
     pending = [
@@ -2166,10 +2186,10 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
 
         stage, denied = candidates(careers.values(), include_history=True)
         if independent:
-            job, sex = min(allowed)
             with serve() as (web, game):
                 for key in independent:
                     mission = missions[key]
+                    job, sex = independent_model(mission, allowed)
                     suffixes = ("", "right") if key in choice_roots else ("",)
                     for suffix in suffixes:
                         account = f"offer{key}{suffix}"

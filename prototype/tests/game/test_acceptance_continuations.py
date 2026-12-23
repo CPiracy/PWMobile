@@ -24,6 +24,16 @@ def profile(mission_id, *, npc=True, **options):
     return MissionProfile(41, mission_id, contact if npc else None, contact, None, 1, 10, **options)
 
 
+def test_independent_offers_use_an_eligible_model_only():
+    """Create an independent role from valid profession and model pairs."""
+    roles = {(0, 0), (2, 1), (3, 0)}
+    assert acceptance_starts.independent_model(profile(10), roles) == (0, 0)
+    mission = profile(10, access=MissionAccess(professions=(1, 2)))
+    assert acceptance_starts.independent_model(mission, roles) == (2, 1)
+    with pytest.raises(ValueError, match="10"):
+        acceptance_starts.independent_model(mission, {(0, 0)})
+
+
 def test_multiple_manual_children_precede_the_automatic_child():
     """Preserve each ordinary side route while an automatic child awaits delivery."""
     first = profile(11, speak=True)

@@ -7,6 +7,10 @@ activate = ["private_walk", "rescue"]
 # This adds checks to a playable offer. It never enables an unfinished objective.
 manual_handoffs = true
 
+# Preserve source profession restrictions for unlinked first-level side jobs.
+# Standalone approval remains a separate choice in the batch policy.
+profession_starts = true
+
 # Missing minimum levels use the initial level for local balancing.
 # Unsupported repeat, payment, calendar and event conditions stay on hold.
 level_if_unset = 1

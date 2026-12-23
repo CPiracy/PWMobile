@@ -37,6 +37,43 @@ def routes(graph, *, automatic=(), **policy):
     return resolve_routes(graph, rows, Admissions.model_validate(policy), set())
 
 
+def test_first_level_profession_gate_allows_only_a_server_root_with_a_manual_report():
+    """Never infer an independent invitation from missing data or a higher-level gate."""
+    row = {
+        "AutoAccept": "0",
+        "AutoAcceptTrigerType": "1",
+        "AutoComit": "0",
+        "EventTriggerID": "-1",
+        "ScriptID": "-1",
+        "ComitNpcDataID": "52",
+        "AceptNpcDataID": "-1",
+    }
+    access = {"10": {"min_level": 1, "professions": [0, 1]}}
+
+    def select(data, grants, *, parent=False, kind=(4, 3), enabled=True):
+        """Resolve the same contact with optional changes in entry provenance."""
+        graph = {10: (False, {}, kind)}
+        if parent:
+            graph[9] = node(10)
+        return resolve_routes(
+            graph, {10: data}, Admissions(profession_report_entries=enabled), {9} if parent else set(), access=grants
+        )[10]
+
+    assert not select(row, access).blocked
+    assert select(row, access, enabled=False).blocked == "unapproved_entry"
+    for invalid in (
+        {},
+        {"10": {"min_level": 1}},
+        {"10": {"min_level": 3, "professions": [1]}},
+        {"10": {"min_level": 1, "professions": [0], "excluded": [8]}},
+    ):
+        assert select(row, invalid).blocked == "unapproved_entry"
+    assert select(row, access, parent=True).parents == (9,)
+    assert select(row, access, kind=(14, 3)).blocked == "unapproved_entry"
+    for changed in ({"EventTriggerID": "10"}, {"ComitNpcDataID": "-1"}, {"ScriptID": "5"}, {"AutoComit": "1"}):
+        assert select(row | changed, access).blocked
+
+
 def test_client_step_is_not_a_server_reward_or_a_new_root():
     """Bridge the ordered client segment exactly once to its server parent."""
     graph = {10: node(11), 11: node(12, client=True), 12: node(13, client=True), 13: node()}

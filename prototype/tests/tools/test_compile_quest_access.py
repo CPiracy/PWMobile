@@ -140,6 +140,26 @@ def test_apply_only_approved_complete_family_with_matching_sources(inputs):
         apply_gates(policy, {20: "private_walk"}, records, {"20": {"min_level": 8}})
 
 
+def test_root_selection_requires_explicit_professions_without_extra_limit(inputs):
+    """Keep local entries disabled until a full role-only gate can be enforced."""
+    inputs["base"].update(m_AutoAccept=0, m_AutoAcceptTrigerType=1)
+    inputs["row"].update(AutoAccept=0, AutoAcceptTrigerType=1)
+    inputs["limit"].update(m_PreMisIDAnd=[], m_PreMisIDOr=[], m_PreMisIDNot=[], m_LowLevel=1)
+    inputs["incoming"] = set()
+    row = compile_gate(**inputs)
+    assert not apply_gates(GatePolicy(), {}, {20: row}, {})
+    policy = GatePolicy(profession_starts=True)
+    assert apply_gates(policy, {}, {20: row}, {}) == {"20": {"min_level": 1, "professions": [0, 2]}}
+    for changed in (
+        {"manual": False},
+        {"local": ["level_if_unset"]},
+        {"relation": "hidden_parents"},
+        {"access": {"min_level": 1}},
+        {"access": row["access"] | {"excluded": [15]}},
+    ):
+        assert not apply_gates(policy, {}, {20: row | changed}, {})
+
+
 @pytest.mark.parametrize(
     "changes",
     [

@@ -16,6 +16,10 @@ travel_with_reporter = true
 # Check the actor, dialogue, scene and path again when loading the world.
 report_only_dialogues = true
 
+# Open ordinary standalone reports only with an explicit first-level
+# profession list and no mounted giver, parent or additional effect.
+profession_report_entries = true
+
 # A listed self-event requires matching contact coordinates and NPC dialogue
 # membership in every mounted locale. The character must accept, speak and
 # deliver through the ordinary quest flow.

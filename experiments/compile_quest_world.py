@@ -10,6 +10,7 @@ from shutil import copyfileobj
 from tempfile import TemporaryDirectory
 
 import tomlkit
+from acceptance_navigation import cache_route_searches
 from compile_authored_mission_rules import export_toml
 from compile_quest_balance import compile_balance
 from compile_quest_batches import assemble
@@ -18,6 +19,7 @@ from quest_batch_routes import Admissions
 
 from pwm.config.base import read_json_profile, read_profile_document
 from pwm.config.documents import ConfigFiles
+from pwm.config.mission_catalog import cache_catalog_reads
 from pwm.config.scenario import resolve_scenario
 
 
@@ -95,6 +97,8 @@ def publish_review(stage, output):
         raise
 
 
+@cache_catalog_reads()
+@cache_route_searches()
 def compile_world(
     baseline_path, balance_path, policy_path, maps, missions, world, profiles, output, *, preserve_balance=None
 ):

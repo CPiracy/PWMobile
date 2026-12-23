@@ -324,3 +324,35 @@ def test_dry_candidate_cannot_cross_a_swim_barrier():
     assert not scene.accepts_move(scene.spawn, area.position)
     with pytest.raises(AssertionError, match="No checked route"):
         route_to(scene, scene.spawn, area)
+
+
+def test_route_cache_scopes_validated_terrain_and_copied_paths(monkeypatch):
+    """Reuse a completed search only inside one scope and the same terrain profile."""
+    import acceptance_navigation as navigation
+
+    scene = flat_scene(20)
+    area = MissionArea((9.75, 2.5, 0.25), 0.05)
+    original_pop = navigation.heapq.heappop
+    pops = []
+
+    def track(queue):
+        pops.append(1)
+        return original_pop(queue)
+
+    monkeypatch.setattr(navigation.heapq, "heappop", track)
+    with navigation.cache_route_searches():
+        path = route_to(scene, scene.spawn, area)
+        assert pops
+        count = len(pops)
+        first = path[0]
+        path.clear()
+        second = route_to(scene, scene.spawn, area)
+        assert second[0] == first
+        assert len(pops) == count
+        changed = flat_scene(20, gap=True)
+        with pytest.raises(AssertionError):
+            route_to(changed, changed.spawn, area)
+    with navigation.cache_route_searches():
+        before = len(pops)
+        assert route_to(scene, scene.spawn, area) == second
+        assert len(pops) > before

@@ -2,7 +2,10 @@
 
 import heapq
 import math
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import replace
+from functools import wraps
 from itertools import pairwise
 
 from pwm.game.navigation import wire_height
@@ -10,6 +13,54 @@ from pwm.game.navigation import wire_height
 MAX_SEARCH_POSITIONS = 150_000
 
 
+_ROUTE_CACHE = ContextVar("route_cache", default=None)
+
+
+@contextmanager
+def cache_route_searches():
+    """Scope checked route reuse to one cumulative compiler invocation."""
+    token = _ROUTE_CACHE.set({})
+    try:
+        yield
+    finally:
+        _ROUTE_CACHE.reset(token)
+
+
+def _cached_route(search):
+    """Reuse a path only for the same checked terrain and current valid contacts."""
+
+    @wraps(search)
+    def cached(scene, start, area, *, require_step=False, pickup=False):
+        cache = _ROUTE_CACHE.get()
+        if cache is None or scene.ground_profile is None:
+            return search(scene, start, area, require_step=require_step, pickup=pickup)
+        key = (
+            scene.ground_profile,
+            scene.ground_mesh,
+            scene.allow_pole_swim,
+            tuple(start),
+            tuple(area.position),
+            area.radius,
+            require_step,
+            pickup,
+            MAX_SEARCH_POSITIONS,
+        )
+        path = cache.get(key)
+        contact = scene.reaches_pickup if pickup else scene.reaches_objective
+        if (
+            path is not None
+            and all(scene.accepts_move(a, b) for a, b in pairwise((start, *path)))
+            and contact(path[-1] if path else start, area, inclusive=False)
+        ):
+            return list(path)
+        path = search(scene, start, area, require_step=require_step, pickup=pickup)
+        cache[key] = tuple(path)
+        return path
+
+    return cached
+
+
+@_cached_route
 def route_to(scene, start, area, *, require_step=False, pickup=False):
     """Find a bounded walking route ending at the objective.
 

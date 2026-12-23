@@ -2,8 +2,79 @@
 
 import csv
 import re
+from collections.abc import Set
+from contextlib import contextmanager
+from contextvars import ContextVar
+from copy import deepcopy
+from functools import wraps
 
 _COUNTER = re.compile(r"/([1-9][0-9]{0,8})\s*$")
+
+
+_CATALOG_CACHE = ContextVar("catalog_cache", default=None)
+
+
+@contextmanager
+def cache_catalog_reads():
+    """Scope validated source reuse to one cumulative compiler invocation."""
+    token = _CATALOG_CACHE.set({})
+    try:
+        yield
+    finally:
+        _CATALOG_CACHE.reset(token)
+
+
+def _table_stamp(root, table):
+    """Identify the currently mounted versions and members of a localized table."""
+    paths = sorted((root / "UpdateResPackage/ResData").glob(f"*/Table/{table}_JD.txt"))
+    return tuple(
+        (path, info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+        for path in paths
+        for info in (path.stat(),)
+    )
+
+
+def _cached_localized(read):
+    """Reuse a successfully validated projection and isolate returned mutable rows."""
+
+    @wraps(read)
+    def cached(root, table, keys, columns, *, optional=False, integers=False, canonical_integers=False):
+        cache = _CATALOG_CACHE.get()
+        flags = dict(optional=optional, integers=integers, canonical_integers=canonical_integers)
+        if cache is None or (keys is not None and not isinstance(keys, Set)) or not isinstance(columns, (tuple, list)):
+            return read(root, table, keys, columns, **flags)
+        selector = None if keys is None else frozenset(keys)
+        signature = (root, table, tuple(columns), optional, integers, canonical_integers, _table_stamp(root, table))
+        entries = cache.setdefault(signature, {})
+        if selector in entries:
+            return {key: row.copy() for key, row in entries[selector].items()}
+        if selector is not None:
+            for prior, rows in entries.items():
+                if (prior is None or selector <= prior) and (optional or selector and selector <= rows.keys()):
+                    return {key: row.copy() for key, row in rows.items() if key in selector}
+        rows = read(root, table, keys, columns, **flags)
+        entries[selector] = {key: row.copy() for key, row in rows.items()}
+        return rows
+
+    return cached
+
+
+def _cached_links(read):
+    """Reuse the validated full link graph while its source files are unchanged."""
+
+    @wraps(read)
+    def cached(root):
+        cache = _CATALOG_CACHE.get()
+        if cache is None:
+            return read(root)
+        signature = (root, "links", _table_stamp(root, "MisBase"))
+        if signature in cache:
+            return deepcopy(cache[signature])
+        links = read(root)
+        cache[signature] = deepcopy(links)
+        return links
+
+    return cached
 
 
 def progress_counts(root, keys):
@@ -85,6 +156,7 @@ def integer_rows(reader, path, label, columns):
         yield row
 
 
+@_cached_localized
 def localized_rows(root, table, keys, columns, *, optional=False, integers=False, canonical_integers=False):
     """Select gameplay fields and require agreement between available languages.
 
@@ -139,6 +211,7 @@ def localized_rows(root, table, keys, columns, *, optional=False, integers=False
     return result
 
 
+@_cached_links
 def read_mission_links(root):
     """Check that the same branches lead to the same tasks in each locale.
 

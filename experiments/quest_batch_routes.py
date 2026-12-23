@@ -11,6 +11,7 @@ from pydantic import Field
 
 from pwm.config.base import Model, Name
 from pwm.config.mission_catalog import localized_rows, predecessor_links, profession_column
+from pwm.config.mission_choices import mounted_choice_routes
 from pwm.config.mission_dialogues import mounted_dialogue_events
 from pwm.config.mission_rules import PickupCounts, travels_with_reporter
 from pwm.config.mission_training import training_route, training_script
@@ -46,6 +47,7 @@ class Admissions(Model):
     travel_with_reporter: bool = False
     independent: DistinctMissionIds = Field(default_factory=list)
     dialogue_events: DistinctMissionIds = Field(default_factory=list)
+    choices: DistinctMissionIds = Field(default_factory=list)
     professions: dict[Name, Count] = Field(default_factory=dict)
     conditions: dict[IdKey, Offer] = Field(default_factory=dict)
     pickups: dict[IdKey, PickupCounts] = Field(default_factory=dict)
@@ -111,6 +113,16 @@ class Admissions(Model):
                 - {"dialogue", "dialogue_event", "event_id", "correct_contact_height", "prerequisite_alternatives"}
             ):
                 raise ValueError(f"Local dialogue approval conflicts with existing mission {key}")
+        choices = []
+        for key in self.choices:
+            current = offers.get(str(key))
+            if current is None:
+                choices.append(key)
+            elif not current.choose_branch or any(
+                (child := offers.get(str(child_id))) is None or child.choice_prerequisite != key
+                for child_id in current.choose_branch.successors
+            ):
+                raise ValueError(f"Local choice approval conflicts with existing mission {key}")
         if self.open_defeats is not None:
             for key, pair in self.open_defeats.mission_types.items():
                 if (current := offers.get(key)) is not None and (
@@ -124,6 +136,7 @@ class Admissions(Model):
                 "conditions": conditions,
                 "practice": practice,
                 "dialogue_events": dialogues,
+                "choices": choices,
             }
         )
 
@@ -258,6 +271,11 @@ def resolve_routes(catalog, rows, policy, configured, *, root=None, steps=None):
     if dialogue_ids and root is None:
         raise ValueError("Dialogue approvals require mounted catalog evidence")
     verified_dialogues = mounted_dialogue_events(root, catalog, rows, dialogue_ids)
+    choice_ids = set(policy.choices)
+    if choice_ids - rows.keys() or choice_ids & (roots | dialogue_ids) or (choice_ids and root is None):
+        raise ValueError("Choice approvals require linked pending missions and mounted menu evidence")
+    verified_choices = mounted_choice_routes(root, catalog, rows, choice_ids)
+    chosen_successors = {child: key for key, successors in verified_choices.items() for child in successors}
     server = set(configured) | rows.keys()
     bridges = client_routes(catalog, server, rows)
     if any(
@@ -360,6 +378,18 @@ def resolve_routes(catalog, rows, policy, configured, *, root=None, steps=None):
             if key in excluded or excluded.intersection(route.parents) or excluded - catalog.keys() - configured:
                 raise ValueError(f"Invalid exclusions for mission {key}")
             route = replace(route, fields=route.fields | settings.model_dump(exclude_defaults=True))
+        if key in choice_ids:
+            if key not in verified_choices or route.blocked or route.source != "direct" or route.fields:
+                route = replace(route, blocked="choice_condition")
+            else:
+                left, right = verified_choices[key]
+                route = replace(route, fields={"choose_branch": {"left_mission_id": left, "right_mission_id": right}})
+        elif key in chosen_successors:
+            parent = chosen_successors[key]
+            if route.source != "automatic" or route.blocked or route.parents != (parent,) or settings:
+                route = replace(route, blocked="choice_condition")
+            else:
+                route = Route("choice", (parent,), {"choice_prerequisite": parent})
         if key in dialogue_ids:
             if (
                 key not in verified_dialogues

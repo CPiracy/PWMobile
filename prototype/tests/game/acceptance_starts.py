@@ -105,7 +105,9 @@ def continuation_choices(choices, profession, automatic):
     return eligible, denied
 
 
-def next_continuation(state, by_parent, missions, pending, considered, *, completed_parents=()):
+def next_continuation(
+    state, by_parent, missions, pending, considered, *, completed_parents=(), selected_successors=None
+):
     """Select one reachable child and retain all other eligible branches.
 
     A completed manual side branch can reveal further descendants before a
@@ -120,6 +122,7 @@ def next_continuation(state, by_parent, missions, pending, considered, *, comple
         pending: Mutable queue of eligible missions for this character.
         considered: Mutable set of child IDs already added or rejected.
         completed_parents: Earlier completed guide missions to consider initially.
+        selected_successors: Committed exclusive choices by parent mission ID.
 
     Returns:
         The next mission or None, followed by newly denied profession branches.
@@ -132,8 +135,17 @@ def next_continuation(state, by_parent, missions, pending, considered, *, comple
     for parent in (*completed_parents, state[4]):
         choices = [mission for mission in by_parent.get(parent, ()) if mission.mission_id not in considered]
         if choices:
-            eligible, refused = continuation_choices(choices, profession, missions[parent].auto_accept_next)
             considered.update(mission.mission_id for mission in choices)
+            automatic = missions[parent].auto_accept_next
+            if missions[parent].choice is not None:
+                automatic = (selected_successors or {}).get(parent)
+                assert automatic in missions[parent].choice, (state, parent, "missing committed choice")
+                choices = [
+                    mission
+                    for mission in choices
+                    if mission.choice_prerequisite is None or mission.mission_id == automatic
+                ]
+            eligible, refused = continuation_choices(choices, profession, automatic)
             pending[:0] = eligible
             denied.extend(refused)
     if not pending:
@@ -142,6 +154,24 @@ def next_continuation(state, by_parent, missions, pending, considered, *, comple
     assert available, (state, "pending branches unavailable in current scene", pending)
     index = min(available, key=lambda offset: (leaves_source_scene(pending[offset]), pending[offset].public_transfer))
     return pending.pop(index), denied
+
+
+def independent_choice_roots(missions, independent):
+    """Find standalone test routes requiring a second character for an alternative choice."""
+    pending = [
+        parent for mission in missions.values() if mission.choice is not None for parent in mission.prerequisites
+    ]
+    roots, visited = set(), set()
+    while pending:
+        parent = pending.pop()
+        if parent in visited:
+            continue
+        visited.add(parent)
+        if parent in independent:
+            roots.add(parent)
+        else:
+            pending.extend(missions[parent].prerequisites)
+    return roots
 
 
 def complete_refinement(client, state, mission, web, game, walk_area):
@@ -642,6 +672,9 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
         selected_rules = select_mission_rules(rows, rules)
     independent = [key for key, rule in selected_rules.items() if rule.open_at_npc or rule.open_at_delivery]
     accounts.update({f"offer{key}": f"local-independent-offer-{key}-synthetic" for key in independent})
+    choice_roots = independent_choice_roots(missions, independent)
+    accounts.update({f"offer{key}right": f"local-independent-offer-{key}-right-synthetic" for key in choice_roots})
+    choice_selections = {}
     case = fixture.GlobalGameTest()
     case.database = tmp_path / "starts.sqlite3"
     starter_holdings = {}
@@ -960,8 +993,15 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                 assert state[4] is None and mission.mission_id in independent
             if mission.npc is None and mission.client_accept is None:
                 assert mission.prerequisites and all(
-                    missions[parent].auto_accept_next == mission.mission_id for parent in mission.prerequisites
+                    missions[parent].auto_accept_next == mission.mission_id or mission.choice_prerequisite == parent
+                    for parent in mission.prerequisites
                 )
+                if mission.choice_prerequisite is not None:
+                    parent = mission.choice_prerequisite
+                    with web.transaction() as database:
+                        assert mission_store.selected_successor(database, role, parent) == mission.mission_id, state
+                        (other,) = set(missions[parent].choice) - {mission.mission_id}
+                        assert mission_store.mission_stage(database, role, other) is None, state
                 ready = mission.complete_on_accept or (
                     mission.reach_level is not None and before["level"] >= mission.reach_level
                 )
@@ -1444,6 +1484,56 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             assert mission_store.mission_stage(database, role, mission.mission_id) == mission_store.TURNED_IN, state
         return account, role, scene.class_id, saved, mission.mission_id, key
 
+    def complete_choice(client, state, mission, saved, before, balance):
+        """Choose one local menu option and confirm that the opposite option stays locked."""
+        account, role, _, _, _, key = state
+        scene = game.scenes[mission.scene_class]
+        saved = walk_area(client, state, scene, saved, mission.turn_in_npc.area)
+        index = 1 if account.endswith("right") else int(key.split(":")[0]) % 2
+        selected = mission.choice[index]
+        other = mission.choice[1 - index]
+
+        def send_choice(option, target_state):
+            """Send the explicit local test selection through the mission dispatcher."""
+            client.send(
+                MISSION_STATE_REQUEST,
+                integer(1, mission.mission_id) + integer(2, option) + integer(3, target_state),
+            )
+
+        send_choice(2, mission_store.COMPLETED)
+        send_choice(index, mission_store.ACCEPTED)
+        script_heartbeat(client)
+        with web.transaction() as database:
+            assert mission_store.mission_stage(database, role, mission.mission_id) == mission_store.ACCEPTED, state
+            assert mission_store.selected_successor(database, role, mission.mission_id) is None, state
+            assert all(mission_store.mission_stage(database, role, child) is None for child in mission.choice), state
+        assert holdings(role, mission) == balance, state
+
+        send_choice(index, mission_store.COMPLETED)
+        assert wait_for(client, MISSION_STATE) == {1: mission.mission_id, 2: 0, 3: 2}, state
+        accepted = wait_for(client, 10482)
+        assert accepted[2] == 1, (state, selected)
+        case.assert_mission_entry(accepted[1], selected, mission_store.ACCEPTED)
+        assert wait_for(client, 12550) == {1: mission.mission_id, 2: 1}, state
+        check_reward(state, mission, before, balance)
+        awarded = holdings(role, mission)
+
+        send_choice(1 - index, mission_store.COMPLETED)
+        script_heartbeat(client)
+        client.send(11257, integer(1, other))
+        assert wait_for(client, 10482) == {2: 0}, state
+        client.send(12895, integer(1, mission.mission_id))
+        assert wait_for(client, 12550) == {1: mission.mission_id, 2: 0}, state
+        assert holdings(role, mission) == awarded, state
+        with web.transaction() as database:
+            assert mission_store.mission_stage(database, role, mission.mission_id) == mission_store.TURNED_IN, state
+            assert mission_store.selected_successor(database, role, mission.mission_id) == selected, state
+            assert mission_store.mission_stage(database, role, selected) == mission_store.ACCEPTED, state
+            assert mission_store.mission_stage(database, role, other) is None, state
+            assert not missions[other].prerequisite_met(database, role), state
+        choice_selections.setdefault(account, {})[mission.mission_id] = selected
+        return account, role, mission.scene_class, saved, mission.mission_id, key
+
     def complete_continuation(pair):
         """Resume an objective, complete it, and verify exactly one reward.
 
@@ -1498,6 +1588,8 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                     balance[0],
                     mission.pay_silver,
                 )
+            if mission.choice is not None:
+                return complete_choice(client, state, mission, saved, before, balance), None
             if mission.arrival_scene:
                 return complete_arrival(client, state, mission, before, balance), None
             if mission.mount_ride is not None:
@@ -1858,6 +1950,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                     deferred.setdefault(account, []),
                     considered.setdefault(account, set()),
                     completed_parents=delivered[account][:-1] if include_history else (),
+                    selected_successors=choice_selections.get(account, {}),
                 )
                 denied.extend((state, mission) for mission in refused)
                 if mission is not None:
@@ -1870,12 +1963,16 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             with serve() as (web, game):
                 for key in independent:
                     mission = missions[key]
-                    account = f"offer{key}"
-                    role = game.create_role(account, f"Offer{key}", {2: sex, 3: job}, [])["id"]
-                    scene = game.scenes[mission.scene_class]
-                    start = mission.npc.area.position
-                    assert game.save_position(account, role, start, scene=scene, ground_profile=scene.ground_profile)
-                    stage.append(((account, role, scene.class_id, start, None, f"{job}:{sex}"), mission))
+                    suffixes = ("", "right") if key in choice_roots else ("",)
+                    for suffix in suffixes:
+                        account = f"offer{key}{suffix}"
+                        role = game.create_role(account, f"Offer{key}{suffix}", {2: sex, 3: job}, [])["id"]
+                        scene = game.scenes[mission.scene_class]
+                        start = mission.npc.area.position
+                        assert game.save_position(
+                            account, role, start, scene=scene, ground_profile=scene.ground_profile
+                        )
+                        stage.append(((account, role, scene.class_id, start, None, f"{job}:{sex}"), mission))
         covered, completed = set(), {}
         while stage or denied:
             if denied:
@@ -1936,6 +2033,19 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
         assert covered == selected
         with serve() as (web, game), ThreadPoolExecutor(12) as pool:
             restored = list(pool.map(check_continuation_restart, completed.values()))
+            covered_choices = {}
+            with web.transaction() as database:
+                for account, selections in choice_selections.items():
+                    role = completed[account][1]
+                    for parent, selected_child in selections.items():
+                        assert mission_store.selected_successor(database, role, parent) == selected_child
+                        assert mission_store.mission_stage(database, role, selected_child) == mission_store.TURNED_IN
+                        (other,) = set(missions[parent].choice) - {selected_child}
+                        assert mission_store.mission_stage(database, role, other) is None
+                        covered_choices.setdefault(parent, set()).add(selected_child)
+            assert covered_choices == {
+                key: set(missions[key].choice) for key in selected if missions[key].choice is not None
+            }
         completed.update({state[0]: state for state in restored})
         for mission_id in sorted(key for key, rule in selected_rules.items() if rule.prerequisite_alternatives):
             mission = missions[mission_id]

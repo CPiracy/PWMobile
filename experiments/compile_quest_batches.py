@@ -37,7 +37,7 @@ from pwm.config.mission_rules import (
     travels_with_reporter,
 )
 from pwm.config.open_defeats import defeat_catalog, plan_open_defeats
-from pwm.config.quests import Copy, PaySilver, ReachLevel, RefineGear, Speak, Wait
+from pwm.config.quests import ChooseBranch, Copy, PaySilver, ReachLevel, RefineGear, Speak, Wait
 from pwm.config.scenario import resolve_scenario
 from pwm.config.world import game_options, parse_options
 from pwm.game.global_inventory import parse_bag
@@ -45,6 +45,7 @@ from pwm.game.global_missions import MissionArea, parse_missions, validate_picku
 
 ACTIONS = {
     "speak": Speak,
+    "choose_branch": ChooseBranch,
     "inspect": Speak,
     "clear_instance": Copy,
     "training_defeat": Copy,
@@ -132,15 +133,18 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
         raise ValueError("unapproved_open_defeat" if independent else "other_mechanic")
     trigger = conditions.get("turn_in_trigger")
     training = goal.kind == "training_defeat"
-    automatic = bool(conditions.get("automatic_from") or trigger or training)
+    automatic = bool(conditions.get("automatic_from") or conditions.get("choice_prerequisite") or trigger or training)
     interaction = bool(conditions.get("turn_in_on_interaction"))
     public_walk = (
         goal.kind == "reach" and not independent and not automatic and not interaction and public_walk_shape(pair, row)
     )
+    choosing = goal.kind == "choose_branch"
+    if choosing and (not conditions.get("choose_branch") or independent or automatic or interaction):
+        raise ValueError("unapproved_choice")
     triggers = (str(trigger or 1),) if automatic else ("0", "1")
     if (
         row["AutoAccept"] != str(int(automatic))
-        or row["AutoComit"] != str(int(interaction or public_walk))
+        or row["AutoComit"] != str(int(interaction or choosing or public_walk))
         or row["AutoAcceptTrigerType"] not in triggers
     ):
         raise ValueError("trigger")
@@ -190,7 +194,9 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
         raise ValueError("unverified_public_transfer")
     if "branch" in conditions and goal.kind != "clear_instance" and not (transfer or training):
         raise ValueError("profession_requires_copy")
-    if interaction:
+    if choosing:
+        offer = Offer(correct_contact_height="both", **conditions)
+    elif interaction:
         if pair != (2, 3) or independent or automatic or giver <= 0 or delivery > 0:
             raise ValueError("unverified_area_interaction")
         offer = Offer(reach_point="delivery", correct_contact_height="giver", **conditions)
@@ -338,36 +344,76 @@ def bind_chains(root, routes, goals, candidates, draft, scenes, quests, tables):
             key: Candidate mission ID.
             parents: All active predecessor IDs.
         """
-        if any(parent not in endpoints for parent in parents):
-            raise ValueError("unverified_handoff")
+        if key in endpoints:
+            return
+        group = [key]
+        if isinstance(rules[key].action, ChooseBranch):
+            successors = rules[key].action.choose_branch.successors
+            if any(
+                child not in candidates
+                or routes[child].blocked
+                or routes[child].parents != (key,)
+                or rules[child].choice_prerequisite != key
+                for child in successors
+            ):
+                raise ValueError("unverified_choice_pair")
+            group.extend(successors)
         trial = scenes.copy()
         prior = [quest.copy() for quest in quests]
         added = load_continuations(
-            root, {key: rules[key].model_copy(deep=True)}, draft["fixed_rewards"], prior, trial, tables=tables
+            root,
+            {member: rules[member].model_copy(deep=True) for member in group},
+            draft["fixed_rewards"],
+            prior,
+            trial,
+            tables=tables,
         )
-        mission = parse_missions(prior + added)[key]
-        available = min((silver.get(parent, 0) for parent in parents), default=0)
-        if mission.pay_silver and available < mission.pay_silver:
-            raise ValueError("unverified_funds")
-        if mission.reach_level and mission.reach_level > 1:
-            raise ValueError("unverified_progression")
-        if (not mission.turn_in_npc and not mission.turn_in_on_public_move) or (not parents and not mission.npc):
-            raise ValueError("unverified_handoff")
-        starts = set().union(*(endpoints[parent] for parent in parents)) if parents else {mission.npc.area.position}
-        source = (
-            trial[mission.npc.scene_class] if mission.npc and mission.npc.scene_class != mission.scene_class else None
-        )
-        target_ids = (
-            {spawn.server_id for spawn in rules[key].action.loot.spawn}
-            if mission.loot and mission.loot.personal_targets
-            else set()
-        )
-        targets = tuple(actor for actor in trial[mission.scene_class].npcs if actor.server_id in target_ids)
-        endpoints[key] = {
-            walk(trial[mission.scene_class], mission, start, goals[key].kind, source=source, defeat_targets=targets)
-            for start in sorted(starts)
-        }
-        silver[key] = available + mission.silver - (mission.pay_silver or 0)
+        parsed = parse_missions(prior + added)
+        trial_endpoints, trial_silver = {}, {}
+        for member in group:
+            mission = parsed[member]
+            preceding = parents if member == key else (key,)
+            available_endpoints = endpoints | trial_endpoints
+            available_silver = silver | trial_silver
+            if any(parent not in available_endpoints for parent in preceding):
+                raise ValueError("unverified_handoff")
+            available = min((available_silver.get(parent, 0) for parent in preceding), default=0)
+            if mission.pay_silver and available < mission.pay_silver:
+                raise ValueError("unverified_funds")
+            if mission.reach_level and mission.reach_level > 1:
+                raise ValueError("unverified_progression")
+            if (not mission.turn_in_npc and not mission.turn_in_on_public_move) or (not preceding and not mission.npc):
+                raise ValueError("unverified_handoff")
+            starts = (
+                set().union(*(available_endpoints[parent] for parent in preceding))
+                if preceding
+                else {mission.npc.area.position}
+            )
+            source = (
+                trial[mission.npc.scene_class]
+                if mission.npc and mission.npc.scene_class != mission.scene_class
+                else None
+            )
+            target_ids = (
+                {spawn.server_id for spawn in rules[member].action.loot.spawn}
+                if mission.loot and mission.loot.personal_targets
+                else set()
+            )
+            targets = tuple(actor for actor in trial[mission.scene_class].npcs if actor.server_id in target_ids)
+            trial_endpoints[member] = {
+                walk(
+                    trial[mission.scene_class],
+                    mission,
+                    start,
+                    goals[member].kind,
+                    source=source,
+                    defeat_targets=targets,
+                )
+                for start in sorted(starts)
+            }
+            trial_silver[member] = available + mission.silver - (mission.pay_silver or 0)
+        endpoints.update(trial_endpoints)
+        silver.update(trial_silver)
         quests[:] = prior + added
         scenes.update(trial)
 
@@ -451,8 +497,8 @@ def assemble(baseline, document, admissions, profiles):
     open_defeats = plan_open_defeats(defeat_rows, scenes, objectives, policy.open_defeats)
     candidates, reasons = {}, {}
     for key in sorted(pending):
-        if dependencies[key].blocked == "dialogue_condition":
-            reasons[key] = "dialogue_condition"
+        if dependencies[key].blocked in ("dialogue_condition", "choice_condition"):
+            reasons[key] = dependencies[key].blocked
             continue
         try:
             route = dependencies[key]
@@ -490,7 +536,14 @@ def assemble(baseline, document, admissions, profiles):
         and dependencies[key].fields.get("event_id") == key
         and not dependencies[key].blocked
     )
-    tables = MissionTables(catalog, rows, details, actors, dialogue_events=dialogue_events, defeats=defeat_rows)
+    choices = {
+        key: (route.fields["choose_branch"]["left_mission_id"], route.fields["choose_branch"]["right_mission_id"])
+        for key, route in dependencies.items()
+        if route.fields.get("choose_branch") and not route.blocked
+    }
+    tables = MissionTables(
+        catalog, rows, details, actors, dialogue_events=dialogue_events, defeats=defeat_rows, choices=choices
+    )
     admitted, held = bind_chains(root, dependencies, goals, candidates, draft, scenes, quests.copy(), tables)
     reasons.update(held)
     released = {str(key): candidates[key] for key in admitted}

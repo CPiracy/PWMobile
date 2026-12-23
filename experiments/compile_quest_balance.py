@@ -13,7 +13,7 @@ from pwm.config.base import Model, Name, read_json_profile, read_profile_documen
 from pwm.config.mission_rules import Dependencies, FallbackReward, Spawn
 from pwm.config.open_defeats import OpenDefeatType
 from pwm.config.profile_fields import Count, Distance, Id, IdKey
-from pwm.config.quests import ClientAccept, DistinctMissionIds, Instance, RefinementTarget, RideTarget
+from pwm.config.quests import ChoiceBranches, ClientAccept, DistinctMissionIds, Instance, RefinementTarget, RideTarget
 
 
 class Goal(Model):
@@ -36,6 +36,7 @@ class Offer(Dependencies):
     """Optional independent entry and expected event for a reviewed NPC job."""
 
     copy_scene: Instance | None = None
+    choose_branch: ChoiceBranches | None = None
     refine_gear: RefinementTarget | None = None
     return_point: Literal["giver", "delivery"] | None = None
     mounted_target_scene: int | None = None
@@ -131,6 +132,14 @@ def offer_action(goal, offer=None):
         ValueError: The goal requires any other completion signal.
     """
     parameters = goal.model_fields_set - {"kind", "pay", "ids"}
+    if offer and offer.choose_branch:
+        if (
+            goal.kind != "choose_branch"
+            or parameters
+            or offer.model_fields_set - {"choose_branch", "correct_contact_height"}
+        ):
+            raise ValueError("A branch choice requires exactly two explicit successors")
+        return {"choose_branch": offer.choose_branch.model_dump()}
     if offer and offer.refine_gear:
         if (
             goal.kind != "refine_gear"
@@ -399,6 +408,7 @@ def compile_balance(report, document):
                     exclude_defaults=True,
                     exclude={
                         "copy_scene",
+                        "choose_branch",
                         "refine_gear",
                         "time_limit_seconds",
                         "reach_point",

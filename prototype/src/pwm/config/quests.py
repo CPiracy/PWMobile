@@ -222,6 +222,31 @@ class Speak(Model):
         return self
 
 
+class ChoiceBranches(Model):
+    """Name the distinct mounted successor of each explicit option."""
+
+    left_mission_id: MissionId
+    right_mission_id: MissionId
+
+    @model_validator(mode="after")
+    def distinct_branches(self):
+        """Require one different successor for each option."""
+        if self.left_mission_id == self.right_mission_id:
+            raise ValueError("A mission choice requires two distinct successors")
+        return self
+
+    @property
+    def successors(self):
+        """Return the two IDs in explicit selection order."""
+        return self.left_mission_id, self.right_mission_id
+
+
+class ChooseBranch(Model):
+    """Complete an authored local dialogue by explicitly selecting an option."""
+
+    choose_branch: ChoiceBranches
+
+
 class RideTarget(Model):
     """Bind the earned training token to its ordinary ride identifier."""
 
@@ -286,7 +311,20 @@ class Quest(Model):
     scene_class: Id
     mission_id: MissionId
     npc: Contact | NullMarker
-    action: Copy | Loot | Reach | Wait | Speak | Immediate | Arrival | MountRide | ReachLevel | PaySilver | RefineGear
+    action: (
+        Copy
+        | Loot
+        | Reach
+        | Wait
+        | Speak
+        | Immediate
+        | Arrival
+        | MountRide
+        | ReachLevel
+        | PaySilver
+        | RefineGear
+        | ChooseBranch
+    )
     experience: Balance | None = None
     items: list[ItemAmount] | None = None
     profession_items: ProfessionItems | None = None
@@ -296,6 +334,7 @@ class Quest(Model):
     prerequisite_any_of: list[MissionId] | None = None
     excluded_missions: DistinctMissionIds | None = None
     auto_accept_next: MissionId | NullMarker | None = None
+    choice_prerequisite: MissionId | None = None
     start_professions: list[Count] | None = None
     title_id: Id | NullMarker | None = None
     client_accept: ClientAccept | None = None

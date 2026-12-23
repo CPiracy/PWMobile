@@ -16,6 +16,7 @@ from pwm.config.mission_catalog import (
     read_mission_server_rows,
     unconditional_predecessors,
 )
+from pwm.config.mission_choices import mounted_choice_routes
 from pwm.config.mission_dialogues import dialogue_event_npc, mounted_dialogue_events
 from pwm.config.mission_pickups import load_pickup_prerequisites
 from pwm.config.mission_training import training_contacts, training_route
@@ -24,6 +25,7 @@ from pwm.config.open_defeats import OpenDefeatType, defeat_catalog, verified_ope
 from pwm.config.profile_fields import Balance, Count, Distance, Id, ItemAmount
 from pwm.config.quests import (
     Arrival,
+    ChooseBranch,
     ClientAccept,
     Copy,
     DistinctMissionIds,
@@ -155,6 +157,7 @@ class Dependencies(Model):
     pickup_counts: PickupCounts | None = None
     client_steps: Annotated[DistinctMissionIds, Field(min_length=1)] | None = None
     automatic_from: Annotated[list[AutomaticLink], Field(min_length=1)] | None = None
+    choice_prerequisite: MissionId | None = None
     branch: ProfessionBranch | None = None
 
     @property
@@ -174,6 +177,19 @@ class Dependencies(Model):
         """
         if self.pickup_counts and (len(self.client_steps or []) != 1 or self.branch):
             raise ValueError("A pickup requires a single client step between ordinary missions")
+        if self.choice_prerequisite is not None and (
+            self.local_parents
+            or self.prerequisite_alternatives
+            or self.automatic_from
+            or self.client_steps
+            or self.branch
+            or self.open_at_npc
+            or self.open_at_delivery
+            or self.dialogue_event
+            or self.public_transfer
+            or self.turn_in_trigger
+        ):
+            raise ValueError("A chosen successor requires only its declared mounted choice prerequisite")
         if self.turn_in_trigger is not None and not self.prerequisite_id:
             raise ValueError("A local completion trigger requires one explicit prerequisite")
         if self.local_parents and (
@@ -209,6 +225,7 @@ class Rule(Dependencies):
         | ReachLevel
         | PaySilver
         | RefineGear
+        | ChooseBranch
     )
     client_accept: ClientAccept | None = None
     shared_professions: bool = False
@@ -271,6 +288,33 @@ class Rule(Dependencies):
         Raises:
             ValueError: Reward sources conflict or a return requires a missing giver.
         """
+        if self.choice_prerequisite is not None and (
+            not isinstance(self.action, Speak)
+            or self.client_accept
+            or self.client_action
+            or self.client_copy
+            or self.move_recipient
+            or self.action.visit_before_speech is not None
+        ):
+            raise ValueError("A chosen successor must be one ordinary automatic speech")
+        if isinstance(self.action, ChooseBranch) and (
+            self.open_at_npc
+            or self.open_at_delivery
+            or self.local_parents
+            or self.prerequisite_alternatives
+            or self.automatic_from
+            or self.choice_prerequisite
+            or self.client_steps
+            or self.branch
+            or self.client_accept
+            or self.client_action
+            or self.client_copy
+            or self.move_recipient
+            or self.turn_in_on_interaction
+            or self.script_id
+            or self.event_id
+        ):
+            raise ValueError("A choice requires a manual mounted dialogue and its ordinary predecessor")
         if self.return_point == "giver" and (self.client_accept or self.automatic_from or self.turn_in_trigger):
             raise ValueError("A giverless mission cannot return to its giver")
         if self.bonus_id is not None and self.fallback_reward is not None:
@@ -286,6 +330,7 @@ SERVER_ACTION_TYPES = {
     Immediate: ((2, 3), (4, 3)),
     Wait: ((2, 12), (4, 12)),
     Speak: ((2, 3), (3, 3), (4, 3)),
+    ChooseBranch: ((4, 20),),
     MountRide: ((2, 7),),
     ReachLevel: ((2, 8),),
     RefineGear: ((2, 12), (2, 13)),
@@ -504,6 +549,7 @@ class MissionTables:
     actors: dict
     dialogue_events: frozenset[int] = frozenset()
     defeats: tuple | None = None
+    choices: dict | None = None
 
 
 def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
@@ -537,7 +583,10 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
     defeat_rows = tables.defeats if tables else None
     if open_keys and defeat_rows is None:
         defeat_rows = defeat_catalog(root, open_keys, links=catalog)
-    automatic_ids = {key for key, rule in selected.items() if rule.automatic_from or rule.turn_in_trigger}
+    choice_ids = {key for key, rule in selected.items() if isinstance(rule.action, ChooseBranch)}
+    automatic_ids = {
+        key for key, rule in selected.items() if rule.automatic_from or rule.turn_in_trigger or rule.choice_prerequisite
+    }
     manual_ids = {
         key
         for key, rule in selected.items()
@@ -553,7 +602,16 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
     workshops = {key for key, rule in selected.items() if isinstance(rule.action, RefineGear)}
     workshop_steps = {step for key in workshops for step in (selected[key].client_steps or ())}
     dialogue_ids = {key for key, rule in selected.items() if rule.dialogue_event}
-    triggered = automatic_ids | manual_ids | trial_steps | trials.keys() | dialogue_ids | workshops | workshop_steps
+    triggered = (
+        automatic_ids
+        | choice_ids
+        | manual_ids
+        | trial_steps
+        | trials.keys()
+        | dialogue_ids
+        | workshops
+        | workshop_steps
+    )
     triggers = (
         tables.details
         if tables
@@ -593,6 +651,15 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
     else:
         speech_step_placements = read_mission_contacts(root, step_ids) if step_ids else {}
         placements = read_mission_contacts(root, selected.keys())
+    if choice_ids:
+        choice_fields = {key: rows[key] | placements[key] | triggers[key] for key in triggered if key in placements}
+        verified_choices = (
+            tables.choices
+            if tables and tables.choices is not None
+            else mounted_choice_routes(root, catalog, choice_fields, choice_ids)
+        )
+        if any(verified_choices.get(key) != selected[key].action.choose_branch.successors for key in choice_ids):
+            raise ValueError("A branch choice requires its exact mounted menu and both stationary automatic options")
     for key in trials:
         placements[key] = training_contacts(
             key, selected[key], rows, speech_step_placements | {key: placements[key]}, triggers
@@ -881,7 +948,15 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             or max(0, int(row["EventTriggerID"])) != (rule.event_id or 0)
             or int(row["AutoAccept"]) != int(automatic or key in trials)
             or int(row["AutoComit"])
-            != int(rule.turn_in_on_interaction or travel or mount_ride or arrival_walk or arrival_defeat or public_walk)
+            != int(
+                rule.turn_in_on_interaction
+                or travel
+                or mount_ride
+                or arrival_walk
+                or arrival_defeat
+                or public_walk
+                or key in choice_ids
+            )
             or (travel and (rule.turn_in_on_interaction or giverless or row["IsCanAbandon"] != "0"))
             or (rule.turn_in_on_interaction and not (area_interaction or (rule.client_action and rule.event_id)))
             or (key in object_targets and not rule.turn_in_on_interaction)
@@ -1174,12 +1249,31 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
                 mission["transfer_profession"] = rule.branch.profession
             elif rule.public_transfer:
                 mission["public_transfer"] = True
+            if rule.choice_prerequisite is not None:
+                if (
+                    parents != [rule.choice_prerequisite]
+                    or delivery != resolved[parents[0]].get("turn_in_npc")
+                    or not inspection_at_target(placement)
+                ):
+                    raise ValueError(f"Unverified choice successor contact for mission {key}")
+                mission["choice_prerequisite"] = rule.choice_prerequisite
             if automatic_dialogue and not rule.pickup_counts:
                 visit = automatic_dialogue_visit(
                     key, rule, placement, city, scenes, actors, resolved, parents, delivery, speech_step_placements
                 )
                 if visit is not None:
                     mission["action"]["visit_before_speech"] = visit
+        elif isinstance(rule.action, ChooseBranch):
+            if (
+                len(parents) != 1
+                or not giver
+                or giver != delivery
+                or delivery != resolved[parents[0]].get("turn_in_npc")
+                or not scenes[city].require_ground_contact
+                or scenes[city].arrival_only
+            ):
+                raise ValueError(f"Unverified stationary choice contact for mission {key}")
+            mission["action"] = rule.action.model_dump()
         elif travel:
             del mission["turn_in_npc"]
             mission["action"] = rule.action.model_dump()
@@ -1259,7 +1353,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
                     raise ValueError(f"Area delivery requires a local interaction for mission {key}")
                 mission["turn_in_npc"] = dict(position=list(point), radius=reach.radius)
                 mission["turn_in_on_interaction"] = True
-        if automatic:
+        if automatic and rule.choice_prerequisite is None:
             for parent in parents:
                 if "auto_accept_next" in resolved[parent]:
                     raise ValueError(f"Multiple automatic follow-ups for mission {parent}")
@@ -1540,6 +1634,26 @@ def authored_predecessors(catalog, selected, existing, *, active_followups=None)
         if not (admitted or transfer) or branch.column.startswith("NextMisID"):
             raise ValueError(f"Profession branch requires matching copy admission or a report exit for mission {key}")
     automatic = {key: rule.automatic_from for key, rule in selected.items() if rule.automatic_from is not None}
+    choice_parents = {
+        key: rule.choice_prerequisite for key, rule in selected.items() if rule.choice_prerequisite is not None
+    }
+    choices = {
+        key: rule.action.choose_branch.successors
+        for key, rule in selected.items()
+        if isinstance(rule.action, ChooseBranch)
+    }
+    declared_children = {child: parent for parent, successors in choices.items() for child in successors}
+    if (
+        choice_parents != declared_children
+        or len(declared_children) != 2 * len(choices)
+        or any(
+            parent not in catalog
+            or catalog[parent][0]
+            or catalog[parent][1] != {"NextMisID0": successors[0], "NextMisID1": successors[1]}
+            for parent, successors in choices.items()
+        )
+    ):
+        raise ValueError("A mounted choice and its two exclusive successors must be declared together")
     alternatives = {
         key: rule.prerequisite_alternatives
         for key, rule in selected.items()
@@ -1590,12 +1704,17 @@ def authored_predecessors(catalog, selected, existing, *, active_followups=None)
             (
                 key
                 for key in selected
-                if key not in branches and key not in automatic and key not in alternatives and key not in routes
+                if key not in branches
+                and key not in automatic
+                and key not in alternatives
+                and key not in routes
+                and key not in choice_parents
             ),
             "mission rule",
             server_backed=server_backed,
         )
     )
+    incoming.update({key: [parent] for key, parent in choice_parents.items()})
     for key, edges in automatic.items():
         if key in automatic_dialogue_routes:
             continue

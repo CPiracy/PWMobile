@@ -15,6 +15,9 @@ travel_with_reporter = true
 # membership in every mounted locale. The character must accept, speak and
 # deliver through the ordinary quest flow.
 dialogue_events = [261, 267, 291]
+# Explicit local two-option menu following the gardener's completed dialogue.
+# Both successors must be validated and released together; the server records the chosen one.
+choices = [2915]
 independent = [
     2450, 2456, 2475, 2746, 2777, 2871, 2876,
     2894, 2932, 3481, 4335, 4343, 4536,

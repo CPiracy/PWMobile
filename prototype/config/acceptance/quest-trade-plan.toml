@@ -1,0 +1,21 @@
+# Local offline playtest policy. The original variant weights, source price,
+# issuance timing and exchange economy are unknown. This file grants no access.
+# Day boundaries and the rotation anchor are UTC; roots come from the verified
+# family in ascending numeric order. Save one receipt per role and start day.
+epoch_utc = 2026-01-01
+variant_selection = "daily_rotation"
+max_daily_starts = 1
+max_active_chains = 1
+
+# Locally grant the first bound token at acceptance, without a silver fee.
+# Use one token per stage in the reviewed candidate order; each verified NPC
+# report atomically consumes it and grants the next token, except the final
+# report which only consumes. Persist the original active variant across days.
+initial_token = "grant_on_accept"
+token_order = "reviewed_catalog_candidates"
+final_token = "consume"
+start_cost_silver = 0
+
+# Use the existing author's nominal XP and silver for each mission, once per
+# successful turn-in. No activity preview items are rewards in this plan.
+payout = "balance_nominal"

@@ -123,7 +123,7 @@ def test_acceptance_plan_has_unique_priced_goals():
         if goal.kind == "pay_silver":
             assert payout.silver == 0 and goal.counts
         if goal.kind == "reach_level":
-            assert goal.level and goal.stage is not None
+            assert goal.level is None and goal.stage is None
         if goal.kind == "defeat_all_groups":
             assert len(goal.counts) > 1
 
@@ -136,6 +136,7 @@ def test_acceptance_plan_has_unique_priced_goals():
         "reference_summary": {"ambiguous_limit_ids": [], "reused_bonus_ids": []},
     }
     draft = compile_balance(report, plan.model_dump(exclude_unset=True))
+    assert sum(len(g.ids) for g in plan.goals if g.kind == "reach_level") == 140
     assert draft["fixed_rewards"].keys() == plan.offers.keys()
     assert len(draft["reserved_rewards"]) + len(plan.offers) == len(goals)
     for identifier, reward in draft["fixed_rewards"].items():

@@ -3,6 +3,9 @@
 import csv
 import re
 
+import tomlkit
+from compile_quest_balance import Goal
+
 _LEVEL_PATTERNS = {
     "CN": re.compile(r"(?:升到|升至|提升到|提升至|角色等级达到)\s*(?:([1-9]\d*)转\s*)?([1-9]\d*)级"),
     "EN": re.compile(
@@ -108,3 +111,49 @@ def resolve_levels(root, goals):
                 report["reason"] = "missing_threshold"
         result[key] = report
     return result
+
+
+def materialize_levels(document, root):
+    """Expand priced level groups from mounted objectives in a generated TOML plan.
+
+    Check all rows before editing the document. An additional objective can
+    still supply a threshold to diagnostics, but never a level-only offer.
+
+    Args:
+        document: Editable copy of the author plan for this build.
+        root: Mounted resource root used by the target world.
+
+    Raises:
+        ValueError: A threshold is ambiguous, incomplete, or already offered
+            despite additional objective text.
+    """
+    rows = document["goals"]
+    groups = {
+        index: Goal.model_validate(row.unwrap()) for index, row in enumerate(rows) if row.get("kind") == "reach_level"
+    }
+    goals = {key: group for group in groups.values() for key in group.ids}
+    facts = resolve_levels(root, goals)
+    replacements = {}
+    for index, group in groups.items():
+        if (group.level is None) != (group.stage is None):
+            raise ValueError(f"Incomplete level fallback for mission {group.ids[0]}")
+        values = []
+        for key in group.ids:
+            fact = facts[key]
+            if fact["reason"]:
+                raise ValueError(f"Unverified level for mission {key}: {fact['reason']}")
+            row = group.model_dump(exclude_unset=True, exclude={"ids", "level", "stage"})
+            if fact.get("additional_text"):
+                if str(key) in document["offers"]:
+                    raise ValueError(f"Additional objective at level mission {key}")
+            else:
+                row.update(stage=fact["stage"], level=fact["level"])
+            values.append({**row, "ids": [key]})
+        if values != [rows[index].unwrap()]:
+            replacements[index] = values
+    for index, values in reversed(replacements.items()):
+        del rows[index]
+        for value in reversed(values):
+            row = tomlkit.inline_table()
+            row.update(value)
+            rows.insert(index, row)

@@ -409,6 +409,8 @@ def compile_balance(report, document):
         if goal.pay not in plan.payouts:
             raise ValueError(f"Unknown payout {goal.pay}")
         milestone = goal.kind in {"reach_level", "cultivation_rank", "progress_threshold", "next_daily_reset"}
+        if goal.kind == "reach_level" and (goal.level is None) != (goal.stage is None):
+            raise ValueError(f"Unsupported partial level fallback for mission {goal.ids[0]}")
         if milestone and plan.payouts[goal.pay].experience:
             raise ValueError(f"{goal.kind} cannot issue experience toward the next level")
         if goal.kind == "pay_silver":

@@ -16,6 +16,7 @@ from compile_quest_balance import compile_balance
 from compile_quest_batches import assemble
 from prepare_quest_world import prepare_world
 from quest_batch_routes import Admissions
+from quest_level_goals import materialize_levels
 
 from pwm.config.base import read_json_profile, read_profile_document
 from pwm.config.documents import ConfigFiles
@@ -137,6 +138,7 @@ def compile_world(
         raise ValueError("Write generated reviews outside the mounted resource tree")
     baseline = read_json_profile(baseline_path)
     document = tomlkit.parse(balance_path.read_text(encoding="utf-8-sig"))
+    materialize_levels(document, root)
     required = set()
     if preserve_balance is not None:
         accepted = read_profile_document(preserve_balance).get("offers")

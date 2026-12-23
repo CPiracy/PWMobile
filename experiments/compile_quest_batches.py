@@ -14,6 +14,7 @@ from audit_quest_balance import report_missions, summarize_graph
 from compile_authored_mission_rules import export_toml
 from compile_quest_balance import BalancePlan, Offer, compile_balance, offer_action
 from quest_batch_routes import Admissions, forecast_dependencies, resolve_routes, select_chains
+from quest_level_goals import materialize_levels
 
 from pwm.config.base import read_json_profile, read_profile_document
 from pwm.config.documents import ConfigFiles
@@ -698,6 +699,10 @@ def main():
         baseline = read_json_profile(args.baseline)
         source = args.balance.read_text(encoding="utf-8-sig")
         document = tomlkit.parse(source)
+        root = resolve_scenario(ConfigFiles.load(args.profile)).get("game_profession_cdn_root")
+        if root is None:
+            raise ValueError("Missing world catalog root")
+        materialize_levels(document, root)
         policy = Admissions.model_validate(read_profile_document(args.policy))
         with redirect_stdout(sys.stderr):
             combined, result = assemble(baseline, document.unwrap(), policy, args.profile)

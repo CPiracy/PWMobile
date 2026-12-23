@@ -181,6 +181,40 @@ def next_review(row, executable_shape):
     return "admission_and_objective_review"
 
 
+def group_mechanics(rows):
+    """Prioritize comparable mission entries without promoting their descendants.
+
+    Each pending ID contributes to its own mechanic and at most one upstream
+    entry. A path through an entry does not guarantee a playable continuation.
+
+    Args:
+        rows: Remaining mission rows with priced goals and nearest upstream paths.
+
+    Returns:
+        Mechanic groups ordered by the number of paths through their entries.
+    """
+    paths = Counter(row["frontier_path"][-1] for row in rows if row["frontier_path"])
+    groups = {}
+    for row in rows:
+        key = row["goal"]["kind"], row["mis_type"], row["logic_type"], row["possible_mode"]
+        groups.setdefault(key, []).append(row["mission_id"])
+    result = []
+    for (goal, family, logic, mode), ids in sorted(groups.items()):
+        entries = sorted(key for key in ids if key in paths)
+        result.append(
+            dict(
+                goal=goal,
+                mis_type=family,
+                logic_type=logic,
+                mode=mode,
+                count=len(ids),
+                entries=entries,
+                paths_via_entries=sum(paths[key] for key in entries),
+            )
+        )
+    return sorted(result, key=lambda group: group["paths_via_entries"], reverse=True)
+
+
 def audit(root, catalog, baseline, remaining, document):
     """Audit the full priced plan against actual remaining omissions.
 
@@ -247,6 +281,7 @@ def audit(root, catalog, baseline, remaining, document):
             name: [row["mission_id"] for row in frontier if row["next_review"] == name]
             for name in sorted({row["next_review"] for row in frontier})
         },
+        "mechanics": group_mechanics(rows),
         "missions": rows,
     }
 

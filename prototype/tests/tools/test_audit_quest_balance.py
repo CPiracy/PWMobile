@@ -1,5 +1,25 @@
 import pytest
-from audit_quest_balance import audit, summarize_graph
+from audit_quest_balance import audit, group_mechanics, summarize_graph
+
+
+def test_mechanic_groups_separate_modes_and_count_downstream_goals_once():
+    """Group similar entries without counting descendants as immediate work."""
+    manual = {"goal": {"kind": "speak"}, "mis_type": 4, "logic_type": 3, "possible_mode": "manual"}
+    step = manual | {"goal": {"kind": "reach"}, "logic_type": 5}
+    groups = group_mechanics(
+        [
+            manual | {"mission_id": 45, "frontier_path": [45]},
+            manual | {"mission_id": 20, "frontier_path": [20]},
+            step | {"mission_id": 23, "frontier_path": [23, 22, 20]},
+            manual | {"mission_id": 55, "frontier_path": [55], "possible_mode": "automatic_both"},
+            step | {"mission_id": 61, "frontier_path": []},
+        ]
+    )
+    assert groups == [
+        dict(goal="speak", mis_type=4, logic_type=3, mode="manual", count=2, entries=[20, 45], paths_via_entries=3),
+        dict(goal="speak", mis_type=4, logic_type=3, mode="automatic_both", count=1, entries=[55], paths_via_entries=1),
+        dict(goal="reach", mis_type=4, logic_type=5, mode="manual", count=2, entries=[], paths_via_entries=0),
+    ]
 
 
 def test_catalog_structure_and_cycle():
@@ -111,6 +131,7 @@ def test_audit_reports_actual_loaded_set(audit_inputs):
     result = audit(*audit_inputs)
     assert result["missions"][0]["completion"] == "Contact the recipient."
     assert result["remaining_missing"] == 1
+    assert result["mechanics"][0]["entries"] == [22]
     assert result["newly_configured"] == 1
     assert not result["offered_but_missing"]
     assert not result["configured_without_offer"]

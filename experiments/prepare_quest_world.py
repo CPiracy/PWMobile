@@ -397,13 +397,45 @@ def prepare_map_scenes(document, world, world_path, root, arguments, destination
         profiles["extra_scene"].append(tomlkit.item(profile))
 
 
-def prepare_combat_profile(base, world, rules):
+def open_defeat_combat_targets(root, rules):
+    """Expand verified selected personal defeat rules into ordinary combat target rows.
+
+    Args:
+        root: Mounted numeric catalog root.
+        rules: Selected rules for the current review.
+
+    Returns:
+        Mission-gated combat rows with the authored health and no shared respawn.
+    """
+    selected = {
+        rule.mission_id: rule.action.loot
+        for rule in rules
+        if isinstance(rule.action, LootAction) and rule.action.loot.open_defeat_type is not None
+    }
+    if not selected:
+        return []
+    contacts = localized_rows(root, "MisDictionary", selected.keys(), ("TarNpcSceneID0",))
+    return [
+        dict(
+            scene_class=int(contacts[key]["TarNpcSceneID0"]),
+            server_id=spawn.server_id,
+            hp=loot.open_defeat_hp,
+            requires_mission=key,
+            experience=0,
+        )
+        for key, loot in selected.items()
+        for spawn in loot.spawn
+    ]
+
+
+def prepare_combat_profile(base, world, rules, *, open_targets=()):
     """Bind opponents only for active private defeats and profession practice runs.
 
     Args:
         base: Resolved base attacks and targets.
         world: Local author settings for mounted private maps.
         rules: Validated quest rules for this profile.
+        open_targets: Already checked personal targets from selected open-defeat rules.
 
     Returns:
         The validated combined combat configuration.
@@ -444,7 +476,7 @@ def prepare_combat_profile(base, world, rules):
             )
             for target_id in trial.defeat_targets or ()
         )
-    targets = [*base["targets"], *additions]
+    targets = [*base["targets"], *additions, *open_targets]
     if len({(target["scene_class"], target["server_id"]) for target in targets}) != len(targets):
         raise ValueError("Duplicate combat target")
     combined = {**base, "targets": targets}
@@ -548,12 +580,17 @@ def prepare_world(maps, missions, world_path, review_dir, output_dir):
     mission_document = relocate_document(missions, output_dir)
     prepare_map_scenes(map_document, world, world_path, root, arguments, output_dir)
     selected = list(read_mission_rules(rules).values())
-    if world.combat_targets or any(rule.turn_in_on_defeat or (rule.client_steps and rule.branch) for rule in selected):
+    open_targets = open_defeat_combat_targets(root, selected)
+    if (
+        open_targets
+        or world.combat_targets
+        or any(rule.turn_in_on_defeat or (rule.client_steps and rule.branch) for rule in selected)
+    ):
         base = arguments.get("game_combat")
         if base is None:
             raise ValueError("Private defeats require a base combat profile")
         base = read_profile_document(base) if isinstance(base, Path) else base
-        combined = prepare_combat_profile(base, world, selected)
+        combined = prepare_combat_profile(base, world, selected, open_targets=open_targets)
         for document in (map_document, mission_document):
             profiles = document.get("scenario", {}).get("profiles", {})
             if "combat" in profiles:

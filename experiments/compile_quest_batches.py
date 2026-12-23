@@ -26,6 +26,7 @@ from pwm.config.mission_catalog import (
 from pwm.config.mission_dialogues import dialogue_event_npc
 from pwm.config.mission_rules import (
     SERVER_ACTION_TYPES,
+    LootAction,
     MissionTables,
     ReachAction,
     Rule,
@@ -34,17 +35,20 @@ from pwm.config.mission_rules import (
     reports_at_target,
     travels_with_reporter,
 )
+from pwm.config.open_defeats import defeat_catalog, plan_open_defeats
 from pwm.config.quests import Copy, PaySilver, ReachLevel, RefineGear, Speak, Wait
 from pwm.config.scenario import resolve_scenario
 from pwm.config.world import game_options, parse_options
 from pwm.game.global_inventory import parse_bag
-from pwm.game.global_missions import parse_missions, validate_pickup_scene
+from pwm.game.global_missions import MissionArea, parse_missions, validate_pickup_scene
 
 ACTIONS = {
     "speak": Speak,
     "inspect": Speak,
     "clear_instance": Copy,
     "training_defeat": Copy,
+    "defeat": LootAction,
+    "collect_defeat_drops": LootAction,
     "refine_gear": RefineGear,
     "reach": ReachAction,
     "wait": Wait,
@@ -115,6 +119,10 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
     if goal.kind not in ACTIONS:
         raise ValueError("other_mechanic")
     conditions = conditions or {}
+    open_defeat = goal.kind in ("defeat", "collect_defeat_drops")
+    collection = goal.kind == "collect_defeat_drops" and conditions.get("event_id") == int(row["EventTriggerID"])
+    if open_defeat and (independent or not conditions.get("open_defeat_type")):
+        raise ValueError("unapproved_open_defeat" if independent else "other_mechanic")
     trigger = conditions.get("turn_in_trigger")
     training = goal.kind == "training_defeat"
     automatic = bool(conditions.get("automatic_from") or trigger or training)
@@ -155,7 +163,7 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
         raise ValueError("dialogue_condition")
     if (
         (int(row["ScriptID"]) > 0 and not (transfer or training or workshop))
-        or (int(row["EventTriggerID"]) > 0 and not (dialogue_event or workshop))
+        or (int(row["EventTriggerID"]) > 0 and not (dialogue_event or workshop or collection))
         or any(int(row[field]) > 0 for field in ("LogicID1", "LogicID2"))
     ):
         raise ValueError("script_or_secondary_action")
@@ -217,12 +225,15 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
             **conditions,
         )
     offer_action(goal, offer)
-    if pair not in (((2, 13),) if training else SERVER_ACTION_TYPES[ACTIONS[goal.kind]]):
+    supported = ((2, 13),) if training else SERVER_ACTION_TYPES[ACTIONS[goal.kind]]
+    if open_defeat:
+        supported = (tuple(offer.open_defeat_type),)
+    if pair not in supported:
         raise ValueError("type_pair")
     return offer
 
 
-def walk(scene, mission, start, kind, *, source=None):
+def walk(scene, mission, start, kind, *, source=None, defeat_targets=()):
     """Plan a walk through the actual acceptance, objective and turn-in areas.
 
     Args:
@@ -231,6 +242,7 @@ def walk(scene, mission, start, kind, *, source=None):
         start: End of the preceding route or the independent giver.
         kind: Objective to visit between acceptance and hand-in.
         source: Private departure scene for a profession-specific exit.
+        defeat_targets: Confirmed personal opponents to reach before reporting.
 
     Returns:
         Last reachable point on this route.
@@ -256,6 +268,7 @@ def walk(scene, mission, start, kind, *, source=None):
         visits.append((mission.copy_scene.entry_area, False))
     if kind in ("reach", "speak", "inspect"):
         visits.append((mission.action, kind == "reach"))
+    visits.extend((MissionArea(actor.position, 0.5), False) for actor in defeat_targets)
     visits.append((mission.turn_in_npc.area, False))
     for index, (area, require_step) in enumerate(visits):
         if mission.copy_scene and index == len(visits) - 1:
@@ -322,8 +335,15 @@ def bind_chains(root, routes, goals, candidates, draft, scenes, quests, tables):
         source = (
             trial[mission.npc.scene_class] if mission.npc and mission.npc.scene_class != mission.scene_class else None
         )
+        target_ids = (
+            {spawn.server_id for spawn in rules[key].action.loot.spawn}
+            if mission.loot and mission.loot.personal_targets
+            else set()
+        )
+        targets = tuple(actor for actor in trial[mission.scene_class].npcs if actor.server_id in target_ids)
         endpoints[key] = {
-            walk(trial[mission.scene_class], mission, start, goals[key].kind, source=source) for start in sorted(starts)
+            walk(trial[mission.scene_class], mission, start, goals[key].kind, source=source, defeat_targets=targets)
+            for start in sorted(starts)
         }
         silver[key] = available + mission.silver - (mission.pay_silver or 0)
         quests[:] = prior + added
@@ -400,6 +420,13 @@ def assemble(baseline, document, admissions, profiles):
     details = {key: rows[key] | triggers[key] | contacts[key] for key in pending}
     policy = admissions.remaining(plan.offers)
     dependencies = resolve_routes(catalog, details, policy, configured, root=root, steps=rows)
+    objectives = {
+        key: (goals[key].kind, goals[key].counts)
+        for key in pending
+        if policy.open_defeats and goals[key].kind in ("defeat", "collect_defeat_drops", "combat_encounter")
+    }
+    defeat_rows = defeat_catalog(root, set(objectives), links=catalog) if objectives else None
+    open_defeats = plan_open_defeats(defeat_rows, scenes, objectives, policy.open_defeats)
     candidates, reasons = {}, {}
     for key in sorted(pending):
         if dependencies[key].blocked == "dialogue_condition":
@@ -408,6 +435,10 @@ def assemble(baseline, document, admissions, profiles):
         try:
             route = dependencies[key]
             fields = route.fields
+            if goals[key].kind in ("defeat", "collect_defeat_drops") and key in open_defeats:
+                if open_defeats[key]["reason"] != "ready":
+                    raise ValueError(open_defeats[key]["reason"])
+                fields = fields | open_defeats[key]["offer"]
             if goals[key].kind == "refine_gear":
                 fields = workshop_offer(key, goals[key], route, details[key], missions, bag.refinement if bag else None)
             offer = infer_offer(
@@ -437,7 +468,7 @@ def assemble(baseline, document, admissions, profiles):
         and dependencies[key].fields.get("event_id") == key
         and not dependencies[key].blocked
     )
-    tables = MissionTables(catalog, rows, details, actors, dialogue_events=dialogue_events)
+    tables = MissionTables(catalog, rows, details, actors, dialogue_events=dialogue_events, defeats=defeat_rows)
     admitted, held = bind_chains(root, dependencies, goals, candidates, draft, scenes, quests.copy(), tables)
     reasons.update(held)
     released = {str(key): candidates[key] for key in admitted}
@@ -445,7 +476,10 @@ def assemble(baseline, document, admissions, profiles):
     local = {key: dependencies[key].parents for key in reasons if dependencies[key].source == "local"}
     graph = summarize_graph(catalog, set(reasons), configured | set(admitted), local=local)
     routes = blocked_routes({"mission_id": key, **row} for key, row in graph.items())
+    for key, report in open_defeats.items():
+        report["admission"] = reasons.get(key, "admitted")
     return combined, {
+        **({"open_defeats": open_defeats} if admissions.open_defeats is not None else {}),
         "frontier": routes,
         "previous": len(plan.offers),
         "matched": len(candidates),

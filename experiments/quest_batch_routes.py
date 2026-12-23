@@ -14,6 +14,7 @@ from pwm.config.mission_catalog import localized_rows, predecessor_links, profes
 from pwm.config.mission_dialogues import mounted_dialogue_events
 from pwm.config.mission_rules import PickupCounts, travels_with_reporter
 from pwm.config.mission_training import training_route, training_script
+from pwm.config.open_defeats import OpenDefeatPolicy
 from pwm.config.profile_fields import Count, Id, IdKey
 from pwm.config.quests import DistinctIds, DistinctMissionIds, Instance
 
@@ -49,6 +50,7 @@ class Admissions(Model):
     conditions: dict[IdKey, Offer] = Field(default_factory=dict)
     pickups: dict[IdKey, PickupCounts] = Field(default_factory=dict)
     practice: dict[IdKey, Practice] = Field(default_factory=dict)
+    open_defeats: OpenDefeatPolicy | None = None
 
     def remaining(self, offers):
         """Reapply approvals to a previous batch only if already active gates agree.
@@ -109,6 +111,12 @@ class Admissions(Model):
                 - {"dialogue", "dialogue_event", "event_id", "correct_contact_height", "prerequisite_alternatives"}
             ):
                 raise ValueError(f"Local dialogue approval conflicts with existing mission {key}")
+        if self.open_defeats is not None:
+            for key, pair in self.open_defeats.mission_types.items():
+                if (current := offers.get(key)) is not None and (
+                    current.open_defeat_type != pair or current.open_defeat_hp != self.open_defeats.hp
+                ):
+                    raise ValueError(f"Open defeat approval conflicts with existing mission {key}")
         return self.model_copy(
             update={
                 "pickups": pickups,

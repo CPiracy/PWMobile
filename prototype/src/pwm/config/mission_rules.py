@@ -20,6 +20,7 @@ from pwm.config.mission_dialogues import dialogue_event_npc, mounted_dialogue_ev
 from pwm.config.mission_pickups import load_pickup_prerequisites
 from pwm.config.mission_training import training_contacts, training_route
 from pwm.config.mission_workshop import workshop_contact
+from pwm.config.open_defeats import OpenDefeatType, defeat_catalog, verified_open_defeat
 from pwm.config.profile_fields import Balance, Count, Distance, Id, ItemAmount
 from pwm.config.quests import (
     Arrival,
@@ -55,6 +56,31 @@ class Defeat(Model):
     count: Id
     per_defeat: Id
     spawn: Annotated[list[Spawn], Field(min_length=1)]
+    open_defeat_type: OpenDefeatType | None = None
+    open_defeat_hp: Id | None = None
+
+    @model_validator(mode="after")
+    def consistent_open_targets(self):
+        """Require one checked actor for each defeat in an opted-in open quest.
+
+        Returns:
+            The validated encounter fields.
+
+        Raises:
+            ValueError: Open targets lack their mounted type, health or distinct actor identities.
+        """
+        if self.open_defeat_type is None and self.open_defeat_hp is None:
+            return self
+        if (
+            self.open_defeat_type is None
+            or self.open_defeat_hp is None
+            or self.per_defeat != 1
+            or self.count != len(self.spawn)
+            or len({spawn.server_id for spawn in self.spawn}) != self.count
+            or len({tuple(spawn.offset) for spawn in self.spawn}) != self.count
+        ):
+            raise ValueError("An open defeat requires one distinct personal actor per count")
+        return self
 
 
 class LootAction(Model):
@@ -423,6 +449,7 @@ class MissionTables:
     details: dict
     actors: dict
     dialogue_events: frozenset[int] = frozenset()
+    defeats: tuple | None = None
 
 
 def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
@@ -448,6 +475,14 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
     selected = select_mission_rules(rows, by_limit, resolved)
     active_followups = {key: row["auto_accept_next"] for key, row in resolved.items() if row.get("auto_accept_next")}
     incoming = authored_predecessors(catalog, selected, resolved.keys(), active_followups=active_followups)
+    open_keys = {
+        key
+        for key, rule in selected.items()
+        if isinstance(rule.action, LootAction) and rule.action.loot.open_defeat_type
+    }
+    defeat_rows = tables.defeats if tables else None
+    if open_keys and defeat_rows is None:
+        defeat_rows = defeat_catalog(root, open_keys, links=catalog)
     automatic_ids = {key for key, rule in selected.items() if rule.automatic_from or rule.turn_in_trigger}
     manual_ids = {
         key
@@ -582,6 +617,20 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         ):
             raise ValueError(f"Independent delivery mission {key} requires an explicit ordinary dialogue side job")
         supported_types = ((2, 13),) if key in trials else SERVER_ACTION_TYPES[type(rule.action)]
+        open_defeat = isinstance(rule.action, LootAction) and rule.action.loot.open_defeat_type is not None
+        if open_defeat:
+            if (
+                rule.mission_id != key
+                or rule.open_at_npc
+                or rule.open_at_delivery
+                or rule.turn_in_on_defeat
+                or rule.automatic_from
+                or rule.branch
+                or rule.script_id
+                or rule.event_id != (key if rule.action.loot.open_defeat_type == [2, 6] else None)
+            ):
+                raise ValueError(f"Open defeat {key} requires an exact manual NPC route")
+            supported_types = (tuple(rule.action.loot.open_defeat_type),)
         invitation_mode = rule.client_accept is not None
         automatic = key in automatic_ids
         mount_ride = isinstance(rule.action, MountRide)
@@ -706,7 +755,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
                     <= rule.action.reach.radius
                 )
             )
-            or (catalog[key][2] == (2, 2) and not arrival_defeat)
+            or (catalog[key][2] == (2, 2) and not (arrival_defeat or open_defeat))
             or (
                 arrival_defeat
                 and (
@@ -725,7 +774,11 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             )
             or catalog[key][2] not in supported_types
             or (rule.dialogue_event and not dialogue_event)
-            or (side_job and ((giverless and not automatic_dialogue) or int(row["ScriptID"]) > 0 or not direct_contact))
+            or (
+                side_job
+                and not open_defeat
+                and ((giverless and not automatic_dialogue) or int(row["ScriptID"]) > 0 or not direct_contact)
+            )
             or (
                 isinstance(rule.action, Speak)
                 and (
@@ -998,8 +1051,12 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             ):
                 raise ValueError(f"Invalid defeat target for mission {key}")
             loot = rule.action.loot
+            if open_defeat:
+                verified_open_defeat(defeat_rows, key, loot.count, loot.open_defeat_type, scenes[city])
             scenes[city] = spawn_defeat_targets(key, scenes[city], placement, npc_id, actors[npc_id], loot)
             mission["action"] = {"loot": {"npc_data_id": npc_id, "count": loot.count, "per_defeat": loot.per_defeat}}
+            if open_defeat:
+                mission["action"]["loot"]["personal_targets"] = True
             if arrival_defeat:
                 mission["turn_in_on_defeat"] = True
                 del mission["turn_in_npc"]

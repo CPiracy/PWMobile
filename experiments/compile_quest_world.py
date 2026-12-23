@@ -145,6 +145,7 @@ def compile_world(baseline_path, balance_path, policy_path, maps, missions, worl
             directory.mkdir()
             created.append(directory)
         added, admitted_routes = [], {}
+        open_defeat_records = {}
         counts = []
         while True:
             with TemporaryDirectory(prefix=".quest-world-", dir=output.parent) as directory:
@@ -159,6 +160,7 @@ def compile_world(baseline_path, balance_path, policy_path, maps, missions, worl
                         [stage / "maps.toml", stage / "lab-missions.toml", *profiles],
                     )
                 apply_pass(document, previous, combined, result)
+                open_defeat_records.update(result.get("open_defeats", {}))
                 counts.append(len(result["added"]))
                 if result["added"]:
                     added.extend(result["added"])
@@ -178,6 +180,8 @@ def compile_world(baseline_path, balance_path, policy_path, maps, missions, worl
                     passes=len(counts),
                     additions_per_pass=counts,
                 )
+                if open_defeat_records:
+                    result["open_defeats"] = open_defeat_records
                 (stage / "balance.toml").write_text(document.as_string(), encoding="utf-8")
                 (stage / "batch.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
                 publish_review(stage, output)

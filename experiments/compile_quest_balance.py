@@ -7,10 +7,11 @@ from typing import Annotated, Literal
 
 from compile_authored_mission_rules import compile_plan, export_toml
 from draft_mission_worklist import draft_worklist
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from pwm.config.base import Model, Name, read_json_profile, read_profile_document
 from pwm.config.mission_rules import Dependencies, FallbackReward, Spawn
+from pwm.config.open_defeats import OpenDefeatType
 from pwm.config.profile_fields import Count, Distance, Id, IdKey
 from pwm.config.quests import ClientAccept, DistinctMissionIds, Instance, RefinementTarget, RideTarget
 
@@ -48,6 +49,8 @@ class Offer(Dependencies):
     turn_in_on_defeat: bool = False
     arrival_report: bool = False
     defeat_spawn: list[Spawn] | None = None
+    open_defeat_type: OpenDefeatType | None = None
+    open_defeat_hp: Id | None = None
     target_height: int | float | None = None
     dialogue: bool = False
     mount_ride: RideTarget | None = None
@@ -57,6 +60,22 @@ class Offer(Dependencies):
     time_limit_seconds: Id | None = None
     reach_point: Literal["target", "delivery", "giver"] | None = None
     correct_contact_height: Literal["giver", "delivery", "both"] | None = None
+
+    @model_validator(mode="after")
+    def complete_open_defeat(self):
+        """Require the type, health and authored spawn group together.
+
+        Returns:
+            The validated offer.
+
+        Raises:
+            ValueError: An open defeat is incompletely configured.
+        """
+        if (self.open_defeat_type is None) != (self.open_defeat_hp is None) or (
+            self.open_defeat_type is not None and not self.defeat_spawn
+        ):
+            raise ValueError("An open defeat requires its exact type, health and checked spawns")
+        return self
 
 
 class Completion(Model):
@@ -156,6 +175,33 @@ def offer_action(goal, offer=None):
         ):
             raise ValueError("A copy requires its own clear-instance objective and verified events or targets")
         return {"copy_scene": offer.copy_scene.model_dump(exclude_none=True)}
+    if offer and offer.open_defeat_type is not None:
+        spawns = offer.defeat_spawn
+        collect = goal.kind == "collect_defeat_drops"
+        if (
+            goal.kind not in ("defeat", "collect_defeat_drops")
+            or (offer.open_defeat_type != [2, 6] if collect else offer.open_defeat_type[1] != 2)
+            or parameters != {"counts"}
+            or goal.counts != [len(spawns)]
+            or offer.turn_in_on_defeat
+            or offer.automatic_from
+            or offer.open_at_npc
+            or offer.open_at_delivery
+            or offer.script_id
+            or (offer.event_id not in goal.ids if collect else offer.event_id is not None)
+            or offer.copy_scene
+            or offer.branch
+        ):
+            raise ValueError("An open defeat requires one exact manual defeat objective")
+        return {
+            "loot": {
+                "count": len(spawns),
+                "per_defeat": 1,
+                "spawn": [spawn.model_dump() for spawn in spawns],
+                "open_defeat_type": offer.open_defeat_type,
+                "open_defeat_hp": offer.open_defeat_hp,
+            }
+        }
     if offer and (offer.turn_in_on_defeat or offer.defeat_spawn is not None):
         spawns = offer.defeat_spawn
         if (
@@ -342,6 +388,8 @@ def compile_balance(report, document):
                         "mount_ride",
                         "target_height",
                         "defeat_spawn",
+                        "open_defeat_type",
+                        "open_defeat_hp",
                     },
                 ),
             },

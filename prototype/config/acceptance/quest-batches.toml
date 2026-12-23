@@ -61,3 +61,20 @@ defeat_targets = [21003231]
 328 = [1, 1, 1]
 367 = [1, 1, 1]
 3379 = [3]
+
+# Explicitly reviewed ordinary defeats and three first defeat-drop counters.
+# Every candidate still requires a checked target, grounded contacts and an active predecessor.
+[open_defeats]
+hp = 40
+max_targets = 20
+spacing = 0.75
+radius = 4.0
+actor_base = 30000000
+
+[open_defeats.mission_types]
+"279" = [2, 6]
+"331" = [2, 6]
+"368" = [2, 6]
+"2073" = [1, 2]
+"2118" = [1, 2]
+"2861" = [4, 2]

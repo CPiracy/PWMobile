@@ -98,6 +98,17 @@ def compile_plan(inputs):
     return trades.prepare_trade_plan(root, goals, payouts, policy)
 
 
+def test_offline_review_requires_an_explicit_distinct_exchange_contract(inputs):
+    """Keep the plan and all its blockers out of the server economy."""
+    from pwm.config.mission_trade_cycle import TradeCycle, entry_offer
+
+    plan = compile_plan(inputs)
+    with pytest.raises(ValueError):
+        TradeCycle.model_validate(plan.model_dump())
+    contract = TradeCycle.model_validate(plan.model_dump(include=set(TradeCycle.model_fields)))
+    assert entry_offer(contract, 7, 25, datetime(2026, 1, 1, tzinfo=timezone.utc)).root_mission_id == 31
+
+
 def test_exact_inventory_flow_and_nominal_payout(inputs):
     """Produce 40 executable-shaped records without admitting them to runtime."""
     plan = compile_plan(inputs)

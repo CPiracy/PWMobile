@@ -739,10 +739,13 @@ pwm --database "$out/check.sqlite3" --game-port 0 "${args[@]}" --check-acceptanc
 
 ### Admit NPC jobs in batches
 
-Run this block after building the explicit offers above, before the separate
-full-world check returns 2. Start each run from the reviewed world in the
-same shell. Use a fresh output directory so a failed build cannot leave an
-older profile in place.
+Use the baseline report and variables from the previous section. You can
+start here as soon as `$out/base.json` exists. The [world compiler](../../experiments/compile_quest_world.py)
+builds the authored offers, adds verified routes and checks the updated
+world again. It stops when a pass adds nothing. Use the original maps and
+mission documents on every run. Each pass gets fresh copies of the world
+overlays. The final output directory must be new and outside the mounted
+resources.
 
 [Admission settings](acceptance/quest-batches.toml) supply reviewed local
 rules when mounted fields are missing. The batch compiler checks actors,
@@ -755,7 +758,7 @@ incoming links from the mounted catalog first.
 
 - A direct link waits for its server predecessor. A unique linear sequence
   of client-only steps keeps its ordered IDs in `client_steps`. A script,
-  extra action or event on a step blocks inference. A client-only step
+  extra action or event requires a checked handler for that step. A client-only step
   cannot produce an additional server reward.
 - For an ordinary join, `prerequisite_alternatives` records every source.
   Any one active alternative can unlock the destination. The planner checks
@@ -789,35 +792,66 @@ an independent entrance. A known inactive alternative remains in the
 configuration. The server requires at least one active route. A condition
 may also provide a missing `copy_scene`, `entry_source`, `return_point`,
 `mounted_target_scene` or `client_accept` using the regular offer schema.
-A subsequent run can
-reuse the previous batch's `balance.toml` and matching world profiles with
-the original baseline and a new output directory. Incompatible local
-admission settings cause an error.
+
+For a missing start contact on a manual search, `accept_at_report` names
+the exact previous mission. The server requires its sole direct link
+and the actual previous recipient in the same scene. `move_recipient`
+records a personal change of position for an existing actor. A transfer
+also requires its own approved route and a checked destination.
+
+The example [policy](acceptance/quest-batches.toml) covers choices, NPC
+dialogues, timed gathering, training, personal opponents and smith work.
+Approve only objectives with the necessary contacts, items, event or
+target evidence. For gathering, `"cdn"` reads the displayed counters
+from the mounted locales. Supply local counts only for missing counters.
+Use the [world settings](acceptance/quest-world.toml) for the corresponding
+layouts and starter materials. A new approved ID still has to pass all
+route and objective checks.
 
 ```bash
 batch="$out/batch"
 profiles=()
-for file in "${world[@]}"; do profiles+=(--profile "$file"); done
-python ../experiments/compile_quest_batches.py --baseline "$out/base.json" \
+for file in "$MASK" "${trade[@]}"; do profiles+=(--profile "$file"); done
+preserve=()
+if [[ -n ${PREVIOUS_BALANCE:-} ]]; then
+    preserve=(--preserve-balance "$PREVIOUS_BALANCE")
+fi
+python ../experiments/compile_quest_world.py --baseline "$out/base.json" \
     --balance "$plan" --policy config/acceptance/quest-batches.toml \
-    "${profiles[@]}" --output-dir "$batch"
-python ../experiments/prepare_quest_world.py --maps "$BASE/maps.toml" \
-    --missions "$BASE/lab-missions.toml" --world config/acceptance/quest-world.toml \
-    --review-dir "$batch" --output-dir "$batch"
+    --maps "$BASE/maps.toml" --missions "$BASE/lab-missions.toml" \
+    --world config/acceptance/quest-world.toml "${profiles[@]}" "${preserve[@]}" \
+    --output-dir "$batch"
 world=("$batch/maps.toml" "$MASK" "$batch/lab-missions.toml" "${trade[@]}")
 inspect_world "${world[@]}" > "$batch/remaining.json"
 python ../experiments/audit_quest_balance.py --catalog-root "$CDN" \
     --baseline "$out/base.json" --remaining "$batch/remaining.json" \
     --balance "$batch/balance.toml" > "$batch/audit.json"
 export PWM_ACCEPTANCE_PROFILE=$(IFS=:; echo "${world[*]}")
-make -j1 acceptance-coverage EXTRA_SHOPS=1 REPORTS="$batch"
+make -j3 acceptance-coverage EXTRA_SHOPS=1 REPORTS="$batch"
 ```
 
-In `batch.json`, `matched` counts compatible action shapes. Only `added`
-lists newly enabled quests. See `admitted_routes` for their exact links.
-Each `pending` row records its `dependency`, first rejection
-and any reusable offer parameters. Batch paths include local links.
-The separate catalog audit follows the mounted links only.
+Set `PREVIOUS_BALANCE` to a previously tested `balance.toml` to require
+all its offer IDs in the new output. This check allows deliberate price
+changes. It does not import the previous rules. Inspect changes to
+payouts separately. For a single pass on an already assembled profile,
+use `compile_quest_batches.py`.
+
+In `batch.json`, `additions_per_pass` records the size of each pass,
+including the final zero. `added` lists all new assignments relative to
+the initial plan. `admitted_routes` records their checked links. `matched`
+counts pending jobs that fit a known action shape at the end of the run.
+For each one, read `pending` for the first rejection, its dependency
+and any reusable offer parameters.
+
+Use `forecast.by_blocker` to see which immediate successors with a known
+action await a given predecessor. The same successor can appear for
+several alternative predecessors. Use `forecast.distinct` for the unique
+count. Review `forecast.requires_more` for remaining joint requirements.
+Each successor still needs an actual route and objective checks when the
+predecessor becomes available.
+
+Batch paths include local links. The separate catalog audit follows the
+mounted links only.
 `frontier.groups` counts each pending
 ID once at the first unresolved step of one upstream path. Alternative
 paths and later conditions still need review. `frontier.unresolved` lists

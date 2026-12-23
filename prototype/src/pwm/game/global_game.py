@@ -14390,7 +14390,7 @@ class GlobalGameServer(ThreadingTCPServer):
             )
             or any(profile.practice_flight and profile.practice_flight.tutorial_reward for profile in profiles)
             or any(profile.copy_reward for profile in profiles)
-            or any(mission.items for mission in self.missions.values()),
+            or any(mission.items or mission.profession_items for mission in self.missions.values()),
             "craft": self.craft or self.item_combine or self.decomposition,
             "purchase": any(
                 (self.shop, self.limit_shop, self.common_limit_shop, self.exchange, self.mall, self.token_shop)
@@ -19226,8 +19226,9 @@ class GlobalGameServer(ThreadingTCPServer):
     ):
         """Accept a mission or commit one turn-in and its rewards.
 
-        Advance the mission and record its rewards in the same write
-        transaction so a failed reward never leaves the mission turned in.
+        Advance the mission and record its fixed rewards and optional
+        profession-specific item in the same write transaction. An unavailable
+        or failed reward leaves the mission ready to claim.
         Include previously held Fate items when their saved positions become
         available through the mission or its experience award.
 
@@ -19377,6 +19378,12 @@ class GlobalGameServer(ThreadingTCPServer):
                 if quest.transfer_profession is not None:
                     return self.save_copy_position(database, account_id, role, self.scenes[quest.scene_class])
                 return True
+            items = quest.items
+            if quest.profession_items:
+                item_id = quest.profession_items.get(str(role["profession"]))
+                if item_id is None:
+                    return None
+                items += ((item_id, 1),)
             if quest.visit_before_speech is not None and not mission_store.dialogue_visit_met(
                 database, role_id, quest.mission_id, quest.speech_visit_key
             ):
@@ -19433,7 +19440,7 @@ class GlobalGameServer(ThreadingTCPServer):
             previous_level = role["level"]
             slots = {}
             grant = ItemDelivery.for_world(self.world, "reward", "Mission")
-            for item_id, quantity in quest.items:
+            for item_id, quantity in items:
                 updated = grant(database, role_id, self.bag, item_id, quantity)
                 if updated is None:
                     database.rollback()

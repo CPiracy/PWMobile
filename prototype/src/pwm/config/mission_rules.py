@@ -27,6 +27,7 @@ from pwm.config.quests import (
     MissionId,
     MountRide,
     PaySilver,
+    ProfessionItems,
     ReachLevel,
     Speak,
     Wait,
@@ -102,6 +103,7 @@ class FallbackReward(Model):
     silver: Balance
     skill_soul: Count | None = None
     items: list[ItemAmount] | None = None
+    profession_items: ProfessionItems | None = None
     title_id: Id | None = None
 
 

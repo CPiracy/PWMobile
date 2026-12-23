@@ -5,7 +5,7 @@ from typing import Annotated
 from pydantic import AfterValidator, Field, model_validator
 
 from pwm.config.base import Model
-from pwm.config.profile_fields import Area, Balance, Count, Id, ItemAmount, NullMarker, Point
+from pwm.config.profile_fields import Area, Balance, Count, Id, IndexKey, ItemAmount, NullMarker, Point
 
 MissionId = Annotated[int, Field(gt=0, le=8191)]
 
@@ -29,6 +29,26 @@ def require_distinct_ids(values: list[int]) -> list[int]:
 
 DistinctIds = Annotated[list[Id], AfterValidator(require_distinct_ids)]
 DistinctMissionIds = Annotated[list[MissionId], AfterValidator(require_distinct_ids)]
+
+
+def require_profession_item_keys(values: dict[str, int]) -> dict[str, int]:
+    """Require the profession keys to fit the server's nonnegative integer domain.
+
+    Args:
+        values: Catalog item IDs keyed by canonical decimal profession strings.
+
+    Returns:
+        The validated selection.
+
+    Raises:
+        ValueError: A profession key exceeds the supported integer range.
+    """
+    if any(int(profession) >= 2**31 for profession in values):
+        raise ValueError("Profession item keys must be valid professions")
+    return values
+
+
+ProfessionItems = Annotated[dict[IndexKey, Id], Field(min_length=1), AfterValidator(require_profession_item_keys)]
 
 
 class Contact(Area):
@@ -268,6 +288,7 @@ class Quest(Model):
     action: Copy | Loot | Reach | Wait | Speak | Immediate | Arrival | MountRide | ReachLevel | PaySilver | RefineGear
     experience: Balance | None = None
     items: list[ItemAmount] | None = None
+    profession_items: ProfessionItems | None = None
     turn_in_npc: Destination | None = None
     silver: Balance | None = None
     prerequisite_id: MissionId | NullMarker | None = None

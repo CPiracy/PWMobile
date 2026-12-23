@@ -1,7 +1,7 @@
 """Authored mission profiles for the local Global game server."""
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from math import dist
 from time import time
 
@@ -312,6 +312,7 @@ class MissionProfile:
     arrival_report: bool = False
     transfer_profession: int | None = None
     refine_gear: MissionRefineGear | None = None
+    profession_items: dict[str, int] = field(default_factory=dict, hash=False)
 
     @property
     def arrival_continuation(self):
@@ -533,8 +534,10 @@ def mission_snapshot(database, missions, role_id, *, scene_class=None):
 
 
 def validate_mission_rewards(missions, bag, *, delivery="bag"):
-    """Check that each fixed mission reward can be delivered with an empty backpack.
+    """Check that every possible mission reward fits an empty backpack.
 
+    A profession-specific item is granted together with the fixed rewards.
+    Test each alternative separately because a character receives only one.
     Mail and overflow policies permit separate grants whose combined size
     exceeds backpack capacity, but each attachment must fit independently.
 
@@ -547,25 +550,29 @@ def validate_mission_rewards(missions, bag, *, delivery="bag"):
         ValueError: A reward item is absent or its grant cannot fit even in an empty backpack.
     """
     for mission in missions.values():
-        quantities = Counter()
-        for item_id, quantity in mission.items:
-            if bag is None or item_id not in bag.items:
-                raise ValueError(
-                    f"Mission reward item {item_id} for mission {mission.mission_id} is missing from the backpack catalogue"
+        variants = [mission.items + ((item_id, 1),) for item_id in mission.profession_items.values()] or [mission.items]
+        for items in variants:
+            quantities = Counter()
+            for item_id, quantity in items:
+                if bag is None or item_id not in bag.items:
+                    raise ValueError(
+                        f"Mission reward item {item_id} for mission {mission.mission_id} is missing from the backpack catalogue"
+                    )
+                maximum = bag.items[item_id].max_stack * bag.slots
+                if quantity > maximum:
+                    raise ValueError(
+                        f"Mission reward item {item_id} for mission {mission.mission_id} exceeds backpack capacity ({maximum})"
+                    )
+                quantities[item_id] += quantity
+            if delivery == "bag" and quantities:
+                required_slots = sum(
+                    (quantity - 1) // bag.items[key].max_stack + 1 for key, quantity in quantities.items()
                 )
-            maximum = bag.items[item_id].max_stack * bag.slots
-            if quantity > maximum:
-                raise ValueError(
-                    f"Mission reward item {item_id} for mission {mission.mission_id} exceeds backpack capacity ({maximum})"
-                )
-            quantities[item_id] += quantity
-        if delivery == "bag" and quantities:
-            required_slots = sum((quantity - 1) // bag.items[key].max_stack + 1 for key, quantity in quantities.items())
-            if required_slots > bag.slots:
-                raise ValueError(
-                    f"Mission reward for mission {mission.mission_id} requires {required_slots} backpack slots, "
-                    f"only {bag.slots} configured"
-                )
+                if required_slots > bag.slots:
+                    raise ValueError(
+                        f"Mission reward for mission {mission.mission_id} requires {required_slots} backpack slots, "
+                        f"only {bag.slots} configured"
+                    )
 
 
 def mount_ride_issues(missions, bag, scenes):
@@ -1066,6 +1073,7 @@ def parse_mission(profile, previous_mission_id):
     optional = {
         "experience",
         "items",
+        "profession_items",
         "turn_in_npc",
         "move_recipient",
         "silver",
@@ -1502,6 +1510,22 @@ def parse_mission(profile, previous_mission_id):
         for item in items
     ):
         raise ValueError("Mission items require positive item_id and quantity")
+    profession_items = profile.get("profession_items", {})
+    if "profession_items" in profile and (
+        not isinstance(profession_items, dict)
+        or not profession_items
+        or not all(
+            isinstance(key, str)
+            and len(key) <= 10
+            and key.isascii()
+            and key.isdecimal()
+            and str(int(key)) == key
+            and valid_profession(int(key))
+            and positive_item_integer(item_id)
+            for key, item_id in profession_items.items()
+        )
+    ):
+        raise ValueError("Mission profession items require canonical profession keys and positive item IDs")
     return MissionProfile(
         scene_class,
         mission_id,
@@ -1542,4 +1566,5 @@ def parse_mission(profile, previous_mission_id):
         excluded_missions=tuple(excluded_missions),
         mount_ride=mount_ride,
         refine_gear=refine_gear,
+        profession_items=dict(profession_items),
     )

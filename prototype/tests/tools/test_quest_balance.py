@@ -40,6 +40,26 @@ def plan():
     }
 
 
+@pytest.mark.parametrize(("price", "target"), [("basic", "900"), ("short", None)])
+def test_equipment_follows_the_profession_in_both_reward_paths(report, plan, price, target):
+    """Preserve the fixed materials and profession choice in the emitted reward.
+
+    Args:
+        report: Numeric links including a mission without a bonus table row.
+        plan: Local rewards and released offers.
+        price: Payout group used for the material and weapon.
+        target: Mounted bonus reference or None for a local reward.
+    """
+    reward = plan["payouts"][price]
+    reward.update(items=[{"item_id": 25, "quantity": 1}], profession_items={"0": 87, "7": 99})
+    draft = compile_balance(report, plan)
+    actual = draft["fixed_rewards"][target] if target else draft["rules"][1]["fallback_reward"]
+    assert actual == reward
+    reward["profession_items"] = {"-1": 123}
+    with pytest.raises(ValueError):
+        compile_balance(report, plan)
+
+
 def test_balance_exports_only_reviewed_offers(report, plan):
     """Keep disabled objectives out of the acceptance overlay.
 
@@ -119,7 +139,7 @@ def test_acceptance_plan_has_unique_priced_goals():
     assert draft["fixed_rewards"].keys() == plan.offers.keys()
     assert len(draft["reserved_rewards"]) + len(plan.offers) == len(goals)
     for identifier, reward in draft["fixed_rewards"].items():
-        assert reward == plan.payouts[goals[int(identifier)].pay].model_dump()
+        assert reward == plan.payouts[goals[int(identifier)].pay].model_dump(exclude_none=True)
 
 
 def test_reviewed_routes_price_distance_before_contact_type():

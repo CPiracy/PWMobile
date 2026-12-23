@@ -633,7 +633,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
         items = Counter()
         with web.transaction() as database:
             silver = wallet_balance(database, role, SILVER_COIN, game.wallet_defaults.get(SILVER_COIN, 0))
-            if mission.start_professions or mission.items:
+            if mission.start_professions or mission.items or mission.profession_items or mission.refine_gear:
                 for stack in load_bag(database, role).values():
                     items[stack.item_id] += stack.quantity
             titles = {title for title, _ in load_titles(database, role)} if mission.title_id else set()
@@ -656,10 +656,12 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
         persisted = game.role(account, role)
         check_experience(before, persisted, mission)
         assert (persisted["skill_soul"] or 0) == (before["skill_soul"] or 0) + mission.skill_soul, state
-        if mission.refine_gear is not None and mission.items:
+        if mission.refine_gear is not None:
             items[game.bag.refinement.material_id] -= 1
         for item, amount in mission.items:
             items[item] += amount
+        if mission.profession_items:
+            items[mission.profession_items[str(before["profession"])]] += 1
         if mission.title_id is not None:
             titles.add(mission.title_id)
         assert holdings(role, mission) == (silver + mission.silver - (mission.pay_silver or 0), items, titles), state

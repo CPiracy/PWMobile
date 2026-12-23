@@ -10,16 +10,9 @@ from draft_mission_worklist import draft_worklist
 from pydantic import Field
 
 from pwm.config.base import Model, Name, read_json_profile, read_profile_document
-from pwm.config.mission_rules import Dependencies, Spawn
-from pwm.config.profile_fields import Balance, Count, Distance, Id, IdKey
+from pwm.config.mission_rules import Dependencies, FallbackReward, Spawn
+from pwm.config.profile_fields import Count, Distance, Id, IdKey
 from pwm.config.quests import ClientAccept, DistinctMissionIds, Instance, RideTarget
-
-
-class Payout(Model):
-    """Test economy amounts granted once at turn-in."""
-
-    experience: Balance
-    silver: Balance
 
 
 class Goal(Model):
@@ -98,7 +91,7 @@ class BalancePlan(Model):
     """Keep author decisions separate from the subset ready for execution."""
 
     completion: dict[Name, Completion] | None = None
-    payouts: dict[Name, Payout]
+    payouts: dict[Name, FallbackReward]
     goals: list[Goal]
     offers: Annotated[dict[IdKey, Offer], Field(min_length=1)]
 
@@ -337,15 +330,17 @@ def compile_balance(report, document):
                     },
                 ),
             },
-            "reward": plan.payouts[goal.pay].model_dump(),
+            "reward": plan.payouts[goal.pay].model_dump(exclude_none=True),
         }
         assignments.append({"template": identifier, "mission_ids": [key]})
     draft = compile_plan(report, {"templates": templates, "assignments": assignments})
     draft["reserved_rewards"] = {
-        str(key): price.model_dump() for key, price in rewards.items() if str(key) not in draft["fixed_rewards"]
+        str(key): price.model_dump(exclude_none=True)
+        for key, price in rewards.items()
+        if str(key) not in draft["fixed_rewards"]
     }
     draft["reserved_fallbacks"] = {
-        key: price.model_dump() for key, price in fallbacks.items() if key not in plan.offers
+        key: price.model_dump(exclude_none=True) for key, price in fallbacks.items() if key not in plan.offers
     }
     return draft
 

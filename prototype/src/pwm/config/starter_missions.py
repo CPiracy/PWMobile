@@ -183,6 +183,7 @@ def fixed_reward(rewards, record, key):
         "silver",
         "skill_soul",
         "items",
+        "profession_items",
         "title_id",
     }:
         raise ValueError(f"Missing or invalid reward for mission {key} (bonus ID {bonus})")

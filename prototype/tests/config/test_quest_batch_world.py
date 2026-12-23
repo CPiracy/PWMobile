@@ -535,3 +535,57 @@ def test_follow_the_same_personal_recipient_across_handoffs(batch_world, monkeyp
     )
     inspect([*argv[:2], "--profile", str(profile), "--references"])
     assert [row["mission_id"] for row in json.loads(capsys.readouterr().out)["missions"]] == [7133]
+
+
+@pytest.mark.parametrize("problem", [None, "parent", "giver", "target", "trigger"])
+def test_accept_search_at_verified_parent_report(batch_world, monkeypatch, capsys, problem):
+    """Fill a completely missing acceptance point only at a direct predecessor's report."""
+    argv, output = batch_world
+    data = output.parent
+    for table in data.rglob("MisBase_JD.txt"):
+        set_field(table, 7131, "LogicType", 5)
+        set_field(table, 7131, "AutoAcceptTrigerType", 1 if problem == "trigger" else 0)
+        places = table.with_name("MisDictionary_JD.txt")
+        for field in ("NpcDataID", "NpcSceneID", "PosX", "PosY", "PosZ"):
+            set_field(places, 7131, "Acept" + field, -1)
+            set_field(places, 7131, "Tar" + field + "0", -1)
+        if problem == "giver":
+            set_field(places, 7131, "AceptPosX", 0.75)
+        if problem == "target":
+            set_field(places, 7131, "TarPosX0", 0.25)
+        set_field(places, 7131, "ComitNpcDataID", 39)
+        set_field(places, 7131, "ComitPosX", 0.25)
+    inspect([*argv[:2], "--profile", str(data / "base.toml"), "--references"])
+    (data / "baseline.json").write_text(capsys.readouterr().out)
+    balance = data / "balance.toml"
+    balance.write_text(
+        balance.read_text().replace(
+            "ids=[7100,7130,7131,7132,7133]",
+            'ids=[7100,7130,7132,7133]},{kind="reach", pay="local", radius=0.5, ids=[7131]',
+        )
+    )
+    parent = 7100 if problem == "parent" else 7130
+    (data / "roots.toml").write_text(f"independent=[7130]\n[conditions.7131]\naccept_at_report={parent}\n")
+    monkeypatch.setattr(sys, "argv", ["compile_quest_batches", *argv])
+    compile_batches()
+    capsys.readouterr()
+    batch = json.loads((output / "batch.json").read_text())
+    if problem:
+        assert batch["added"] == [7130]
+        assert batch["pending"]["7131"]["reason"] == "report_handoff"
+        return
+    assert batch["added"] == [7130, 7131], batch["pending"]
+    rules = {rule.mission_id: rule for rule in read_mission_rules(output / "rules.toml").values()}
+    assert rules[7131].accept_at_report == 7130 and rules[7131].action.reach.point == "delivery"
+    assert not rules[7131].automatic_from
+    profile = output / "world.toml"
+    profile.write_text(
+        "[scenario]\nguide_delivery_limits=[71,72]\n[scenario.inputs]\n"
+        'starter_rewards=["../rewards.json","rewards.toml"]\nmission_rules=["rules.toml"]\n'
+    )
+    inspect([*argv[:2], "--profile", str(profile), "--references"])
+    assert [row["mission_id"] for row in json.loads(capsys.readouterr().out)["missions"]] == [7132, 7133]
+    for table in data.rglob("MisDictionary_JD.txt"):
+        set_field(table, 7131, "AceptNpcDataID", 52)
+    with pytest.raises((ValueError, SystemExit)):
+        inspect([*argv[:2], "--profile", str(profile), "--references"])

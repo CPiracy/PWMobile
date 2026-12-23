@@ -32,6 +32,7 @@ LOCAL_FIELDS = {
     "mounted_target_scene",
     "client_accept",
     "move_recipient",
+    "accept_at_report",
 }
 
 
@@ -437,6 +438,10 @@ def resolve_routes(catalog, rows, policy, configured, *, root=None, steps=None):
         if settings:
             if settings.model_fields_set - LOCAL_FIELDS:
                 raise ValueError(f"Only missing local conditions may be configured for mission {key}")
+            if settings.accept_at_report and (
+                route.source != "direct" or route.parents != (settings.accept_at_report,) or route.blocked
+            ):
+                route = replace(route, blocked="report_handoff")
             if settings.move_recipient and (route.source != "direct" or route.blocked or len(route.parents) != 1):
                 raise ValueError(f"Relocation requires one direct catalog predecessor for mission {key}")
             if settings.turn_in_trigger:

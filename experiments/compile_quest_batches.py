@@ -33,6 +33,7 @@ from pwm.config.mission_rules import (
     inspection_at_target,
     load_continuations,
     public_walk_shape,
+    report_search,
     reports_at_target,
     travels_with_reporter,
 )
@@ -203,7 +204,11 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
         raise ValueError("unverified_public_transfer")
     if "branch" in conditions and goal.kind != "clear_instance" and not (transfer or training):
         raise ValueError("profession_requires_copy")
-    if choosing:
+    if conditions.get("accept_at_report"):
+        if independent or automatic or goal.kind != "reach" or not report_search(pair, row):
+            raise ValueError("report_handoff")
+        offer = Offer(reach_point="delivery", correct_contact_height="delivery", **conditions)
+    elif choosing:
         offer = Offer(correct_contact_height="both", **conditions)
     elif interaction:
         if pair != (2, 3) or independent or automatic or giver <= 0 or delivery > 0:

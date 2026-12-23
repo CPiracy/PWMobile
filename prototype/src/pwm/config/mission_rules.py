@@ -155,6 +155,7 @@ class Dependencies(Model):
 
     open_at_npc: bool = False
     open_at_delivery: bool = False
+    accept_at_report: MissionId | None = None
     dialogue_event: bool = False
     reviewed_dialogue: bool = False
     public_transfer: bool = False
@@ -632,6 +633,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         for key, rule in selected.items()
         if (
             rule.open_at_delivery
+            or rule.accept_at_report
             or rule.public_transfer
             or rule.turn_in_on_public_move
             or (rule.report_at_area and catalog[key][2] == (4, 5))
@@ -1068,7 +1070,9 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             (city,) = parent_scenes
         else:
             city = int(
-                placement["ComitNpcSceneID"] if giverless or rule.open_at_delivery else placement["AceptNpcSceneID"]
+                placement["ComitNpcSceneID"]
+                if giverless or rule.open_at_delivery or rule.accept_at_report
+                else placement["AceptNpcSceneID"]
             )
         if any(
             resolved[parent].get("action", {}).get("arrival_scene", resolved[parent]["scene_class"]) != city
@@ -1082,7 +1086,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         personal = inherited_contacts(resolved, parents, city) if not rule.public_transfer and not rule.branch else {}
         giver = (
             None
-            if giverless or rule.open_at_delivery
+            if giverless or rule.open_at_delivery or rule.accept_at_report
             else contact(
                 key,
                 placement,
@@ -1094,6 +1098,35 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
                 correct_height=rule.correct_contact_height in ("giver", "both"),
             )
         )
+        if parent_id := rule.accept_at_report:
+            if (
+                parents != [parent_id]
+                or rule.mission_id != key
+                or catalog[parent_id][0]
+                or catalog[parent_id][1] != {"NextMisID0": key}
+                or rule.local_parents
+                or rule.client_steps
+                or rule.branch
+                or rule.move_recipient
+                or rule.report_at_area
+                or giverless
+                or not isinstance(rule.action, ReachAction)
+                or rule.action.reach.point != "delivery"
+                or rule.action.reach.requires_interaction
+                or not report_search(catalog[key][2], row | placement | triggers[key])
+            ):
+                raise ValueError(f"Unverified search handoff for mission {key}")
+            previous = resolved[parent_id]
+            giver = previous.get("turn_in_npc")
+            if (
+                not giver
+                or not giver.get("data_id")
+                or giver["data_id"] == int(placement["ComitNpcDataID"])
+                or giver.get("scene_class", previous["scene_class"]) != city
+                or previous.get("enter_scene_on_turn_in")
+            ):
+                raise ValueError(f"Missing prior report contact for mission {key}")
+            giver = giver.copy()
         if rule.public_transfer:
             destination = int(placement["ComitNpcSceneID"])
             if (
@@ -1479,6 +1512,31 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         if any(actor.data_id == target_id for actor in scene.npcs):
             raise ValueError(f"Client object is already registered as a scene NPC for mission {key}")
     return additions
+
+
+def report_search(pair, row):
+    """Match manual side searches with only a mounted destination and no extra actions.
+
+    Args:
+        pair: Catalog mission and objective types.
+        row: Mounted flags, actions and coordinates.
+
+    Returns:
+        Whether an explicit local handoff can supply the missing giver.
+    """
+    return (
+        pair == (4, 5)
+        and all(row[name] == "0" for name in ("AutoAccept", "AutoComit", "AutoAcceptTrigerType"))
+        and all(int(row[name]) <= 0 for name in ("ScriptID", "EventTriggerID", "LogicID1", "LogicID2"))
+        and all(
+            float(row[prefix + field + suffix]) == -1
+            for prefix, suffix in (("Acept", ""), ("Tar", "0"))
+            for field in ("NpcDataID", "NpcSceneID", "PosX", "PosY", "PosZ")
+        )
+        and int(row["ComitNpcSceneID"]) > 0
+        and int(row["ComitNpcDataID"]) > 0
+        and any(float(row["ComitPos" + axis]) != -1 for axis in "XYZ")
+    )
 
 
 def inspection_at_target(placement):

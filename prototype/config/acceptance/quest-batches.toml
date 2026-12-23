@@ -63,6 +63,11 @@ turn_in_trigger = 3
 prerequisite_id = 2909
 turn_in_trigger = 3
 
+# Trial search. The catalog supplies only the destination. Require
+# manual acceptance beside the bag after the preceding inspection.
+[conditions.3436]
+accept_at_report = 3435
+
 # The stage is a new personal location for the same host. Only this
 # character sees the host move, and later reports must use the stage.
 [conditions.4141]

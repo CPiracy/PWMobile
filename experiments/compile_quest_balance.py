@@ -133,6 +133,16 @@ def offer_action(goal, offer=None):
         ValueError: The goal requires any other completion signal.
     """
     parameters = goal.model_fields_set - {"kind", "pay", "ids"}
+    if goal.kind == "read_message" or (offer and offer.turn_in_trigger == 11):
+        if (
+            goal.kind != "read_message"
+            or not offer
+            or offer.turn_in_trigger != 11
+            or parameters
+            or offer.model_fields_set - {"turn_in_trigger", "prerequisite_id", "automatic_from"}
+        ):
+            raise ValueError("A letter requires one verified trigger and a reading objective")
+        return {"read_message": True}
     if offer and (offer.portal_entry or offer.area_action):
         if (
             not offer.portal_entry

@@ -26,6 +26,7 @@ from pwm.config.mission_catalog import (
 )
 from pwm.config.mission_destinations import locate_mission_destinations
 from pwm.config.mission_dialogues import REVIEWED_DIALOGUE_TYPES, dialogue_event_npcs, reviewed_dialogue_npcs
+from pwm.config.mission_letters import read_letter_sources
 from pwm.config.mission_rules import (
     CATALOG_TURN_IN_DIALOGUE_TYPES,
     SERVER_ACTION_TYPES,
@@ -142,6 +143,20 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
         ValueError: A required condition cannot be expressed safely.
     """
     conditions = conditions or {}
+    if goal.kind == "read_message":
+        if (
+            independent
+            or pair[1] != 3
+            or row["AutoAccept"] != "1"
+            or row["AutoAcceptTrigerType"] != "11"
+            or row["AutoComit"] != "0"
+            or conditions.get("turn_in_trigger") != 11
+            or any(int(row[f]) > 0 for f in ("LogicID1", "LogicID2", "ScriptID", "EventTriggerID"))
+        ):
+            raise ValueError("unverified_letter")
+        offer = Offer(**conditions)
+        offer_action(goal, offer)
+        return offer
     if conditions.get("portal_entry"):
         if (
             independent
@@ -486,6 +501,7 @@ def bind_chains(root, routes, goals, candidates, draft, scenes, quests, tables):
                 and not mission.turn_in_on_public_move
                 and not mission.arrival_scene
                 and not mission.turn_in_on_move
+                and not mission.read_message
             ) or (not preceding and not mission.npc):
                 raise ValueError("unverified_handoff")
             starts = (
@@ -596,7 +612,9 @@ def assemble(baseline, document, admissions, profiles):
     contacts = read_mission_contacts(root, pending) if pending else {}
     details = {key: rows[key] | triggers[key] | contacts[key] for key in pending}
     policy = admissions.remaining(plan.offers)
-    dependencies = resolve_routes(catalog, details, policy, configured, root=root, steps=rows)
+    letters = read_letter_sources(root, {k for k in pending if goals[k].kind == "read_message"}, catalog=catalog)
+    verified_letters = frozenset(k for k, entry in letters.items() if entry["reason"] is None)
+    dependencies = resolve_routes(catalog, details, policy, configured, root=root, steps=rows, letters=verified_letters)
     portals = {key for key, route in dependencies.items() if route.fields.get("portal_entry")}
     destinations = locate_mission_destinations(root, portals, catalog=catalog) if portals else {}
     objectives = {
@@ -614,6 +632,8 @@ def assemble(baseline, document, admissions, profiles):
         try:
             route = dependencies[key]
             fields = route.fields
+            if key in letters and key not in verified_letters:
+                raise ValueError("letter_" + letters[key]["reason"])
             if key in portals:
                 evidence = destinations[key]
                 if evidence["reason"] != "portal_confirmed" or evidence["portal_confirmation"] != "successor_target":
@@ -677,6 +697,7 @@ def assemble(baseline, document, admissions, profiles):
         completion_dialogues=completion_dialogues,
         choices=choices,
         reviewed_dialogues=reviewed_dialogues,
+        letters=verified_letters,
     )
     admitted, held = bind_chains(root, dependencies, goals, candidates, draft, scenes, quests.copy(), tables)
     reasons.update(held)

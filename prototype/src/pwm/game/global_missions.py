@@ -603,6 +603,7 @@ class MissionProfile:
     choice_prerequisite: int | None = None
     refine_gear: MissionRefineGear | None = None
     profession_items: dict[str, int] = field(default_factory=dict, hash=False)
+    read_message: bool = False
 
     @property
     def transfers_on_accept(self):
@@ -713,17 +714,20 @@ class MissionProfile:
         definition = self.area_definition()
         return all(recorded.get(index) == definition for index in range(len(prerequisite.areas)))
 
-    def accept(self, database, role_id, *, now=None):
+    def accept(self, database, role_id, *, now=None, automatic_parent=None):
         """Start an eligible mission and record its optional countdown.
 
         Args:
             database: Transaction owned by the calling operation.
             role_id: ID of the affected character.
             now: Start time in seconds, defaulting to the current time.
+            automatic_parent: Mission turned in by the transaction that opens an automatic follow-up.
 
         Returns:
             True if a new mission record was created.
         """
+        if self.read_message and self.prerequisites != (automatic_parent,):
+            return False
         if not self.prerequisite_met(database, role_id) or not self.area_met(database, role_id):
             return False
         stage = COMPLETED if self.complete_on_accept else ACCEPTED
@@ -1106,6 +1110,8 @@ def parse_missions(profile):
             parent = missions.get(mission.choice_prerequisite)
             if parent is None or parent.choice is None or mission.mission_id not in parent.choice:
                 raise ValueError("A selected successor requires its declaring choice mission")
+        if mission.read_message and missions[mission.prerequisites[0]].auto_accept_next != mission.mission_id:
+            raise ValueError("A read-message mission requires its automatic predecessor")
         if mission.auto_accept_next is not None:
             target = missions.get(mission.auto_accept_next)
             if (
@@ -1618,6 +1624,7 @@ def parse_mission(profile, previous_mission_id):
     ):
         raise ValueError("Invalid automatic follow-up ID")
     arrival_objective = isinstance(action, dict) and action.keys() == {"arrival_scene"}
+    read_message = isinstance(action, dict) and action.keys() == {"read_message"} and action["read_message"] is True
     pickup_departure = arrival_objective and "pickup_prerequisite" in profile
     npc = (
         parse_mission_npc(profile["npc"], scene_class, allow_area=pickup_departure)
@@ -1637,7 +1644,7 @@ def parse_mission(profile, previous_mission_id):
     public_move = profile.get("turn_in_on_public_move", False)
     turn_in_npc = (
         None
-        if arrival_objective or (public_move and "turn_in_npc" not in profile)
+        if arrival_objective or read_message or (public_move and "turn_in_npc" not in profile)
         else (
             parse_mission_npc(profile["turn_in_npc"], scene_class, allow_area=True) if "turn_in_npc" in profile else npc
         )
@@ -1668,6 +1675,7 @@ def parse_mission(profile, previous_mission_id):
     if turn_in_npc is None and not (
         turn_in_on_interaction
         or arrival_objective
+        or read_message
         or turn_in_on_move
         or public_move
         or turn_in_on_defeat
@@ -1701,6 +1709,25 @@ def parse_mission(profile, previous_mission_id):
             or "client_accept" in profile
         ):
             raise ValueError("Mission arrival requires a prerequisite, source contact and distinct destination")
+    elif read_message:
+        allowed = {
+            "scene_class",
+            "mission_id",
+            "npc",
+            "action",
+            "prerequisite_id",
+            "prerequisite_any_of",
+            "auto_accept_next",
+            "can_abandon",
+            "experience",
+            "silver",
+            "skill_soul",
+            "items",
+            "title_id",
+            "profession_items",
+        }
+        if npc is not None or len(prerequisites) != 1 or can_abandon or profile.keys() - allowed:
+            raise ValueError("A read-message mission requires one automatic predecessor and no other contact or action")
     elif action.keys() == {"mount_ride"}:
         values = action["mount_ride"]
         if (
@@ -2175,4 +2202,5 @@ def parse_mission(profile, previous_mission_id):
         mount_ride=mount_ride,
         refine_gear=refine_gear,
         profession_items=dict(profession_items),
+        read_message=read_message,
     )

@@ -1766,6 +1766,10 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                 saved, refined = complete_refinement(client, state, mission, web, game, walk_area)
                 item_id, guid, rank = refined
                 refined_items[role, item_id, guid] = rank
+            elif mission.read_message:
+                client.send(MISSION_STATE_REQUEST, mission_target_state(mission.mission_id, mission_store.COMPLETED))
+                assert wait_for(client, MISSION_STATE) == {1: mission.mission_id, 2: 0, 3: 2}, state
+                assert holdings(role, mission) == balance
             elif mission.speak:
                 if mission.visit_before_speech is not None:
                     saved = walk_area(client, state, scene, saved, mission.visit_before_speech, require_step=True)
@@ -1963,7 +1967,8 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             client.send(12895, integer(1, mission.mission_id))
             assert wait_for(client, 12550) == {1: mission.mission_id, 2: 0}, state
         else:
-            saved = walk_area(client, state, scene, saved, mission.turn_in_npc.area)
+            if not mission.read_message:
+                saved = walk_area(client, state, scene, saved, mission.turn_in_npc.area)
             turn_in(client, mission.mission_id, key)
         check_reward(state, mission, before, balance)
         if mission.pickup_prerequisite is not None:
@@ -2011,7 +2016,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                 client.send(MOUNT_UNMOUNT, integer(1, mount))
                 wait_for_ride(client, role, 2**64 - 1)
             for _ in range(3):
-                if mission.requires_interaction:
+                if mission.requires_interaction or mission.read_message:
                     client.send(MISSION_STATE_REQUEST, mission_target_state(mission_id, 2))
                 client.send(12895, integer(1, mission_id))
             for _ in range(3):

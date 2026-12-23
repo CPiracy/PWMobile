@@ -10625,10 +10625,18 @@ class GameHandler(BaseRequestHandler):
                 and self.scene.instance == self.role_id
                 and self.server.active_handler(self.account, self.role_id) is self
             )
-            if near_npc or client_accept or starter or arrival_accept:
+            read_commit = commit and quest.read_message
+            if near_npc or client_accept or starter or arrival_accept or read_commit:
                 if commit and quest.countdown_seconds and self.mission_timer_due(self.server.world.clock()):
                     self.sync_missions()
-                if not quest.transfers_on_accept:
+                if read_commit:
+                    try:
+                        result = self.server.change_mission(
+                            self.account.id, self.role_id, quest, commit=True, reading_handler=self
+                        )
+                    except storage_errors.Error as error:
+                        record("game_mission_read_commit_failed", role_id=self.role_id, reason=type(error).__name__)
+                elif not quest.transfers_on_accept:
                     result = self.server.change_mission(
                         self.account.id,
                         self.role_id,
@@ -11508,6 +11516,28 @@ class GameHandler(BaseRequestHandler):
         else:
             diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
 
+    def confirm_read_message(self, quest):
+        """Record an explicit local dialogue acknowledgement without granting its reward.
+
+        Args:
+            quest: Automatically accepted reading mission named by the state request.
+        """
+        if self.role_id is None or self.server.active_handler(self.account, self.role_id) is not self:
+            return diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
+        try:
+            with self.server.world.transaction(write=True) as database:
+                role = owned_role(database, self.account.id, self.role_id)
+                updated = self.server.read_message_context_valid(database, role, quest, self) and quest.advance(
+                    database, self.role_id, ACCEPTED, COMPLETED
+                )
+        except storage_errors.Error as error:
+            record("game_mission_read_failed", role_id=self.role_id, reason=type(error).__name__)
+            return
+        if updated:
+            self.publish_completed_mission(quest.mission_id)
+        else:
+            diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
+
     def complete_mission_interaction(self, payload):
         """Advance a copy event or complete an active objective at its interaction point.
 
@@ -11552,6 +11582,8 @@ class GameHandler(BaseRequestHandler):
             return diagnose_request(self.server, MISSION_STATE_REQUEST, "invalid_request")
         if quest is None:
             return diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_found")
+        if quest.read_message:
+            return self.confirm_read_message(quest)
         if not quest.requires_interaction:
             return diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
         if quest.scene_class != self.scene.class_id:
@@ -15059,6 +15091,22 @@ class GlobalGameServer(ThreadingTCPServer):
                 profile.validate_exit(self.scenes[profile.exit_to])
                 self.copy_leave_positions[profile.class_id] = profile.exit_position
         for quest in self.missions.values():
+            if quest.read_message:
+                reading_scene = self.scenes.get(quest.scene_class)
+                if (
+                    reading_scene is None
+                    or reading_scene.arrival_only
+                    or not reading_scene.supports_public_return
+                    or not reading_scene.require_ground_contact
+                    or quest.scene_class in admission_counts.keys() | copy_destinations | self.visit_maps
+                    or home_scene is not None
+                    and quest.scene_class == home_scene.class_id
+                    or self.wedding_route is not None
+                    and reading_scene is self.wedding_route[1]
+                ):
+                    raise ValueError(
+                        f"Mission {quest.mission_id}: a read-message mission requires a grounded public scene"
+                    )
             if quest.choice is not None:
                 choice_scene = self.scenes.get(quest.scene_class)
                 contact = quest.turn_in_npc
@@ -19775,6 +19823,61 @@ class GlobalGameServer(ThreadingTCPServer):
             and scene.reaches_objective(tuple(role[axis] for axis in "xyz"), area, inclusive=inclusive)
         )
 
+    def read_message_context_valid(self, database, role, quest, handler):
+        """Verify the acknowledged public position for a reading acknowledgement or claim.
+
+        Args:
+            database: Transaction containing the saved role and mission state.
+            role: Stored role owned by the requesting account.
+            quest: Reading objective bound to one public scene.
+            handler: Current connection identified before the write transaction.
+
+        Returns:
+            Whether the live and saved role agree on a valid grounded location and prerequisite.
+        """
+        if (
+            role is None
+            or not role["hp"]
+            or handler.role_id != role["id"]
+            or handler.role_selection_pending
+            or not handler.scene_acknowledged
+            or handler.account.game_socket is not handler.request
+            or not self.session_valid(handler.account, handler.token)
+            or handler.practice_aircraft is not None
+            or handler.airbus_ride is not None
+            or handler.copy_mount is not None
+            or handler.jump_attempt is not None
+        ):
+            return False
+        scene = handler.scene
+        registered = self.scenes[quest.scene_class]
+        point = tuple(role[axis] for axis in "xyz")
+        return (
+            scene is not None
+            and scene.require_ground_contact
+            and scene.supports_public_return
+            and not scene.arrival_only
+            and role["scene_class"] == scene.class_id == quest.scene_class
+            and (scene is registered or self.public_line_scene(registered, scene.instance) is scene)
+            and (
+                role["scene_instance"] == scene.instance
+                or role["scene_instance"] is None
+                and scene is registered
+                and not role_store.has_public_line(database, role["id"])
+            )
+            and point == handler.position
+            and valid_position(point)
+            and scene.accepts_saved_position(point, role["ground_profile"])
+            and scene.accepts_move(point, point)
+            and (
+                scene.ground.on_surface(point)
+                or scene.ground_mesh is not None
+                and scene.ground_mesh.supports(scene.ground, point, point)
+            )
+            and self.permits_room_action(database, role, scene)
+            and quest.prerequisite_met(database, role["id"])
+        )
+
     def change_mission(
         self,
         account_id,
@@ -19791,6 +19894,7 @@ class GlobalGameServer(ThreadingTCPServer):
         contact_scene=None,
         choice_selection=None,
         choice_position=None,
+        reading_handler=None,
     ):
         """Accept a mission or commit one turn-in and its rewards.
 
@@ -19814,6 +19918,7 @@ class GlobalGameServer(ThreadingTCPServer):
             contact_scene: Acknowledged live scene for a transfer or branch choice.
             choice_selection: Explicit successor selected for a branch-choice mission.
             choice_position: Live position used to recheck the selected branch contact.
+            reading_handler: Authenticated connection submitting an explicit read-message commit.
 
         Returns:
             True for acceptance, a role dictionary for immediate scene entry,
@@ -19822,6 +19927,25 @@ class GlobalGameServer(ThreadingTCPServer):
         Raises:
             storage_errors.Error: A database operation in the transaction failed.
         """
+        if quest.read_message:
+            if (
+                not commit
+                or reading_handler is None
+                or reading_handler.account is None
+                or reading_handler.account.id != account_id
+                or reading_handler.role_id != role_id
+                or self.active_handler(reading_handler.account, role_id) is not reading_handler
+                or from_interaction
+                or from_arrival
+                or from_mount is not None
+                or from_move
+                or from_defeat
+                or choice_selection is not None
+                or database is not None
+            ):
+                return None
+        elif reading_handler is not None:
+            return None
         if (from_move or from_defeat) and database is None:
             raise ValueError("A private mission requires the action transaction")
         if not commit and quest.accept_in_arrival:
@@ -19832,6 +19956,11 @@ class GlobalGameServer(ThreadingTCPServer):
         with self.world.transaction(write=True) if database is None else nullcontext(database) as database:
             role = owned_role(database, account_id, role_id)
             if role is None:
+                return None
+            if quest.read_message and (
+                mission_stage(database, role_id, quest.mission_id) != COMPLETED
+                or not self.read_message_context_valid(database, role, quest, reading_handler)
+            ):
                 return None
             if not quest.pickup_met(database, role_id) or not quest.area_met(database, role_id):
                 return None
@@ -20050,6 +20179,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 or from_mount is not None
                 else COMPLETED
             )
+            if quest.read_message and not self.read_message_context_valid(database, role, quest, reading_handler):
+                return None
             if choice_selection is not None:
                 if not mission_store.choose_successor(database, role_id, quest.mission_id, choice_selection):
                     return None
@@ -20086,7 +20217,9 @@ class GlobalGameServer(ThreadingTCPServer):
                     database.rollback()
                     return None
                 follow_up = None
-            if follow_up is not None and not follow_up.accept(database, role_id, now=self.world.clock()):
+            if follow_up is not None and not follow_up.accept(
+                database, role_id, now=self.world.clock(), automatic_parent=quest.mission_id
+            ):
                 if choice_selection is not None or mission_stage(database, role_id, follow_up.mission_id) is None:
                     database.rollback()
                     return None

@@ -33,6 +33,7 @@ from pwm.config.mission_dialogues import (
     review_manual_dialogues,
     reviewed_dialogue_npcs,
 )
+from pwm.config.mission_letters import read_letter_sources
 from pwm.config.mission_pickups import PickupAction, load_pickup_prerequisites
 from pwm.config.mission_training import training_contacts, training_route
 from pwm.config.mission_workshop import workshop_contact
@@ -50,6 +51,7 @@ from pwm.config.quests import (
     PaySilver,
     ProfessionItems,
     ReachLevel,
+    ReadMessage,
     RefineGear,
     Speak,
     Wait,
@@ -168,7 +170,7 @@ class Dependencies(Model):
     reviewed_dialogue: bool = False
     public_transfer: bool = False
     prerequisite_id: MissionId | None = None
-    turn_in_trigger: Literal[3] | None = None
+    turn_in_trigger: Literal[3, 11] | None = None
     prerequisite_any_of: Annotated[DistinctMissionIds, Field(min_length=1)] | None = None
     excluded_missions: DistinctMissionIds | None = None
     prerequisite_alternatives: Annotated[DistinctMissionIds, Field(min_length=2)] | None = None
@@ -269,6 +271,7 @@ class Rule(Dependencies):
         | Wait
         | SubmergedInteraction
         | Speak
+        | ReadMessage
         | Arrival
         | MountRide
         | ReachLevel
@@ -337,6 +340,23 @@ class Rule(Dependencies):
         Raises:
             ValueError: Reward sources conflict or a return requires a missing giver.
         """
+        if isinstance(self.action, ReadMessage) or self.turn_in_trigger == 11:
+            allowed = {
+                "limit_id",
+                "logic_id",
+                "mission_id",
+                "bonus_id",
+                "action",
+                "prerequisite_id",
+                "turn_in_trigger",
+                "automatic_from",
+            }
+            if (
+                self.turn_in_trigger != 11
+                or not isinstance(self.action, ReadMessage)
+                or self.model_dump(exclude_defaults=True).keys() - allowed
+            ):
+                raise ValueError("A letter requires a verified reading event and exactly one handoff")
         if self.portal_entry:
             allowed = {
                 "limit_id",
@@ -625,6 +645,49 @@ class MissionTables:
     choices: dict | None = None
     completion_dialogues: frozenset[int] = frozenset()
     reviewed_dialogues: frozenset[int] = frozenset()
+    letters: frozenset[int] = frozenset()
+
+
+def bind_letter(key, rule, row, parents, resolved, scenes, rewards):
+    """Deliver one dialogue at a completed public report without claiming its reward.
+
+    Args:
+        key: Verified letter identifier.
+        rule: Authored reading objective with a single local or mounted gate.
+        row: Mounted references for the letter.
+        parents: Resolved handoff IDs.
+        resolved: Earlier mission profiles.
+        scenes: Available gameplay scenes.
+        rewards: Local prices indexed by the mounted reward reference.
+
+    Returns:
+        A quest for the ordinary mission state and reward transaction.
+
+    Raises:
+        ValueError: The parent is unavailable, private or already owns a follow-up.
+    """
+    parent = resolved.get(parents[0]) if len(parents) == 1 else None
+    if (
+        not parent
+        or rule.mission_id != key
+        or "auto_accept_next" in parent
+        or not (parent.get("turn_in_npc") or {}).get("data_id")
+        or parent.get("enter_scene_on_turn_in")
+        or parent.get("arrival_report")
+        or not (scene := scenes.get(parent["scene_class"]))
+        or not scene.supports_public_return
+        or not scene.require_ground_contact
+    ):
+        raise ValueError(f"A letter requires one available public report for mission {key}")
+    return dict(
+        mission_id=key,
+        scene_class=parent["scene_class"],
+        prerequisite_any_of=parents,
+        npc=None,
+        action={"read_message": True},
+        can_abandon=False,
+        **fixed_reward(rewards, row, key),
+    )
 
 
 def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
@@ -648,6 +711,15 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
     rows = tables.rows if tables else read_mission_server_rows(root)
     resolved = {quest["mission_id"]: quest for quest in quests}
     selected = select_mission_rules(rows, by_limit, resolved)
+    letters = {k for k, r in selected.items() if isinstance(r.action, ReadMessage)}
+    if letters:
+        verified = (
+            tables.letters
+            if tables
+            else {k for k, v in read_letter_sources(root, letters, catalog=catalog).items() if v["reason"] is None}
+        )
+        if letters - verified:
+            raise ValueError(f"Unverified quest letters {sorted(letters - verified)}")
     active_followups = {key: row["auto_accept_next"] for key, row in resolved.items() if row.get("auto_accept_next")}
     incoming = authored_predecessors(catalog, selected, resolved.keys(), active_followups=active_followups)
     portals = {key: rule for key, rule in selected.items() if rule.portal_entry}
@@ -808,7 +880,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
     linked_completions = {
         key: rule.automatic_from[0].mission_id
         for key, rule in selected.items()
-        if rule.turn_in_trigger and rule.automatic_from
+        if rule.turn_in_trigger == 3 and rule.automatic_from
     }
     if tables:
         verified_completions = linked_completions.keys() & tables.completion_dialogues
@@ -863,6 +935,13 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         rule, row, placement = selected[key], rows[key], placements[key]
         parents = sorted(incoming[key])
         professions = set().union(*(reachable[parent] for parent in parents))
+        if key in letters:
+            mission = bind_letter(key, rule, row, parents, resolved, scenes, rewards)
+            resolved[parents[0]]["auto_accept_next"] = key
+            resolved[key] = mission
+            reachable[key] = professions
+            additions.append(mission)
+            continue
         rule = rule.for_professions(professions)
         if isinstance(rule.action, SubmergedInteraction):
             rule = bind_underwater_copy(key, rule, placement, scenes, professions)

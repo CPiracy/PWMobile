@@ -296,7 +296,7 @@ def catalog_route(key, edges, catalog, bridge, professions, row):
     return Route("direct", parents)
 
 
-def resolve_routes(catalog, rows, policy, configured, *, root=None, steps=None):
+def resolve_routes(catalog, rows, policy, configured, *, root=None, steps=None, letters=frozenset()):
     """Add missing local constraints without overriding catalog conditions.
 
     Args:
@@ -306,6 +306,7 @@ def resolve_routes(catalog, rows, policy, configured, *, root=None, steps=None):
         configured: Server missions already present.
         root: Optional mounted profession data.
         steps: Mounted numeric rows for checking intermediate client actions.
+        letters: Reviewed self-dialogue objectives with checked trigger 11.
 
     Returns:
         One route for every pending server mission.
@@ -399,6 +400,16 @@ def resolve_routes(catalog, rows, policy, configured, *, root=None, steps=None):
         ):
             route = replace(route, fields=route.fields | {"script_id": int(rows[key]["ScriptID"])})
         settings = policy.conditions.get(str(key))
+        if key in letters and settings and settings.model_fields_set == {"prerequisite_id"}:
+            settings = Offer(prerequisite_id=settings.prerequisite_id, turn_in_trigger=11)
+        if key in letters and len(incoming[key]) == 1:
+            parent = next(iter(incoming[key]))
+            if not catalog[parent][0] and catalog[parent][1] == {"NextMisID0": key}:
+                route = Route(
+                    "catalog_letter",
+                    (parent,),
+                    {"automatic_from": [{"mission_id": parent, "column": "NextMisID0"}], "turn_in_trigger": 11},
+                )
         if practice := policy.practice.get(str(key)):
             if settings or steps is None or key in roots:
                 raise ValueError(f"Practice requires an exclusive catalog route for mission {key}")
@@ -479,6 +490,7 @@ def resolve_routes(catalog, rows, policy, configured, *, root=None, steps=None):
             if settings.turn_in_trigger:
                 if (
                     incoming[key]
+                    or (settings.turn_in_trigger == 11 and key not in letters)
                     or rows[key]["AutoAccept"] != "1"
                     or rows[key]["AutoAcceptTrigerType"] != str(settings.turn_in_trigger)
                 ):

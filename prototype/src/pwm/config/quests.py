@@ -286,6 +286,26 @@ class PaySilver(Model):
     pay_silver: Annotated[int, Field(gt=0, lt=2**63)]
 
 
+class ReadMessage(Model):
+    """A recipient's explicit acknowledgement of a delivered dialogue."""
+
+    read_message: bool
+
+    @model_validator(mode="after")
+    def requires_reading(self):
+        """Require the reading event for this objective.
+
+        Returns:
+            The enabled reading objective.
+
+        Raises:
+            ValueError: The required action has been disabled.
+        """
+        if not self.read_message:
+            raise ValueError("A reading objective requires read_message=true")
+        return self
+
+
 class Immediate(Model):
     """Objective completed at acceptance."""
 
@@ -318,6 +338,7 @@ class Quest(Model):
         | Reach
         | Wait
         | Speak
+        | ReadMessage
         | Immediate
         | Arrival
         | MountRide

@@ -82,6 +82,49 @@ area_action = true
 [conditions.3216]
 portal_entry = true
 
+# Local playtest schedule for standalone letters with no incoming link.
+# Each report unlocks one private reading. The catalog supplies the trigger
+# and dialogue groups. Reading and claiming the reward are separate actions.
+# Pair the coastal and merchant invitations with reports in their regions.
+[conditions.1902]
+prerequisite_id = 4343
+[conditions.2148]
+prerequisite_id = 4538
+[conditions.2154]
+prerequisite_id = 4144
+
+# Correspondence after city reports, including the general and the archive.
+[conditions.2165]
+prerequisite_id = 2952
+[conditions.4575]
+prerequisite_id = 2996
+[conditions.4640]
+prerequisite_id = 2410
+[conditions.4651]
+prerequisite_id = 2903
+[conditions.4671]
+prerequisite_id = 2985
+[conditions.4685]
+prerequisite_id = 2425
+
+# Test gates for distant invitations. Later travel needs its own route.
+[conditions.1906]
+prerequisite_id = 2730
+[conditions.1915]
+prerequisite_id = 4250
+[conditions.2136]
+prerequisite_id = 2868
+[conditions.2143]
+prerequisite_id = 2790
+[conditions.2195]
+prerequisite_id = 3436
+[conditions.2605]
+prerequisite_id = 2858
+[conditions.4801]
+prerequisite_id = 4796
+[conditions.5113]
+prerequisite_id = 5613
+
 # Local test gates where the mounted type 3 has no condition table.
 # After a report in the same city, send the player to the next contact.
 # The report starts a conversation objective. It never completes it.

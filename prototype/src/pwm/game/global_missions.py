@@ -595,6 +595,7 @@ class MissionProfile:
     turn_in_on_public_move: bool = False
     reach_level: int | None = None
     reach_cultivation: int | None = None
+    cultivation_trial_id: int | None = None
     pay_silver: int | None = None
     turn_in_on_defeat: bool = False
     arrival_report: bool = False
@@ -1865,6 +1866,7 @@ def parse_mission(profile, previous_mission_id):
     pay_silver = None
     reach_level = None
     reach_cultivation = None
+    cultivation_trial_id = None
     mount_ride = None
     refine_gear = None
     speak = False
@@ -2082,8 +2084,13 @@ def parse_mission(profile, previous_mission_id):
         reach_level = action["reach_level"]
         if not positive_item_integer(reach_level):
             raise ValueError("A mission level objective requires a positive level")
-    elif action.keys() == {"reach_cultivation"}:
+    elif action.keys() - {"cultivation_trial_id"} == {"reach_cultivation"}:
         reach_cultivation = action["reach_cultivation"]
+        cultivation_trial_id = action.get("cultivation_trial_id")
+        if "cultivation_trial_id" in action and (
+            type(cultivation_trial_id) is not int or not 1 <= cultivation_trial_id <= MAX_MISSION_ID
+        ):
+            raise ValueError("Invalid cultivation trial mission ID")
         if (
             not positive_item_integer(reach_cultivation)
             or npc is None
@@ -2403,6 +2410,7 @@ def parse_mission(profile, previous_mission_id):
         countdown_seconds=countdown_seconds,
         reach_level=reach_level,
         reach_cultivation=reach_cultivation,
+        cultivation_trial_id=cultivation_trial_id,
         pay_silver=pay_silver,
         title_id=title_id,
         client_accept=client_accept,

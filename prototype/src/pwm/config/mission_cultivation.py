@@ -93,6 +93,85 @@ def rank_descendants(ranks, thresholds, start):
     ]
 
 
+def _rank_catalog(root):
+    """Read agreeing localized rank, threshold and trial-limit tables.
+
+    Args:
+        root: Mounted numeric resource directory.
+    Returns:
+        Rank rows, level rows, minimal thresholds, and rank IDs by trial limit.
+    Raises:
+        ValueError: Cultivation tables are missing or inconsistent.
+    """
+    directory = root / "UpdateResPackage/ResData"
+    rank_languages = {path.parent.parent for path in directory.glob("*/Table/XiuZhenLevel_JD.txt")}
+    level_languages = {path.parent.parent for path in directory.glob("*/Table/XiuZhenLevelUp_JD.txt")}
+    if not rank_languages or rank_languages != level_languages:
+        raise ValueError("Missing or inconsistent cultivation catalog languages")
+    ranks = localized_rows(root, "XiuZhenLevel", None, _RANK_FIELDS, canonical_integers=True)
+    levels = localized_rows(root, "XiuZhenLevelUp", None, _LEVEL_FIELDS, canonical_integers=True)
+    thresholds = rank_thresholds(ranks, levels)
+    limits = defaultdict(set)
+    for rank, row in ranks.items():
+        for field in _LIMIT_FIELDS:
+            if (limit := int(row[field])) > 0:
+                limits[limit].add(rank)
+
+    return ranks, levels, thresholds, limits
+
+
+def read_trial_rank(root, *, mission_id, target_level, rank_id):
+    """Verify a local trial binding against its unique mounted rank and first level.
+
+    The trial's own server-side completion still has to be proved by the game
+    database, and its configured target must match this exact advancement level.
+    The rank must be reachable from the unique initial rank in the mounted graph.
+    A level shared by opposing lineages proves neither branch when both use
+    the same trial limit.
+
+    Args:
+        root: Mounted numeric resource directory.
+        mission_id: Configured advancement trial mission.
+        target_level: Configured cultivation level awarded by the trial.
+        rank_id: Explicit local selector for the claimed mounted rank.
+    Returns:
+        Verified rank ID, camp, level, role minimum and trial source IDs.
+    Raises:
+        ValueError: The explicit selector disagrees with source evidence.
+    """
+    if any(type(value) is not int or value <= 0 for value in (mission_id, target_level, rank_id)):
+        raise ValueError("Cultivation trial binding requires positive mission, level and rank IDs")
+    ranks, levels, thresholds, limits = _rank_catalog(root)
+    row = localized_rows(root, "MisBase", {mission_id}, ("LimitID", "IsClientMis"), canonical_integers=True)[mission_id]
+    limit = int(row["LimitID"])
+    initial = min(levels)
+    initial_ranks = {int(levels[initial][field]) for field in _LEVEL_FIELDS}
+    transitions = {
+        entry["rank_id"]
+        for start in initial_ranks
+        for entry in rank_descendants(ranks, thresholds, start)
+        if entry["rank_id"] != start
+    }
+    if (
+        int(row["IsClientMis"]) != 0
+        or limits[limit] != {rank_id}
+        or len(initial_ranks) != 1
+        or rank_id not in transitions
+        or thresholds.get(rank_id) != target_level
+        or rank_id not in {int(levels[target_level][field]) for field in _LEVEL_FIELDS}
+        or int(ranks[rank_id]["OpenLevel"]) <= 0
+    ):
+        raise ValueError("Cultivation trial, target level and rank lack a unique mounted correspondence")
+    return {
+        "mission_id": mission_id,
+        "limit_id": limit,
+        "rank_id": rank_id,
+        "camp": int(ranks[rank_id]["Camp"]),
+        "milestone_level": target_level,
+        "min_role_level": int(ranks[rank_id]["OpenLevel"]),
+    }
+
+
 def resolve_cultivation(root, ids, *, catalog=None, fallback=None):
     """Resolve reviewed cultivation milestones through their trial limit references.
 
@@ -122,19 +201,7 @@ def resolve_cultivation(root, ids, *, catalog=None, fallback=None):
         raise ValueError("Invalid local cultivation rank selector")
     if not ids:
         return {}
-    directory = root / "UpdateResPackage/ResData"
-    rank_languages = {path.parent.parent for path in directory.glob("*/Table/XiuZhenLevel_JD.txt")}
-    level_languages = {path.parent.parent for path in directory.glob("*/Table/XiuZhenLevelUp_JD.txt")}
-    if not rank_languages or rank_languages != level_languages:
-        raise ValueError("Missing or inconsistent cultivation catalog languages")
-    ranks = localized_rows(root, "XiuZhenLevel", None, _RANK_FIELDS, canonical_integers=True)
-    levels = localized_rows(root, "XiuZhenLevelUp", None, _LEVEL_FIELDS, canonical_integers=True)
-    thresholds = rank_thresholds(ranks, levels)
-    limits = defaultdict(set)
-    for rank, row in ranks.items():
-        for field in _LIMIT_FIELDS:
-            if (limit := int(row[field])) > 0:
-                limits[limit].add(rank)
+    ranks, _, thresholds, limits = _rank_catalog(root)
 
     if catalog is None:
         catalog = read_mission_links(root)

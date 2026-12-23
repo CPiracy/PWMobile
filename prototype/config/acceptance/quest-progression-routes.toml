@@ -1,4 +1,7 @@
-# Source-verified stationary cultivation rank report candidates. This author
-# interpretation prepares the future check; it does not supply an earned rank,
-# camp, trial, flight, admission, NPC interaction, progression or reward.
+# Review stationary NPC rank reports without releasing unverified goals.
 direct_npc_reports = true
+
+# An optional [trial_binding] selects the existing advancement mission ID and
+# rank_id; the compiler confirms the unique mounted trial limit and exact stage.
+# [released_reports] maps separately approved mission IDs to checked NPC radii.
+# Export only compiled_rank_missions (or use --rank-profile-output).

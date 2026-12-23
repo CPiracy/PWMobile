@@ -1,0 +1,12 @@
+# Synthetic payouts for the generated reports, without advancement XP.
+[payouts.rank]
+experience = 0
+silver = 17
+
+[[goals]]
+kind = "cultivation_rank"
+pay = "rank"
+ids = [201, 202]
+
+[offers.101]
+open_at_npc = true

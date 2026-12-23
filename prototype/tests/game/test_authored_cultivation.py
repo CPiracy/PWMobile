@@ -300,3 +300,25 @@ def test_cultivation_report_config_requires_trial():
     with pytest.raises(ValueError):
         parse_cultivation({"mission_id": trial.mission_id, "target_level": 3}, missions)
     assert parse_cultivation({"mission_id": trial.mission_id, "target_level": 2}, missions) == (trial.mission_id, 2)
+
+
+def test_bound_rank_report_requires_its_exact_trial_even_at_same_stage():
+    """Reject moving an already generated rank objective to another advancement trial."""
+    profile = dict(fixture.LAB_QUEST, action={"reach_cultivation": 2, "cultivation_trial_id": 7623}, experience=0)
+    assert Quest.model_validate(profile).action.cultivation_trial_id == 7623
+    report = parse_mission(profile, None)
+    trials = {
+        mission_id: parse_mission(
+            dict(
+                fixture.LAB_QUEST,
+                mission_id=mission_id,
+                action={"copy_scene": {"scene_class": 12, "min_level": 1, "profession": 1, "excluded_missions": []}},
+            ),
+            None,
+        )
+        for mission_id in (7623, 7624)
+    }
+    missions = trials | {report.mission_id: report}
+    with pytest.raises(ValueError):
+        parse_cultivation({"mission_id": 7624, "target_level": 2}, missions)
+    assert parse_cultivation({"mission_id": 7623, "target_level": 2}, missions) == (7623, 2)

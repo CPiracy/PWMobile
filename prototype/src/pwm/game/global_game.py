@@ -1165,8 +1165,10 @@ def parse_cultivation(config, missions):
     mission = missions.get(mission_id)
     if mission is None or mission.copy_scene is None:
         raise ValueError("Cultivation requires a configured mission with a copy scene")
-    if reports - {config["target_level"]}:
-        raise ValueError("Cultivation report rank must match the configured advancement trial")
+    if reports - {config["target_level"]} or any(
+        report.cultivation_trial_id not in (None, mission_id) for report in missions.values()
+    ):
+        raise ValueError("Cultivation report level and trial ID must match the configured advancement trial")
     return mission_id, config["target_level"]
 
 

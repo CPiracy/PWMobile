@@ -285,6 +285,7 @@ class ReachCultivation(Model):
     """Objective completed when an authored cultivation rank has been earned."""
 
     reach_cultivation: Id
+    cultivation_trial_id: MissionId | None = None
 
 
 class PaySilver(Model):

@@ -7,19 +7,40 @@ from collections import Counter
 from contextlib import redirect_stdout
 from pathlib import Path
 
-from audit_mission_limits import compare_base, limit_fields, load_tables, mounted_rows, parent_relation
+from audit_mission_limits import (
+    compare_base,
+    limit_fields,
+    load_tables,
+    mounted_rows,
+    parent_relation,
+)
 from compile_quest_access import EXTRA_FIELDS, GROUPS, valid_slots
 from compile_quest_balance import BalancePlan
 
 from pwm.config.base import read_json_profile, read_profile_document
 from pwm.config.documents import ConfigFiles
-from pwm.config.mission_catalog import predecessor_links, read_mission_links
+from pwm.config.mission_catalog import (
+    predecessor_links,
+    read_mission_links,
+    read_mission_server_rows,
+)
+from pwm.config.mission_cultivation import cultivation_fact_met
 from pwm.config.mission_levels import read_personal_level_sources
-from pwm.config.mission_rank_routes import RankRoutePolicy, read_rank_routes
+from pwm.config.mission_rank_routes import (
+    RankRoutePolicy,
+    read_rank_routes,
+    resolve_trial_rank,
+)
 from pwm.config.scenario import resolve_scenario
 from pwm.config.world import game_options, parse_options
-from pwm.game.global_game import ManualLevelGate, grow_role, parse_cultivation, parse_starting_stats, progression_rules
-from pwm.game.global_missions import parse_missions
+from pwm.game.global_game import (
+    ManualLevelGate,
+    grow_role,
+    parse_cultivation,
+    parse_starting_stats,
+    progression_rules,
+)
+from pwm.game.global_missions import parse_mission, parse_missions
 
 
 def review_limit(embedded, mounted, limit, branches, checks, *, incoming=None):
@@ -229,12 +250,102 @@ def inspect_contact_ground(contacts, scenes):
     return result
 
 
+def compile_rank_report(key, route, trial_rank, radius, scenes, capacity, reward):
+    """Build an approved rank report only from matching earned-state and NPC evidence.
+
+    Args:
+        key: Mission ID being released.
+        route: Prepared rank route with verified source and admission evidence.
+        trial_rank: Verified source correspondence for the configured trial, or None.
+        radius: Explicitly authored NPC proximity radius.
+        scenes: Available gameplay scenes by class ID.
+        capacity: Structural role-level capacity for each creation model.
+        reward: Fixed locally authored milestone payout.
+    Returns:
+        A validated executable profile or None, and all outstanding blockers.
+    """
+    blocked = set(route["blocked"])
+    if trial_rank is not None and cultivation_fact_met(
+        route["binding"],
+        rank_id=trial_rank["rank_id"],
+        camp=trial_rank["camp"],
+        level=trial_rank["milestone_level"],
+    ):
+        blocked.discard("cultivation_state_unavailable")
+    else:
+        blocked.add("cultivation_state_unavailable")
+    contact = route["contacts"].get("report")
+    ground = inspect_contact_ground(route["contacts"], scenes)
+    blocked.update(record["reason"] for record in ground.values() if record["reason"])
+    scene = scenes.get(contact["scene_id"]) if contact else None
+    if (
+        scene is None
+        or scene.arrival_only
+        or not scene.supports_public_return
+        or sum(npc.data_id == contact["npc_id"] and npc.position == tuple(contact["position"]) for npc in scene.npcs)
+        != 1
+    ):
+        blocked.add("rank_report_npc_unconfigured")
+    admission = route["admission"]
+    profession_ids = set(admission.get("professions", ()))
+    models = {
+        name: model
+        for name, model in capacity["models"].items()
+        if not profession_ids or int(name.split(":")[0]) in profession_ids
+    }
+    threshold = route["required_role_level"]
+    if trial_rank is not None:
+        trial_professions = set(trial_rank.get("trial_professions", ()))
+        if trial_professions and any(int(name.split(":")[0]) not in trial_professions for name in models):
+            blocked.add("rank_trial_profession_unreachable")
+        if threshold is not None:
+            threshold = max(threshold, trial_rank.get("trial_min_role_level", 1))
+    level = level_requirement(threshold, {"models": models})
+    if level["target"] != 1 or not level["possible_models"]:
+        blocked.add(level["reason"])
+    if level.get("blocked_models"):
+        blocked.add("level_unreachable_for_model")
+    if reward is None or reward.experience or type(route.get("bonus_id")) is not int or route["bonus_id"] < -1:
+        blocked.add("rank_report_reward_unverified")
+    if type(route.get("can_abandon")) is not bool:
+        blocked.add("rank_report_abandonment_unverified")
+    if route["author_mode"] != "direct_npc_rank_report":
+        blocked.add("unapproved_rank_report")
+    if blocked:
+        return None, blocked
+    access = {"min_level": route["required_role_level"]}
+    for name in ("all_of", "any_of", "excluded", "professions"):
+        if values := admission.get(name):
+            access[name] = values
+    profile = {
+        "mission_id": key,
+        "scene_class": contact["scene_id"],
+        "npc": {
+            "data_id": contact["npc_id"],
+            "position": contact["position"],
+            "radius": radius,
+        },
+        "action": {
+            "reach_cultivation": trial_rank["milestone_level"],
+            "cultivation_trial_id": trial_rank["mission_id"],
+        },
+        "prerequisite_id": route["parent"],
+        "access": access,
+        "can_abandon": route["can_abandon"],
+        **reward.model_dump(exclude_none=True),
+    }
+    parse_mission(profile, None)
+    return profile, blocked
+
+
 def progression_report(root, plan, primary, settings, policy, admissions, *, level_batch=None):
     """Combine prepared rank reports and level objectives with the actual profile capacity."""
     missions = parse_missions(settings.get("quest") or None)
     scenes = {scene.class_id: scene for scene in (primary, *settings.get("extra_scenes", ()))}
     catalog = read_mission_links(root)
     goals = {key: goal for goal in plan.goals for key in goal.ids}
+    if len(goals) != sum(len(goal.ids) for goal in plan.goals):
+        raise ValueError("Duplicate progression goal")
     capacity = level_capacity(
         settings.get("progression"),
         settings.get("level_gate"),
@@ -243,11 +354,13 @@ def progression_report(root, plan, primary, settings, policy, admissions, *, lev
         missions,
     )
     trial, trial_target = parse_cultivation(settings.get("cultivation"), missions)
+    trial_rank = resolve_trial_rank(root, policy, trial, trial_target, missions)
     cultivation = {
         "trial_mission_id": trial,
         "trial_target_level": trial_target,
-        "rank_source": None,
-        "camp_source": None,
+        "rank_source": "trial_limit+XiuZhenLevelUp" if trial_rank else None,
+        "camp_source": "XiuZhenLevel" if trial_rank else None,
+        "earned_rank_binding": trial_rank,
         "practice_override_ignored": True,
         "earned_trial_source": "completed_mission" if trial else None,
     }
@@ -262,6 +375,19 @@ def progression_report(root, plan, primary, settings, policy, admissions, *, lev
         catalog=catalog,
         fallback={int(key): rank for key, rank in plan.cultivation_fallback.items() if int(key) in rank_ids},
     )
+    releases = {int(key): radius for key, radius in policy.released_reports.items()}
+    if releases.keys() - rank_ids or releases.keys() & missions.keys():
+        raise ValueError("Rank report releases must select reserved rank goals")
+    compiled = []
+    reward_by_bonus, conflicting_bonuses = {}, set()
+    if releases:
+        mounted = read_mission_server_rows(root)
+        for key, goal in goals.items():
+            bonus = int(mounted.get(key, {}).get("BonusID", -1))
+            if bonus > 0:
+                reward = plan.payouts.get(goal.pay)
+                if reward_by_bonus.setdefault(bonus, reward) != reward:
+                    conflicting_bonuses.add(bonus)
     for key, row in ranks.items():
         row["role_progression"] = level_requirement(row["required_role_level"], capacity)
         row["ground"] = inspect_contact_ground(row["contacts"], scenes)
@@ -269,6 +395,29 @@ def progression_report(root, plan, primary, settings, policy, admissions, *, lev
         blocked.update(record["reason"] for record in row["ground"].values() if record["reason"])
         if not trial:
             blocked.add("cultivation_progression_missing")
+        if trial_rank is not None and cultivation_fact_met(
+            row["binding"],
+            rank_id=trial_rank["rank_id"],
+            camp=trial_rank["camp"],
+            level=trial_rank["milestone_level"],
+        ):
+            blocked.discard("cultivation_state_unavailable")
+        if key in releases:
+            reward = plan.payouts.get(goals[key].pay)
+            if row["bonus_id"] in conflicting_bonuses:
+                reward = None
+            profile, blocked = compile_rank_report(key, row, trial_rank, releases[key], scenes, capacity, reward)
+            if profile is not None:
+                drafts = settings.get("quest") or []
+                drafts = drafts if isinstance(drafts, list) else [drafts]
+                parse_missions([*drafts, *compiled, profile])
+                compiled.append(profile)
+                row["reward_source"] = {
+                    "kind": "author_balance",
+                    "bonus_id": row["bonus_id"],
+                    "payout": goals[key].pay,
+                }
+                row["runtime_ready"] = row["reward_ready"] = True
         row["blocked"] = sorted(blocked)
     levels = read_personal_level_sources(root, level_ids, catalog=catalog)
     for key, row in levels.items():
@@ -305,6 +454,7 @@ def progression_report(root, plan, primary, settings, policy, admissions, *, lev
         "role_progression": capacity,
         "cultivation_state": cultivation,
         "rank_routes": ranks,
+        "compiled_rank_missions": compiled,
         "level_routes": levels,
     }
 
@@ -313,14 +463,33 @@ def main(argv=None):
     """Print independent numeric progression evidence without opening a game database."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apk", type=Path, required=True, help="Matching offline reference package")
-    parser.add_argument("--schema", type=Path, required=True, help="Matching numeric declarations, or - for stdin")
-    parser.add_argument("--admission-checks", type=Path, required=True, help="Existing admission audit JSON")
+    parser.add_argument(
+        "--schema",
+        type=Path,
+        required=True,
+        help="Matching numeric declarations, or - for stdin",
+    )
+    parser.add_argument(
+        "--admission-checks",
+        type=Path,
+        required=True,
+        help="Existing admission audit JSON",
+    )
     parser.add_argument("--balance", type=Path, required=True, help="Authored objective and reward TOML")
     parser.add_argument("--policy", type=Path, required=True, help="Authored rank route policy TOML")
     parser.add_argument(
-        "--profile", type=Path, required=True, action="append", help="Resolved game profile in load order"
+        "--profile",
+        type=Path,
+        required=True,
+        action="append",
+        help="Resolved game profile in load order",
     )
     parser.add_argument("--level-batch", type=Path, help="Optional personal level batch diagnostics")
+    parser.add_argument(
+        "--rank-profile-output",
+        type=Path,
+        help="Write ready rank missions as a JSON quest fragment",
+    )
     args = parser.parse_args(argv)
     try:
         schema = sys.stdin.read() if args.schema == Path("-") else args.schema.read_text(encoding="utf-8-sig")
@@ -360,6 +529,13 @@ def main(argv=None):
             )
     except (OSError, ValueError) as error:
         parser.error(str(error))
+    if args.rank_profile_output:
+        if not report["compiled_rank_missions"]:
+            parser.error("No rank missions have all required release evidence")
+        args.rank_profile_output.write_text(
+            json.dumps(report["compiled_rank_missions"], indent=2) + "\n",
+            encoding="utf-8",
+        )
     print(json.dumps(report, indent=2, sort_keys=True))
 
 

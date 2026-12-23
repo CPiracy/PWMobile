@@ -1,7 +1,7 @@
 """Verify rank route metadata and structural role-level capacity without granting progression."""
 
 import pytest
-from quest_progression_routes import level_capacity, level_requirement, review_limit
+from quest_progression_routes import compile_rank_report, level_capacity, level_requirement, review_limit
 
 from pwm.config.mission_rank_routes import RankRoutePolicy, prepare_rank_routes, rank_requirements_met
 from pwm.game.global_game import MAX_STAT
@@ -59,6 +59,8 @@ def rank_evidence():
                 "ScriptID": "-1",
                 "EventTriggerID": "-1",
                 "LimitID": "20",
+                "BonusID": "30",
+                "IsCanAbandon": "0",
             }
         },
         placements={20: contact()},
@@ -262,3 +264,59 @@ def test_limit_review_cannot_hide_active_source_blocker():
         "verified": False,
         "blocked": ["limit_review_mismatch", "Camp"],
     }
+
+
+def test_release_rank_report_preserves_source_admission_and_exact_trial(rank_evidence):
+    """Produce one server executable profile only from a proved earned rank and checked contact."""
+    rank_evidence["bindings"][20].update(
+        rank_id=7, camp=-1, min_level=11, min_role_level=1, eligible_ranks=[{"rank_id": 7, "camp": -1, "min_level": 11}]
+    )
+    rank_evidence["admissions"][20]["min_level"] = 1
+    route = prepare_rank_routes(**rank_evidence)[20]
+    import struct
+
+    from pwm.config.mission_rules import FallbackReward
+    from pwm.game.global_game import Scene, SceneNpc
+    from pwm.game.global_missions import parse_mission
+    from pwm.game.navigation import PoleGrid
+
+    point = (0.25, 2.5, 0.25)
+    for contact in route["contacts"].values():
+        contact["position"] = list(point)
+    cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+    ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1, 0.5, 10.0, 2, 1) + cell * 2)
+    scene = Scene(6, point, ground=ground, require_ground_contact=True, npcs=(SceneNpc(1, 52, point, 1, 0),))
+    trial = {"mission_id": 10, "rank_id": 7, "camp": -1, "milestone_level": 11}
+    capacity = {"models": {"1:0": {"maximum": 1, "unconditional_level": 1, "reason": "transition_missing"}}}
+    reward = FallbackReward(experience=0, silver=17)
+    profile, blocked = compile_rank_report(20, route, trial, 1.0, {6: scene}, capacity, reward)
+    assert not blocked and profile["action"] == {"reach_cultivation": 11, "cultivation_trial_id": 10}
+    assert profile["access"] == {"min_level": 1, "any_of": [10]}
+    assert profile["prerequisite_id"] == 10 and profile["silver"] == 17
+    assert parse_mission(profile, None).reach_cultivation == 11
+    for wrong in (dict(trial, rank_id=8), dict(trial, camp=1), dict(trial, milestone_level=10), None):
+        profile, blocked = compile_rank_report(20, route, wrong, 1.0, {6: scene}, capacity, reward)
+        assert profile is None and "cultivation_state_unavailable" in blocked
+
+
+def test_release_does_not_open_report_for_unreachable_trial_model(rank_evidence):
+    """The report cannot become ready for a model excluded from its earned trial."""
+    rank_evidence["bindings"][20].update(
+        rank_id=7, camp=-1, min_level=11, min_role_level=1, eligible_ranks=[{"rank_id": 7, "camp": -1, "min_level": 11}]
+    )
+    rank_evidence["admissions"][20]["min_level"] = 1
+    route = prepare_rank_routes(**rank_evidence)[20]
+    from pwm.config.mission_rules import FallbackReward
+
+    trial = {
+        "mission_id": 10,
+        "rank_id": 7,
+        "camp": -1,
+        "milestone_level": 11,
+        "trial_min_role_level": 3,
+        "trial_professions": [1],
+    }
+    capacity = {"models": {"2:0": {"maximum": 2, "unconditional_level": 2, "reason": "transition_missing"}}}
+    profile, blocked = compile_rank_report(20, route, trial, 1, {}, capacity, FallbackReward(experience=0, silver=17))
+    assert profile is None
+    assert {"rank_trial_profession_unreachable", "level_unreachable"} <= blocked

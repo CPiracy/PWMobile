@@ -3,6 +3,8 @@
 import csv
 import math
 
+from pydantic import Field, model_validator
+
 from pwm.config.base import Model
 from pwm.config.mission_catalog import (
     localized_rows,
@@ -12,14 +14,75 @@ from pwm.config.mission_catalog import (
     read_mission_links,
     read_mission_server_rows,
 )
-from pwm.config.mission_cultivation import cultivation_fact_met, resolve_cultivation
+from pwm.config.mission_cultivation import cultivation_fact_met, read_trial_rank, resolve_cultivation
 from pwm.config.mission_dialogues import additional_conversation_checks, dialogue_line_groups, dialogue_membership
+from pwm.config.profile_fields import Distance, Id, IdKey
+from pwm.config.quests import MissionId
+
+
+class TrialRankBinding(Model):
+    """Explicitly select one mounted rank for a configured advancement trial."""
+
+    mission_id: MissionId
+    rank_id: Id
 
 
 class RankRoutePolicy(Model):
     """Authorize an interpretation of a stationary rank report for offline preparation."""
 
     direct_npc_reports: bool = False
+    trial_binding: TrialRankBinding | None = None
+    released_reports: dict[IdKey, Distance] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def require_trial_for_releases(self):
+        """Require an explicit trial selector and positive report IDs for each approved release."""
+        if self.released_reports and (
+            not self.direct_npc_reports
+            or self.trial_binding is None
+            or any(int(key) > 8191 for key in self.released_reports)
+        ):
+            raise ValueError("Rank report release requires a trial binding and supported mission IDs")
+        return self
+
+
+def resolve_trial_rank(root, policy, trial, target, missions):
+    """Bind only a configured, executable advancement trial to the matching mounted rank.
+
+    Args:
+        root: Mounted numeric resource directory.
+        policy: Local rank route policy with the explicit rank selector.
+        trial: Configured advancement mission ID, if any.
+        target: Configured cultivation level awarded by the trial.
+        missions: Parsed mission profiles indexed by mission ID.
+    Returns:
+        Verified mounted rank evidence, or None without a local selector.
+    Raises:
+        ValueError: The requested binding or trial route does not match the mounted evidence.
+    """
+    binding = policy.trial_binding
+    if binding is None:
+        return None
+    if binding.mission_id != trial or trial not in missions:
+        raise ValueError("Rank binding must select the configured cultivation advancement mission")
+    rank = read_trial_rank(root, mission_id=trial, target_level=target, rank_id=binding.rank_id)
+    mission = missions[trial]
+    copy = mission.copy_scene
+    if copy is None or not (copy.events or copy.defeat_targets):
+        raise ValueError("Rank binding needs a configured playable trial")
+    minimum = max(copy.min_level, mission.access.min_level if mission.access else 1)
+    if minimum < rank["min_role_level"]:
+        raise ValueError("Rank trial must enforce the mounted role level")
+    restrictions = [copy.allowed_professions, mission.start_professions]
+    if mission.access:
+        restrictions.append(mission.access.professions)
+    if mission.client_accept:
+        restrictions.append(mission.client_accept.allowed_professions)
+    restricted = [set(jobs) for jobs in restrictions if jobs]
+    professions = set.intersection(*restricted) if restricted else set()
+    if restricted and not professions:
+        raise ValueError("Configured rank trial has no common admitted profession")
+    return rank | {"trial_min_role_level": minimum, "trial_professions": sorted(professions)}
 
 
 def rank_contacts(row):
@@ -213,6 +276,8 @@ def prepare_rank_routes(
             },
             "contacts": contacts,
             "admission": admission,
+            "bonus_id": int(row["BonusID"]) if "BonusID" in row else None,
+            "can_abandon": int(row["IsCanAbandon"]) == 1 if row.get("IsCanAbandon") in ("0", "1") else None,
             "required_role_level": minimum,
             "author_mode": "direct_npc_rank_report" if prepared else None,
             "author_source": "quest-progression-routes.toml" if prepared else None,

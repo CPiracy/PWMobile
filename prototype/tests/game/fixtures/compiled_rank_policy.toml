@@ -1,0 +1,8 @@
+# Synthetic neutral advancement trial and two independently reviewed rank reports.
+direct_npc_reports = true
+[trial_binding]
+mission_id = 100
+rank_id = 1
+[released_reports]
+201 = 1.0
+202 = 1.0

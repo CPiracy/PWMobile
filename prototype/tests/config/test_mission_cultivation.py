@@ -5,7 +5,9 @@ import csv
 import pytest
 
 from pwm.config.mission_catalog import read_mission_links
-from pwm.config.mission_cultivation import cultivation_fact_met, resolve_cultivation
+from pwm.config.mission_cultivation import cultivation_fact_met, read_trial_rank, resolve_cultivation
+from pwm.config.mission_rank_routes import RankRoutePolicy, resolve_trial_rank
+from pwm.game.global_missions import parse_mission
 
 LIMIT_FIELDS = (
     "DefaultMisLimit",
@@ -195,3 +197,65 @@ def test_rejects_missing_cultivation_table_in_one_locale(tmp_path):
     (tmp_path / "UpdateResPackage/ResData/en/Table/XiuZhenLevelUp_JD.txt").unlink()
     with pytest.raises(ValueError, match="cultivation catalog languages"):
         resolve_cultivation(tmp_path, {202})
+
+
+@pytest.mark.parametrize(
+    ("trial", "target", "rank", "expected"),
+    [
+        (101, 11, 1, -1),
+        (102, 21, 2, None),
+        (102, 21, 3, None),
+        (101, 21, 1, None),
+        (101, 11, 2, None),
+        (103, 31, 4, 0),
+        (999, 11, 1, None),
+    ],
+)
+def test_trial_rank_requires_unique_matching_source_limit_and_threshold(tmp_path, trial, target, rank, expected):
+    """Prove the rank only when the exact trial limit and configured stage uniquely agree."""
+    fixture(tmp_path)
+    if expected is None:
+        with pytest.raises(ValueError):
+            read_trial_rank(tmp_path, mission_id=trial, target_level=target, rank_id=rank)
+        return
+    result = read_trial_rank(tmp_path, mission_id=trial, target_level=target, rank_id=rank)
+    assert result["rank_id"] == rank and result["camp"] == expected
+    assert result["milestone_level"] == target
+
+
+def test_trial_rank_rejects_an_orphaned_source_rank(tmp_path):
+    """An exact limit and threshold do not prove an unlinked advancement."""
+    fixture(tmp_path)
+    for locale in ("en", "cn"):
+        path = tmp_path / "UpdateResPackage/ResData" / locale / "Table/XiuZhenLevel_JD.txt"
+        path.write_text(path.read_text().replace("0\t-1\t-1\t1\t-1", "0\t-1\t-1\t-1\t-1"))
+    with pytest.raises(ValueError):
+        read_trial_rank(tmp_path, mission_id=101, target_level=11, rank_id=1)
+
+
+@pytest.mark.parametrize(
+    "minimum,events,target,expected",
+    [(5, True, 11, True), (4, True, 11, False), (5, False, 11, False), (5, True, 21, False)],
+)
+def test_runtime_trial_binding_requires_playable_and_admitted_copy(tmp_path, minimum, events, target, expected):
+    """The selected rank must correspond to an executable trial enforcing the source level."""
+    fixture(tmp_path)
+    policy = RankRoutePolicy.model_validate({"trial_binding": {"mission_id": 101, "rank_id": 1}})
+    copy = {"scene_class": 12, "min_level": minimum, "profession": 1, "excluded_missions": []}
+    if events:
+        copy.update(events=[{"trigger": [1, 763]}], return_position=[0, 0, 0])
+    mission = parse_mission(
+        {
+            "mission_id": 101,
+            "scene_class": 11,
+            "npc": {"data_id": 602, "position": [0, 0, 0], "radius": 1},
+            "action": {"copy_scene": copy},
+        },
+        None,
+    )
+    if not expected:
+        with pytest.raises(ValueError):
+            resolve_trial_rank(tmp_path, policy, 101, target, {101: mission})
+    else:
+        proof = resolve_trial_rank(tmp_path, policy, 101, target, {101: mission})
+        assert proof["trial_min_role_level"] == 5 and proof["trial_professions"] == [1]

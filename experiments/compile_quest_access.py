@@ -304,6 +304,32 @@ def build_records(apk, schema, root, ids, policy):
     }
 
 
+def admission_report(records, gates):
+    """Keep admission counts and replay inputs identical across export commands.
+
+    Args:
+        records: Translated and held missions, keyed by source ID.
+        gates: Gate selectors included in the resolved author balance.
+
+    Returns:
+        Diagnostics and individual test counts for the database replay.
+    """
+    candidates = {k: row["access"] for k, row in records.items() if not row["blocked"]}
+    held = {k: row["blocked"] for k, row in records.items() if row["blocked"]}
+    summary = {
+        "missions": len(records),
+        "translated": len(candidates),
+        "held": len(held),
+        "nontrivial": sum(values != {"min_level": 1} for values in candidates.values()),
+        "synthetic_checks": sum(record.get("tests", 0) for record in records.values()),
+        "blocked": Counter(reason for reasons in held.values() for reason in reasons),
+        "relations": Counter(row.get("relation", "unknown") for row in records.values()),
+        "local": Counter(reason for row in records.values() for reason in row.get("local", ())),
+        "selected": sorted(map(int, gates)),
+    }
+    return {"summary": summary, "missions": records}
+
+
 def export_plan(output, document, records, gates):
     """Write an independent review inventory and a narrowly enabled author balance.
 
@@ -348,27 +374,15 @@ def export_plan(output, document, records, gates):
     materialized = BalancePlan.model_validate(document.unwrap())
     if materialized != original.model_copy(update={"access": original.access | gates}):
         raise ValueError("Balance changed outside the selected admission fields")
-    summary = {
-        "missions": len(records),
-        "translated": len(candidates),
-        "held": len(held),
-        "nontrivial": sum(values != {"min_level": 1} for values in candidates.values()),
-        "synthetic_checks": sum(record.get("tests", 0) for record in records.values()),
-        "blocked": Counter(reason for reasons in held.values() for reason in reasons),
-        "relations": Counter(row.get("relation", "unknown") for row in records.values()),
-        "local": Counter(reason for row in records.values() for reason in row.get("local", ())),
-        "selected": sorted(map(int, gates)),
-    }
+    report = admission_report(records, gates)
     data = review.as_string()
     if tomllib.loads(data) != {"mode": "condition_review", "candidates": candidates, "held": held}:
         raise ValueError("Admission review failed its TOML round trip")
     output.mkdir()
     (output / "admission-review.toml").write_text(data, encoding="utf-8")
     (output / "balance.toml").write_text(document.as_string(), encoding="utf-8")
-    (output / "admission-checks.json").write_text(
-        json.dumps({"summary": summary, "missions": records}, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
-    return summary
+    (output / "admission-checks.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return report["summary"]
 
 
 def main(argv=None):

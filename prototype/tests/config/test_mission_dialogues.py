@@ -234,3 +234,136 @@ def test_loader_refuses_missing_dialogue_locale(dialogue_world):
     next(world.game_profession_cdn_root.rglob("NpcDialog_JD.txt")).unlink()
     with pytest.raises(ValueError, match="dialogue catalog languages"):
         game_options(world)
+
+
+def extend_fields(path, fields):
+    """Provide explicit numeric evidence for an expanded dialogue fixture."""
+    header, *rows = [line.split("\t") for line in path.read_text().splitlines()]
+    columns = [field for field in fields if field not in header]
+    path.write_text(
+        "\n".join(
+            "\t".join(item)
+            for item in [header + columns, *(row + [str(fields[name]) for name in columns] for row in rows)]
+        )
+        + "\n"
+    )
+
+
+@pytest.fixture
+def two_contact_dialogue(dialogue_world):
+    """Add a distinct peaceful quest recipient and its localized dialogue membership."""
+    world, rule = dialogue_world
+    for table in world.game_profession_cdn_root.rglob("MisBase_JD.txt"):
+        extend_fields(
+            table,
+            {
+                "RealMisId": -1,
+                "AddSpeedBuff": 0,
+                "IsCanAskHelp": 0,
+                "IsFriendMis": 0,
+                "AutoSendMailWriterName": "",
+                "AutoSendMailContent": "",
+                **{f"MisStateNeedMove{index}": -1 for index in range(1, 5)},
+            },
+        )
+        dictionary = table.with_name("MisDictionary_JD.txt")
+        extend_fields(
+            dictionary,
+            {
+                **{f"TarNpc{field}{index}": -1 for field in ("DataID", "SceneID") for index in (1, 2)},
+                **{f"TarPos{axis}{index}": -1 for axis in "XYZ" for index in (1, 2)},
+                "TarPosIsFly1": 0,
+                "TarPosIsFly2": 0,
+                "UsableItemID": -1,
+                "UnhideNpcDataID": -1,
+                "IsAutoPickUp": 0,
+                "PrepareAutoPickupTime": 0,
+                "IsAutoSearch": 0,
+                "AutoBattleAfterSearch": 1,
+                "SkipAcceptUI": 0,
+                "SkipComitUI": 0,
+                "SearchMove": 0,
+            },
+        )
+        for field in ("ComitNpcDataID", "TarNpcDataID0"):
+            set_field(dictionary, MISSION, field, 53)
+        for field in ("ComitPosX", "TarPosX0"):
+            set_field(dictionary, MISSION, field, 0.75)
+        actors = table.with_name("NpcAttr_JD.txt")
+        extend_fields(
+            actors,
+            {"NpcType": 0, "CombatNPC": 0, "IsBoss": 0, "ScriptID": -1, "SkillstrategyIndex": -1, "MissionNpcFlag": 0},
+        )
+        header, *rows = [line.split("\t") for line in actors.read_text().splitlines()]
+        recipient = next(row.copy() for row in rows if int(row[0]) == ACTOR)
+        recipient[0] = "53"
+        recipient[header.index("DialogID")] = "295"
+        actors.write_text("\n".join("\t".join(row) for row in [header, *rows, recipient]) + "\n")
+        dialogues = table.with_name("NpcDialog_JD.txt")
+        header, row = [line.split("\t") for line in dialogues.read_text().splitlines()]
+        second = row.copy()
+        second[0] = "295"
+        dialogues.write_text("\n".join("\t".join(item) for item in [header, row, second]) + "\n")
+    return world, rule
+
+
+@pytest.mark.parametrize("mission_type", [2, 3])
+def test_two_contact_self_event_requires_both_npc_dialogues(two_contact_dialogue, mission_type):
+    """Load an exact same-map delivery from one ordinary noncombat NPC to another."""
+    world, _ = two_contact_dialogue
+    root = world.game_profession_cdn_root
+    for path in root.rglob("MisBase_JD.txt"):
+        set_field(path, MISSION, "MisType", mission_type)
+    mission = parse_missions(game_options(world)[1]["quest"])[MISSION]
+    assert mission.speak and mission.npc.data_id == ACTOR and mission.turn_in_npc.data_id == 53
+    assert mission.prerequisites == (PARENT,)
+    catalog = read_mission_links(root)
+    rows = read_mission_server_rows(root)
+    triggers = localized_rows(root, "MisBase", {MISSION}, ("AutoAcceptTrigerType",))
+    placement = read_mission_contacts(root, {MISSION})
+    details = {MISSION: rows[MISSION] | placement[MISSION] | triggers[MISSION]}
+    policy = Admissions(dialogue_events=[MISSION])
+    route = resolve_routes(catalog, details, policy, {PARENT}, root=root, steps=rows)[MISSION]
+    assert not route.blocked
+    offer = infer_offer(
+        Goal(ids=[MISSION], kind="speak", pay="local"),
+        catalog[MISSION][2],
+        details[MISSION],
+        independent=False,
+        conditions=route.fields,
+    )
+    assert offer.dialogue_event and offer.event_id == MISSION
+
+
+@pytest.mark.parametrize(
+    ("table", "key", "field", "value"),
+    [
+        ("NpcDialog", 295, "MisID1", -1),
+        ("MisBase", MISSION, "AddSpeedBuff", 1),
+        ("MisBase", MISSION, "AutoSendMailContent", "mail"),
+        ("MisDictionary", MISSION, "TarPosX2", 0),
+        ("MisDictionary", MISSION, "UsableItemID", 5),
+        ("MisDictionary", MISSION, "UnhideNpcDataID", 5),
+        ("MisDictionary", MISSION, "IsAutoPickUp", 1),
+        ("MisDictionary", MISSION, "IsAutoSearch", 1),
+        ("NpcAttr", 53, "CombatNPC", 1),
+        ("NpcAttr", 53, "MissionNpcFlag", 1),
+    ],
+)
+def test_expanded_dialogue_refuses_additional_signals(two_contact_dialogue, table, key, field, value):
+    """Positive NPC membership alone cannot erase an independent action or state requirement."""
+    world, _ = two_contact_dialogue
+    for path in world.game_profession_cdn_root.rglob(f"{table}_JD.txt"):
+        set_field(path, key, field, value)
+    with pytest.raises(ValueError):
+        game_options(world)
+    root = world.game_profession_cdn_root
+    catalog = read_mission_links(root)
+    rows = read_mission_server_rows(root)
+    placement = read_mission_contacts(root, {MISSION})
+    triggers = localized_rows(root, "MisBase", {MISSION}, ("AutoAcceptTrigerType",))
+    details = {MISSION: rows[MISSION] | placement[MISSION] | triggers[MISSION]}
+    route = resolve_routes(catalog, details, Admissions(dialogue_events=[MISSION]), {PARENT}, root=root, steps=rows)[
+        MISSION
+    ]
+    assert route.blocked in ("dialogue_condition", "dialogue_additional_condition", "dialogue_actor_condition")

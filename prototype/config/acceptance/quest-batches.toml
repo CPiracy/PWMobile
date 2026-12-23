@@ -14,7 +14,12 @@ travel_with_reporter = true
 # A listed self-event requires matching contact coordinates and NPC dialogue
 # membership in every mounted locale. The character must accept, speak and
 # deliver through the ordinary quest flow.
-dialogue_events = [261, 267, 291]
+# For two contacts, validate both dialogue lists and a single recipient.
+# Item names in the objective describe a local narrative handover only.
+dialogue_events = [
+    261, 267, 291, 664, 678, 7506, 7512, 7513, 7577, 7606,
+    7607, 7611, 7617, 7618, 7620, 7674, 7675, 7680,
+]
 # Explicit local two-option menu following the gardener's completed dialogue.
 # Both successors must be validated and released together; the server records the chosen one.
 choices = [2915]

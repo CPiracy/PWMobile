@@ -17,7 +17,7 @@ from pwm.config.mission_catalog import (
     unconditional_predecessors,
 )
 from pwm.config.mission_choices import mounted_choice_routes
-from pwm.config.mission_dialogues import dialogue_event_npc, mounted_dialogue_events
+from pwm.config.mission_dialogues import dialogue_event_npcs, mounted_dialogue_events
 from pwm.config.mission_pickups import load_pickup_prerequisites
 from pwm.config.mission_training import training_contacts, training_route
 from pwm.config.mission_workshop import workshop_contact
@@ -670,7 +670,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         )
     event_fields = {key: rows[key] | placements[key] | triggers[key] for key in dialogue_ids}
     dialogue_shapes = {
-        key for key in dialogue_ids if dialogue_event_npc(key, catalog[key], event_fields[key]) is not None
+        key for key in dialogue_ids if dialogue_event_npcs(key, catalog[key], event_fields[key]) is not None
     }
     if tables:
         dialogue_events = dialogue_shapes & tables.dialogue_events

@@ -12,7 +12,7 @@ from pydantic import Field
 from pwm.config.base import Model, Name
 from pwm.config.mission_catalog import localized_rows, predecessor_links, profession_column
 from pwm.config.mission_choices import mounted_choice_routes
-from pwm.config.mission_dialogues import mounted_dialogue_events
+from pwm.config.mission_dialogues import review_dialogue_events
 from pwm.config.mission_rules import PickupCounts, travels_with_reporter
 from pwm.config.mission_training import training_route, training_script
 from pwm.config.open_defeats import OpenDefeatPolicy
@@ -270,7 +270,7 @@ def resolve_routes(catalog, rows, policy, configured, *, root=None, steps=None):
         raise ValueError("Dialogue approvals require pending, catalog-linked missions")
     if dialogue_ids and root is None:
         raise ValueError("Dialogue approvals require mounted catalog evidence")
-    verified_dialogues = mounted_dialogue_events(root, catalog, rows, dialogue_ids)
+    dialogue_rejections = review_dialogue_events(root, catalog, rows, dialogue_ids)
     choice_ids = set(policy.choices)
     if choice_ids - rows.keys() or choice_ids & (roots | dialogue_ids) or (choice_ids and root is None):
         raise ValueError("Choice approvals require linked pending missions and mounted menu evidence")
@@ -392,13 +392,13 @@ def resolve_routes(catalog, rows, policy, configured, *, root=None, steps=None):
                 route = Route("choice", (parent,), {"choice_prerequisite": parent})
         if key in dialogue_ids:
             if (
-                key not in verified_dialogues
+                key in dialogue_rejections
                 or route.blocked
                 or route.source not in ("direct", "alternatives")
                 or not route.parents
                 or route.fields.keys() - {"prerequisite_alternatives"}
             ):
-                route = replace(route, blocked="dialogue_condition")
+                route = replace(route, blocked=dialogue_rejections.get(key, "dialogue_condition"))
             else:
                 route = replace(route, fields=route.fields | {"event_id": key, "dialogue_event": True})
         if route.source == "root" and key not in roots and not route.blocked:

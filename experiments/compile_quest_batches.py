@@ -23,7 +23,7 @@ from pwm.config.mission_catalog import (
     read_mission_links,
     read_mission_server_rows,
 )
-from pwm.config.mission_dialogues import dialogue_event_npc
+from pwm.config.mission_dialogues import dialogue_event_npcs
 from pwm.config.mission_rules import (
     SERVER_ACTION_TYPES,
     LootAction,
@@ -171,7 +171,7 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
         and not independent
         and not automatic
         and not interaction
-        and dialogue_event_npc(event_id, (False, {}, pair), row) is not None
+        and dialogue_event_npcs(event_id, (False, {}, pair), row) is not None
     )
     if conditions.get("dialogue_event") and not dialogue_event:
         raise ValueError("dialogue_condition")
@@ -497,8 +497,8 @@ def assemble(baseline, document, admissions, profiles):
     open_defeats = plan_open_defeats(defeat_rows, scenes, objectives, policy.open_defeats)
     candidates, reasons = {}, {}
     for key in sorted(pending):
-        if dependencies[key].blocked in ("dialogue_condition", "choice_condition"):
-            reasons[key] = dependencies[key].blocked
+        if (blocked := dependencies[key].blocked) and blocked.startswith(("dialogue_", "choice_")):
+            reasons[key] = blocked
             continue
         try:
             route = dependencies[key]

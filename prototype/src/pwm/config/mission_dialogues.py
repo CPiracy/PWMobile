@@ -1,6 +1,8 @@
 """Recognize mounted self-events that require a normal NPC conversation."""
 
+import csv
 import math
+from collections import Counter
 
 from pwm.config.mission_catalog import localized_rows
 
@@ -8,11 +10,11 @@ _DIALOGUE_COLUMNS = tuple(f"MisID{index}" for index in range(1, 101))
 _CONTACTS = (("Acept", ""), ("Tar", "0"), ("Comit", ""))
 
 
-def dialogue_event_npc(mission_id, entry, fields):
+def dialogue_event_npcs(mission_id, entry, fields):
     """Recognize the numeric shape of a manual conversation self-event.
 
-    This only recognizes a candidate. NPC dialogue membership must also be
-    confirmed in the mounted localized tables before enabling the event.
+    This only recognizes a candidate. NPC dialogue membership and any additional
+    conditions must also be confirmed before enabling the event.
 
     Args:
         mission_id: Server mission with the proposed self-event.
@@ -20,12 +22,12 @@ def dialogue_event_npc(mission_id, entry, fields):
         fields: Validated action, trigger and contact fields for the mission.
 
     Returns:
-        The common positive NPC data ID or None if the shape differs.
+        The positive giver and recipient NPC data IDs (without repetition), or None.
     """
     client, _, pair = entry
     if (
         client
-        or pair != (2, 3)
+        or pair not in ((2, 3), (3, 3))
         or int(fields["AutoAccept"]) != 0
         or int(fields["AutoComit"]) != 0
         or int(fields["AutoAcceptTrigerType"]) != 1
@@ -34,7 +36,7 @@ def dialogue_event_npc(mission_id, entry, fields):
         or any(int(fields[name]) != 0 for name in ("AceptIsFly", "ComitIsFly", "TarPosIsFly0"))
     ):
         return None
-    contacts = [
+    giver, target, recipient = [
         (
             int(fields[f"{prefix}NpcSceneID{suffix}"]),
             int(fields[f"{prefix}NpcDataID{suffix}"]),
@@ -42,19 +44,140 @@ def dialogue_event_npc(mission_id, entry, fields):
         )
         for prefix, suffix in _CONTACTS
     ]
-    scene, npc, point = contacts[0]
+    scene, npc, point = giver
     if (
         scene <= 0
         or npc <= 0
-        or not all(math.isfinite(value) for value in point)
-        or point == (-1.0, -1.0, -1.0)
-        or any(contact != contacts[0] for contact in contacts[1:])
+        or recipient[0] != scene
+        or recipient[1] <= 0
+        or target != recipient
+        or (npc == recipient[1] and giver != recipient)
+        or any(
+            not all(math.isfinite(value) for value in position) or position == (-1, -1, -1)
+            for position in (point, recipient[2])
+        )
     ):
         return None
-    return npc
+    return tuple(dict.fromkeys((npc, recipient[1])))
 
 
-def mounted_dialogue_events(root, catalog, fields, candidates):
+_CONVERSATION_BASE_FLAGS = (
+    "AddSpeedBuff",
+    "IsCanAskHelp",
+    "IsFriendMis",
+    *(f"MisStateNeedMove{index}" for index in range(1, 5)),
+)
+_CONVERSATION_DICTIONARY_FLAGS = (
+    "UsableItemID",
+    "UnhideNpcDataID",
+    "IsAutoPickUp",
+    "PrepareAutoPickupTime",
+    "IsAutoSearch",
+    "SkipComitUI",
+    *(f"TarNpc{field}{index}" for field in ("DataID", "SceneID") for index in (1, 2)),
+    "TarPosIsFly1",
+    "TarPosIsFly2",
+)
+_SECONDARY_POSITIONS = tuple(f"TarPos{axis}{index}" for axis in "XYZ" for index in (1, 2))
+_PEACEFUL_NPC_FIELDS = (
+    "NpcType",
+    "ForceId",
+    "CombatNPC",
+    "IsBoss",
+    "ScriptID",
+    "SkillstrategyIndex",
+    "MissionNpcFlag",
+)
+
+
+def mail_signals(root, keys):
+    """Find missions carrying mail content, or missing localized mail evidence."""
+    rejected = set()
+    for path in sorted((root / "UpdateResPackage/ResData").glob("*/Table/MisBase_JD.txt")):
+        with path.open(encoding="utf-8-sig", newline="") as stream:
+            reader = csv.DictReader(stream, delimiter="\t")
+            fields = ("AutoSendMailWriterName", "AutoSendMailContent")
+            if not set(fields) <= set(reader.fieldnames or ()):
+                return set(keys)
+            found = set()
+            for row in reader:
+                if not row["Id"].isdecimal() or (key := int(row["Id"])) not in keys:
+                    continue
+                found.add(key)
+                if any(row[field] is None or row[field].strip() not in ("", "-1", "0") for field in fields):
+                    rejected.add(key)
+            rejected.update(keys - found)
+    return rejected
+
+
+def additional_conversation_checks(root, catalog, contacts, *, automatic=False):
+    """Check mounted conditions and ordinary peaceful contacts in expanded conversations.
+
+    Args:
+        root: Mounted numeric catalog.
+        catalog: Mission links and client flags.
+        contacts: Candidate NPC data IDs by mission.
+        automatic: Permit the acceptance UI hint for an automatic assignment.
+
+    Returns:
+        Rejected mission IDs with a specific evidence or condition reason.
+    """
+    if not contacts:
+        return {}
+    keys = set(contacts)
+    bases = localized_rows(root, "MisBase", keys, _CONVERSATION_BASE_FLAGS, optional=True)
+    real = localized_rows(root, "MisBase", None, ("RealMisId",), optional=True, canonical_integers=True)
+    real_counts = Counter(int(row["RealMisId"]) for key, row in real.items() if key in catalog and not catalog[key][0])
+    dictionaries = localized_rows(
+        root,
+        "MisDictionary",
+        keys,
+        (*_CONVERSATION_DICTIONARY_FLAGS, *_SECONDARY_POSITIONS, "SkipAcceptUI", "AutoBattleAfterSearch", "SearchMove"),
+        optional=True,
+    )
+    actors = localized_rows(
+        root,
+        "NpcAttr",
+        {npc for npcs in contacts.values() for npc in npcs},
+        _PEACEFUL_NPC_FIELDS,
+        optional=True,
+        canonical_integers=True,
+    )
+    mail = mail_signals(root, keys)
+    rejected = {}
+    for key, npcs in contacts.items():
+        if key not in bases or key not in dictionaries or key not in real or any(npc not in actors for npc in npcs):
+            rejected[key] = "dialogue_missing_evidence"
+            continue
+        row = dictionaries[key]
+        real_id = int(real[key]["RealMisId"])
+        if (
+            any(int(value) > 0 for value in bases[key].values())
+            or any(int(row[field]) > 0 for field in _CONVERSATION_DICTIONARY_FLAGS)
+            or any(float(row[field]) != -1 for field in _SECONDARY_POSITIONS)
+            or int(row["SkipAcceptUI"]) not in ((0, 1) if automatic else (0,))
+            or int(row["AutoBattleAfterSearch"]) not in (0, 1)
+            or int(row["SearchMove"]) not in (0, 1)
+            or (real_id > 0 and real_counts[real_id] != 1)
+            or key in mail
+        ):
+            rejected[key] = "dialogue_additional_condition"
+            continue
+        if any(
+            actors[npc]["NpcType"] != "0"
+            or actors[npc]["ForceId"] != "1"
+            or actors[npc]["CombatNPC"] != "0"
+            or actors[npc]["IsBoss"] != "0"
+            or int(actors[npc]["ScriptID"]) > 0
+            or int(actors[npc]["SkillstrategyIndex"]) > 0
+            or int(actors[npc]["MissionNpcFlag"]) > 0
+            for npc in npcs
+        ):
+            rejected[key] = "dialogue_actor_condition"
+    return rejected
+
+
+def review_dialogue_events(root, catalog, fields, candidates):
     """Verify NPC-to-dialogue membership for all candidate self-events together.
 
     Read only the numeric actor and dialogue columns. Each catalog locale must
@@ -68,16 +191,17 @@ def mounted_dialogue_events(root, catalog, fields, candidates):
         candidates: Explicitly selected mission IDs to verify.
 
     Returns:
-        Mission IDs whose exact conversation shape and dialogue membership agree.
+        Refusal reasons by mission ID, excluding verified conversations.
 
     Raises:
         ValueError: A mounted table is missing or inconsistent across locales.
     """
     contacts = {
-        key: npc for key in candidates if (npc := dialogue_event_npc(key, catalog[key], fields[key])) is not None
+        key: npcs for key in candidates if (npcs := dialogue_event_npcs(key, catalog[key], fields[key])) is not None
     }
+    rejected = {key: "dialogue_condition" for key in candidates if key not in contacts}
     if not contacts:
-        return frozenset()
+        return rejected
     directory = root / "UpdateResPackage/ResData"
     languages = {path.parent.parent for path in directory.glob("*/Table/MisBase_JD.txt")}
     if not languages or any(
@@ -86,14 +210,33 @@ def mounted_dialogue_events(root, catalog, fields, candidates):
     ):
         raise ValueError("Missing or inconsistent dialogue catalog languages")
     actors = localized_rows(
-        root, "NpcAttr", set(contacts.values()), ("DialogID",), optional=True, canonical_integers=True
+        root,
+        "NpcAttr",
+        {npc for npcs in contacts.values() for npc in npcs},
+        ("DialogID",),
+        optional=True,
+        canonical_integers=True,
     )
     dialogue_ids = {int(row["DialogID"]) for row in actors.values() if int(row["DialogID"]) > 0}
-    if not dialogue_ids:
-        return frozenset()
-    dialogs = localized_rows(root, "NpcDialog", dialogue_ids, _DIALOGUE_COLUMNS, optional=True, canonical_integers=True)
-    return frozenset(
-        key
-        for key, npc in contacts.items()
-        if npc in actors and str(key) in dialogs.get(int(actors[npc]["DialogID"]), {}).values()
+    dialogs = (
+        localized_rows(root, "NpcDialog", dialogue_ids, _DIALOGUE_COLUMNS, optional=True, canonical_integers=True)
+        if dialogue_ids
+        else {}
     )
+    for key, npcs in contacts.items():
+        if any(
+            npc not in actors or str(key) not in dialogs.get(int(actors[npc]["DialogID"]), {}).values() for npc in npcs
+        ):
+            rejected[key] = "dialogue_condition"
+    expanded = {
+        key: npcs
+        for key, npcs in contacts.items()
+        if key not in rejected and (catalog[key][2] != (2, 3) or len(npcs) > 1)
+    }
+    rejected.update(additional_conversation_checks(root, catalog, expanded))
+    return rejected
+
+
+def mounted_dialogue_events(root, catalog, fields, candidates):
+    """Return only explicit conversation events with matching localized evidence."""
+    return frozenset(set(candidates) - review_dialogue_events(root, catalog, fields, candidates).keys())

@@ -1,7 +1,7 @@
 """Authored mission profiles for the local Global game server."""
 
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from math import dist
 from time import time
 
@@ -582,6 +582,7 @@ class MissionRefineGear:
 
     item_ids: tuple[int, ...]
     level: int
+    grant_mission_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -918,6 +919,10 @@ class MissionProfile:
             or not previous_level < target.level <= level
             or mission_stage(database, role_id, self.mission_id) != ACCEPTED
             or not self.prerequisite_met(database, role_id)
+            or (
+                target.grant_mission_id is not None
+                and mission_store.issued_item(database, role_id, target.grant_mission_id) != guid
+            )
         ):
             return False
         if not mission_store.complete_refinement(database, role_id, self.mission_id, guid, level):
@@ -1188,6 +1193,9 @@ def parse_missions(profile):
                 or not set(grant.profession_items.values()) <= set(lesson.refine_gear.item_ids)
             ):
                 raise ValueError("A refinement step requires its earlier workshop grant and lesson")
+            missions[lesson.mission_id] = replace(
+                lesson, refine_gear=replace(lesson.refine_gear, grant_mission_id=grant.mission_id)
+            )
             local_ids.add(step_id)
         if mission.pickup_prerequisite is not None:
             pickup_id = mission.pickup_prerequisite.pickup_mission_id

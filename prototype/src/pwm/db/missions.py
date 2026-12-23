@@ -196,7 +196,7 @@ def complete_refinement(database, role_id, mission_id, guid, rank):
 
 
 def extend_refinement(database, role_id, guid, previous_rank, rank):
-    """Record a consecutive successful upgrade after its original lesson was submitted.
+    """Track consecutive upgrades from completion, even before the lesson is submitted.
 
     Args:
         database: Transaction containing the new item rank.
@@ -207,7 +207,7 @@ def extend_refinement(database, role_id, guid, previous_rank, rank):
     """
     matches = (
         Progress.character_id == role_id,
-        Progress.stage == TURNED_IN,
+        Progress.stage.in_((COMPLETED, TURNED_IN)),
         Progress.refined_item_guid == guid,
         Progress.verified_refinement_rank == previous_rank,
     )
@@ -215,6 +215,20 @@ def extend_refinement(database, role_id, guid, previous_rank, rank):
     statement = update(Progress).where(*matches).values(verified_refinement_rank=rank)
     if expected and execute(database, statement).rowcount != expected:
         raise IntegrityError("Could not record completed refinement prerequisite")
+
+
+def issued_item(database, role_id, grant_id):
+    """Return the identity of the item granted to this character.
+
+    Args:
+        database: Current mission transaction.
+        role_id: Reward owner.
+        grant_id: Mission that issued the weapon.
+
+    Returns:
+        The stored item GUID, or None without a submitted reward receipt.
+    """
+    return _read(database, Progress.reward_item_guid, _key(role_id, grant_id) & (Progress.stage == TURNED_IN))
 
 
 def refinement_proof(database, role_id, grant_id, lesson_id):
@@ -229,7 +243,7 @@ def refinement_proof(database, role_id, grant_id, lesson_id):
     Returns:
         The matching issued GUID and earned rank, or None without complete proof.
     """
-    guid = _read(database, Progress.reward_item_guid, _key(role_id, grant_id) & (Progress.stage == TURNED_IN))
+    guid = issued_item(database, role_id, grant_id)
     if guid is None:
         return None
     lesson = _key(role_id, lesson_id) & (Progress.stage == TURNED_IN) & (Progress.refined_item_guid == guid)

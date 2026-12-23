@@ -1,9 +1,11 @@
 """Exercise standalone configuration loading and editing."""
 
+import tomllib
 from itertools import repeat
 from pathlib import Path
 
 import pytest
+from quest_batch_routes import Admissions
 
 from pwm.config.craft import complete_craft
 from pwm.config.documents import ConfigFiles
@@ -279,13 +281,19 @@ def test_save_missing_path(tmp_path):
 
 
 def test_documented_configuration(tmp_path):
-    """Check all documented sections together and individually.
+    """Check the batch policy separately and combine only the documented world sections.
 
     Args:
         tmp_path: Isolated test directory.
     """
     guide = (Path(__file__).parents[2] / "config" / "README.md").read_text(encoding="utf-8")
     examples = [block.split("```", 1)[0] for block in guide.split("```toml\n")[1:]]
+    (policy,) = [example for example in examples if example.startswith("[conditions.")]
+    gates = Admissions.model_validate(tomllib.loads(policy)).conditions
+    assert gates["13"].local_parents == [11, 12]
+    assert gates["13"].excluded_missions == [15]
+    assert gates["14"].local_parents == [13]
+    examples.remove(policy)
     assert len(examples) == 7
     parts = [write(tmp_path / f"part{i}.toml", example) for i, example in enumerate(examples)]
     combined = write(tmp_path / "all.toml", "\n".join(examples))

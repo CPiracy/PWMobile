@@ -280,6 +280,12 @@ class ReachLevel(Model):
     reach_level: Id
 
 
+class ReachCultivation(Model):
+    """Objective completed when an authored cultivation rank has been earned."""
+
+    reach_cultivation: Id
+
+
 class PaySilver(Model):
     """Objective completed by paying an authored in-game silver cost."""
 
@@ -343,6 +349,7 @@ class Quest(Model):
         | Arrival
         | MountRide
         | ReachLevel
+        | ReachCultivation
         | PaySilver
         | RefineGear
         | ChooseBranch

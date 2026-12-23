@@ -1,14 +1,20 @@
 """Exercise authored cultivation trials and their rewards over TCP."""
 
 import struct
+import tomllib
 import unittest
 from contextlib import closing
 from functools import partial
+from pathlib import Path
 
+import pytest
 import test_global_game as fixture
 from protocol.fixture_fields import blob, integer
 
-from pwm.game.global_game import GlobalGameServer, Scene
+from pwm.config.quests import Quest
+from pwm.db.missions import ACCEPTED, COMPLETED, TURNED_IN, mission_stage
+from pwm.game.global_game import GlobalGameServer, Scene, parse_cultivation
+from pwm.game.global_missions import parse_mission
 from pwm.game.navigation import PoleGrid
 
 
@@ -58,11 +64,14 @@ class AuthoredCultivationTest(unittest.TestCase):
                 }
             },
         }
+        path = Path(__file__).with_name("fixtures") / "authored_cultivation_reports.toml"
+        reports = tomllib.loads(path.read_text(encoding="utf-8"))["quest"]
+        root = dict(quest, mission_id=7621, silver=0, action={"complete_on_accept": True})
         serve = partial(
             self.serve,
             source,
             extra_scenes=(trial,),
-            quest=quest,
+            quest=[root, quest, *reports],
             starting_stats=fixture.LAB_STARTING_STATS,
             game_factory=partial(GlobalGameServer, cultivation=profile),
         )
@@ -74,6 +83,25 @@ class AuthoredCultivationTest(unittest.TestCase):
             self.assertEqual(self.take(client, 12432)[10], 0)
             self.assertNotIn(43, self.take(client, 12432))
             self.take(client, 11306)
+            self.assertTrue(game.change_mission("local", role, game.missions[7621], commit=False))
+            self.assertTrue(game.change_mission("local", role, game.missions[7621], commit=True))
+            for report in reports:
+                target = report["mission_id"]
+                client.send(11257, integer(1, target))
+                self.assertEqual(self.take(client, 10482)[2], 1)
+                self.assertEqual(self.take(client, 11827), {1: target, 2: 0, 3: 1})
+                client.send(12895, integer(1, target))
+                self.assertEqual(self.take(client, 12550), {1: target, 2: 0})
+            game.practice_xiu_zhen = (role, 2)
+            self.assertEqual(game.cultivation_level(role), 2)
+            self.assertEqual(game.earned_cultivation_level(role), 0)
+            for report in reports:
+                target = report["mission_id"]
+                client.send(12895, integer(1, target))
+                self.assertEqual(self.take(client, 12550), {1: target, 2: 0})
+                with web.transaction() as database:
+                    self.assertEqual(mission_stage(database, role, target), ACCEPTED)
+            game.practice_xiu_zhen = None
             client.send(11257, request)
             self.assertEqual(self.take(client, 10482)[2], 1)
             client.send(12895, request)
@@ -92,6 +120,11 @@ class AuthoredCultivationTest(unittest.TestCase):
             client.send(10276, integer(1, 1))
             self.assertEqual(self.take(client, 12432)[10], 0)
             self.assertEqual(self.take(client, 12432).get(43), 2)
+            for report in reports:
+                self.assertEqual(self.take(client, 11827), {1: report["mission_id"], 2: 0, 3: 2})
+            with web.transaction() as database:
+                for report in reports:
+                    self.assertEqual(mission_stage(database, role, report["mission_id"]), COMPLETED)
             self.assertEqual(game.cultivation_level(role + 1), 0)
             client.send(12692, integer(1, 2))
             self.flush_commands(client)
@@ -107,7 +140,20 @@ class AuthoredCultivationTest(unittest.TestCase):
             client.send(10276, integer(1, 1))
             self.assertEqual(self.take(client, 12432)[10], 2000)
             self.assertEqual(self.take(client, 12432).get(43), 2)
+            with web.transaction() as database:
+                for report in reports:
+                    self.assertEqual(mission_stage(database, role, report["mission_id"]), COMPLETED)
             self.take(client, 11306)
+            for report in reports:
+                target = report["mission_id"]
+                self.assertIsNone(game.change_mission("second", role, game.missions[target], commit=True))
+                client.send(12895, integer(1, target))
+                self.assertEqual(self.take(client, 12550), {1: target, 2: 1})
+                self.take(client, 12432)
+                client.send(12895, integer(1, target))
+                self.assertEqual(self.take(client, 12550), {1: target, 2: 0})
+                with web.transaction() as database:
+                    self.assertEqual(mission_stage(database, role, target), TURNED_IN)
             client.send(12692, integer(1, 2))
             client.send(11637, event)
             client.send(12895, request)
@@ -118,7 +164,7 @@ class AuthoredCultivationTest(unittest.TestCase):
                     database.execute(
                         "SELECT balance FROM global_wallet WHERE character_id = ? AND currency_type = 0", (role,)
                     ).fetchone()[0],
-                    2000,
+                    2040,
                 )
 
     def test_trial_entry_uses_the_configured_accepted_mission_and_checked_copy(self):
@@ -214,3 +260,43 @@ class AuthoredCultivationTest(unittest.TestCase):
                 self.take(client, 12432)
                 self.take(client, 11306)
                 self.flush_commands(client)
+
+
+@pytest.mark.parametrize("rank", [0, -1, True, "2"])
+def test_cultivation_objective_requires_positive_numeric_rank(rank):
+    """Reject nonpositive and ill-typed cultivation targets.
+
+    Args:
+        rank: Invalid rank in a local advancement objective.
+    """
+    profile = dict(fixture.LAB_QUEST, action={"reach_cultivation": rank}, experience=0)
+    with pytest.raises(ValueError):
+        parse_mission(profile, None)
+
+
+def test_cultivation_report_config_requires_trial():
+    """Load a typed report profile and reject unearned ranks without an advancement route."""
+    profile = dict(fixture.LAB_QUEST, action={"reach_cultivation": 2}, experience=0)
+    assert Quest.model_validate(profile).action.reach_cultivation == 2
+    report = parse_mission(profile, None)
+    with pytest.raises(ValueError):
+        parse_cultivation(None, {report.mission_id: report})
+    trial = parse_mission(
+        dict(
+            fixture.LAB_QUEST,
+            mission_id=7623,
+            action={
+                "copy_scene": {
+                    "scene_class": 12,
+                    "min_level": 1,
+                    "profession": 1,
+                    "excluded_missions": [],
+                }
+            },
+        ),
+        None,
+    )
+    missions = {report.mission_id: report, trial.mission_id: trial}
+    with pytest.raises(ValueError):
+        parse_cultivation({"mission_id": trial.mission_id, "target_level": 3}, missions)
+    assert parse_cultivation({"mission_id": trial.mission_id, "target_level": 2}, missions) == (trial.mission_id, 2)

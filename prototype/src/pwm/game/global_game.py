@@ -1150,7 +1150,10 @@ def parse_cultivation(config, missions):
     Raises:
         ValueError: The profile is invalid or does not reference a copy mission.
     """
+    reports = {mission.reach_cultivation for mission in missions.values() if mission.reach_cultivation is not None}
     if config is None:
+        if reports:
+            raise ValueError("Cultivation reports require a configured advancement trial")
         return None, None
     if (
         not isinstance(config, dict)
@@ -1162,6 +1165,8 @@ def parse_cultivation(config, missions):
     mission = missions.get(mission_id)
     if mission is None or mission.copy_scene is None:
         raise ValueError("Cultivation requires a configured mission with a copy scene")
+    if reports - {config["target_level"]}:
+        raise ValueError("Cultivation report rank must match the configured advancement trial")
     return mission_id, config["target_level"]
 
 
@@ -5587,7 +5592,10 @@ class GameHandler(BaseRequestHandler):
                 self.server.missions
                 and role is not None
                 and self.scene_acknowledged
-                and (not self.mission_list_sent or (first_ack and self.server.has_mission_timers))
+                and (
+                    not self.mission_list_sent
+                    or (first_ack and (self.server.has_mission_timers or self.server.progression_missions))
+                )
             ):
                 self.sync_missions(send_list=not self.mission_list_sent)
             if first_ack and role is not None:
@@ -10862,7 +10870,7 @@ class GameHandler(BaseRequestHandler):
             or entering_copy
             or quest.complete_on_accept
             or quest.countdown_seconds
-            or quest.reach_level is not None
+            or quest.progression_objective
             or quest.pay_silver is not None
             or quest.client_accept is not None
             or quest.accept_in_arrival
@@ -10873,9 +10881,7 @@ class GameHandler(BaseRequestHandler):
             self.reply(MISSION_STATE, mission_target_state(quest.mission_id, WAIT_ENTER_COPY_SCENE))
         elif quest is not None and quest.complete_on_accept:
             self.publish_completed_mission(quest.mission_id)
-        elif (
-            quest is not None and (quest.countdown_seconds or quest.reach_level is not None) and self.scene_acknowledged
-        ):
+        elif quest is not None and (quest.countdown_seconds or quest.progression_objective) and self.scene_acknowledged:
             self.sync_missions()
 
     def mission_timer_due(self, now):
@@ -11012,15 +11018,16 @@ class GameHandler(BaseRequestHandler):
         completed, active = (), ()
         levels = ()
         with self.server.world.transaction(
-            write=self.server.has_mission_timers or bool(self.server.level_missions)
+            write=self.server.has_mission_timers or bool(self.server.progression_missions)
         ) as database:
-            if self.server.level_missions:
+            if self.server.progression_missions:
                 role = owned_role(database, self.account.id, self.role_id)
                 if role is not None:
+                    cultivation = self.server.earned_cultivation_level(self.role_id, database=database)
                     levels = tuple(
                         mission.mission_id
-                        for mission in self.server.level_missions
-                        if mission.complete_level_objective(database, role)
+                        for mission in self.server.progression_missions
+                        if mission.complete_progression_objective(database, role, cultivation)
                     )
             if self.server.has_mission_timers:
                 completed, active = mission_timers(
@@ -11783,7 +11790,7 @@ class GameHandler(BaseRequestHandler):
             role: Committed role row with the new level.
         """
         self.sync_achievement_level(role)
-        if self.server.level_missions and self.scene_acknowledged:
+        if self.server.progression_missions and self.scene_acknowledged:
             self.sync_missions()
         if self.server.mount_spirit_mission:
             self.offer_mount_spirit(role)
@@ -14556,7 +14563,9 @@ class GlobalGameServer(ThreadingTCPServer):
             mission.mission_id for mission in self.missions.values() if mission.countdown_seconds is not None
         )
         self.has_mission_timers = bool(self.timed_mission_ids)
-        self.level_missions = tuple(mission for mission in self.missions.values() if mission.reach_level is not None)
+        self.progression_missions = tuple(
+            mission for mission in self.missions.values() if mission.progression_objective
+        )
         self.has_story_timers = any(
             mission.copy_scene is not None and mission.copy_scene.time_limit_seconds
             for mission in self.missions.values()
@@ -18850,10 +18859,23 @@ class GlobalGameServer(ThreadingTCPServer):
             level = self.practice_xiu_zhen[1]
         if self.cultivation_mission is None or level >= self.cultivation_target:
             return level
-        with self.world.transaction() if database is None else nullcontext(database) as reader:
-            if mission_stage(reader, role_id, self.cultivation_mission) in (COMPLETED, TURNED_IN):
-                return self.cultivation_target
-        return level
+        return max(level, self.earned_cultivation_level(role_id, database=database))
+
+    def earned_cultivation_level(self, role_id, *, database=None):
+        """Read the rank proved by completion of the configured advancement trial.
+
+        Args:
+            role_id: Character whose saved trial completion is checked.
+            database: Existing connection for checks inside a transaction.
+
+        Returns:
+            The earned rank, or zero when no completed trial proves a rank.
+        """
+        if self.cultivation_mission is not None:
+            with self.world.transaction() if database is None else nullcontext(database) as reader:
+                if mission_stage(reader, role_id, self.cultivation_mission) in (COMPLETED, TURNED_IN):
+                    return self.cultivation_target
+        return 0
 
     def artifact_rating(self, role_id):
         """Read the active and archived contributions in a single snapshot."""
@@ -20243,10 +20265,11 @@ class GlobalGameServer(ThreadingTCPServer):
                 database, role_id, quest.mission_id, quest.speech_visit_key
             ):
                 return None
-            if quest.reach_level is not None:
-                if role["level"] < quest.reach_level or not quest.prerequisite_met(database, role_id):
+            if quest.progression_objective:
+                cultivation = self.earned_cultivation_level(role_id, database=database)
+                if not quest.progression_met(database, role, cultivation):
                     return None
-                quest.complete_level_objective(database, role)
+                quest.complete_progression_objective(database, role, cultivation)
             if quest.experience and (
                 role["experience"] is None or role["experience"] > MAX_EXPERIENCE - quest.experience
             ):

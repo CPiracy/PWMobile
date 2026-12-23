@@ -436,8 +436,8 @@ class Rule(Dependencies):
             raise ValueError("Mission access requires an explicit manual offer")
         if self.turn_in_on_return and (
             not isinstance(self.action, Copy)
-            or self.mission_id is None
-            or self.event_id != self.mission_id
+            or self.event_id is None
+            or (self.mission_id is not None and self.event_id != self.mission_id)
             or self.script_id
             or self.client_steps
             or self.automatic_from
@@ -2094,6 +2094,8 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
                 copy.return_position = list(scenes[city].ground.resolve_entry(contact_point["position"]))
             validate_copy_route(root, key, placement, scenes, city, copy, rule)
             if rule.turn_in_on_return:
+                if rule.event_id != key:
+                    raise ValueError(f"Unverified automatic encounter event for mission {key}")
                 mission["turn_in_on_return"] = True
             mission["action"] = decode_nulls(rule.action.model_dump(exclude_none=True))
             professions = admitted

@@ -2,6 +2,7 @@
 
 import pytest
 import quest_encounters as encounters
+from compile_authored_mission_rules import bind_rule
 from compile_quest_balance import Goal, offer_action
 from compile_quest_batches import infer_offer
 from prepare_quest_world import WorldPlan, prepare_combat_profile
@@ -109,6 +110,10 @@ def test_automatic_return_requires_matching_report_and_event():
     offer = infer_offer(goal, (2, 7), row, independent=False, conditions=fields)
     assert offer.turn_in_on_return and offer.event_id == 81
     action = offer_action(goal, offer)
+    template = {"action": action, **offer.model_dump(exclude={"copy_scene"}, exclude_defaults=True)}
+    assert bind_rule(template, 1, 1)["turn_in_on_return"]
+    with pytest.raises(ValueError, match="self-event"):
+        bind_rule(template, 74, 11, mission_id=82)
     Rule(
         mission_id=81,
         limit_id=74,

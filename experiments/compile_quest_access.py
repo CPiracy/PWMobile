@@ -36,6 +36,32 @@ GROUPS = {"PreMisIDOr": "any_of", "PreMisIDAnd": "all_of", "PreMisIDNot": "exclu
 EXTRA_FIELDS = {"SeasonLimit", "ServerStartTime", "UnlockNewFunId", "LowXiuZhenLevel", "Camp", "RechargeCase"}
 
 
+def admission_witnesses(gate):
+    """Yield independent synthetic admission boundaries for a validated gate.
+
+    Args:
+        gate: Runtime conditions for one mission.
+
+    Yields:
+        Expected failure name or None, character facts, and recorded mission stages.
+    """
+    role = {"level": gate.min_level, "profession": next(iter(gate.professions), 0)}
+    history = dict.fromkeys(gate.all_of, TURNED_IN)
+    if gate.any_of:
+        history[gate.any_of[0]] = TURNED_IN
+    yield None, role, history
+    if gate.min_level > 1:
+        yield "min_level", role | {"level": gate.min_level - 1}, history
+    if gate.professions:
+        yield "professions", role | {"profession": max(gate.professions) + 1}, history
+    if gate.any_of:
+        yield "any_of", role, history | dict.fromkeys(gate.any_of, COMPLETED)
+    for key in gate.all_of:
+        yield "all_of", role, history | {key: COMPLETED}
+    for key in gate.excluded:
+        yield "excluded", role, history | {key: COMPLETED}
+
+
 def validate_witness(gate):
     """Prove admission boundaries with synthetic histories, independently of playability.
 
@@ -48,27 +74,14 @@ def validate_witness(gate):
     Raises:
         ValueError: A valid boundary is denied or a missing condition is accepted.
     """
-    role = {"level": gate.min_level, "profession": next(iter(gate.professions), 0)}
-    history = dict.fromkeys(gate.all_of, TURNED_IN)
-    if gate.any_of:
-        history[gate.any_of[0]] = TURNED_IN
-    if gate.reasons(role, history):
-        raise ValueError("A positive admission witness failed")
-    cases = []
-    if gate.min_level > 1:
-        cases.append(("min_level", role | {"level": gate.min_level - 1}, history))
-    if gate.professions:
-        cases.append(("professions", role | {"profession": max(gate.professions) + 1}, history))
-    if gate.any_of:
-        cases.append(("any_of", role, history | dict.fromkeys(gate.any_of, COMPLETED)))
-    for key in gate.all_of:
-        cases.append(("all_of", role, history | {key: COMPLETED}))
-    for key in gate.excluded:
-        cases.append(("excluded", role, history | {key: COMPLETED}))
-    for name, current, stages in cases:
-        if gate.reasons(current, stages) != (name,):
+    count = 0
+    for name, current, stages in admission_witnesses(gate):
+        if gate.reasons(current, stages) != (() if name is None else (name,)):
+            if name is None:
+                raise ValueError("A positive admission witness failed")
             raise ValueError(f"Incorrect negative admission witness for {name}")
-    return 1 + len(cases)
+        count += 1
+    return count
 
 
 def valid_slots(limit):

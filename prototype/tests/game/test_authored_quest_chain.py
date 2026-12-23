@@ -307,3 +307,72 @@ def test_authored_autopath_from_outside_radius(tmp_path, gap):
             client.send(11271, integer(1, role))
             case.take(client, 12354)
             assert case.read_scene(client, role) == pytest.approx(endpoint, abs=1e-6)
+
+
+def test_automatic_walk_requires_separate_area_and_report_after_restart(tmp_path):
+    """Persist checked movement separately from the report and its reward.
+
+    Args:
+        tmp_path: Isolated database reused after restarting the server.
+    """
+    scene, quests = load_chain(tmp_path)
+    quests = quests[:2]
+    walk = quests[1]
+    walk.update(action={"position": [2.25, 2.5, 0.25], "radius": 0.2}, experience=5)
+    del walk["auto_accept_next"]
+    case = fixture.GlobalGameTest()
+    case.database = tmp_path / "chain.db"
+    roles = []
+    with case.serve(scene, quest=quests, starting_stats=fixture.LAB_STARTING_STATS) as (web, game):
+        for account, key, name in (
+            ("local", fixture.TEST_KEY, "WalkReporter"),
+            ("second", fixture.OTHER_KEY, "WalkObserver"),
+        ):
+            role = game.create_role(account, name, {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+            roles.append(role)
+            with case.connect(game, case.ticket(web, key)[1]) as client:
+                case.take(client, 10003)
+                client.send(11271, integer(1, role))
+                case.take(client, 12354)
+                case.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                client.send(1)
+                wait_for(client, 2)
+                client.send(12895, integer(1, 7101))
+                assert wait_for(client, MISSION_COMMIT_RESULT) == {1: 7101, 2: 1}
+                client.send(MOVE, position((1.25, 2.5, 0.25)))
+                client.send(12895, integer(1, 7102))
+                assert wait_for(client, MISSION_COMMIT_RESULT) == {1: 7102, 2: 0}
+                attempt_without_completion(client, mission_target_state(7102, mission_store.COMPLETED))
+                with web.transaction() as db:
+                    assert mission_store.mission_stage(db, role, 7102) == mission_store.ACCEPTED
+                assert game.role(account, role)["experience"] == 0
+                if account == "local":
+                    client.send(MOVE, position((2.25, 2.5, 0.25)))
+                    assert wait_for(client, MISSION_STATE) == {1: 7102, 2: 0, 3: 2}
+                    client.send(12895, integer(1, 7102))
+                    assert wait_for(client, MISSION_COMMIT_RESULT) == {1: 7102, 2: 0}
+
+    first, second = roles
+    with case.serve(scene, quest=quests, starting_stats=fixture.LAB_STARTING_STATS) as (web, game):
+        with web.transaction() as db:
+            assert mission_store.mission_stage(db, first, 7102) == mission_store.COMPLETED
+            assert mission_store.mission_stage(db, second, 7102) == mission_store.ACCEPTED
+        with case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
+            case.take(client, 10003)
+            client.send(11271, integer(1, first))
+            case.take(client, 12354)
+            assert case.read_scene(client, first) == (2.25, 2.5, 0.25)
+            client.send(10276, integer(1, 1))
+            client.send(1)
+            wait_for(client, 2)
+            client.send(MOVE, position((1.25, 2.5, 0.25)))
+            client.send(12895, integer(1, 7102))
+            assert wait_for(client, MISSION_COMMIT_RESULT) == {1: 7102, 2: 1}
+            client.send(12895, integer(1, 7102))
+            assert wait_for(client, MISSION_COMMIT_RESULT) == {1: 7102, 2: 0}
+        assert game.role("local", first)["experience"] == 5
+        assert game.role("second", second)["experience"] == 0
+        with web.transaction() as db:
+            assert mission_store.mission_stage(db, first, 7102) == mission_store.TURNED_IN
+            assert mission_store.mission_stage(db, second, 7102) == mission_store.ACCEPTED

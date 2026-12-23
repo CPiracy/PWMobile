@@ -1542,7 +1542,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
                         isinstance(rule.action, (Immediate, MountRide, ReachLevel, PaySilver))
                         or automatic_dialogue
                         or arrival_continuation
-                        or (extended_walk and rule.grounded_if_unspecified)
+                        or extended_walk
                     )
                 )
             )

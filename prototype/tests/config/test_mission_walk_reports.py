@@ -378,14 +378,30 @@ def extend_rows(path, defaults, key, values):
 
 
 @pytest.mark.parametrize(
-    "problem", [None, "other_speaker", "sound", "blank", "combat_actor", "second_target", "unchecked_ground"]
+    "problem",
+    [
+        None,
+        "other_speaker",
+        "sound",
+        "blank",
+        "combat_actor",
+        "second_target",
+        "unchecked_ground",
+        "flight",
+        "wrong_trigger",
+        "unsupported_target",
+    ],
 )
-def test_extended_walk_report_uses_mounted_evidence_in_loader(world, tmp_path, problem):
+@pytest.mark.parametrize("automatic", [False, True])
+def test_extended_walk_report_uses_mounted_evidence_in_loader(world, tmp_path, problem, automatic):
     """Keep the explicit reach and NPC report while refusing other dialogue actions."""
     setup_guide_deliveries(world, tmp_path)
     world.game_guide_delivery_limits = [71]
     world.game_scene["require_ground_contact"] = problem != "unchecked_ground"
     mission_id = 7900
+    if automatic:
+        floor = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        (tmp_path / "map.poles").write_bytes(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 2, 0.5, 10, 4, 1) + floor * 4)
     add_synthetic_continuation(tmp_path, 831, mission_id, 980111, 980112, 5, 2.5, target_npc_id=-1)
     for path in tmp_path.rglob("MisBase_JD.txt"):
         base = {
@@ -398,7 +414,16 @@ def test_extended_walk_report_uses_mounted_evidence_in_loader(world, tmp_path, p
             "AutoSendMailContent": "",
             **{f"MisStateNeedMove{index}": -1 for index in range(1, 5)},
         }
-        extend_rows(path, base, mission_id, {"MisType": 3})
+        extend_rows(
+            path,
+            base,
+            mission_id,
+            {
+                "MisType": 3,
+                "AutoAccept": int(automatic),
+                "AutoAcceptTrigerType": 2 if problem == "wrong_trigger" else 1,
+            },
+        )
         dictionary = {
             "UsableItemID": -1,
             "UnhideNpcDataID": -1,
@@ -430,6 +455,20 @@ def test_extended_walk_report_uses_mounted_evidence_in_loader(world, tmp_path, p
             {
                 "ComitNpcDataID": 76,
                 "ComitPosX": 0.75,
+                **(
+                    {
+                        "AceptNpcSceneID": -1,
+                        "AceptNpcDataID": -1,
+                        "AceptPosX": -1,
+                        "AceptPosY": -1,
+                        "AceptPosZ": -1,
+                        "TarPosX0": 1.25,
+                    }
+                    if automatic
+                    else {}
+                ),
+                **({"TarPosX0": 100} if problem == "unsupported_target" else {}),
+                "TarPosIsFly0": int(problem == "flight"),
                 "AceptDesc": 79001,
                 "ComitDesc": 79002,
                 "OptDesc": 79003,
@@ -471,8 +510,10 @@ def test_extended_walk_report_uses_mounted_evidence_in_loader(world, tmp_path, p
                 {
                     "Id": group * 10,
                     "GroupID": group,
-                    "SpeakerType": 0,
-                    "SpeakerID": 39 if report and problem == "other_speaker" else speaker,
+                    "SpeakerType": 1 if automatic and not report else 0,
+                    "SpeakerID": -1
+                    if automatic and not report
+                    else (39 if report and problem == "other_speaker" else speaker),
                     "CameraType": 0,
                     "LifeTime": 1,
                     "SoundID": 500 if report and problem == "sound" else -1,
@@ -489,6 +530,8 @@ def test_extended_walk_report_uses_mounted_evidence_in_loader(world, tmp_path, p
         logic_id=980112,
         action={"reach": {"point": "target", "radius": 0.4, "requires_interaction": False}},
     )
+    if automatic:
+        rule["automatic_from"] = [{"mission_id": 831, "column": "NextMisID0"}]
     world.game_mission_rules = tmp_path / "walk-report.json"
     world.game_mission_rules.write_text(json.dumps([rule]))
     if problem:
@@ -496,8 +539,13 @@ def test_extended_walk_report_uses_mounted_evidence_in_loader(world, tmp_path, p
             game_options(world)
         return
     _, settings = game_options(world)
-    mission = parse_missions(settings["quest"])[mission_id]
+    missions = parse_missions(settings["quest"])
+    mission = missions[mission_id]
     assert mission.prerequisites == (831,)
-    assert mission.npc.data_id == 39 and mission.turn_in_npc.data_id == 76
-    assert mission.action.position == (0.75, 2.5, 0.25)
+    if automatic:
+        assert missions[831].auto_accept_next == mission_id and mission.npc is None
+    else:
+        assert mission.npc.data_id == 39
+    assert mission.turn_in_npc.data_id == 76
+    assert mission.action.position == (1.25 if automatic else 0.75, 2.5, 0.25)
     assert not mission.complete_on_accept and not mission.turn_in_on_public_move

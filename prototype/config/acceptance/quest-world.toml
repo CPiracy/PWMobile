@@ -23,6 +23,8 @@ hp = 40
 move_speed = 3.6
 # A client-only objective is attached to its next report and never paid separately.
 actors = {"294" = 21001871, "1985" = 21001881, "1990" = 21001861}
+# Local trial decision: inherit the reviewed career gate of 207; source limit contents are unavailable.
+inherited_client_limits = [{ client_mission_id = 1990, limit_id = 1990, parent_mission_id = 207, parent_limit_id = 207 }]
 
 # Complete missing professions from the basic skill slot and its linked hits.
 # Keep authored attacks intact. Test damage and timing match the starter trials.

@@ -251,7 +251,7 @@ def offer_action(goal, offer=None):
             trial = offer.copy_scene
             required = {"entry_source", "return_point", "copy_scene", "correct_contact_height"}
             if goal.kind == "speak":
-                required.add("client_steps")
+                required.update(("client_steps", "battle_admission"))
             elif offer.turn_in_on_return:
                 required.update(("turn_in_on_return", "event_id"))
             if (

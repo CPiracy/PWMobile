@@ -3,13 +3,13 @@
 from dataclasses import replace
 from typing import Annotated
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from quest_copy_routes import checked_trip
 
 from pwm.config.base import Model
 from pwm.config.mission_catalog import localized_rows
 from pwm.config.mission_destinations import mounted_ground
-from pwm.config.mission_encounters import report_battle_contact
+from pwm.config.mission_encounters import BattleAdmission, battle_admission, report_battle_contact
 from pwm.config.profile_fields import Distance, Id, IdKey
 from pwm.config.starter_missions import grounded_objective
 
@@ -20,6 +20,15 @@ class EncounterPlan(Model):
     hp: Id
     move_speed: Distance
     actors: Annotated[dict[IdKey, Id], Field(min_length=1)]
+    inherited_client_limits: list[BattleAdmission] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def distinct_client_limits(self):
+        """Require at most one explicit inherited admission per configured battle."""
+        steps = [str(binding.client_mission_id) for binding in self.inherited_client_limits]
+        if len(steps) != len(set(steps)) or not set(steps) <= self.actors.keys():
+            raise ValueError("An inherited encounter admission requires one configured battle")
+        return self
 
     def layout(self, root, key, row):
         """Derive a grounded, two-way private route starting at the public contact.
@@ -55,7 +64,7 @@ class EncounterPlan(Model):
         )
 
 
-def report_encounter(key, actor, catalog, rows, route, access):
+def report_encounter(key, actor, catalog, rows, route, access, *, inherited_client_limits=()):
     """Replace a verified client-only battle and report with one payable assignment.
 
     Args:
@@ -65,6 +74,7 @@ def report_encounter(key, actor, catalog, rows, route, access):
         rows: Contacts and actions for both steps and the predecessor.
         route: Candidate linear route from the shared dependency resolver.
         access: Reviewed access rules by server mission ID.
+        inherited_client_limits: Explicit local approvals when limit references differ.
 
     Returns:
         A manual battle at the previous contact with the parent's class gate.
@@ -89,9 +99,14 @@ def report_encounter(key, actor, catalog, rows, route, access):
         or route.fields != {"client_steps": [step], "automatic_from": [{"mission_id": parent, "column": "NextMisID0"}]}
     ):
         raise ValueError(f"Missing encounter admission for mission {key}")
+    binding, _ = battle_admission(parent, step, rows, gate)
+    if binding.limit_id != binding.parent_limit_id and binding not in inherited_client_limits:
+        raise ValueError(f"Unverified encounter admission for mission {step}: different client limit")
     battle = report_battle_contact(catalog, parent, step, key, rows[parent], rows[step], rows[key])
     fields = battle_fields(actor, battle, gate)
-    return replace(route, fields=fields | {"client_steps": [step]}, blocked=None)
+    return replace(
+        route, fields=fields | {"client_steps": [step], "battle_admission": binding.model_dump()}, blocked=None
+    )
 
 
 def encounter_fields(key, actor, pair, row, route, gate):

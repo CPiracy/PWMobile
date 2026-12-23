@@ -38,7 +38,7 @@ from pwm.config.mission_dialogues import (
     review_report_only_dialogues,
     reviewed_dialogue_npcs,
 )
-from pwm.config.mission_encounters import report_battle_contact
+from pwm.config.mission_encounters import BattleAdmission, report_battle_contact, verify_battle_admission
 from pwm.config.mission_escorts import escort_routes, load_escort_prerequisites
 from pwm.config.mission_letters import read_letter_sources
 from pwm.config.mission_levels import read_personal_level_sources
@@ -230,6 +230,7 @@ class Dependencies(Model):
     pickup_action: PickupAction | None = None
     refinement_prerequisite: RefinementPrerequisite | None = None
     client_steps: Annotated[DistinctMissionIds, Field(min_length=1)] | None = None
+    battle_admission: BattleAdmission | None = None
     portal_entry: bool = False
     area_action: bool = False
     automatic_from: Annotated[list[AutomaticLink], Field(min_length=1)] | None = None
@@ -257,6 +258,16 @@ class Dependencies(Model):
             raise ValueError("A local story entry requires its own manual report contact")
         if self.temporary_report and not self.letter_portal_id:
             raise ValueError("A temporary report requires a public letter portal")
+        if self.battle_admission and (
+            self.client_steps != [self.battle_admission.client_mission_id]
+            or self.automatic_from
+            or self.branch
+            or self.local_parents
+            or self.open_at_npc
+            or self.open_at_delivery
+            or self.refinement_prerequisite
+        ):
+            raise ValueError("An encounter admission requires its exact intermediate client step")
         if self.refinement_prerequisite and (
             self.client_steps != [self.refinement_prerequisite.client_mission_id]
             or self.automatic_from
@@ -442,6 +453,8 @@ class Rule(Dependencies):
         Raises:
             ValueError: Reward sources conflict or a return requires a missing giver.
         """
+        if self.battle_admission and not isinstance(self.action, Copy):
+            raise ValueError("Encounter admission requires a private copy")
         if self.access is not None and (
             self.mission_id is None
             or self.automatic_from
@@ -1297,6 +1310,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             rule = selected[key]
             if (
                 len(rule.client_steps) != 1
+                or not rule.battle_admission
                 or rule.automatic_from
                 or rule.entry_source != "scene"
                 or rule.return_point != "giver"
@@ -1305,6 +1319,8 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
                 or len(rule.action.copy_scene.defeat_targets or ()) != 1
             ):
                 raise ValueError(f"Unverified encounter report for mission {key}")
+            gate = selected[parent].access if parent in selected else resolved[parent].get("access")
+            verify_battle_admission(parent, step, rows, gate, rule)
             placements[key] = report_battle_contact(
                 catalog,
                 parent,

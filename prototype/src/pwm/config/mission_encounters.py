@@ -1,5 +1,70 @@
 """Validate a mission report that follows a private non-paying encounter."""
 
+from pwm.config.base import Model
+from pwm.config.mission_access import MissionAccess
+from pwm.config.profile_fields import Id
+
+
+class BattleAdmission(Model):
+    """Pin a hidden battle to its parent and both mounted admission references."""
+
+    client_mission_id: Id
+    limit_id: Id
+    parent_mission_id: Id
+    parent_limit_id: Id
+
+
+def battle_admission(parent, step, rows, gate):
+    """Resolve positive mounted references and a persistent parent access rule.
+
+    Args:
+        parent: Server predecessor mission ID.
+        step: Hidden client battle mission ID.
+        rows: Mounted admission rows indexed by mission ID.
+        gate: Reviewed parent access declaration.
+
+    Returns:
+        The exact admission references and parsed parent conditions.
+    Raises:
+        ValueError: References or parent access are missing or unsafe to inherit.
+    """
+    try:
+        binding = BattleAdmission(
+            client_mission_id=step,
+            limit_id=int(rows[step]["LimitID"]),
+            parent_mission_id=parent,
+            parent_limit_id=int(rows[parent]["LimitID"]),
+        )
+        access = MissionAccess.parse(gate, parent)
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError(f"Unverified encounter admission for mission {step}") from error
+    if not access or not access.professions or not gate.get("min_level") or access.excluded:
+        raise ValueError(f"Unverified encounter admission for mission {step}")
+    return binding, access
+
+
+def verify_battle_admission(parent, step, rows, gate, rule):
+    """Recheck generated admission references and access against mounted data.
+
+    Args:
+        parent: Server predecessor mission ID.
+        step: Hidden client battle mission ID.
+        rows: Mounted admission rows indexed by mission ID.
+        gate: Reviewed parent access declaration.
+        rule: Authored report rule with a private copy action.
+
+    Raises:
+        ValueError: A mounted reference or inherited career gate changed.
+    """
+    admission, access = battle_admission(parent, step, rows, gate)
+    copy = rule.action.copy_scene
+    if (
+        admission != rule.battle_admission
+        or copy.min_level != access.min_level
+        or set(copy.allowed_professions) != set(access.professions)
+    ):
+        raise ValueError(f"Stale encounter admission for mission {rule.mission_id}")
+
 
 def report_battle_contact(catalog, parent, step, key, previous, battle, report):
     """Match both public handoffs and a single private objective before a report.

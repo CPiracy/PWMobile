@@ -927,7 +927,13 @@ def assemble(baseline, document, admissions, profiles, *, source_review=None, en
             chain_rows = details | {k: rows[k] | sources[k] | settings_by_step[k] for k in ids}
             for key, step in selected_steps.items():
                 dependencies[key] = report_encounter(
-                    key, encounters.actors[str(step)], catalog, chain_rows, dependencies[key], plan.access
+                    key,
+                    encounters.actors[str(step)],
+                    catalog,
+                    chain_rows,
+                    dependencies[key],
+                    plan.access,
+                    inherited_client_limits=encounters.inherited_client_limits,
                 )
     for key, reason in manual_report_rejections.items():
         if not dependencies[key].blocked:

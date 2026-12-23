@@ -4,9 +4,10 @@ import pytest
 from compile_quest_balance import Goal, offer_action
 from compile_quest_batches import infer_offer
 from quest_batch_routes import Route
-from quest_encounters import report_encounter
+from quest_encounters import EncounterPlan, report_encounter
 from test_quest_encounters import contacts
 
+from pwm.config.mission_encounters import verify_battle_admission
 from pwm.config.mission_rules import Rule, authored_predecessors
 
 
@@ -30,8 +31,8 @@ def chain():
         TarPosY0="8",
         TarPosZ0="2",
     )
-    battle = contacts(EventTriggerID="80", ComitPosX="5", ComitPosY="8", ComitPosZ="2")
-    previous = contacts(ComitNpcDataID="302", ComitPosX="3", ComitPosY="8", ComitPosZ="2")
+    battle = contacts(LimitID="73", EventTriggerID="80", ComitPosX="5", ComitPosY="8", ComitPosZ="2")
+    previous = contacts(LimitID="73", ComitNpcDataID="302", ComitPosX="3", ComitPosY="8", ComitPosZ="2")
     route = Route(
         "client_steps",
         parents=(73,),
@@ -63,6 +64,7 @@ def test_client_fight_precedes_the_only_paid_report(chain):
         logic_id=5,
         action=offer_action(goal, offer),
         client_steps=[80],
+        battle_admission=offer.battle_admission,
         return_point="giver",
         entry_source="scene",
         correct_contact_height="both",
@@ -119,3 +121,72 @@ def test_no_alternate_reward_or_unbound_actor(chain):
             report_encounter(81, 3221, catalog | change, rows, route, access)
     with pytest.raises(ValueError, match="encounter"):
         report_encounter(81, 3221, catalog, rows, route, {})
+
+
+@pytest.mark.parametrize("limit", ["74", "0", "-1"])
+def test_unknown_client_battle_limit_does_not_inherit_admission(chain, limit):
+    """Keep the battle blocked when its admission is unverified."""
+    catalog, rows, route, access = chain
+    rows[80]["LimitID"] = limit
+    with pytest.raises(ValueError, match="encounter admission"):
+        report_encounter(81, 3221, catalog, rows, route, access)
+
+
+def test_reviewed_client_limit_is_pinned_to_parent_and_copy(chain):
+    """Accept only the explicit review and reject changed references or gates."""
+    catalog, rows, route, access = chain
+    rows[80]["LimitID"] = "80"
+    plan = EncounterPlan.model_validate(
+        {
+            "hp": 40,
+            "move_speed": 3.6,
+            "actors": {"80": 3221},
+            "inherited_client_limits": [
+                {
+                    "parent_mission_id": 73,
+                    "parent_limit_id": 73,
+                    "client_mission_id": 80,
+                    "limit_id": 80,
+                }
+            ],
+        }
+    )
+    approval = plan.inherited_client_limits[0]
+    for approvals in ([approval, approval], [approval.model_copy(update={"client_mission_id": 99})]):
+        with pytest.raises(ValueError, match="encounter admission"):
+            EncounterPlan.model_validate({**plan.model_dump(), "inherited_client_limits": approvals})
+    for field in ("parent_mission_id", "parent_limit_id", "client_mission_id", "limit_id"):
+        with pytest.raises(ValueError, match="encounter admission"):
+            report_encounter(
+                81,
+                3221,
+                catalog,
+                rows,
+                route,
+                access,
+                inherited_client_limits=[approval.model_copy(update={field: 99})],
+            )
+    resolved = report_encounter(81, 3221, catalog, rows, route, access, inherited_client_limits=[approval])
+    goal = Goal(kind="speak", pay="report", ids=[81])
+    offer = infer_offer(goal, catalog[81][2], rows[81], independent=False, conditions=resolved.fields)
+    assert offer.battle_admission == approval
+    rule = Rule(
+        mission_id=81,
+        limit_id=8,
+        logic_id=5,
+        action=offer_action(goal, offer),
+        client_steps=[80],
+        battle_admission=offer.battle_admission,
+        entry_source="scene",
+        return_point="giver",
+        correct_contact_height="both",
+    )
+    verify_battle_admission(73, 80, rows, access["73"], rule)
+    for changed in ({"min_level": 3}, {"professions": [1]}, {"excluded": [72]}):
+        with pytest.raises(ValueError, match="encounter admission"):
+            verify_battle_admission(73, 80, rows, access["73"] | changed, rule)
+    for key in (73, 80):
+        with pytest.raises(ValueError, match="encounter admission"):
+            verify_battle_admission(73, 80, rows | {key: rows[key] | {"LimitID": "99"}}, access["73"], rule)
+    with pytest.raises(ValueError, match="encounter admission"):
+        verify_battle_admission(73, 80, rows, access["73"], rule.model_copy(update={"battle_admission": None}))

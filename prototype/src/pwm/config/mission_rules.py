@@ -159,6 +159,7 @@ class Dependencies(Model):
     open_at_npc: bool = False
     open_at_delivery: bool = False
     accept_at_report: MissionId | None = None
+    accept_in_arrival: bool = False
     dialogue_event: bool = False
     reviewed_dialogue: bool = False
     public_transfer: bool = False
@@ -638,6 +639,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         if (
             rule.open_at_delivery
             or rule.accept_at_report
+            or rule.accept_in_arrival
             or rule.public_transfer
             or rule.turn_in_on_public_move
             or (rule.report_at_area and catalog[key][2] == (4, 5))
@@ -880,7 +882,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         if rule.turn_in_trigger and rule.automatic_from:
             supported_types = CATALOG_TURN_IN_DIALOGUE_TYPES
         automatic_dialogue = automatic and isinstance(rule.action, Speak)
-        giverless = invitation_mode or automatic
+        giverless = invitation_mode or automatic or rule.accept_in_arrival
         dialogue_event = (
             rule.dialogue_event
             and isinstance(rule.action, Speak)
@@ -912,6 +914,24 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         arrival_defeat = rule.turn_in_on_defeat
         arrival_report = rule.arrival_report
         arrival_continuation = arrival_walk or arrival_defeat or arrival_report
+        if rule.accept_in_arrival:
+            if (
+                not arrival_walk
+                or not isinstance(rule.action, ReachAction)
+                or rule.action.reach.point != "target"
+                or rule.action.reach.target_height is not None
+                or len(parents) != 1
+                or rule.mission_id != key
+                or rule.client_steps
+                or rule.local_parents
+                or rule.client_accept
+                or rule.branch
+                or automatic
+                or catalog[parents[0]][1] != {"NextMisID0": key}
+                or not private_walk_shape(row | placement | triggers[key])
+            ):
+                raise ValueError(f"Incompatible private walk for mission {key}")
+            validate_walk_source(root, key, resolved[parents[0]], placement, rule)
         if arrival_defeat:
             supported_types = ((2, 2),)
         if arrival_walk or arrival_report:
@@ -995,12 +1015,12 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             or (
                 arrival_walk
                 and (
-                    not automatic
+                    (not automatic and not rule.accept_in_arrival)
                     or not isinstance(rule.action, ReachAction)
                     or rule.action.reach.requires_interaction
                     or rule.action.reach.target_kind != "area"
                     or rule.turn_in_on_interaction
-                    or row["IsCanAbandon"] != "0"
+                    or (not rule.accept_in_arrival and row["IsCanAbandon"] != "0")
                 )
             )
             or (
@@ -1098,6 +1118,8 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             ):
                 raise ValueError(f"Training ride {key} requires one inherited scene and no mounted contact")
             (city,) = parent_scenes
+        elif rule.accept_in_arrival:
+            city = int(placement["TarNpcSceneID0"])
         else:
             city = int(
                 placement["ComitNpcSceneID"]
@@ -1533,6 +1555,8 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
                 del mission["turn_in_npc"]
             elif arrival_walk:
                 mission["turn_in_on_move"] = True
+                if rule.accept_in_arrival:
+                    mission["accept_in_arrival"] = True
                 if delivery is None:
                     del mission["turn_in_npc"]
             elif delivery is None:
@@ -2169,6 +2193,64 @@ def bind_underwater_copy(key, rule, placement, scenes, professions):
         }
     )
     return rule.model_copy(update={"action": action, "return_point": "giver"})
+
+
+def private_walk_shape(row):
+    """Recognize a manual, contactless walk with a single grounded target.
+
+    Args:
+        row: Merged mounted mission, placement and trigger fields.
+
+    Returns:
+        Whether the objective has no competing acceptance, report or secondary action.
+    """
+    target = tuple(float(row[f"TarPos{axis}0"]) for axis in "XYZ")
+    return (
+        row["AutoAccept"] == "0"
+        and row["AutoAcceptTrigerType"] == "1"
+        and row["AutoComit"] == "1"
+        and int(row["TarNpcSceneID0"]) > 0
+        and int(row["TarNpcDataID0"]) == -1
+        and all(math.isfinite(value) for value in target)
+        and target not in ((-1, -1, -1), (0, 0, 0))
+        and not any(int(row[field]) for field in ("AceptIsFly", "ComitIsFly", "TarPosIsFly0"))
+        and not any(int(row[field]) > 0 for field in ("LogicID1", "LogicID2"))
+        and all(
+            float(row[prefix + suffix]) == -1
+            for prefix in ("Acept", "Comit")
+            for suffix in ("NpcDataID", "NpcSceneID", "PosX", "PosY", "PosZ")
+        )
+    )
+
+
+def validate_walk_source(root, key, parent, placement, rule):
+    """Check the entry script once and allow plain follow-ups in the same instance.
+
+    Args:
+        root: Mounted numeric tables.
+        key: ID of the proposed walk.
+        parent: Confirmed arrival or prior walking rule.
+        placement: Numeric target fields.
+        rule: Authored manual acceptance policy.
+
+    Raises:
+        ValueError: The arrival, controller or prior walking stage is incompatible.
+    """
+    destination = int(placement["TarNpcSceneID0"])
+    if parent["action"].get("arrival_scene") == destination:
+        row = localized_rows(root, "SceneClass", {destination}, ("CopySceneID",))[destination]
+        copy_id = int(row["CopySceneID"])
+        script = localized_rows(root, "CopyScene", {copy_id}, ("ScriptID",))[copy_id]
+        if rule.event_id == key and rule.script_id == int(script["ScriptID"]):
+            return
+    elif (
+        parent.get("turn_in_on_move")
+        and parent["scene_class"] == destination
+        and not rule.event_id
+        and not rule.script_id
+    ):
+        return
+    raise ValueError(f"Missing private walk controller or predecessor for mission {key}")
 
 
 def survey_destination(row):

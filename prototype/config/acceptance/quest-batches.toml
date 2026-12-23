@@ -52,6 +52,21 @@ NextZhanXingShiMisID0 = 13
 # prerequisite_any_of = [<alternative_id>, <other_id>]  # Instead of prerequisite_id.
 # excluded_missions = [<incompatible_id>]
 
+# Local private trails. Require a manual request in the owner's confirmed
+# instance. A matching scene script and self event describe the first
+# waypoint. Subsequent points require the previous walk, with no free reward.
+[conditions.202]
+accept_in_arrival = true
+
+[conditions.204]
+accept_in_arrival = true
+
+[conditions.216]
+accept_in_arrival = true
+
+[conditions.218]
+accept_in_arrival = true
+
 # Local test gates where the mounted type 3 has no condition table.
 # After a report in the same city, send the player to the next contact.
 # The report starts a conversation objective. It never completes it.

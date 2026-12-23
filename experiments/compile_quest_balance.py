@@ -132,6 +132,19 @@ def offer_action(goal, offer=None):
         ValueError: The goal requires any other completion signal.
     """
     parameters = goal.model_fields_set - {"kind", "pay", "ids"}
+    if offer and offer.accept_in_arrival:
+        if (
+            goal.kind != "reach"
+            or parameters != {"radius"}
+            or not goal.radius
+            or not offer.turn_in_on_move
+            or offer.reach_point != "target"
+            or bool(offer.script_id) != bool(offer.event_id)
+            or (offer.event_id and offer.event_id not in goal.ids)
+            or offer.model_fields_set - {"accept_in_arrival", "turn_in_on_move", "reach_point", "script_id", "event_id"}
+        ):
+            raise ValueError("A manual private walk requires one mounted destination")
+        return {"reach": {"point": "target", "radius": goal.radius, "requires_interaction": False}}
     if offer and offer.choose_branch:
         if (
             goal.kind != "choose_branch"

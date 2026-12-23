@@ -28,6 +28,7 @@ from pwm.config.quests import DistinctIds, DistinctMissionIds, Instance
 
 BRANCH = re.compile(r"Next([A-Za-z]+)MisID[0-9]+")
 LOCAL_FIELDS = {
+    "accept_in_arrival",
     "prerequisite_id",
     "turn_in_trigger",
     "prerequisite_any_of",
@@ -447,6 +448,13 @@ def resolve_routes(catalog, rows, policy, configured, *, root=None, steps=None):
         if settings:
             if settings.model_fields_set - LOCAL_FIELDS:
                 raise ValueError(f"Only missing local conditions may be configured for mission {key}")
+            if settings.accept_in_arrival and (
+                settings.model_fields_set != {"accept_in_arrival"}
+                or route.source != "direct"
+                or route.blocked
+                or len(route.parents) != 1
+            ):
+                raise ValueError(f"A manual walk requires an unconditional private predecessor for mission {key}")
             if settings.accept_at_report and (
                 route.source != "direct" or route.parents != (settings.accept_at_report,) or route.blocked
             ):

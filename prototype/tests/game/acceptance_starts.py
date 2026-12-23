@@ -991,7 +991,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                         ), state
             else:
                 assert state[4] is None and mission.mission_id in independent
-            if mission.npc is None and mission.client_accept is None:
+            if mission.npc is None and mission.client_accept is None and not mission.accept_in_arrival:
                 assert mission.prerequisites and all(
                     missions[parent].auto_accept_next == mission.mission_id or mission.choice_prerequisite == parent
                     for parent in mission.prerequisites

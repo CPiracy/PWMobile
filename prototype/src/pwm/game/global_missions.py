@@ -484,6 +484,7 @@ class MissionProfile:
     mount_ride: MissionMountRide | None = None
     visit_before_speech: MissionArea | None = None
     turn_in_on_move: bool = False
+    accept_in_arrival: bool = False
     turn_in_on_public_move: bool = False
     reach_level: int | None = None
     pay_silver: int | None = None
@@ -975,6 +976,7 @@ def parse_missions(profile):
                 or target.client_accept is not None
                 or target.choice_prerequisite is not None
                 or target.transfers_on_accept
+                or target.accept_in_arrival
                 or target.turn_in_on_public_move
                 or (target.pickup_prerequisite is not None and not target.speak)
             ):
@@ -990,7 +992,20 @@ def parse_missions(profile):
             for parent in mission.prerequisites
         ):
             raise ValueError("A private objective requires its own arrival route")
-        if mission.npc is None and not mission.start_professions and mission.client_accept is None:
+        if mission.accept_in_arrival:
+            parent = missions[mission.prerequisites[0]]
+            if parent.auto_accept_next is not None or not (
+                parent.arrival_scene == mission.scene_class
+                or parent.turn_in_on_move
+                and parent.scene_class == mission.scene_class
+            ):
+                raise ValueError("A manual private walk requires a turned-in arrival or walking predecessor")
+        if (
+            mission.npc is None
+            and not mission.start_professions
+            and mission.client_accept is None
+            and not mission.accept_in_arrival
+        ):
             if not mission.prerequisites or any(
                 missions[prerequisite].auto_accept_next != mission.mission_id
                 and mission.choice_prerequisite != prerequisite
@@ -1384,6 +1399,7 @@ def parse_mission(profile, previous_mission_id):
         "unlock_function_min_level",
         "turn_in_on_interaction",
         "turn_in_on_move",
+        "accept_in_arrival",
         "turn_in_on_public_move",
         "turn_in_on_defeat",
         "arrival_report",
@@ -1467,9 +1483,13 @@ def parse_mission(profile, previous_mission_id):
     )
     turn_in_on_interaction = profile.get("turn_in_on_interaction", False)
     turn_in_on_move = profile.get("turn_in_on_move", False)
+    accept_in_arrival = profile.get("accept_in_arrival", False)
     turn_in_on_defeat = profile.get("turn_in_on_defeat", False)
     arrival_report = profile.get("arrival_report", False)
-    if any(type(flag) is not bool for flag in (turn_in_on_move, public_move, turn_in_on_defeat, arrival_report)):
+    if any(
+        type(flag) is not bool
+        for flag in (turn_in_on_move, accept_in_arrival, public_move, turn_in_on_defeat, arrival_report)
+    ):
         raise ValueError("Automatic movement and defeat settings must be boolean")
 
     if type(turn_in_on_interaction) is not bool:
@@ -1750,10 +1770,33 @@ def parse_mission(profile, previous_mission_id):
         or npc is not None
         or (turn_in_npc is not None and turn_in_npc.scene_class != scene_class)
         or not prerequisites
-        or can_abandon
+        or (can_abandon and not accept_in_arrival)
         or "client_accept" in profile
     ):
         raise ValueError("A private walking mission requires an automatic predecessor and movement objective")
+    if accept_in_arrival and (
+        not turn_in_on_move
+        or len(prerequisites) != 1
+        or npc is not None
+        or "turn_in_npc" in profile
+        or start_professions
+        or public_move
+        or turn_in_on_defeat
+        or arrival_report
+        or turn_in_on_interaction
+        or action.keys() - {"position", "radius", "requires_interaction"}
+        or profile.keys()
+        & {
+            "client_accept",
+            "pickup_prerequisite",
+            "choice_prerequisite",
+            "transfer_profession",
+            "public_transfer",
+            "move_recipient",
+            "enter_scene_on_turn_in",
+        }
+    ):
+        raise ValueError("A manual private walk requires one predecessor and no other contact or admission mode")
     if public_move and (
         area is None
         or action.keys() - {"position", "radius", "requires_interaction"}
@@ -1920,6 +1963,7 @@ def parse_mission(profile, previous_mission_id):
         arrival_scene=destination_on_arrival,
         visit_before_speech=visit_before_speech,
         turn_in_on_move=turn_in_on_move,
+        accept_in_arrival=accept_in_arrival,
         turn_in_on_public_move=public_move,
         turn_in_on_defeat=turn_in_on_defeat,
         arrival_report=arrival_report,

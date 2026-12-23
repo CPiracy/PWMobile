@@ -8,7 +8,14 @@ from protocol.fixture_fields import integer, scalar_fields
 
 from pwm.db import missions as mission_store
 from pwm.game.global_game import LEAVE_COPY_SCENE, Scene, SceneNpc
-from pwm.game.global_missions import ACCEPTED, TURNED_IN, WAIT_ENTER_COPY_SCENE
+from pwm.game.global_missions import (
+    ACCEPTED,
+    MISSION_ABANDON,
+    MISSION_ABANDON_RESULT,
+    TURNED_IN,
+    WAIT_ENTER_COPY_SCENE,
+    parse_missions,
+)
 from pwm.game.global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance
 from pwm.game.navigation import PoleGrid
 
@@ -254,3 +261,156 @@ class ArrivalWalkTest(unittest.TestCase):
                 self.barrier(client)
                 self.assertEqual(game.role("local", first)["scene_class"], SOURCE)
                 self.assertEqual(self.state(game, second), ([TURNED_IN, ACCEPTED, None], 11))
+
+    def test_manual_private_walk_acceptance_and_reentry(self):
+        """Require explicit owner acceptance after arrival and allow lawful private reentry."""
+        floor = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+        ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 3.0, 0.5, 0.0, 6, 1) + floor * 6)
+        source = Scene(SOURCE, tuple(SPAWN), ground=ground, require_ground_contact=True)
+        private = Scene(
+            PRIVATE, tuple(ENTRY), ground=ground, require_ground_contact=True, exit_to=SOURCE, arrival_only=True
+        )
+        quests = [
+            {"scene_class": SOURCE, "mission_id": PRIOR, "npc": NPC, "action": {"complete_on_accept": True}},
+            {
+                "scene_class": SOURCE,
+                "mission_id": ARRIVAL,
+                "npc": NPC,
+                "action": {"arrival_scene": PRIVATE},
+                "silver": 11,
+            },
+            {
+                "scene_class": PRIVATE,
+                "mission_id": REPORT,
+                "npc": None,
+                "prerequisite_id": ARRIVAL,
+                "action": {"position": REPORT_POINT, "radius": 0.2},
+                "turn_in_on_move": True,
+                "accept_in_arrival": True,
+                "can_abandon": True,
+                "silver": 7,
+            },
+            {
+                "scene_class": PRIVATE,
+                "mission_id": FRONT,
+                "npc": None,
+                "prerequisite_id": REPORT,
+                "action": {"position": FRONT_POINT, "radius": 0.2},
+                "turn_in_on_move": True,
+                "accept_in_arrival": True,
+                "silver": 13,
+            },
+        ]
+        options = {"extra_scenes": (private,), "quest": quests, "starting_stats": fixture.LAB_STARTING_STATS}
+        with self.serve(source, **options) as (web, game):
+            with self.connect(game, self.ticket(web, fixture.OTHER_KEY)[1]) as witness:
+                self.take(witness, 10003)
+                other = self.create(witness, "ManualWitness", profession=1)
+                self.assignment(witness, other, SOURCE)
+                self.arrive(witness)
+                self.assignment(witness, other, PRIVATE)
+            with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                role = self.create(client, "ManualArrival", profession=1)
+                self.assertNotEqual(role, private.instance)
+                self.assignment(client, role, SOURCE)
+                self.arrive(client)
+                self.assignment(client, role, PRIVATE)
+                self.assertEqual(self.state(game, role), ([TURNED_IN, None, None], 11))
+                client.send(13032, position(REPORT_POINT))
+                self.barrier(client)
+                self.assertEqual(self.state(game, role), ([TURNED_IN, None, None], 11))
+                client.send(LEAVE_COPY_SCENE)
+                self.assignment(client, role, SOURCE)
+                client.send(11257, integer(1, REPORT))
+                self.assertEqual(self.reply(client, 10482), {2: 0})
+                client.send(11385, integer(1, FRONT))
+                self.barrier(client)
+                self.assertEqual(game.role("local", role)["scene_class"], SOURCE)
+                client.send(11385, integer(1, REPORT))
+                self.assignment(client, role, PRIVATE)
+                self.assertEqual(self.state(game, role), ([TURNED_IN, None, None], 11))
+                self.assertIsNone(game.change_mission("local", role, game.missions[REPORT], commit=False))
+                self.assertIsNone(
+                    game.change_mission(
+                        "local",
+                        role,
+                        game.missions[REPORT],
+                        commit=False,
+                        contact_scene=replace(private, instance=role + 1),
+                    )
+                )
+                self.assertIsNone(
+                    game.change_mission(
+                        "second",
+                        role,
+                        game.missions[REPORT],
+                        commit=False,
+                        contact_scene=replace(private, instance=role),
+                    )
+                )
+                client.send(11257, integer(1, FRONT))
+                self.assertEqual(self.reply(client, 10482), {2: 0})
+                client.send(11257, integer(1, REPORT))
+                self.assert_mission_entry(self.reply(client, 10482)[1], REPORT, ACCEPTED)
+                client.send(11257, integer(1, REPORT))
+                self.assertEqual(self.reply(client, 10482), {2: 0})
+                client.send(12895, integer(1, REPORT))
+                self.assertEqual(self.reply(client, 12550), {1: REPORT, 2: 0})
+                self.assertEqual(self.state(game, role), ([TURNED_IN, ACCEPTED, None], 11))
+                client.send(LEAVE_COPY_SCENE)
+                self.assignment(client, role, SOURCE)
+                client.send(11385, integer(1, REPORT))
+                self.assignment(client, role, PRIVATE)
+                client.send(MISSION_ABANDON, integer(1, REPORT))
+                self.assertEqual(self.reply(client, MISSION_ABANDON_RESULT), {1: REPORT, 2: 1})
+                self.assertEqual(self.state(game, role), ([TURNED_IN, None, None], 11))
+                client.send(11257, integer(1, REPORT))
+                self.assert_mission_entry(self.reply(client, 10482)[1], REPORT, ACCEPTED)
+                client.send(13032, position(REPORT_POINT))
+                self.barrier(client)
+                self.assertEqual(self.state(game, role), ([TURNED_IN, TURNED_IN, None], 18))
+                client.send(LEAVE_COPY_SCENE)
+                self.assignment(client, role, SOURCE)
+                client.send(11385, integer(1, REPORT))
+                self.barrier(client)
+                self.assertEqual(game.role("local", role)["scene_class"], SOURCE)
+                client.send(11385, integer(1, FRONT))
+                self.assignment(client, role, PRIVATE)
+                client.send(11257, integer(1, FRONT))
+                self.assert_mission_entry(self.reply(client, 10482)[1], FRONT, ACCEPTED)
+                client.send(13032, position(FRONT_POINT))
+                self.barrier(client)
+                self.assertEqual(self.state(game, role), ([TURNED_IN, TURNED_IN, TURNED_IN], 31))
+                self.assertEqual(self.state(game, other), ([TURNED_IN, None, None], 11))
+                client.send(12895, integer(1, FRONT))
+                self.assertEqual(self.reply(client, 12550), {1: FRONT, 2: 0})
+
+    def test_manual_private_walk_rejects_incompatible_profile(self):
+        """Reject mixed admission modes and incompatible predecessors."""
+        prior = {"scene_class": SOURCE, "mission_id": PRIOR, "npc": NPC, "action": {"complete_on_accept": True}}
+        arrival = {"scene_class": SOURCE, "mission_id": ARRIVAL, "npc": NPC, "action": {"arrival_scene": PRIVATE}}
+        walk = {
+            "scene_class": PRIVATE,
+            "mission_id": REPORT,
+            "npc": None,
+            "prerequisite_id": ARRIVAL,
+            "action": {"position": REPORT_POINT, "radius": 0.2},
+            "turn_in_on_move": True,
+            "accept_in_arrival": True,
+        }
+        for update in (
+            {"accept_in_arrival": 1},
+            {"turn_in_on_move": False},
+            {"npc": NPC},
+            {"turn_in_npc": NPC},
+            {"prerequisite_any_of": [PRIOR, ARRIVAL]},
+            {"prerequisite_id": PRIOR},
+            {"client_accept": {}},
+            {"pickup_prerequisite": {}},
+            {"choice_prerequisite": ARRIVAL},
+        ):
+            with self.subTest(update=update), self.assertRaises(ValueError):
+                parse_missions([prior, arrival, walk | update])
+        with self.assertRaises(ValueError):
+            parse_missions([prior, arrival | {"auto_accept_next": REPORT}, walk])

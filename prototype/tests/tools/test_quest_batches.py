@@ -150,6 +150,78 @@ def test_survey_requires_a_checked_pickup_and_departure(direct, event):
         infer_offer(goal, (2, 7), departure, independent=False, conditions={"client_steps": [889]})
 
 
+@pytest.mark.parametrize(("script", "event"), [(-1, -1), (76, 890)])
+def test_private_walk_requires_manual_acceptance_and_a_mounted_point(direct, script, event):
+    """Keep local walk authorization separate from a real arrival and movement.
+
+    Args:
+        direct: Numeric fields of a manual mission.
+        script: Optional controller of the private scene.
+        event: Optional matching arrival marker.
+    """
+    goal = Goal(ids=[890], kind="reach", pay="local", radius=0.5)
+    fields = direct | {
+        f"{prefix}{suffix}": "-1"
+        for prefix in ("Acept", "Comit")
+        for suffix in ("NpcDataID", "NpcSceneID", "PosX", "PosY", "PosZ")
+    }
+    fields.update(AutoComit="1", IsCanAbandon="1", TarNpcDataID0="-1", ScriptID=str(script), EventTriggerID=str(event))
+    approval = {"accept_in_arrival": True}
+    offer = infer_offer(goal, (2, 5), fields, independent=False, conditions=approval)
+    assert offer.accept_in_arrival and offer.turn_in_on_move and not offer.automatic_from
+    assert offer_action(goal, offer) == {"reach": {"point": "target", "radius": 0.5, "requires_interaction": False}}
+    for edit in (
+        {"ComitNpcDataID": "45"},
+        {"AutoAccept": "1"},
+        {"AutoComit": "0"},
+        {"TarPosIsFly0": "1"},
+        {"EventTriggerID": "892"},
+        {"TarNpcSceneID0": "-1"},
+        {"TarNpcDataID0": "42"},
+        {"LogicID1": "43"},
+        {"TarPosX0": "-1", "TarPosY0": "-1", "TarPosZ0": "-1"},
+    ):
+        with pytest.raises(ValueError):
+            infer_offer(goal, (2, 5), fields | edit, independent=False, conditions=approval)
+    with pytest.raises(ValueError):
+        infer_offer(goal, (2, 5), fields, independent=False)
+    with pytest.raises(ValueError):
+        infer_offer(goal, (2, 5), fields, independent=True, conditions=approval)
+
+
+@pytest.mark.parametrize("mistake", ["other_event", "wrong_copy_script", "unrelated_portal", "public_parent"])
+def test_private_walk_requires_its_predecessor_and_scene_script(tmp_path, mistake):
+    """Prevent unrelated portals, events and controllers from completing a mission.
+
+    Args:
+        tmp_path: Directory for synthetic scene and controller data.
+        mistake: Which source reference to change after checking a valid route.
+    """
+    from types import SimpleNamespace
+
+    from pwm.config.mission_rules import validate_walk_source
+
+    root = tmp_path / "UpdateResPackage/ResData/test/Table"
+    root.mkdir(parents=True)
+    (root / "SceneClass_JD.txt").write_text("Id\tCopySceneID\n6\t51\n")
+    (root / "CopyScene_JD.txt").write_text("Id\tScriptID\n51\t9\n")
+    parent = {"action": {"arrival_scene": 6}}
+    target = {"TarNpcSceneID0": "6"}
+    rule = SimpleNamespace(script_id=9, event_id=7001)
+    validate_walk_source(tmp_path, 7001, parent, target, rule)
+    if mistake == "other_event":
+        rule.event_id = 7002
+    elif mistake == "wrong_copy_script":
+        rule.script_id = 10
+    elif mistake == "unrelated_portal":
+        target["TarNpcSceneID0"] = "7"
+    else:
+        parent = {"action": {}, "turn_in_on_public_move": True, "scene_class": 6}
+        rule.event_id = rule.script_id = None
+    with pytest.raises(ValueError):
+        validate_walk_source(tmp_path, 7001, parent, target, rule)
+
+
 def test_chains_are_order_independent_and_stop_at_failed_edges():
     """Resolve children only after a reachable parent with no branch ambiguity."""
     graph = {

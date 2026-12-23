@@ -10593,7 +10593,8 @@ class GameHandler(BaseRequestHandler):
         if quest is None:
             reason = "mission_not_found"
         elif not self.scene_acknowledged or (
-            (quest.transfers_on_accept or quest.turn_in_on_public_move) and self.role_selection_pending
+            (quest.transfers_on_accept or quest.turn_in_on_public_move or quest.accept_in_arrival)
+            and self.role_selection_pending
         ):
             reason = "scene_not_ready"
         else:
@@ -10605,7 +10606,15 @@ class GameHandler(BaseRequestHandler):
             )
             client_accept = not commit and quest.client_accept is not None and self.scene.class_id == quest.scene_class
             starter = not commit and quest.start_professions and self.scene.class_id == quest.scene_class
-            if near_npc or client_accept or starter:
+            arrival_accept = (
+                not commit
+                and quest.accept_in_arrival
+                and self.scene.arrival_only
+                and self.scene.class_id == quest.scene_class
+                and self.scene.instance == self.role_id
+                and self.server.active_handler(self.account, self.role_id) is self
+            )
+            if near_npc or client_accept or starter or arrival_accept:
                 if commit and quest.countdown_seconds and self.mission_timer_due(self.server.world.clock()):
                     self.sync_missions()
                 if not quest.transfers_on_accept:
@@ -10614,7 +10623,7 @@ class GameHandler(BaseRequestHandler):
                         self.role_id,
                         quest,
                         commit=commit,
-                        contact_scene=self.scene if quest.turn_in_on_public_move else None,
+                        contact_scene=self.scene if quest.turn_in_on_public_move or arrival_accept else None,
                     )
                 else:
                     try:
@@ -10829,6 +10838,7 @@ class GameHandler(BaseRequestHandler):
             or quest.reach_level is not None
             or quest.pay_silver is not None
             or quest.client_accept is not None
+            or quest.accept_in_arrival
             or quest.start_professions
         ):
             self.reply(MISSION_STATE, mission_target_state(quest.mission_id, ACCEPTED))
@@ -18221,13 +18231,19 @@ class GlobalGameServer(ThreadingTCPServer):
             return self.can_restore_arrival(database, role, scene)
         quest = self.missions.get(mission_id)
         if quest is not None and quest.arrival_continuation:
+            stage = mission_stage(database, role["id"], mission_id)
             return (
                 quest.scene_class == scene.class_id
                 and role["scene_class"] == scene.exit_to
                 and role["hp"] != 0
                 and quest.prerequisite_met(database, role["id"])
-                and mission_stage(database, role["id"], mission_id)
-                in ((ACCEPTED, COMPLETED) if quest.arrival_report else (ACCEPTED,))
+                and (
+                    stage == ACCEPTED
+                    or quest.arrival_report
+                    and stage == COMPLETED
+                    or quest.accept_in_arrival
+                    and stage is None
+                )
             )
         return (
             quest is not None
@@ -18306,13 +18322,17 @@ class GlobalGameServer(ThreadingTCPServer):
                     origin = current
                     if origin["scene_instance"] is None:
                         origin = dict(origin, scene_instance=self.scenes[origin["scene_class"]].instance)
+                    receipt_mission = self.missions[arrival_mission_id]
+                    receipt_id = (
+                        receipt_mission.prerequisites[0] if receipt_mission.accept_in_arrival else arrival_mission_id
+                    )
                     mission_store.record_arrival(
                         database,
                         role["id"],
-                        arrival_mission_id,
+                        receipt_id,
                         scene.class_id,
                         origin,
-                        stage=mission_stage(database, role["id"], arrival_mission_id),
+                        stage=mission_stage(database, role["id"], receipt_id),
                     )
             if practice_lobby is not None:
                 admission = practice_lobby.practice_admission
@@ -19673,6 +19693,11 @@ class GlobalGameServer(ThreadingTCPServer):
         """
         if (from_move or from_defeat) and database is None:
             raise ValueError("A private mission requires the action transaction")
+        if not commit and quest.accept_in_arrival:
+            account = self.world.account_for_session(account_id)
+            handler = self.active_handler(account, role_id) if account is not None else None
+            if handler is None or handler.scene is not contact_scene or handler.role_selection_pending:
+                return None
         with self.world.transaction(write=True) if database is None else nullcontext(database) as database:
             role = owned_role(database, account_id, role_id)
             if role is None:
@@ -19798,6 +19823,22 @@ class GlobalGameServer(ThreadingTCPServer):
             if quest.mission_id == self.mount_spirit_mission and role["level"] < spirit.MIN_LEVEL:
                 return None
             if not commit:
+                if quest.accept_in_arrival and (
+                    contact_scene is None
+                    or not contact_scene.arrival_only
+                    or role["scene_class"] != quest.scene_class
+                    or contact_scene.class_id != quest.scene_class
+                    or contact_scene.instance != role_id
+                    or role["scene_instance"] != role_id
+                    or role["hp"] == 0
+                    or not self.can_restore_arrival(database, role, self.scenes[quest.scene_class])
+                    or not valid_position(tuple(role[axis] for axis in "xyz"))
+                    or not contact_scene.accepts_saved_position(
+                        tuple(role[axis] for axis in "xyz"), role["ground_profile"]
+                    )
+                    or not quest.prerequisite_met(database, role_id)
+                ):
+                    return None
                 if quest.start_professions and (
                     role["profession"] not in quest.start_professions
                     or role["scene_class"] != quest.scene_class

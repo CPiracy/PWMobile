@@ -199,6 +199,19 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
         return offer
     if goal.kind not in ACTIONS:
         raise ValueError("other_mechanic")
+    if conditions.get("grounded_if_unspecified"):
+        if (
+            goal.kind != "reach"
+            or independent
+            or set(conditions) != {"grounded_if_unspecified", "automatic_from"}
+            or not public_report_walk_npcs(pair, row, grounded_if_unspecified=True)
+        ):
+            raise ValueError("unverified_grounded_walk")
+        offer = Offer(reach_point="target", **conditions)
+        if len(offer.automatic_from or ()) != 1 or offer.automatic_from[0].column != "NextMisID0":
+            raise ValueError("unverified_grounded_walk")
+        offer_action(goal, offer)
+        return offer
     if conditions.get("accept_in_arrival"):
         if independent or pair != (2, 5) or not private_walk_shape(row):
             raise ValueError("unverified_private_walk")

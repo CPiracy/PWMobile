@@ -44,6 +44,7 @@ LOCAL_FIELDS = {
     "client_accept",
     "move_recipient",
     "accept_at_report",
+    "grounded_if_unspecified",
 }
 
 
@@ -483,6 +484,15 @@ def resolve_routes(
         if settings:
             if settings.model_fields_set - LOCAL_FIELDS:
                 raise ValueError(f"Only missing local conditions may be configured for mission {key}")
+            if settings.grounded_if_unspecified and (
+                settings.model_fields_set != {"grounded_if_unspecified"}
+                or route.source != "automatic"
+                or route.blocked
+                or len(route.parents) != 1
+                or route.fields != {"automatic_from": [{"mission_id": route.parents[0], "column": "NextMisID0"}]}
+                or catalog[key][2] != (12, 5)
+            ):
+                raise ValueError(f"An unspecified ground walk requires one catalog letter successor for mission {key}")
             if settings.escort:
                 if settings.model_fields_set != {"escort"}:
                     raise ValueError(f"A rescue requires its full mounted route for mission {key}")

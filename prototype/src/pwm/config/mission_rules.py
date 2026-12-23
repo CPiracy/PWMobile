@@ -177,6 +177,7 @@ class Dependencies(Model):
     reviewed_dialogue: bool = False
     report_only_dialogue: bool = False
     public_transfer: bool = False
+    grounded_if_unspecified: bool = False
     prerequisite_id: MissionId | None = None
     turn_in_trigger: Literal[3, 11] | None = None
     prerequisite_any_of: Annotated[DistinctMissionIds, Field(min_length=1)] | None = None
@@ -380,6 +381,27 @@ class Rule(Dependencies):
             or not MissionAccess.parse(self.access, self.mission_id)
         ):
             raise ValueError("Mission access requires an explicit manual offer")
+        if self.grounded_if_unspecified and (
+            not isinstance(self.action, ReachAction)
+            or self.action.reach.point != "target"
+            or self.action.reach.requires_interaction
+            or self.action.reach.target_kind != "area"
+            or self.action.reach.target_height is not None
+            or len(self.automatic_from or ()) != 1
+            or self.automatic_from[0].column != "NextMisID0"
+            or self.model_dump(exclude_defaults=True).keys()
+            - {
+                "mission_id",
+                "limit_id",
+                "logic_id",
+                "bonus_id",
+                "action",
+                "grounded_if_unspecified",
+                "automatic_from",
+                "fallback_reward",
+            }
+        ):
+            raise ValueError("An unspecified ground walk requires one mounted automatic report route")
         if self.escort:
             allowed = {
                 "limit_id",
@@ -1027,6 +1049,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         root,
         catalog,
         {key: rows[key] | placements[key] | triggers[key] for key in walk_report_ids},
+        grounded_if_unspecified={key for key, rule in selected.items() if rule.grounded_if_unspecified},
     )
     event_fields = {key: rows[key] | placements[key] | triggers[key] for key in dialogue_ids}
     dialogue_shapes = {
@@ -1182,6 +1205,13 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         )
         if extended_walk:
             supported_types = (*supported_types, catalog[key][2])
+        if rule.grounded_if_unspecified and (
+            not extended_walk
+            or len(parents) != 1
+            or rule.automatic_from[0].mission_id != parents[0]
+            or resolved[parents[0]].get("action") != {"read_message": True}
+        ):
+            raise ValueError(f"Unverified grounded letter walk for mission {key}")
         if rule.portal_entry:
             supported_types = ((3, 7),)
         if rule.report_only_dialogue:
@@ -1375,6 +1405,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
                         isinstance(rule.action, (Immediate, MountRide, ReachLevel, PaySilver))
                         or automatic_dialogue
                         or arrival_continuation
+                        or (extended_walk and rule.grounded_if_unspecified)
                     )
                 )
             )
@@ -1532,7 +1563,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         ):
             raise ValueError(f"Unverified public walk report scene for mission {key}")
         flight = ("AceptIsFly", "TarPosIsFly0") if rule.portal_entry else ("AceptIsFly", "ComitIsFly", "TarPosIsFly0")
-        if any(int(placement[field]) for field in flight):
+        if any(int(placement[field]) != (-1 if rule.grounded_if_unspecified else 0) for field in flight):
             raise ValueError(f"Unsupported flying objective for mission {key}")
         if arrival_continuation and (city not in scenes or not scenes[city].arrival_only):
             raise ValueError(f"Mission {key} requires a private arrival scene")
@@ -1694,6 +1725,13 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
                 personal=personal,
                 correct_height=rule.correct_contact_height in ("delivery", "both"),
             )
+        if rule.grounded_if_unspecified and (
+            not delivery
+            or "data_id" not in delivery
+            or scenes[city].ground.in_water(delivery["position"])
+            or not scenes[city].accepts_entry_position(delivery["position"], scenes[city].ground_profile)
+        ):
+            raise ValueError(f"Unverified grounded letter report for mission {key}")
         if rule.open_at_delivery:
             if "data_id" not in delivery:
                 raise ValueError(f"Missing delivery actor for mission {key}")
@@ -1952,11 +1990,12 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
                 if len(heights) != 1 or abs(y - reach.target_height) > 2 * ground.step:
                     raise ValueError(f"Invalid authored objective height for mission {key}")
                 point = [x, heights.pop(), z]
-            point = (
-                public_walk_point(key, scenes[city], point, reach.radius)
-                if public_walk
-                else grounded_objective(key, city, point, ground)
-            )
+            if not rule.grounded_if_unspecified:
+                point = (
+                    public_walk_point(key, scenes[city], point, reach.radius)
+                    if public_walk
+                    else grounded_objective(key, city, point, ground)
+                )
             if extended_walk and (
                 ground.in_water(point)
                 or not ground.on_surface(point)

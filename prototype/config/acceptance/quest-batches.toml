@@ -104,7 +104,8 @@ portal_entry = true
 # and dialogue groups. Reading and claiming the reward are separate actions.
 # Pair the coastal and merchant invitations with reports in their regions.
 [conditions.1902]
-prerequisite_id = 4343
+# Use the scholar's terrace, on the same navigable layer as the follow-up.
+prerequisite_id = 4537
 [conditions.2148]
 prerequisite_id = 4538
 [conditions.2154]
@@ -277,3 +278,16 @@ self_event_missions = [672, 7501, 7517, 7529, 7564, 7602, 7624, 7630, 7652, 7659
 7705 = 7704
 7707 = 7706
 7709 = 7708
+
+# Interpret absent flight hints as ground movement for reviewed stationary letter routes.
+[conditions.1903]
+grounded_if_unspecified = true
+
+[conditions.1916]
+grounded_if_unspecified = true
+
+[conditions.2149]
+grounded_if_unspecified = true
+
+[conditions.2155]
+grounded_if_unspecified = true

@@ -2,16 +2,24 @@
 
 import csv
 import json
+import struct
 
 import pytest
 from compile_quest_balance import Goal
 from compile_quest_batches import infer_offer
+from test_mission_letters import change_field
+from test_mission_letters import letters as letters
 from test_profession_starts import add_synthetic_continuation, setup_guide_deliveries
 from test_profession_starts import world as world
 
-from pwm.config.mission_walk_reports import public_report_walk_npcs
+from pwm.config.mission_catalog import read_mission_links
+from pwm.config.mission_dialogues import additional_conversation_checks
+from pwm.config.mission_rules import Rule, load_continuations
+from pwm.config.mission_walk_reports import public_report_walk_npcs, verify_public_walk_reports
 from pwm.config.world import game_options
+from pwm.game.global_game import Scene
 from pwm.game.global_missions import parse_missions
+from pwm.game.navigation import PoleGrid
 
 
 def fields(automatic=False):
@@ -89,6 +97,239 @@ def test_linked_manual_or_automatic_walk_report_shape(pair):
 def test_walk_report_does_not_skip_other_conditions(field, value):
     """Reject moving actors, a different target, flight and other actions."""
     assert public_report_walk_npcs((3, 5), fields() | {field: value}) is None
+
+
+def unspecified_fields():
+    """Represent the absent movement hint without supplying a new coordinate."""
+    return fields(True) | {name: "-1" for name in ("AceptIsFly", "ComitIsFly", "TarPosIsFly0")}
+
+
+def test_unspecified_movement_requires_an_explicit_automatic_local_approval():
+    """All three original hints must be absent and the handoff must be explicit."""
+    row = unspecified_fields()
+    goal = Goal(ids=[123], kind="reach", pay="local", radius=0.5)
+    edge = {"automatic_from": [{"mission_id": 122, "column": "NextMisID0"}]}
+    assert public_report_walk_npcs((12, 5), row) is None
+    assert public_report_walk_npcs((12, 5), row, grounded_if_unspecified=True) == (52,)
+    with pytest.raises(ValueError):
+        infer_offer(goal, (12, 5), row, independent=False, conditions=edge)
+    offer = infer_offer(goal, (12, 5), row, independent=False, conditions=edge | {"grounded_if_unspecified": True})
+    assert offer.grounded_if_unspecified and offer.reach_point == "target"
+    assert offer.correct_contact_height is None
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("AceptIsFly", "0"),
+        ("TarPosIsFly0", "1"),
+        ("ComitIsFly", "0"),
+        ("AutoAccept", "0"),
+        ("TarNpcDataID0", "52"),
+        ("EventTriggerID", "123"),
+    ],
+)
+def test_unspecified_approval_does_not_hide_other_numeric_shapes(field, value):
+    """The author switch cannot authorize actual flight, NPC targets, or events."""
+    assert public_report_walk_npcs((12, 5), unspecified_fields() | {field: value}, grounded_if_unspecified=True) is None
+
+
+@pytest.fixture
+def grounded_letters(letters):
+    """Two letter successors share an actor but only one has the unspecified hint."""
+    for path in letters.glob("UpdateResPackage/ResData/*/Table/MisBase_JD.txt"):
+        with path.open(encoding="utf-8", newline="") as stream:
+            parent = next(csv.DictReader(stream, delimiter="\t"))
+        parent["IsCanAbandon"] = 0
+        first = parent | {
+            "Id": 502,
+            "MisType": 12,
+            "LogicType": 5,
+            "LogicID0": 5020,
+            "LimitID": 502,
+            "AutoAcceptTrigerType": 1,
+            "NextMisID0": 503,
+        }
+        later = first | {"Id": 503, "NextMisID0": -1}
+        other_parent = parent | {"Id": 601, "NextMisID0": 602, "LimitID": 601, "LogicID0": 6010}
+        other = first | {"Id": 602, "NextMisID0": 603, "LimitID": 602, "LogicID0": 6020}
+        write_rows(path, [parent, first, later, other_parent, other, later | {"Id": 603}])
+        with path.with_name("MisDictionary_JD.txt").open(encoding="utf-8", newline="") as stream:
+            dictionary = next(csv.DictReader(stream, delimiter="\t"))
+        write_rows(
+            path.with_name("MisDictionary_JD.txt"),
+            [
+                dictionary,
+                dictionary
+                | {k: v for k, v in unspecified_fields().items() if k in dictionary}
+                | {"Id": 502, "AceptDesc": 5021, "ComitDesc": 5022, "OptDesc": 5023},
+                dictionary | {"Id": 601, "AceptDesc": 6011, "ComitDesc": 6012, "OptDesc": 6013},
+                dictionary
+                | {k: v for k, v in fields(True).items() if k in dictionary}
+                | {"Id": 602, "AceptDesc": 6021, "ComitDesc": 6022, "OptDesc": 6023},
+            ],
+        )
+        with path.with_name("MisDialog_JD.txt").open(encoding="utf-8", newline="") as stream:
+            dialogue = list(csv.DictReader(stream, delimiter="\t"))
+        prompt = dialogue[0]
+        dialogue.extend([prompt | {"Id": 60110, "GroupID": 6011}, prompt | {"Id": 60120, "GroupID": 6012}])
+        for key in (502, 602):
+            dialogue.extend(
+                [
+                    prompt | {"Id": key * 100 + 10, "GroupID": key * 10 + 1},
+                    prompt | {"Id": key * 100 + 20, "GroupID": key * 10 + 2, "SpeakerType": 0, "SpeakerID": 52},
+                ]
+            )
+        dialogue.append(prompt | {"Id": 60230, "GroupID": 6023})
+        write_rows(path.with_name("MisDialog_JD.txt"), dialogue)
+        write_rows(
+            path.with_name("NpcAttr_JD.txt"),
+            [
+                {
+                    "Id": 52,
+                    "Level": 1,
+                    "ForceId": 1,
+                    "DialogRadius": 2,
+                    "DialogID": 500,
+                    "NpcType": 0,
+                    "CombatNPC": 1,
+                    "IsBoss": 0,
+                    "ScriptID": -1,
+                    "SkillstrategyIndex": -1,
+                    "MissionNpcFlag": 0,
+                    "DefaultSkillQueue": -1,
+                }
+            ],
+        )
+        write_rows(
+            path.with_name("NpcDialog_JD.txt"),
+            [{"Id": 500, **{f"MisID{index}": (502, 602)[index - 1] if index <= 2 else -1 for index in range(1, 101)}}],
+        )
+        placement = {
+            "Id": 700,
+            "DataID": 52,
+            "FlyDataID": 52,
+            "SceneID": 6,
+            "PosX": 25,
+            "PosY": 10,
+            "PosZ": 20,
+            "FlyStat": 0,
+            "CreateMisId": 501,
+            "CreateMisState": 1,
+            "RemoveMisId": 503,
+            "RemoveMisState": 4,
+            "QiYuTargetID": -1,
+            "CreatType": 0,
+            "NoCutOut": 0,
+            "FellowDistance": -1,
+            "FellowDir": -1,
+            "ForbidSceneType0": -1,
+            "ForbidSceneType1": -1,
+            "ForbidSceneType2": -1,
+            "MinCreateDate": -1,
+            "MaxCreateDate": -1,
+        }
+        write_rows(
+            path.with_name("ClientNpc_JD.txt"),
+            [placement, placement | {"Id": 701, "CreateMisId": 601, "RemoveMisId": 603}],
+        )
+    return letters
+
+
+def test_grounded_letter_approval_does_not_waive_the_shared_combat_actor(grounded_letters):
+    """Allow only the reviewed walk, even with another mission at the same actor."""
+    catalog = read_mission_links(grounded_letters)
+    rows = {502: unspecified_fields(), 602: fields(True)}
+    assert verify_public_walk_reports(grounded_letters, catalog, rows) == set()
+    assert verify_public_walk_reports(grounded_letters, catalog, rows, grounded_if_unspecified={502}) == {502}
+    denied = additional_conversation_checks(
+        grounded_letters, catalog, {502: (52,), 602: (52,)}, automatic=True, stationary_walks={502}
+    )
+    assert denied == {602: "dialogue_actor_condition"}
+
+
+@pytest.mark.parametrize("problem", ["ambiguous_placement", "inconsistent_optional_dialogue"])
+def test_grounded_letter_rejects_ambiguous_evidence(grounded_letters, problem):
+    """An optional group or actor reference must agree in all mounted languages."""
+    if problem == "ambiguous_placement":
+        for path in grounded_letters.glob("UpdateResPackage/ResData/*/Table/ClientNpc_JD.txt"):
+            with path.open(encoding="utf-8", newline="") as stream:
+                rows = list(csv.DictReader(stream, delimiter="\t"))
+            write_rows(path, rows + [rows[0] | {"Id": 702}])
+    else:
+        path = grounded_letters / "UpdateResPackage/ResData/EN/Table/MisDialog_JD.txt"
+        with path.open(encoding="utf-8", newline="") as stream:
+            rows = list(csv.DictReader(stream, delimiter="\t"))
+        write_rows(path, rows + [rows[0] | {"Id": 50230, "GroupID": 5023}])
+    assert not verify_public_walk_reports(
+        grounded_letters,
+        read_mission_links(grounded_letters),
+        {502: unspecified_fields()},
+        grounded_if_unspecified={502},
+    )
+
+
+@pytest.mark.parametrize("problem", [None, "wrong_parent_action", "unapproved", "off_surface"])
+def test_loader_keeps_grounded_letter_walk_and_exact_report(grounded_letters, problem):
+    """Auto-accept from the actual letter and preserve the original target and actor."""
+    floor = struct.pack("<IBBHH", 0, 1, 0, 1100 if problem == "off_surface" else 1000, 600)
+    ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 30.0, 30.0, 0.0, 60, 60) + floor * 3600)
+    scene = Scene(6, (10, 11 if problem == "off_surface" else 10, 10), ground=ground, require_ground_contact=True)
+    parent = {
+        "mission_id": 501,
+        "scene_class": 6,
+        "npc": None,
+        "action": {"read_message": True} if problem != "wrong_parent_action" else {"complete_on_accept": True},
+    }
+    rule = Rule(
+        mission_id=502,
+        limit_id=502,
+        logic_id=5020,
+        automatic_from=[{"mission_id": 501, "column": "NextMisID0"}],
+        grounded_if_unspecified=problem != "unapproved",
+        action={"reach": {"point": "target", "radius": 1, "requires_interaction": False}},
+    )
+    arguments = (grounded_letters, {502: rule}, {"501": {"experience": 1, "silver": 1}}, [parent], {6: scene})
+    if problem:
+        with pytest.raises(ValueError):
+            load_continuations(*arguments)
+        return
+    [mission] = load_continuations(*arguments)
+    assert parent["auto_accept_next"] == 502 and mission["prerequisite_any_of"] == [501]
+    assert mission["npc"] is None and mission["turn_in_npc"]["data_id"] == 52
+    assert mission["turn_in_npc"]["position"] == [25, 10, 20]
+    assert mission["action"]["position"] == [20, 10, 20]
+    assert not mission.get("turn_in_on_public_move")
+
+
+@pytest.mark.parametrize(
+    ("table", "column", "value", "key"),
+    [
+        ("ClientNpc", "CreateMisId", 601, 700),
+        ("ClientNpc", "CreateMisState", 2, 700),
+        ("ClientNpc", "RemoveMisId", 502, 700),
+        ("ClientNpc", "RemoveMisState", 1, 700),
+        ("ClientNpc", "PosY", 10.1, 700),
+        ("ClientNpc", "FlyStat", 1, 700),
+        ("ClientNpc", "FellowDistance", 1, 700),
+        ("NpcAttr", "DefaultSkillQueue", 73, 52),
+        ("NpcAttr", "ScriptID", 100, 52),
+        ("MisDictionary", "AutoBattleAfterSearch", 1, 502),
+        ("MisBase", "AutoSendMailContent", "A mailed item", 501),
+    ],
+)
+def test_grounded_letter_requires_exact_stationary_source(grounded_letters, table, column, value, key):
+    """Reject other lifetimes, movement, battle behavior and nonletter parents."""
+    change_field(grounded_letters, table, column, value, key=key)
+    assert (
+        verify_public_walk_reports(
+            grounded_letters,
+            read_mission_links(grounded_letters),
+            {502: unspecified_fields()},
+            grounded_if_unspecified={502},
+        )
+        == set()
+    )
 
 
 def write_rows(path, rows):

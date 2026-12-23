@@ -74,6 +74,23 @@ def test_automatic_links_retain_exact_column_and_reject_competing_triggers():
     assert competing[7].blocked and competing[8].blocked
 
 
+def test_grounded_if_unspecified_requires_direct_automatic_walk():
+    """The local ground assumption is tied to one primary automatic catalog edge."""
+    graph = {4: node(7), 7: (False, {}, (12, 5))}
+    settings = {"7": {"grounded_if_unspecified": True}}
+    plan = routes(graph, automatic={7}, conditions=settings)
+    assert plan[7].fields == {
+        "automatic_from": [{"mission_id": 4, "column": "NextMisID0"}],
+        "grounded_if_unspecified": True,
+    }
+    with pytest.raises(ValueError):
+        routes(graph, conditions=settings)
+    with pytest.raises(ValueError):
+        routes({4: node(NextMisID1=7), 7: graph[7]}, automatic={7}, conditions=settings)
+    with pytest.raises(ValueError):
+        routes({4: node(7), 7: node()}, automatic={7}, conditions=settings)
+
+
 def test_profession_is_bound_to_a_real_branch_column():
     """Distinguish a known profession gate from a missing gate and an ordinary link."""
     graph = {4: node(NextWuXiaMisID0=7, NextFaShiMisID0=8), 7: node(), 8: node()}

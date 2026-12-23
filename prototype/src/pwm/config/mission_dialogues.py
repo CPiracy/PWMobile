@@ -124,7 +124,7 @@ def mail_signals(root, keys):
     return rejected
 
 
-def additional_conversation_checks(root, catalog, contacts, *, automatic=False):
+def additional_conversation_checks(root, catalog, contacts, *, automatic=False, stationary_walks=frozenset()):
     """Check mounted conditions and ordinary peaceful contacts in expanded conversations.
 
     Args:
@@ -132,10 +132,13 @@ def additional_conversation_checks(root, catalog, contacts, *, automatic=False):
         catalog: Mission links and client flags.
         contacts: Candidate NPC data IDs by mission.
         automatic: Permit the acceptance UI hint for an automatic assignment.
+        stationary_walks: Explicit mission IDs with verified stationary letter actors.
 
     Returns:
         Rejected mission IDs with a specific evidence or condition reason.
     """
+    if not set(stationary_walks) <= contacts.keys() or (stationary_walks and not automatic):
+        raise ValueError("Stationary walks must be selected automatic contacts")
     if not contacts:
         return {}
     keys = set(contacts)
@@ -180,7 +183,7 @@ def additional_conversation_checks(root, catalog, contacts, *, automatic=False):
         if any(
             actors[npc]["NpcType"] != "0"
             or actors[npc]["ForceId"] != "1"
-            or actors[npc]["CombatNPC"] != "0"
+            or actors[npc]["CombatNPC"] not in (("0", "1") if key in stationary_walks else ("0",))
             or actors[npc]["IsBoss"] != "0"
             or int(actors[npc]["ScriptID"]) > 0
             or int(actors[npc]["SkillstrategyIndex"]) > 0

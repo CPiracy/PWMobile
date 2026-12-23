@@ -11353,6 +11353,7 @@ class GameHandler(BaseRequestHandler):
                 mission_id=pickup.pickup_mission_id,
                 target_index=target_index,
                 object_id=obj.object_id,
+                **({"local_action_id": obj.local_action_id} if obj.local_action_id is not None else {}),
             )
             diagnose_request(self.server, MISSION_STATE_REQUEST, accepted_transition="pickup_completed")
         else:

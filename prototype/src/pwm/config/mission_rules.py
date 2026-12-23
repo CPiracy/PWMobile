@@ -24,7 +24,7 @@ from pwm.config.mission_dialogues import (
     dialogue_membership,
     mounted_dialogue_events,
 )
-from pwm.config.mission_pickups import load_pickup_prerequisites
+from pwm.config.mission_pickups import PickupAction, load_pickup_prerequisites
 from pwm.config.mission_training import training_contacts, training_route
 from pwm.config.mission_workshop import workshop_contact
 from pwm.config.open_defeats import OpenDefeatType, defeat_catalog, verified_open_defeat
@@ -161,6 +161,7 @@ class Dependencies(Model):
     excluded_missions: DistinctMissionIds | None = None
     prerequisite_alternatives: Annotated[DistinctMissionIds, Field(min_length=2)] | None = None
     pickup_counts: PickupCounts | None = None
+    pickup_action: PickupAction | None = None
     client_steps: Annotated[DistinctMissionIds, Field(min_length=1)] | None = None
     automatic_from: Annotated[list[AutomaticLink], Field(min_length=1)] | None = None
     choice_prerequisite: MissionId | None = None
@@ -183,6 +184,8 @@ class Dependencies(Model):
         """
         if self.pickup_counts and (len(self.client_steps or []) != 1 or self.branch):
             raise ValueError("A pickup requires a single client step between ordinary missions")
+        if self.pickup_action is not None and not self.pickup_counts:
+            raise ValueError("A local pickup action requires explicit pickup approval")
         if self.choice_prerequisite is not None and (
             self.local_parents
             or self.prerequisite_alternatives
@@ -641,7 +644,15 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             raise ValueError(f"Unsupported automatic trigger for mission {key}")
     collection_steps = {key: rule.client_steps[0] for key, rule in selected.items() if rule.pickup_counts}
     pickups = (
-        load_pickup_prerequisites(root, {step: selected[key].pickup_counts for key, step in collection_steps.items()})
+        load_pickup_prerequisites(
+            root,
+            {step: selected[key].pickup_counts for key, step in collection_steps.items()},
+            actions={
+                step: selected[key].pickup_action
+                for key, step in collection_steps.items()
+                if selected[key].pickup_action
+            },
+        )
         if collection_steps
         else {}
     )
@@ -1200,7 +1211,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
                     or (
                         not giverless
                         and isinstance(rule.action, LootAction)
-                        and catalog[step_id][2] == (2, 9)
+                        and catalog[step_id][2] in ((2, 9), (4, 9))
                         and rows[step_id]["AutoComit"] == "0"
                         and contact(step_id, step, city, "Comit", scenes, actors, correct_height=True) == giver
                     )

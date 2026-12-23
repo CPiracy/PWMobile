@@ -2,8 +2,13 @@
 
 import math
 from collections import defaultdict
+from typing import Annotated, Literal
 
+from pydantic import Field
+
+from pwm.config.base import Model
 from pwm.config.mission_catalog import localized_rows, progress_counts
+from pwm.config.quests import DistinctIds
 
 _MISSION_FIELDS = (
     "MisType",
@@ -42,7 +47,14 @@ _OBJECT_FIELDS = (
 )
 
 
-def pickup_prerequisite(mission_id, counts, mission, placement, objects):
+class PickupAction(Model):
+    """Use a server-timed local action for an explicitly reviewed object group."""
+
+    action_id: Literal[20]
+    object_ids: Annotated[DistinctIds, Field(min_length=1)]
+
+
+def pickup_prerequisite(mission_id, counts, mission, placement, objects, *, action=None):
     """Match explicit target counts to distinct mounted pickup groups.
 
     Multi-target steps bind each target coordinate to exactly one Index group.
@@ -56,6 +68,7 @@ def pickup_prerequisite(mission_id, counts, mission, placement, objects):
         mission: Validated numeric mission source fields.
         placement: Validated mounted target coordinates and scene references.
         objects: Numeric PickItems records associated with this mission.
+        action: Explicit local timed action and its exact mounted object IDs.
 
     Returns:
         The server pickup prerequisite for the following mission.
@@ -94,18 +107,29 @@ def pickup_prerequisite(mission_id, counts, mission, placement, objects):
         raise ValueError(f"Pickup mission {mission_id} requires one target scene")
     (scene_class,) = scenes
 
+    if action is not None and set(action.object_ids) != objects.keys():
+        raise ValueError(f"Local pickup action does not match the objects for mission {mission_id}")
+    if action is not None and any(
+        int(row["IsAutoLife"]) not in (0, 1)
+        or (int(row["IsAutoLife"]) == 1 and not 0 < float(row["AutoLifeTime"]) < math.inf)
+        for row in objects.values()
+    ):
+        raise ValueError(f"Local pickup action has an invalid respawn setting for mission {mission_id}")
     groups = defaultdict(list)
     for object_id, row in sorted(objects.items()):
         index = int(row["Index"])
         position = [float(row[f"Pos{axis}"]) for axis in "XYZ"]
         radius = float(row["PickUpRadius"])
         seconds = float(row["PickUpTime"])
+        action_id = int(row["ActionId"])
+        valid_action = action_id <= 0 if action is None else action_id == action.action_id and seconds == 2
         if (
             object_id <= 0
             or index < 0
             or int(row["MissionID"]) != mission_id
             or int(row["SceneID"]) != scene_class
-            or any(int(row[field]) > 0 for field in ("TriggerId", "TriggerMisId", "ActionId", "QiYuTargetID"))
+            or any(int(row[field]) > 0 for field in ("TriggerId", "TriggerMisId", "QiYuTargetID"))
+            or not valid_action
             or int(row["FlyState"]) != 0
             or not all(map(math.isfinite, position))
             or position == [-1.0, -1.0, -1.0]
@@ -115,7 +139,10 @@ def pickup_prerequisite(mission_id, counts, mission, placement, objects):
             or seconds <= 0
         ):
             raise ValueError(f"Invalid pickup object {object_id} for mission {mission_id}")
-        groups[index].append({"object_id": object_id, "position": position, "radius": radius, "seconds": seconds})
+        entry = {"object_id": object_id, "position": position, "radius": radius, "seconds": seconds}
+        if action is not None:
+            entry["local_action_id"] = action.action_id
+        groups[index].append(entry)
     if len(groups) != len(anchors):
         raise ValueError(f"Missing or ambiguous pickup Index groups for mission {mission_id}")
 
@@ -142,7 +169,7 @@ def pickup_prerequisite(mission_id, counts, mission, placement, objects):
     return {"pickup_mission_id": mission_id, "scene_class": scene_class, "targets": targets}
 
 
-def load_pickup_prerequisites(root, counts):
+def load_pickup_prerequisites(root, counts, *, actions=None):
     """Load explicitly approved pickup targets from every available table version.
 
     Use matching displayed totals from the mounted dictionaries. Local
@@ -153,6 +180,7 @@ def load_pickup_prerequisites(root, counts):
         root: Mounted numeric catalog root.
         counts: Mapping from positive pickup mission IDs to 'cdn' or explicit
             fallback counts in mounted target order.
+        actions: Explicit per-mission local actions with their exact object IDs.
 
     Returns:
         Server prerequisite dictionaries indexed by pickup mission ID.
@@ -175,6 +203,9 @@ def load_pickup_prerequisites(root, counts):
         for key, values in counts.items()
     ):
         raise ValueError("Pickup approval requires positive mission IDs and explicit positive target counts")
+    actions = {key: PickupAction.model_validate(value) for key, value in (actions or {}).items()}
+    if actions.keys() - counts.keys():
+        raise ValueError("A local pickup action requires a selected pickup mission")
     if not counts:
         return {}
 
@@ -192,14 +223,26 @@ def load_pickup_prerequisites(root, counts):
     for key, fallback in counts.items():
         if key in mounted and (not mounted[key] or (fallback != "cdn" and list(fallback) != mounted[key])):
             raise ValueError(f"Conflicting pickup counter for mission {key}")
-        if fallback == "cdn" and key not in mounted:
+        if (fallback == "cdn" or key in actions) and key not in mounted:
             raise ValueError(f"Missing pickup counter for mission {key}")
         required[key] = mounted.get(key, fallback)
     rows = localized_rows(root, "PickItems", None, _OBJECT_FIELDS)
+    if actions:
+        action_objects = {object_id for action in actions.values() for object_id in action.object_ids}
+        presentation = localized_rows(
+            root, "PickItems", action_objects, ("EffectId", "SoundId", "DefaultEffectId", "DelayDestoryTime")
+        )
+        if any(
+            any(int(row[field]) > 0 for field in ("EffectId", "SoundId", "DefaultEffectId"))
+            or not -math.inf < float(row["DelayDestoryTime"]) <= 0
+            for row in presentation.values()
+        ):
+            raise ValueError("A local pickup action must not omit effects, sounds or delayed destruction")
     objects = {key: {} for key in ids}
     for object_id, row in rows.items():
         for key in ids.intersection((int(row["MissionID"]), int(row["TriggerMisId"]))):
             objects[key][object_id] = row
     return {
-        key: pickup_prerequisite(key, required[key], missions[key], targets[key], objects[key]) for key in sorted(ids)
+        key: pickup_prerequisite(key, required[key], missions[key], targets[key], objects[key], action=actions.get(key))
+        for key in sorted(ids)
     }

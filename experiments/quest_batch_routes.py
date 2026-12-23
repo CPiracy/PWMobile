@@ -7,12 +7,13 @@ from graphlib import CycleError, TopologicalSorter
 
 from compile_quest_balance import Offer
 from inspect_missing_missions import client_routes
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from pwm.config.base import Model, Name
 from pwm.config.mission_catalog import localized_rows, predecessor_links, profession_column
 from pwm.config.mission_choices import mounted_choice_routes
 from pwm.config.mission_dialogues import review_dialogue_events
+from pwm.config.mission_pickups import PickupAction
 from pwm.config.mission_rules import PickupCounts, review_catalog_turn_in_dialogues, travels_with_reporter
 from pwm.config.mission_training import training_route, training_script
 from pwm.config.open_defeats import OpenDefeatPolicy
@@ -53,8 +54,16 @@ class Admissions(Model):
     professions: dict[Name, Count] = Field(default_factory=dict)
     conditions: dict[IdKey, Offer] = Field(default_factory=dict)
     pickups: dict[IdKey, PickupCounts] = Field(default_factory=dict)
+    pickup_actions: dict[IdKey, PickupAction] = Field(default_factory=dict)
     practice: dict[IdKey, Practice] = Field(default_factory=dict)
     open_defeats: OpenDefeatPolicy | None = None
+
+    @model_validator(mode="after")
+    def consistent_pickup_actions(self):
+        """Require a separately approved pickup for every explicit local action."""
+        if self.pickup_actions.keys() - self.pickups.keys():
+            raise ValueError("A local pickup action requires approved pickup counts")
+        return self
 
     def remaining(self, offers):
         """Reapply approvals to a previous batch only if already active gates agree.
@@ -98,10 +107,13 @@ class Admissions(Model):
             ):
                 raise ValueError(f"Local practice conflicts with existing mission {key}")
         pickups = self.pickups.copy()
+        pickup_actions = self.pickup_actions.copy()
         for current in offers.values():
             for step in current.client_steps or ():
                 if str(step) in pickups and pickups.pop(str(step)) != current.pickup_counts:
                     raise ValueError(f"Local pickup count conflicts with active client step {step}")
+                if str(step) in pickup_actions and pickup_actions.pop(str(step)) != current.pickup_action:
+                    raise ValueError(f"Local pickup action conflicts with active client step {step}")
         dialogues = []
         for key in self.dialogue_events:
             current = offers.get(str(key))
@@ -146,6 +158,7 @@ class Admissions(Model):
         return self.model_copy(
             update={
                 "pickups": pickups,
+                "pickup_actions": pickup_actions,
                 "independent": roots,
                 "conditions": conditions,
                 "practice": practice,
@@ -302,7 +315,7 @@ def resolve_routes(catalog, rows, policy, configured, *, root=None, steps=None):
     server = set(configured) | rows.keys()
     bridges = client_routes(catalog, server, rows)
     if any(
-        int(key) not in catalog or not catalog[int(key)][0] or catalog[int(key)][2] not in ((2, 9), (3, 9))
+        int(key) not in catalog or not catalog[int(key)][0] or catalog[int(key)][2] not in ((2, 9), (3, 9), (4, 9))
         for key in policy.pickups
     ):
         raise ValueError("Local pickup counts require a mounted client collection step")
@@ -382,7 +395,10 @@ def resolve_routes(catalog, rows, policy, configured, *, root=None, steps=None):
             if len(sequence) != 1 or not (counts := policy.pickups.get(str(sequence[0]))):
                 route = replace(route, blocked="pickup_counts")
             else:
-                route = replace(route, fields=route.fields | {"pickup_counts": counts})
+                fields = route.fields | {"pickup_counts": counts}
+                if action := policy.pickup_actions.get(str(sequence[0])):
+                    fields["pickup_action"] = action.model_dump()
+                route = replace(route, fields=fields)
         elif steps is not None and any(
             int(steps[step].get(field, "0")) > 0
             for step in route.fields.get("client_steps", ())

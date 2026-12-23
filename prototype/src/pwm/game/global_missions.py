@@ -191,6 +191,7 @@ class PickupObject:
     object_id: int
     area: MissionArea
     seconds: float
+    local_action_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -232,15 +233,16 @@ class PickupPrerequisite:
         Returns:
             Stable identity for this target and current object definition.
         """
-        return repr(
-            (
-                self.scene_class,
-                target_index,
-                tuple(map(float, obj.area.position)),
-                float(obj.area.radius),
-                float(obj.seconds),
-            )
+        identity = (
+            self.scene_class,
+            target_index,
+            tuple(map(float, obj.area.position)),
+            float(obj.area.radius),
+            float(obj.seconds),
         )
+        if obj.local_action_id is not None:
+            identity += (obj.local_action_id,)
+        return repr(identity)
 
     def collected(self, database, role_id):
         """Find distinct object receipts matching the currently configured step.
@@ -306,19 +308,26 @@ def parse_pickup_prerequisite(config):
             raise ValueError("A pickup target requires enough distinct objects")
         objects = []
         for entry in entries:
-            if not isinstance(entry, dict) or entry.keys() != {"object_id", "position", "radius", "seconds"}:
+            if not isinstance(entry, dict) or entry.keys() - {"local_action_id"} != {
+                "object_id",
+                "position",
+                "radius",
+                "seconds",
+            }:
                 raise ValueError("A pickup object requires identity, area and time")
             object_id, seconds = entry["object_id"], entry["seconds"]
+            action_id = entry.get("local_action_id")
             if (
                 not positive_item_integer(object_id)
                 or object_id in known_objects
                 or type(seconds) not in (int, float)
                 or not 0 < seconds < 2**31
+                or ("local_action_id" in entry and (type(action_id) is not int or action_id != 20 or seconds != 2))
             ):
                 raise ValueError("Invalid or repeated pickup object")
             known_objects.add(object_id)
             area = parse_area(entry["position"], entry["radius"])
-            objects.append(PickupObject(object_id, area, seconds))
+            objects.append(PickupObject(object_id, area, seconds, action_id))
         result.append(PickupTarget(count, tuple(objects)))
     return PickupPrerequisite(mission_id, scene_class, tuple(result))
 

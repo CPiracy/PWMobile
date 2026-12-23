@@ -72,8 +72,16 @@ defeat_targets = [21003231]
 [pickups]
 277 = "cdn"
 328 = "cdn"
+3268 = "cdn"
 367 = "cdn"
+3297 = "cdn"
 3379 = "cdn"
+
+# The local two-second interaction implements the reviewed mounted action for
+# these three objects only. Every object still needs its own timed receipt.
+[pickup_actions.3297]
+action_id = 20
+object_ids = [273, 274, 275]
 
 # Explicitly reviewed ordinary defeats and three first defeat-drop counters.
 # Every candidate still requires a checked target, grounded contacts and an active predecessor.

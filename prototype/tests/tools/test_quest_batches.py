@@ -94,6 +94,23 @@ def test_hidden_conditions_are_not_contact_offers(direct, change):
         infer_offer(Goal(ids=[992], kind="speak", pay="local"), (4, 3), direct | change, independent=True)
 
 
+@pytest.mark.parametrize(
+    "flags,reason",
+    [
+        ((-1, -1, -1), "movement_unspecified"),
+        ((-1, 0, 0), "movement_unspecified"),
+        ((-1, 1, 0), "flight"),
+        ((0, 0, 1), "flight"),
+        ((0, 2, 0), "movement_invalid"),
+    ],
+)
+def test_unknown_movement_does_not_assert_flight(direct, flags, reason):
+    """Keep unknown movement pending without counting it as a flying objective."""
+    row = direct | dict(zip(("AceptIsFly", "ComitIsFly", "TarPosIsFly0"), flags, strict=True))
+    with pytest.raises(ValueError, match=f"^{reason}$"):
+        infer_offer(Goal(ids=[992], kind="speak", pay="local"), (4, 3), row, independent=True)
+
+
 def test_unlinked_side_contact_requires_specific_permission(direct):
     """Only permit a missing giver at an authorized standalone dialogue.
 

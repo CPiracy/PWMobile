@@ -286,8 +286,13 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
         or any(int(row[field]) > 0 for field in ("LogicID1", "LogicID2"))
     ):
         raise ValueError("script_or_secondary_action")
-    if any(int(row[field]) for field in ("AceptIsFly", "ComitIsFly", "TarPosIsFly0")):
+    movement = {int(row[field]) for field in ("AceptIsFly", "ComitIsFly", "TarPosIsFly0")}
+    if movement - {-1, 0, 1}:
+        raise ValueError("movement_invalid")
+    if 1 in movement:
         raise ValueError("flight")
+    if -1 in movement:
+        raise ValueError("movement_unspecified")
     if independent and pair[0] != 4:
         raise ValueError("special_entry")
     giver = int(row["AceptNpcDataID"])

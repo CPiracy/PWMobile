@@ -19,6 +19,9 @@ def objective_facts(objective):
     level = objective.get("level")
     if level and not level["reason"]:
         return "levels", {k: v for k, v in level.items() if v is not None}
+    letter = objective.get("letter")
+    if letter and letter["reason"] is None:
+        return "letters", {k: v for k, v in letter.items() if v is not None}
     rank = objective.get("cultivation")
     if rank and rank["status"] == "ready":
         return "ranks", {k: v for k, v in rank.items() if k not in {"status", "eligible_ranks"} and v is not None}
@@ -60,7 +63,7 @@ def write_review(path, baseline, package: Package, evidence):
     ):
         raise ValueError("Quest review requires matching pending and post-load sets")
     offers = {}
-    sections = {name: {} for name in ("drafts", "levels", "ranks", "speakers", "destinations")}
+    sections = {name: {} for name in ("drafts", "levels", "ranks", "speakers", "destinations", "letters", "areas")}
     for key in sorted(package.remaining):
         record, pending = evidence[key], package.pending[key]
         objective = record["objective"]
@@ -76,6 +79,18 @@ def write_review(path, baseline, package: Package, evidence):
         if fact := objective_facts(objective):
             name, values = fact
             sections[name][str(key)] = values
+        steps = [
+            {
+                "step": action["step"],
+                "logic_ids": action["logic_ids"],
+                "radii": [slot["radius"] for slot in action["slots"]],
+                "seconds": [slot["seconds"] for slot in action["slots"]],
+            }
+            for action in record["entry"].get("actions", ())
+            if action["known_area_action"]
+        ]
+        if steps:
+            sections["areas"][str(key)] = {"steps": steps}
 
     plan = package.plan.model_dump(exclude_unset=True)
     plan["offers"].update(offers)

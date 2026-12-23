@@ -6,6 +6,7 @@ from pathlib import Path
 
 from audit_quest_balance import report_missions
 from compile_quest_batches import SKIP_ACTION_PREFIXES
+from quest_actions import review_actions
 from quest_batch_report import Package, read_package
 from quest_dialogue_contacts import review_contacts
 from quest_draft_review import write_review
@@ -15,6 +16,7 @@ from pwm.config.base import read_json_profile
 from pwm.config.mission_catalog import localized_rows, read_mission_links
 from pwm.config.mission_cultivation import resolve_cultivation
 from pwm.config.mission_destinations import locate_mission_destinations
+from pwm.config.mission_letters import read_letter_sources
 
 
 def collect_evidence(package: Package, root):
@@ -38,6 +40,16 @@ def collect_evidence(package: Package, root):
     if ids - server or package.remaining - server:
         raise ValueError("Quest evidence requires known server mission IDs")
     configured = server - package.remaining
+    action_keys = {
+        step
+        for pending in package.pending.values()
+        for step in pending["dependency"]["fields"].get("client_steps", ())
+        if catalog[step][0] and catalog[step][2][1] == 14
+    }
+    actions = review_actions(root, action_keys, catalog=catalog)
+    letters = read_letter_sources(
+        root, {key for key in ids if package.goals[key].kind == "read_message"}, catalog=catalog
+    )
     references = localized_rows(
         root,
         "MisBase",
@@ -100,6 +112,7 @@ def collect_evidence(package: Package, root):
             "automatic_from": fields.get("automatic_from", []),
             "alternatives": alternatives,
             "client_steps": client_steps,
+            "actions": [{"step": step, **actions[step]} for step in client_steps if step in actions],
             "configured_parents": available,
             "missing_parents": missing,
             "automatic_sibling": sibling,
@@ -127,6 +140,8 @@ def collect_evidence(package: Package, root):
             objective["contact"] = contacts[key]
         if key in levels:
             objective["level"] = levels[key]
+        if key in letters:
+            objective["letter"] = letters[key]
         if key in ranks:
             objective["cultivation"] = ranks[key]
         binding_rejected = (

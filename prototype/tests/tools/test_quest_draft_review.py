@@ -5,9 +5,18 @@ import tomllib
 import pytest
 from compile_quest_balance import BalancePlan
 from quest_batch_report import Package
-from quest_draft_review import write_review
+from quest_draft_review import objective_facts, write_review
 
 from pwm.config.mission_rules import read_mission_rules
+
+
+def test_emit_only_confirmed_dialogue_groups():
+    """Withhold mail and unverified contactless shapes from the offline draft."""
+    assert objective_facts({"letter": {"reason": "mailbox_delivery"}}) is None
+    assert objective_facts({"letter": {"reason": None, "source": "quest_dialogue", "completion_group": 19}}) == (
+        "letters",
+        {"source": "quest_dialogue", "completion_group": 19},
+    )
 
 
 @pytest.fixture
@@ -63,6 +72,10 @@ def test_review_drafts_reserve_all_rewards_and_refuse_runtime_loading(bundle, tm
     """
     report, package, evidence = bundle
     before = package.plan.model_dump()
+    evidence[12]["entry"]["actions"] = [
+        {"step": 3, "known_area_action": False},
+        {"step": 7, "known_area_action": True, "logic_ids": [70], "slots": [{"radius": 3, "seconds": 0}]},
+    ]
     path = tmp_path / "review.toml"
     write_review(path, report, package, evidence)
     data = tomllib.loads(path.read_text(encoding="utf-8"))
@@ -70,6 +83,7 @@ def test_review_drafts_reserve_all_rewards_and_refuse_runtime_loading(bundle, tm
     assert set(data["drafts"]) == {"11", "12"}
     assert data["drafts"]["11"]["rule"]["bonus_id"] == 11
     assert data["drafts"]["11"]["reward"]["silver"] == 2
+    assert data["areas"] == {"12": {"steps": [{"step": 7, "logic_ids": [70], "radii": [3], "seconds": [0]}]}}
     step = data["drafts"]["12"]
     assert step["rule"]["action"] == {"countdown_seconds": 6}
     assert step["rule"]["fallback_reward"] == step["reward"]

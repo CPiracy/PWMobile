@@ -74,3 +74,36 @@ def test_pending_evidence_keeps_separate_reasons(monkeypatch):
     records[3]["dependency"]["blocked"] = "choice_unverified"
     records[3]["reason"] = "choice_unverified"
     assert evidence.collect_evidence(package, Path("unused"))[3]["checks"][1]["result"] == "not_checked"
+
+
+def test_review_orders_action_evidence_by_its_original_step(monkeypatch):
+    """Keep the original order and never promote an unresolved dialogue or action."""
+    catalog = {
+        1: (False, {"NextMisID0": 55}, (3, 3)),
+        55: (True, {"NextMisID0": 15}, (3, 14)),
+        15: (True, {"NextMisID0": 9}, (3, 14)),
+        9: (False, {}, (3, 3)),
+    }
+    goal = Goal(kind="read_message", pay="brief", ids=[9])
+    row = {
+        "goal": "read_message",
+        "reason": "letter_unverified",
+        "offer": None,
+        "dependency": {
+            "source": "client_steps",
+            "parents": [1],
+            "fields": {"client_steps": [55, 15]},
+            "blocked": "client_condition",
+        },
+    }
+    package = Package(SimpleNamespace(cultivation_fallback={}), {9: goal}, set(), set(), {9}, {9: row})
+    monkeypatch.setattr(evidence, "read_mission_links", lambda root: catalog)
+    monkeypatch.setattr(evidence, "localized_rows", lambda *a, **kw: {9: {"LogicID0": "55"}})
+    monkeypatch.setattr(
+        evidence, "review_actions", lambda root, ids, **kw: {k: {"status": "blocked"} for k in sorted(ids)}
+    )
+    monkeypatch.setattr(evidence, "read_letter_sources", lambda *a, **kw: {9: {"reason": "unsupported_shape"}})
+    record = evidence.collect_evidence(package, Path("unused"))[9]
+    assert [a["step"] for a in record["entry"]["actions"]] == [55, 15]
+    assert record["objective"]["letter"]["reason"] == "unsupported_shape"
+    assert record["checks"][-1]["result"] == "not_checked"

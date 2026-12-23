@@ -20108,6 +20108,24 @@ class GlobalGameServer(ThreadingTCPServer):
             and quest.prerequisite_met(database, role["id"])
         )
 
+    def saved_public_scene(self, database, role):
+        """Resolve the saved public line, including an unassigned initial spawn.
+
+        Args:
+            database: Transaction holding the role and any previous line assignment.
+            role: Stored character at the public contact.
+
+        Returns:
+            The configured scene or None if the saved assignment cannot be verified.
+        """
+        scene = self.scenes.get(role["scene_class"])
+        if scene is None or not scene.supports_public_return:
+            return None
+        instance = role["scene_instance"]
+        if instance is None:
+            return None if role_store.has_public_line(database, role["id"]) else scene
+        return scene if instance == scene.instance else self.public_line_scene(scene, instance)
+
     def temporary_contact_reached(self, database, role, quest, contact):
         """Check the actual position of a role-specific report actor before claiming or accepting.
 
@@ -20127,14 +20145,14 @@ class GlobalGameServer(ThreadingTCPServer):
         stage = mission_stage(database, role["id"], personal.mission_id)
         active = stage in (ACCEPTED, COMPLETED)
         position = personal.turn_in_npc.area.position if active else actor.position
-        scene = self.scenes[contact.scene_class]
+        scene = self.saved_public_scene(database, role)
         return (
             active == (quest.mission_id == personal.mission_id)
             and contact.area.position[::2] == position[::2]
-            and role["scene_class"] == contact.scene_class
-            and role["scene_instance"] == scene.instance
-            and role["ground_profile"] == scene.ground_profile
-            and role["hp"] != 0
+            and scene is not None
+            and scene.class_id == contact.scene_class
+            and bool(role["hp"])
+            and scene.accepts_saved_position(tuple(role[axis] for axis in "xyz"), role["ground_profile"])
             and scene.reaches_objective(tuple(role[axis] for axis in "xyz"), contact.area)
         )
 

@@ -2629,6 +2629,9 @@ def test_authored_fallback_reward_requires_missing_bonus_reference(world, tmp_pa
         (3, False, False, 39, "Missing prerequisite route"),
         (3, True, True, 39, "Independent NPC mission"),
         (7, True, False, 39, "Unsupported authored action"),
+        (7, False, True, 0, None),
+        (7, True, False, 0, "Unsupported authored action"),
+        (7, False, True, 52, "Unsupported authored action"),
         (3, True, False, 52, "Unsupported authored action"),
     ],
 )
@@ -2656,7 +2659,8 @@ def test_independent_npc_offers(world, tmp_path, logic_type, open_at_npc, linked
             parent = next(row for row in data if row[0] == "831")
             parent[header.index("NextMisID0")] = "-1"
         path.write_text("\n".join("\t".join(row) for row in [header, *data]) + "\n")
-    action = "countdown_seconds = 6" if logic_type == 12 else "complete_on_accept = true"
+    timed = logic_type == 12 or (logic_type == 7 and (linked or not target_id))
+    action = "countdown_seconds = 6" if timed else "complete_on_accept = true"
     if logic_type == 5:
         action = 'reach = { point = "target", radius = 0.5, requires_interaction = false }'
     world.game_mission_rules = tmp_path / "offers.toml"
@@ -2673,7 +2677,7 @@ def test_independent_npc_offers(world, tmp_path, logic_type, open_at_npc, linked
     assert offer.prerequisites == ((831,) if linked else ())
     assert offer.npc.data_id == offer.turn_in_npc.data_id == 39
     assert not offer.start_professions and not offer.turn_in_on_interaction
-    assert offer.countdown_seconds == (6 if logic_type == 12 else None)
+    assert offer.countdown_seconds == (6 if timed else None)
 
 
 @pytest.mark.parametrize("problem", [None, "no_swim", "dry", "wrong_script", "wrong_actor", "out_of_bounds"])

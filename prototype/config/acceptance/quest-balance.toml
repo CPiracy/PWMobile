@@ -708,8 +708,11 @@ goals = [
     # Wait
     # Persist the deadline across disconnects.
     { kind = "wait", pay = "brief", seconds = 6, ids = [
-        2350, 2725, 2726, 2906, 3262, 4295, 4298, 4314, 4403, 4404, 4754, 4868
+        2350, 2725, 2726, 3262, 4295, 4298, 4314, 4403, 4404, 4754, 4868
     ] },
+
+    # The lookout must also reach the rendezvous across town.
+    { kind = "wait", pay = "task", seconds = 6, ids = [2906] },
 
     # Watch fireworks
     { kind = "watch_fireworks", pay = "local", ids = [177, 178, 179, 180, 181, 182] },
@@ -813,3 +816,15 @@ return = { experience = 0, silver = 2 }
 4250 = { open_at_delivery = true }
 4795 = { open_at_delivery = true }
 4796 = { dialogue = true }
+
+# Two meetings with the scholar. Both contacts refer to the same single floor.
+2486 = { open_at_delivery = true, correct_contact_height = "delivery" }
+2487 = { dialogue = true, correct_contact_height = "both" }
+
+# Carry the soldier's report to the general, follow the signal and meet the scout.
+2903 = { event_id = 2903 }
+2904 = { reach_point = "delivery", event_id = 2904 }
+2905 = { reach_point = "delivery", event_id = 2905 }
+# The lookout starts a six-second clock. The report still requires reaching the next contact.
+2906 = {}
+2907 = { dialogue = true }

@@ -393,6 +393,16 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
         arrival_walk = rule.turn_in_on_move
         if arrival_walk:
             supported_types = ((2, 5),)
+        if (
+            isinstance(rule.action, Wait)
+            and parents
+            and not automatic
+            and not rule.event_id
+            and not rule.client_steps
+            and int(placement["ComitNpcDataID"]) > 0
+            and int(placement["TarNpcDataID0"]) <= 0
+        ):
+            supported_types = (*supported_types, (4, 7))
         if client_objective:
             supported_types = ((2, 14),)
         direct_contact = int(placement["TarNpcDataID0"]) <= 0 or (

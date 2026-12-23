@@ -1023,6 +1023,64 @@ retained progress across restart without any mounted catalogues.
 uv run --locked python -m pytest -q tests/game/test_authored_quest_chain.py
 ```
 
+### Compare world deliveries and isolated mechanic checks
+
+Run this section in the same shell after both steps in
+[Rebuild and compare the quest world](#rebuild-and-compare-the-quest-world).
+Keep `CDN` set to the mounted root used for the build. Use fixed prices for
+`receipts.json`. The two isolated replays create their own temporary databases
+and refuse to overwrite existing output. Keep all reports outside Git.
+
+```bash
+profiles=()
+for file in "${world[@]}"; do profiles+=(--profile "$file"); done
+python ../experiments/quest_level_replay.py --package "$batch" --root "$CDN" \
+    --output "$out/levels.json"
+python ../experiments/verify_quest_trade.py "${profiles[@]}" \
+    --policy-dir config/acceptance --output "$out/trade.json"
+python ../experiments/quest_mechanic_coverage.py --package "$batch" \
+    --receipts "$out/receipts.json" --levels "$out/levels.json" \
+    --trade "$out/trade.json" > "$out/coverage.json"
+```
+
+Read `world` for unique delivered IDs in the audited batch. Repeated deliveries
+across scenarios count once. `isolated.levels` and `isolated.trade` stay inside
+`pending`. `outside_these_runs` contains the other pending IDs. `by_goal` groups
+the same partition by objective. A partial rotation or a blocked chain fails
+the combined check. Inspect the individual output for the failing step.
+
+- The level trial uses one artificial predecessor per run and one XP per level.
+  It checks the real claim handler against mounted thresholds and the reserved
+  prices. The production compiler still requires a reachable predecessor and
+  earned progression.
+- The merchant trial uses [local stops](acceptance/quest-trade-world.toml),
+  checked merchant contacts, a level-25 role and simulated map acknowledgements.
+  `original_route_audit` records the initial contacts before adding merchants.
+  Dry walks exclude submerged floors even where the scene allows swimming.
+  Only the trial uses this overlay.
+- Compare role histories separately. Use the same admission checks and source
+  declarations as the batch. Keep both TCP logs as independent witnesses.
+
+```bash
+python ../experiments/quest_xp_budget.py --apk "$APK" --schema - \
+    --balance "$batch/balance.toml" --batch "$batch/batch.json" \
+    --admission-checks "$review/admission-checks.json" \
+    --admission-policy config/acceptance/quest-access.toml "${profiles[@]}" \
+    --xp-witness-log "$reports/acceptance-direct.log" \
+    --xp-witness-log "$reports/acceptance-restart.log" \
+    < "$SCHEMA" > "$out/xp.json"
+python ../experiments/quest_progression_routes.py --apk "$APK" --schema - \
+    --balance "$batch/balance.toml" \
+    --policy config/acceptance/quest-progression-routes.toml \
+    --admission-checks "$review/admission-checks.json" "${profiles[@]}" \
+    < "$SCHEMA" > "$out/ranks.json"
+```
+
+Read `live_verified_supply.models` per profession and model. Keep the character
+level separate from the cultivation milestone. A candidate rank requires its
+own playable trial and persisted achievement. See the [v7 review](../../research/quest-batch-v7.md)
+for the scope of each check.
+
 ## Run the expanded shop scenarios
 
 After preparing both additional shop profiles, include their TOML documents in `PWM_ACCEPTANCE_PROFILE` after the base trade file. From `prototype`, run `make -j3 acceptance EXTRA_SHOPS=1`. The two additional tests share the shorter direct-entry job. They use separate disposable worlds. Leave the option unset for the original profile.

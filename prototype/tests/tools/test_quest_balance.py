@@ -291,3 +291,22 @@ def test_balance_requires_ordinary_level_without_ascension(report, plan, stage):
     plan["payouts"]["basic"]["experience"] = 10
     with pytest.raises(ValueError, match="level"):
         compile_balance(report, plan)
+
+
+def test_balance_requires_one_positive_silver_charge_without_refund(report, plan):
+    """Forbid paying and receiving silver on the same handoff.
+
+    Args:
+        report: Numeric references for three sample tasks.
+        plan: Local playtest choices.
+    """
+    goal = plan["goals"][2]
+    goal.update(kind="pay_silver", counts=[8])
+    plan["offers"]["22"] = {}
+    with pytest.raises(ValueError, match="silver"):
+        compile_balance(report, plan)
+    plan["payouts"]["basic"]["silver"] = 0
+    assert compile_balance(report, plan)["rules"][-1]["action"] == {"pay_silver": 8}
+    goal["counts"] = [8, 9]
+    with pytest.raises(ValueError, match="Unsupported"):
+        compile_balance(report, plan)

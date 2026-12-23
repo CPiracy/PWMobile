@@ -220,6 +220,12 @@ class ReachLevel(Model):
     reach_level: Id
 
 
+class PaySilver(Model):
+    """Objective completed by paying an authored in-game silver cost."""
+
+    pay_silver: Annotated[int, Field(gt=0, lt=2**63)]
+
+
 class Immediate(Model):
     """Objective completed at acceptance."""
 
@@ -246,7 +252,7 @@ class Quest(Model):
     scene_class: Id
     mission_id: MissionId
     npc: Contact | NullMarker
-    action: Copy | Loot | Reach | Wait | Speak | Immediate | Arrival | MountRide | ReachLevel
+    action: Copy | Loot | Reach | Wait | Speak | Immediate | Arrival | MountRide | ReachLevel | PaySilver
     experience: Balance | None = None
     items: list[ItemAmount] | None = None
     turn_in_npc: Destination | None = None

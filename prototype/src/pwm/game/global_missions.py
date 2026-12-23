@@ -298,6 +298,7 @@ class MissionProfile:
     visit_before_speech: MissionArea | None = None
     turn_in_on_move: bool = False
     reach_level: int | None = None
+    pay_silver: int | None = None
 
     @property
     def prerequisites(self):
@@ -1055,6 +1056,7 @@ def parse_mission(profile, previous_mission_id):
     copy_scene = None
     complete_on_accept = False
     countdown_seconds = None
+    pay_silver = None
     reach_level = None
     mount_ride = None
     speak = False
@@ -1210,6 +1212,16 @@ def parse_mission(profile, previous_mission_id):
         reach_level = action["reach_level"]
         if not positive_item_integer(reach_level):
             raise ValueError("A mission level objective requires a positive level")
+    elif action.keys() == {"pay_silver"}:
+        pay_silver = action["pay_silver"]
+        if (
+            type(pay_silver) is not int
+            or not 0 < pay_silver <= MAX_BALANCE
+            or silver != 0
+            or turn_in_npc is None
+            or turn_in_npc.data_id is None
+        ):
+            raise ValueError("A mission fee requires positive silver, an NPC and no silver reward")
     elif action.keys() == {"countdown_seconds"}:
         countdown_seconds = action["countdown_seconds"]
         if not positive_item_integer(countdown_seconds):
@@ -1331,6 +1343,7 @@ def parse_mission(profile, previous_mission_id):
         start_professions=tuple(start_professions),
         countdown_seconds=countdown_seconds,
         reach_level=reach_level,
+        pay_silver=pay_silver,
         title_id=title_id,
         client_accept=client_accept,
         can_abandon=can_abandon,

@@ -23,6 +23,7 @@ from pwm.config.quests import (
     Immediate,
     MissionId,
     MountRide,
+    PaySilver,
     ReachLevel,
     Speak,
     Wait,
@@ -119,6 +120,7 @@ class Rule(Model):
         | Arrival
         | MountRide
         | ReachLevel
+        | PaySilver
     )
     client_accept: ClientAccept | None = None
     open_at_npc: bool = False
@@ -166,6 +168,7 @@ SERVER_ACTION_TYPES = {
     Speak: ((2, 3), (3, 3), (4, 3)),
     MountRide: ((2, 7),),
     ReachLevel: ((2, 8),),
+    PaySilver: ((2, 16), (3, 16), (4, 16), (5, 16)),
 }
 
 
@@ -428,7 +431,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
                 and (
                     rule.branch is not None
                     or not (
-                        isinstance(rule.action, (Immediate, MountRide, ReachLevel))
+                        isinstance(rule.action, (Immediate, MountRide, ReachLevel, PaySilver))
                         or automatic_dialogue
                         or arrival_walk
                     )
@@ -671,7 +674,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
             mission["action"] = rule.action.model_dump()
         elif mount_ride:
             mission["action"] = rule.action.model_dump()
-        elif isinstance(rule.action, (Immediate, Wait, ReachLevel)):
+        elif isinstance(rule.action, (Immediate, Wait, ReachLevel, PaySilver)):
             if (isinstance(rule.action, Immediate) and not rule.action.complete_on_accept) or "data_id" not in delivery:
                 raise ValueError(f"Invalid acceptance or countdown objective for mission {key}")
             mission["action"] = rule.action.model_dump()

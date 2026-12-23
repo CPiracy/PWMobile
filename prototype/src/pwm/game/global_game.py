@@ -10568,6 +10568,8 @@ class GameHandler(BaseRequestHandler):
         if result is None:
             self.reply(MISSION_COMMIT_RESULT, CommitMissionResult(mission_id=mission_id, result=0).SerializeToString())
             return
+        if quest.pay_silver is not None:
+            self.publish_completed_mission(quest.mission_id)
         self.publish_mission_turn_in(quest, result)
 
     def publish_mission_turn_in(self, quest, result):
@@ -10706,6 +10708,7 @@ class GameHandler(BaseRequestHandler):
             or quest.complete_on_accept
             or quest.countdown_seconds
             or quest.reach_level is not None
+            or quest.pay_silver is not None
             or quest.client_accept is not None
             or quest.start_professions
         ):
@@ -14326,7 +14329,7 @@ class GlobalGameServer(ThreadingTCPServer):
             self.mail is not None
             or self.new_server_gift
             or self.talismans
-            or any(quest.silver for quest in self.missions.values())
+            or any(quest.silver or quest.pay_silver for quest in self.missions.values())
             or any(entry.silver for entry in achievement_level_records)
             or (self.daily_sign_in and any(reward.silver for reward in self.daily_sign_in.rewards))
         ):
@@ -19108,7 +19111,22 @@ class GlobalGameServer(ThreadingTCPServer):
             if skill_soul > MAX_STAT:
                 return None
             balances = {}
-            if quest.silver:
+            if quest.pay_silver is not None:
+                contact = quest.turn_in_npc
+                if (
+                    from_interaction
+                    or role["scene_class"] != contact.scene_class
+                    or not self.scenes[contact.scene_class].reaches_objective(
+                        tuple(role[axis] for axis in "xyz"), contact.area
+                    )
+                    or not quest.prerequisite_met(database, role_id)
+                ):
+                    return None
+                balance = wallet_balance(database, role_id, SILVER_COIN, self.wallet_defaults[SILVER_COIN])
+                if balance < quest.pay_silver:
+                    return None
+                balances[SILVER_COIN] = balance - quest.pay_silver
+            elif quest.silver:
                 balance = wallet_balance(database, role_id, SILVER_COIN, self.wallet_defaults[SILVER_COIN])
                 if balance > MAX_BALANCE - quest.silver:
                     return None
@@ -19120,7 +19138,13 @@ class GlobalGameServer(ThreadingTCPServer):
                     database, role_id, load_bag(database, role_id).values(), level=role["level"]
                 )
             previous_stage = (
-                ACCEPTED if from_interaction or from_arrival or from_move or from_mount is not None else COMPLETED
+                ACCEPTED
+                if quest.pay_silver is not None
+                or from_interaction
+                or from_arrival
+                or from_move
+                or from_mount is not None
+                else COMPLETED
             )
             if not quest.advance(database, role_id, previous_stage, TURNED_IN):
                 return None

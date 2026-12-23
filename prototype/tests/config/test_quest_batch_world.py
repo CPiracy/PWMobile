@@ -3,7 +3,10 @@
 import json
 import sys
 import tomllib
+from collections import Counter
+from pathlib import Path
 
+import compile_quest_batches as batches
 import pytest
 from compile_authored_mission_rules import export_toml
 from compile_quest_balance import compile_balance
@@ -265,3 +268,51 @@ silver=5
     capsys.readouterr()
     inspect([*argv[:2], "--profile", str(world), "--references"])
     assert [row["mission_id"] for row in json.loads(capsys.readouterr().out)["missions"]] == [7133]
+
+
+def test_catalog_scans_do_not_grow_with_each_route(batch_world, monkeypatch):
+    """Check that extending a chain uses the same mounted snapshot throughout the pass.
+
+    Args:
+        batch_world: Two contact missions in one batch.
+        monkeypatch: Observe table reads during route verification only.
+    """
+    argv, output = batch_world
+    opened = Counter()
+    bind = batches.bind_chains
+    original = Path.open
+
+    def track(path, *args, **kwargs):
+        """Count reads per physical input table.
+
+        Args:
+            path: Input file path.
+            *args: Positional open options.
+            **kwargs: Named open options.
+
+        Returns:
+            The ordinary file handle.
+        """
+        if path.name.endswith("_JD.txt"):
+            opened[path] += 1
+        return original(path, *args, **kwargs)
+
+    def verify(*args, **kwargs):
+        """Observe only the dry run of the mounted route prefixes.
+
+        Args:
+            *args: Compiler inputs.
+            **kwargs: Named route options.
+
+        Returns:
+            Selected missions with all rejection reasons.
+        """
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "open", track)
+            return bind(*args, **kwargs)
+
+    monkeypatch.setattr(batches, "bind_chains", verify)
+    monkeypatch.setattr(sys, "argv", ["compile_quest_batches", *argv])
+    compile_batches()
+    assert json.loads((output / "batch.json").read_text())["added"] == [7130, 7131]
+    assert all(count <= 1 for count in opened.values()), opened

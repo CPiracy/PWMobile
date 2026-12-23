@@ -25,6 +25,7 @@ from pwm.config.mission_catalog import (
 )
 from pwm.config.mission_rules import (
     SERVER_ACTION_TYPES,
+    MissionTables,
     ReachAction,
     Rule,
     inspection_at_target,
@@ -168,7 +169,7 @@ def walk(scene, mission, start, kind):
     return start
 
 
-def bind_chains(root, routes, goals, candidates, draft, scenes, quests):
+def bind_chains(root, routes, goals, candidates, draft, scenes, quests, tables):
     """Dry-run the server loader and keep only checked, connected route prefixes.
 
     Args:
@@ -179,6 +180,7 @@ def bind_chains(root, routes, goals, candidates, draft, scenes, quests):
         draft: Compiled candidate rules and rewards.
         scenes: Local scene index, extended only for successful actions.
         quests: Initial ordered runtime mission definitions.
+        tables: Numeric snapshot shared by all candidate prefixes.
 
     Returns:
         Selected IDs and the rejected dependency or route for each other candidate.
@@ -203,7 +205,9 @@ def bind_chains(root, routes, goals, candidates, draft, scenes, quests):
             raise ValueError("unverified_handoff")
         trial = scenes.copy()
         prior = [quest.copy() for quest in quests]
-        added = load_continuations(root, {key: rules[key].model_copy(deep=True)}, draft["fixed_rewards"], prior, trial)
+        added = load_continuations(
+            root, {key: rules[key].model_copy(deep=True)}, draft["fixed_rewards"], prior, trial, tables=tables
+        )
         mission = parse_missions(prior + added)[key]
         available = min((silver.get(parent, 0) for parent in parents), default=0)
         if mission.pay_silver and available < mission.pay_silver:
@@ -304,7 +308,12 @@ def assemble(baseline, document, admissions, profiles):
             candidates[key] = offer.model_dump(exclude_defaults=True)
     proposed = document | {"offers": document["offers"] | {str(k): v for k, v in candidates.items()}}
     draft = compile_balance(baseline, proposed)
-    admitted, held = bind_chains(root, dependencies, goals, candidates, draft, scenes, quests.copy())
+    steps = {step for offer in candidates.values() for step in offer.get("client_steps", ())}
+    if steps:
+        details.update(read_mission_contacts(root, steps))
+    actors = localized_rows(root, "NpcAttr", None, ("Level", "ForceId", "DialogRadius")) if candidates else {}
+    tables = MissionTables(catalog, rows, details, actors)
+    admitted, held = bind_chains(root, dependencies, goals, candidates, draft, scenes, quests.copy(), tables)
     reasons.update(held)
     released = {str(key): candidates[key] for key in admitted}
     combined = document | {"offers": document["offers"] | released}

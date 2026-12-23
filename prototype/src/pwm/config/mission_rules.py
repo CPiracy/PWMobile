@@ -1,7 +1,7 @@
 """Bind authored objective parameters to unambiguous mounted quest routes."""
 
 import math
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from graphlib import TopologicalSorter
 from typing import Annotated, Literal
 
@@ -336,7 +336,17 @@ def reports_at_target(placement):
     )
 
 
-def load_continuations(root, by_limit, rewards, quests, scenes):
+@dataclass(frozen=True)
+class MissionTables:
+    """Hold one compiler pass's validated links, references, placements, triggers and actors."""
+
+    catalog: dict
+    rows: dict
+    details: dict
+    actors: dict
+
+
+def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
     """Resolve authored objectives and register their required contacts.
 
     Args:
@@ -345,6 +355,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
         rewards: Local fixed rewards indexed by bonus reference.
         quests: Previously resolved quest profiles in prerequisite order.
         scenes: All registered maps, including selected mission copies.
+        tables: Preloaded numeric data for repeated validation of one mounted snapshot.
 
     Returns:
         Additional quest profiles in prerequisite order.
@@ -352,24 +363,27 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
     Raises:
         ValueError: A rule, route, target or reward is missing or ambiguous.
     """
-    catalog = read_mission_links(root)
-    rows = read_mission_server_rows(root)
+    catalog = tables.catalog if tables else read_mission_links(root)
+    rows = tables.rows if tables else read_mission_server_rows(root)
     resolved = {quest["mission_id"]: quest for quest in quests}
     selected = select_mission_rules(rows, by_limit, resolved)
     active_followups = {key: row["auto_accept_next"] for key, row in resolved.items() if row.get("auto_accept_next")}
     incoming = authored_predecessors(catalog, selected, resolved.keys(), active_followups=active_followups)
     automatic_ids = {key for key, rule in selected.items() if rule.automatic_from is not None}
-    if automatic_ids:
-        triggers = localized_rows(root, "MisBase", automatic_ids, ("AutoAcceptTrigerType",))
-        for key, trigger in triggers.items():
-            if trigger["AutoAcceptTrigerType"] != "1":
-                raise ValueError(f"Unsupported automatic trigger for mission {key}")
     manual_ids = {
         key
         for key, rule in selected.items()
         if rule.open_at_delivery or (rule.report_at_area and catalog[key][2] == (4, 5))
     }
-    manual_triggers = localized_rows(root, "MisBase", manual_ids, ("AutoAcceptTrigerType",)) if manual_ids else {}
+    triggered = automatic_ids | manual_ids
+    triggers = (
+        tables.details
+        if tables
+        else (localized_rows(root, "MisBase", triggered, ("AutoAcceptTrigerType",)) if triggered else {})
+    )
+    for key in automatic_ids:
+        if triggers[key]["AutoAcceptTrigerType"] != "1":
+            raise ValueError(f"Unsupported automatic trigger for mission {key}")
     speech_steps = {
         key: rule.client_steps[0]
         for key, rule in selected.items()
@@ -387,8 +401,13 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
             or any(int(row[field]) > 0 for field in ("ScriptID", "EventTriggerID", "LogicID1", "LogicID2"))
         ):
             raise ValueError(f"Incompatible automatic client step for mission {key}")
-    speech_step_placements = read_mission_contacts(root, set(speech_steps.values())) if speech_steps else {}
-    placements = read_mission_contacts(root, selected.keys())
+    step_ids = set(speech_steps.values())
+    if tables:
+        speech_step_placements = {key: tables.details[key] for key in step_ids}
+        placements = {key: tables.details[key] for key in selected}
+    else:
+        speech_step_placements = read_mission_contacts(root, step_ids) if step_ids else {}
+        placements = read_mission_contacts(root, selected.keys())
     contacts = {
         int(row[prefix + "NpcDataID"])
         for row in placements.values()
@@ -409,7 +428,12 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
         if isinstance(rule.action, ReachAction) and rule.action.reach.target_kind == "object"
     }
     contacts.update(target for target in object_targets.values() if target > 0)
-    actors = localized_rows(root, "NpcAttr", contacts, ("Level", "ForceId", "DialogRadius")) if contacts else {}
+    if tables:
+        actors = tables.actors
+        if not actors.keys() >= contacts:
+            raise ValueError(f"Missing NPC attributes for {sorted(contacts - actors.keys())}")
+    else:
+        actors = localized_rows(root, "NpcAttr", contacts, ("Level", "ForceId", "DialogRadius")) if contacts else {}
     reachable = {}
     for quest in quests:
         parents = quest.get("prerequisite_any_of") or (
@@ -442,7 +466,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
             or not isinstance(rule.action, Speak)
             or any(int(placement[field]) > 0 for field in ("AceptNpcSceneID", "AceptNpcDataID"))
             or any(float(placement[f"AceptPos{axis}"]) != -1 for axis in "XYZ")
-            or manual_triggers[key]["AutoAcceptTrigerType"] not in ("0", "1")
+            or triggers[key]["AutoAcceptTrigerType"] not in ("0", "1")
             or int(row["EventTriggerID"]) > 0
             or int(row["ScriptID"]) > 0
             or int(row["AutoAccept"]) != 0
@@ -641,7 +665,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
                 or rule.action.reach.requires_interaction
                 or rule.action.reach.target_kind != "area"
                 or rule.event_id
-                or manual_triggers[key]["AutoAcceptTrigerType"] not in ("0", "1")
+                or triggers[key]["AutoAcceptTrigerType"] not in ("0", "1")
                 or not reports_at_target(placement)
             ):
                 raise ValueError(f"Unsupported search report for mission {key}")

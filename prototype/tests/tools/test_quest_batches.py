@@ -1,0 +1,216 @@
+"""Verify admission and contact checks for batches of local mission rules."""
+
+import pytest
+from compile_quest_balance import Goal, offer_action
+from compile_quest_batches import blocked_routes, infer_offer, select_chains
+
+
+@pytest.fixture
+def direct():
+    """Describe an ordinary, manually accepted trip between NPC contacts."""
+    return dict(
+        AutoAccept="0",
+        AutoComit="0",
+        AutoAcceptTrigerType="1",
+        ScriptID="0",
+        EventTriggerID="0",
+        LogicID1="-1",
+        LogicID2="-1",
+        AceptNpcDataID="300",
+        ComitNpcDataID="301",
+        AceptNpcSceneID="40",
+        ComitNpcSceneID="40",
+        TarNpcSceneID0="40",
+        TarNpcDataID0="301",
+        AceptPosX="10",
+        AceptPosZ="3",
+        ComitPosX="1",
+        ComitPosZ="3",
+        TarPosX0="1",
+        TarPosY0="2",
+        TarPosZ0="3",
+        AceptIsFly="0",
+        ComitIsFly="0",
+        TarPosIsFly0="0",
+    )
+
+
+@pytest.mark.parametrize(
+    ("kind", "pair", "params", "action"),
+    [
+        ("speak", (4, 3), {}, {"speak": True}),
+        (
+            "reach",
+            (4, 5),
+            {"radius": 0.5},
+            {"reach": {"point": "target", "radius": 0.5, "requires_interaction": False}},
+        ),
+        ("wait", (4, 12), {"seconds": 9}, {"countdown_seconds": 9}),
+        ("pay_silver", (4, 16), {"counts": [14]}, {"pay_silver": 14}),
+        ("reach_level", (2, 8), {"level": 7, "stage": 0}, {"reach_level": 7}),
+    ],
+)
+def test_infer_exact_action(direct, kind, pair, params, action):
+    """Select a typed objective, never the default reward on acceptance.
+
+    Args:
+        direct: Manual contacts in one scene.
+        kind: Objective to price.
+        pair: Numeric mission family and action.
+        params: Author-defined requirements.
+        action: Expected server action.
+    """
+    goal = Goal(ids=[890], kind=kind, pay="local", **params)
+    offer = infer_offer(goal, pair, direct, independent=False)
+
+    assert offer_action(goal, offer) == action
+    assert not offer.open_at_npc and not offer.open_at_delivery
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"AutoAccept": "1"},
+        {"AutoComit": "1"},
+        {"AutoAcceptTrigerType": "11"},
+        {"EventTriggerID": "51"},
+        {"LogicID1": "42"},
+        {"ScriptID": "9"},
+        {"TarPosIsFly0": "1"},
+        {"ComitNpcSceneID": "41"},
+        {"ComitNpcDataID": "-1"},
+        {"ComitNpcDataID": "300"},
+    ],
+)
+def test_hidden_conditions_are_not_contact_offers(direct, change):
+    """Reject implicit activity gates and unsupported contact layouts.
+
+    Args:
+        direct: Ordinary contact fields.
+        change: A restriction that cannot be discharged by a conversation.
+    """
+    with pytest.raises(ValueError):
+        infer_offer(Goal(ids=[992], kind="speak", pay="local"), (4, 3), direct | change, independent=True)
+
+
+def test_unlinked_side_contact_requires_specific_permission(direct):
+    """Only permit a missing giver at an authorized standalone dialogue.
+
+    Args:
+        direct: Contact data for a local manual mission.
+    """
+    goal = Goal(ids=[90], kind="speak", pay="local")
+    fields = direct | {"AceptNpcDataID": "-1", "AceptNpcSceneID": "-1"}
+    assert infer_offer(goal, (4, 3), fields, independent=True).open_at_delivery
+    for pair, independent in [((4, 3), False), ((12, 3), True), ((4, 5), True)]:
+        with pytest.raises(ValueError):
+            infer_offer(goal, pair, fields, independent=independent)
+
+
+def test_chains_are_order_independent_and_stop_at_failed_edges():
+    """Resolve children only after a reachable parent with no branch ambiguity."""
+    graph = {
+        40: (False, {"NextMisID0": 32}, (4, 3)),
+        32: (False, {"NextMisID0": 12}, (4, 3)),
+        12: (False, {}, (4, 3)),
+        60: (False, {"NextMisID0": 61}, (4, 3)),
+        61: (False, {"NextMisID0": 60}, (4, 3)),
+        70: (False, {"NextMisID0": 71, "NextMisID1": 72}, (4, 3)),
+        71: (False, {}, (4, 3)),
+        72: (False, {}, (4, 3)),
+        80: (True, {"NextMisID0": 81}, (4, 14)),
+        81: (False, {}, (4, 3)),
+        90: (False, {"NextMisID0": 92}, (4, 3)),
+        91: (False, {"NextMisID0": 92}, (4, 3)),
+        92: (False, {}, (4, 3)),
+        99: (False, {}, (4, 3)),
+    }
+    calls = []
+
+    def check(key, parent):
+        """Refuse one contact as if the route crossed a missing floor.
+
+        Args:
+            key: Mission ID to check.
+            parent: Confirmed direct predecessor, if any.
+        """
+        calls.append((key, parent))
+        if key == 32:
+            raise ValueError("unreachable contact")
+
+    selected, held = select_chains(graph, {40, 70}, set(graph) - {80, 90, 91}, check)
+    assert selected == [40, 70]
+    assert set(calls) == {(40, None), (70, None), (32, 40)}
+    assert held[32] == "unreachable contact"
+    assert held[12] == held[60] == held[61] == "pending_parent"
+    assert held[71] == held[72] == held[81] == held[92] == "conditional_link"
+    assert held[99] == "unapproved_entry"
+
+
+def test_walk_discards_failed_chain_and_checks_the_actual_radius(monkeypatch):
+    """Walk both contacts and reject a gap on the second segment.
+
+    Args:
+        monkeypatch: Inject a bounded planner that rejects the second segment.
+    """
+    from types import SimpleNamespace
+
+    import compile_quest_batches as batch
+
+    npc = SimpleNamespace(area=SimpleNamespace(position=(1.0, 0.0, 2.0), radius=3.0))
+    turn_in = SimpleNamespace(area=SimpleNamespace(position=(6.0, 0.0, 4.0), radius=2.0))
+    mission = SimpleNamespace(npc=npc, turn_in_npc=turn_in, action=turn_in.area)
+    steps = []
+
+    def blocked(scene, start, area, *, require_step=False):
+        """Refuse the second walking segment after moving the role.
+
+        Args:
+            scene: Selected test map.
+            start: Last confirmed position.
+            area: Requested contact.
+            require_step: Whether to require motion inside a trigger.
+
+        Returns:
+            The first completed movement.
+        """
+        steps.append((start, area.radius, require_step))
+        if area == turn_in.area:
+            raise AssertionError("gap")
+        return [npc.area.position]
+
+    monkeypatch.setattr(batch, "route_to", blocked)
+    with pytest.raises(ValueError, match="no_ground_route"):
+        batch.walk(None, mission, (0.0, 0.0, 0.0), "speak")
+    assert steps == [((0.0, 0.0, 0.0), 3.0, False), ((1.0, 0.0, 2.0), 2.0, False)]
+
+
+def test_extension_can_start_at_an_existing_server_handoff():
+    """Grow a reviewed route without replaying or opening its previous job."""
+    graph = {
+        42: (False, {"NextMisID0": 20}, (4, 3)),
+        20: (False, {"NextMisID0": 21}, (4, 3)),
+        21: (False, {}, (4, 3)),
+        65: (True, {"NextMisID0": 66}, (4, 3)),
+        66: (False, {}, (4, 3)),
+    }
+    source = {42, 65}
+    visits = []
+    admitted, held = select_chains(
+        graph, set(), {20, 21, 66}, lambda key, parent: visits.append((key, parent)), existing=source
+    )
+    assert admitted == [20, 21]
+    assert visits == [(20, 42), (21, 20)]
+    assert held == {66: "conditional_link"}
+
+
+def test_deduplicate_frontier_work_even_when_there_are_client_steps():
+    """Count a pending chain once and keep disconnected missions visible."""
+
+    pending = [
+        {"mission_id": 41, "frontier_path": [41]},
+        {"mission_id": 45, "frontier_path": [45, 50, 41]},
+        {"mission_id": 82, "frontier_path": []},
+        {"mission_id": 83, "frontier_path": [83]},
+    ]
+    assert blocked_routes(pending) == {"groups": {41: 2, 83: 1}, "unresolved": [82]}

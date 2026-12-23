@@ -1,0 +1,133 @@
+"""Exercise batch authoring against independent two-city fixtures and actual server loaders."""
+
+import json
+import sys
+import tomllib
+
+import pytest
+from compile_authored_mission_rules import export_toml
+from compile_quest_balance import compile_balance
+from compile_quest_batches import main as compile_batches
+from inspect_missing_missions import main as inspect
+from test_profession_starts import add_synthetic_continuation, setup_guide_deliveries
+from test_profession_starts import world as world
+
+from pwm.config.mission_rules import read_mission_rules
+
+
+@pytest.fixture
+def batch_world(world, tmp_path, capsys):
+    """Prepare a seed mission and a separate two-step local NPC service.
+
+    Args:
+        world: Two-city profile with synthetic ground and NPC tables.
+        tmp_path: Isolated generated data.
+        capsys: Capture the clean baseline inspection.
+
+    Returns:
+        CLI inputs and output directory for the batch.
+    """
+    setup_guide_deliveries(world, tmp_path)
+    for previous, key in [(831, 7100), (854, 7130), (7130, 7131), (7131, 7132), (7132, 7133)]:
+        add_synthetic_continuation(tmp_path, previous, key, key + 100, key + 200, 3, 2.5, bonus_id=key + 300)
+    for table in tmp_path.rglob("MisBase_JD.txt"):
+        header, *rows = [line.split("\t") for line in table.read_text().splitlines()]
+        header.append("AutoAcceptTrigerType")
+        for row in rows:
+            row.append("1")
+            if row[0] == "854":
+                row[header.index("NextMisID0")] = "-1"
+            elif int(row[0]) >= 7130:
+                row[header.index("MisType")] = "4"
+            if row[0] == "7132":
+                row[header.index("EventTriggerID")] = "902"
+        table.write_text("\n".join("\t".join(row) for row in [header, *rows]) + "\n")
+
+    base = tmp_path / "base.toml"
+    base.write_text('[scenario]\nguide_delivery_limits=[71,72]\n[scenario.inputs]\nstarter_rewards="rewards.json"\n')
+    profile = ["--profile", str(tmp_path / "world.toml"), "--profile", str(base)]
+    inspect([*profile, "--references"])
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text(capsys.readouterr().out)
+    balance = tmp_path / "balance.toml"
+    balance.write_text("""
+# Preserve the operator's comment in the derived file.
+goals=[{kind="speak", pay="local", ids=[7100,7130,7131,7132,7133]}]
+[payouts.local]
+experience=2
+silver=5
+[offers]
+7100={}
+""")
+    draft = compile_balance(json.loads(baseline.read_text()), tomllib.loads(balance.read_text()))
+    export_toml(tmp_path / "seed", draft)
+    seed = tmp_path / "seed.toml"
+    seed.write_text(
+        "[scenario]\nguide_delivery_limits=[71,72]\n[scenario.inputs]\n"
+        'starter_rewards=["rewards.json","seed/rewards.toml"]\nmission_rules=["seed/rules.toml"]\n'
+    )
+    policy = tmp_path / "roots.toml"
+    policy.write_text("independent=[7130]\n")
+    output = tmp_path / "batch"
+    return [
+        *profile[:-1],
+        str(seed),
+        "--baseline",
+        str(baseline),
+        "--balance",
+        str(balance),
+        "--policy",
+        str(policy),
+        "--output-dir",
+        str(output),
+    ], output
+
+
+def test_compiled_chain_preserves_blocked_entries_and_rewards(batch_world, monkeypatch, capsys):
+    """Reload the generated profile and require the exact released mission IDs.
+
+    Args:
+        batch_world: Batch files using the real compiler and mounted inputs.
+        monkeypatch: Set the command line.
+        capsys: Capture the post-load coverage report.
+    """
+    argv, output = batch_world
+    monkeypatch.setattr(sys, "argv", ["compile_quest_batches", *argv])
+    compile_batches()
+    capsys.readouterr()
+    batch = json.loads((output / "batch.json").read_text())
+    assert batch["added"] == [7130, 7131]
+    assert batch["pending"]["7132"]["reason"] == "script_or_secondary_action"
+    assert batch["pending"]["7133"]["reason"] == "pending_parent"
+    assert "operator's comment" in (output / "balance.toml").read_text()
+    rules = {rule.mission_id: rule for rule in read_mission_rules(output / "rules.toml").values()}
+    assert rules[7130].open_at_npc and rules[7130].action.speak
+    assert not rules[7131].open_at_npc and rules[7131].action.speak
+    assert set(rules) == {7100, 7130, 7131}
+    rewards = tomllib.loads((output / "rewards.toml").read_text())["rewards"]
+    assert set(rewards) == {"7400", "7430", "7431"}
+    profile = output / "world.toml"
+    profile.write_text(
+        "[scenario]\nguide_delivery_limits=[71,72]\n[scenario.inputs]\n"
+        'starter_rewards=["../rewards.json","rewards.toml"]\nmission_rules=["rules.toml"]\n'
+    )
+    inspect([*argv[:2], "--profile", str(profile), "--references"])
+    assert [row["mission_id"] for row in json.loads(capsys.readouterr().out)["missions"]] == [7132, 7133]
+
+
+def test_author_cannot_open_an_event_child_as_an_independent_root(batch_world, monkeypatch, capsys):
+    """Stop before publication when the approval contradicts a mounted link.
+
+    Args:
+        batch_world: Profile with a conditional dependency.
+        monkeypatch: Set the command line.
+        capsys: Capture the validation error.
+    """
+    argv, output = batch_world
+    (output.parent / "roots.toml").write_text("independent=[7133]\n")
+    monkeypatch.setattr(sys, "argv", ["compile_quest_batches", *argv])
+    with pytest.raises(SystemExit) as exc:
+        compile_batches()
+    assert exc.value.code == 2
+    assert "Standalone approvals" in capsys.readouterr().err
+    assert not output.exists()

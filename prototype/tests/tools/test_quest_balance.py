@@ -265,3 +265,29 @@ def test_balance_keeps_explicit_walk_admission_and_checked_height(report, plan):
     rule = compile_balance(report, plan)["rules"][-1]
     assert rule["turn_in_on_move"]
     assert rule["action"]["reach"]["target_height"] == 2.5
+
+
+@pytest.mark.parametrize("stage", [None, 0, 1])
+def test_balance_requires_ordinary_level_without_ascension(report, plan, stage):
+    """Keep ascension and level objectives distinct.
+
+    Args:
+        report: Numeric references for three sample tasks.
+        plan: Local playtest choices.
+        stage: Explicit local ascension tier or no author decision.
+    """
+    goal = plan["goals"][2]
+    del goal["counts"]
+    goal.update(kind="reach_level", level=3)
+    plan["payouts"]["basic"]["experience"] = 0
+    plan["offers"]["22"] = {}
+    if stage is not None:
+        goal["stage"] = stage
+    if stage != 0:
+        with pytest.raises(ValueError, match="Unsupported"):
+            compile_balance(report, plan)
+        return
+    assert compile_balance(report, plan)["rules"][-1]["action"] == {"reach_level": 3}
+    plan["payouts"]["basic"]["experience"] = 10
+    with pytest.raises(ValueError, match="level"):
+        compile_balance(report, plan)

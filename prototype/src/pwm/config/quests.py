@@ -214,6 +214,12 @@ class MountRide(Model):
     mount_ride: RideTarget
 
 
+class ReachLevel(Model):
+    """Objective completed at an ordinary character level."""
+
+    reach_level: Id
+
+
 class Immediate(Model):
     """Objective completed at acceptance."""
 
@@ -240,7 +246,7 @@ class Quest(Model):
     scene_class: Id
     mission_id: MissionId
     npc: Contact | NullMarker
-    action: Copy | Loot | Reach | Wait | Speak | Immediate | Arrival | MountRide
+    action: Copy | Loot | Reach | Wait | Speak | Immediate | Arrival | MountRide | ReachLevel
     experience: Balance | None = None
     items: list[ItemAmount] | None = None
     turn_in_npc: Destination | None = None

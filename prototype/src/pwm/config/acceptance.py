@@ -298,6 +298,28 @@ def acceptance_gaps(
                     f"(automatic progression stops at level {level})"
                 )
     gaps.extend(fresh_mission_admission_gaps(missions, no_first_transition & level_professions, registered))
+    if any(mission.reach_level is not None for mission in missions.values()):
+        completion_levels = {}
+        for profession, level in through_level.items():
+            if gate is not None:
+                if level == gate.max_auto_level:
+                    level += 1
+            else:
+                while level in transitions and (automatic is None or level < automatic.server_level):
+                    level += 1
+            completion_levels[profession] = level
+        order = {key: index for index, key in enumerate(missions)}
+        for mission in missions.values():
+            if mission.reach_level is None:
+                continue
+            for profession, level in sorted(completion_levels.items()):
+                if mission.reach_level > level and has_prerequisite_route(
+                    mission, missions, order, profession=profession
+                ):
+                    gaps.append(
+                        f"Mission {mission.mission_id}: objective requires level {mission.reach_level} "
+                        f"but profession {profession} reaches only level {level}"
+                    )
     copy_event_quests = {}
     copy_leave_positions = {
         profile.class_id: profile.exit_position
@@ -462,6 +484,11 @@ def acceptance_gaps(
                 for admission in (mission.client_accept, mission.copy_scene)
                 if admission is not None and admission.min_level > level
             }
+            locked.update(
+                mission.mission_id
+                for mission in missions.values()
+                if mission.reach_level is not None and mission.reach_level > level
+            )
             attack = attacks.get(profession)
             unavailable = locked if attack and attack.min_level <= level else locked | needs_attack
             if not has_prerequisite_route(required, missions, order, profession=profession, unavailable=unavailable):

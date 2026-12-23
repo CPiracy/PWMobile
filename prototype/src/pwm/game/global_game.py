@@ -10705,6 +10705,7 @@ class GameHandler(BaseRequestHandler):
             or entering_copy
             or quest.complete_on_accept
             or quest.countdown_seconds
+            or quest.reach_level is not None
             or quest.client_accept is not None
             or quest.start_professions
         ):
@@ -10713,7 +10714,9 @@ class GameHandler(BaseRequestHandler):
             self.reply(MISSION_STATE, mission_target_state(quest.mission_id, WAIT_ENTER_COPY_SCENE))
         elif quest is not None and quest.complete_on_accept:
             self.publish_completed_mission(quest.mission_id)
-        elif quest is not None and quest.countdown_seconds and self.scene_acknowledged:
+        elif (
+            quest is not None and (quest.countdown_seconds or quest.reach_level is not None) and self.scene_acknowledged
+        ):
             self.sync_missions()
 
     def mission_timer_due(self, now):
@@ -10848,7 +10851,18 @@ class GameHandler(BaseRequestHandler):
         """
         now = self.server.world.clock()
         completed, active = (), ()
-        with self.server.world.transaction(write=self.server.has_mission_timers) as database:
+        levels = ()
+        with self.server.world.transaction(
+            write=self.server.has_mission_timers or bool(self.server.level_missions)
+        ) as database:
+            if self.server.level_missions:
+                role = owned_role(database, self.account.id, self.role_id)
+                if role is not None:
+                    levels = tuple(
+                        mission.mission_id
+                        for mission in self.server.level_missions
+                        if mission.complete_level_objective(database, role)
+                    )
             if self.server.has_mission_timers:
                 completed, active = mission_timers(
                     database, self.role_id, now, mission_ids=self.server.timed_mission_ids
@@ -10861,6 +10875,8 @@ class GameHandler(BaseRequestHandler):
         if send_list:
             self.reply(MISSION_LIST, snapshot)
             self.mission_list_sent = True
+        for mission_id in levels:
+            self.publish_completed_mission(mission_id)
         for mission_id in completed:
             self.reply(MISSION_PARAM, mission_parameter(mission_id, 0))
             self.publish_completed_mission(mission_id)
@@ -11335,6 +11351,8 @@ class GameHandler(BaseRequestHandler):
             role: Committed role row with the new level.
         """
         self.sync_achievement_level(role)
+        if self.server.level_missions and self.scene_acknowledged:
+            self.sync_missions()
         if self.server.mount_spirit_mission:
             self.offer_mount_spirit(role)
         record("game_level_advanced", role_id=role["id"], level=role["level"], experience=role["experience"])
@@ -14052,6 +14070,7 @@ class GlobalGameServer(ThreadingTCPServer):
             mission.mission_id for mission in self.missions.values() if mission.countdown_seconds is not None
         )
         self.has_mission_timers = bool(self.timed_mission_ids)
+        self.level_missions = tuple(mission for mission in self.missions.values() if mission.reach_level is not None)
         self.has_story_timers = any(
             mission.copy_scene is not None and mission.copy_scene.time_limit_seconds
             for mission in self.missions.values()
@@ -19077,6 +19096,10 @@ class GlobalGameServer(ThreadingTCPServer):
                 database, role_id, quest.mission_id, quest.speech_visit_key
             ):
                 return None
+            if quest.reach_level is not None:
+                if role["level"] < quest.reach_level or not quest.prerequisite_met(database, role_id):
+                    return None
+                quest.complete_level_objective(database, role)
             if quest.experience and (
                 role["experience"] is None or role["experience"] > MAX_EXPERIENCE - quest.experience
             ):

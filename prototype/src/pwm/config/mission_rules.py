@@ -15,7 +15,18 @@ from pwm.config.mission_catalog import (
     unconditional_predecessors,
 )
 from pwm.config.profile_fields import Balance, Count, Distance, Id, ItemAmount
-from pwm.config.quests import Arrival, ClientAccept, Copy, DistinctIds, Immediate, MissionId, MountRide, Speak, Wait
+from pwm.config.quests import (
+    Arrival,
+    ClientAccept,
+    Copy,
+    DistinctIds,
+    Immediate,
+    MissionId,
+    MountRide,
+    ReachLevel,
+    Speak,
+    Wait,
+)
 from pwm.config.scenario import decode_nulls
 from pwm.config.starter_missions import fixed_reward, grounded_objective, mission_documents
 from pwm.events import record
@@ -97,7 +108,18 @@ class Rule(Model):
     logic_id: Id
     mission_id: MissionId | None = None
     bonus_id: Id | None = None
-    action: LootAction | ReachAction | Copy | Immediate | Wait | SubmergedInteraction | Speak | Arrival | MountRide
+    action: (
+        LootAction
+        | ReachAction
+        | Copy
+        | Immediate
+        | Wait
+        | SubmergedInteraction
+        | Speak
+        | Arrival
+        | MountRide
+        | ReachLevel
+    )
     client_accept: ClientAccept | None = None
     open_at_npc: bool = False
     correct_contact_height: Literal["giver", "delivery", "both"] | None = None
@@ -143,6 +165,7 @@ SERVER_ACTION_TYPES = {
     Wait: ((2, 12), (4, 12)),
     Speak: ((2, 3), (3, 3), (4, 3)),
     MountRide: ((2, 7),),
+    ReachLevel: ((2, 8),),
 }
 
 
@@ -404,7 +427,11 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
                 automatic
                 and (
                     rule.branch is not None
-                    or not (isinstance(rule.action, (Immediate, MountRide)) or automatic_dialogue or arrival_walk)
+                    or not (
+                        isinstance(rule.action, (Immediate, MountRide, ReachLevel))
+                        or automatic_dialogue
+                        or arrival_walk
+                    )
                 )
             )
             or (mount_ride and (not automatic or rule.turn_in_on_interaction or rule.client_action))
@@ -644,7 +671,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
             mission["action"] = rule.action.model_dump()
         elif mount_ride:
             mission["action"] = rule.action.model_dump()
-        elif isinstance(rule.action, (Immediate, Wait)):
+        elif isinstance(rule.action, (Immediate, Wait, ReachLevel)):
             if (isinstance(rule.action, Immediate) and not rule.action.complete_on_accept) or "data_id" not in delivery:
                 raise ValueError(f"Invalid acceptance or countdown objective for mission {key}")
             mission["action"] = rule.action.model_dump()

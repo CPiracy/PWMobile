@@ -297,6 +297,7 @@ class MissionProfile:
     mount_ride: MissionMountRide | None = None
     visit_before_speech: MissionArea | None = None
     turn_in_on_move: bool = False
+    reach_level: int | None = None
 
     @property
     def prerequisites(self):
@@ -419,6 +420,23 @@ class MissionProfile:
             True if the stored stage changed.
         """
         return mission_store.advance(database, role_id, self.mission_id, previous, stage)
+
+    def complete_level_objective(self, database, role):
+        """Complete an accepted ordinary-level objective using stored character state.
+
+        Args:
+            database: Transaction containing the character and mission data.
+            role: Stored character snapshot.
+
+        Returns:
+            Whether the objective newly completed.
+        """
+        return (
+            self.reach_level is not None
+            and role["level"] >= self.reach_level
+            and self.prerequisite_met(database, role["id"])
+            and self.advance(database, role["id"], ACCEPTED, COMPLETED)
+        )
 
     def credit_defeat(self, database, role_id):
         """Apply progress for one qualifying defeat up to the configured objective.
@@ -1037,6 +1055,7 @@ def parse_mission(profile, previous_mission_id):
     copy_scene = None
     complete_on_accept = False
     countdown_seconds = None
+    reach_level = None
     mount_ride = None
     speak = False
     visit_before_speech = None
@@ -1187,6 +1206,10 @@ def parse_mission(profile, previous_mission_id):
             ):
                 raise ValueError("A speaking waypoint requires an automatic prerequisite and a valid area")
             visit_before_speech = parse_area(visit["position"], visit["radius"])
+    elif action.keys() == {"reach_level"}:
+        reach_level = action["reach_level"]
+        if not positive_item_integer(reach_level):
+            raise ValueError("A mission level objective requires a positive level")
     elif action.keys() == {"countdown_seconds"}:
         countdown_seconds = action["countdown_seconds"]
         if not positive_item_integer(countdown_seconds):
@@ -1307,6 +1330,7 @@ def parse_mission(profile, previous_mission_id):
         auto_accept_next=auto_accept_next,
         start_professions=tuple(start_professions),
         countdown_seconds=countdown_seconds,
+        reach_level=reach_level,
         title_id=title_id,
         client_accept=client_accept,
         can_abandon=can_abandon,

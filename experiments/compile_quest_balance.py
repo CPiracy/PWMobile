@@ -147,6 +147,8 @@ def offer_action(goal, offer=None):
                 action["target_height"] = offer.target_height
             return {"reach": action}
         raise ValueError(f"Unsupported waypoint objective: {goal.kind}")
+    if goal.kind == "reach_level" and parameters == {"stage", "level"} and goal.stage == 0 and goal.level:
+        return {"reach_level": goal.level}
     if goal.kind == "wait" and parameters == {"seconds"} and goal.seconds:
         return {"countdown_seconds": goal.seconds}
     if goal.kind in {"speak", "deliver", "inspect"} and not parameters:
@@ -173,6 +175,8 @@ def compile_balance(report, document):
     for goal in plan.goals:
         if goal.pay not in plan.payouts:
             raise ValueError(f"Unknown payout {goal.pay}")
+        if goal.kind == "reach_level" and plan.payouts[goal.pay].experience:
+            raise ValueError("A level milestone cannot issue experience toward the next level")
         for key in goal.ids:
             if key in by_id:
                 raise ValueError(f"Duplicate objective for mission {key}")

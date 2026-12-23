@@ -20146,14 +20146,16 @@ class GlobalGameServer(ThreadingTCPServer):
         active = stage in (ACCEPTED, COMPLETED)
         position = personal.turn_in_npc.area.position if active else actor.position
         scene = self.saved_public_scene(database, role)
+        point = tuple(role[axis] for axis in "xyz")
         return (
             active == (quest.mission_id == personal.mission_id)
             and contact.area.position[::2] == position[::2]
             and scene is not None
             and scene.class_id == contact.scene_class
             and bool(role["hp"])
-            and scene.accepts_saved_position(tuple(role[axis] for axis in "xyz"), role["ground_profile"])
-            and scene.reaches_objective(tuple(role[axis] for axis in "xyz"), contact.area)
+            and scene.accepts_saved_position(point, role["ground_profile"])
+            and scene.reaches_objective(point, contact.area)
+            and scene.reaches_objective(point, MissionArea(position, contact.area.radius))
         )
 
     def change_mission(

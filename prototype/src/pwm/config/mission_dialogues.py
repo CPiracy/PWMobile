@@ -8,6 +8,7 @@ from pwm.config.mission_catalog import localized_rows, predecessor_links
 
 _DIALOGUE_COLUMNS = tuple(f"MisID{index}" for index in range(1, 101))
 _CONTACTS = (("Acept", ""), ("Tar", "0"), ("Comit", ""))
+REVIEWED_DIALOGUE_TYPES = ((5, 3), (12, 3))
 
 
 def dialogue_event_npcs(mission_id, entry, fields):
@@ -31,9 +32,9 @@ def dialogue_event_npcs(mission_id, entry, fields):
 
 
 def reviewed_dialogue_npcs(entry, fields):
-    """Recognize the contact shape of an explicitly reviewed type-five dialogue."""
+    """Recognize the contact shape of an explicitly reviewed side story or guide dialogue."""
     client, _, pair = entry
-    if client or pair != (5, 3) or int(fields["EventTriggerID"]) > 0:
+    if client or pair not in REVIEWED_DIALOGUE_TYPES or int(fields["EventTriggerID"]) > 0:
         return None
     return manual_dialogue_contacts(fields)
 
@@ -329,7 +330,7 @@ def dialogue_line_speakers(root, contacts):
 
 
 def review_manual_dialogues(root, catalog, fields, candidates):
-    """Require explicit type-five dialogue approval and a single unconditional server predecessor.
+    """Require explicit dialogue approval and a single unconditional server predecessor.
 
     Args:
         root: Mounted numeric catalog.

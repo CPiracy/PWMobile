@@ -23,8 +23,9 @@ from pwm.config.mission_catalog import (
     read_mission_links,
     read_mission_server_rows,
 )
-from pwm.config.mission_dialogues import dialogue_event_npcs, reviewed_dialogue_npcs
+from pwm.config.mission_dialogues import REVIEWED_DIALOGUE_TYPES, dialogue_event_npcs, reviewed_dialogue_npcs
 from pwm.config.mission_rules import (
+    CATALOG_TURN_IN_DIALOGUE_TYPES,
     SERVER_ACTION_TYPES,
     LootAction,
     MissionTables,
@@ -287,7 +288,9 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
     if open_defeat:
         supported = (tuple(offer.open_defeat_type),)
     if reviewed_dialogue:
-        supported = ((5, 3),)
+        supported = REVIEWED_DIALOGUE_TYPES
+    if goal.kind == "speak" and trigger == 3 and conditions.get("automatic_from"):
+        supported = CATALOG_TURN_IN_DIALOGUE_TYPES
     if pair not in supported:
         raise ValueError("type_pair")
     return offer

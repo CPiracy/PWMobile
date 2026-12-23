@@ -20,13 +20,13 @@ dialogue_events = [
     261, 267, 291, 664, 678, 7506, 7512, 7513, 7577, 7606,
     7607, 7611, 7617, 7618, 7620, 7674, 7675, 7680,
 ]
-# Reviewed ordinary type-five conversations. Require both mounted NPC dialogue
+# Reviewed ordinary side-story and guide conversations. Require both mounted NPC dialogue
 # lists, mutually consistent speaker groups, no secondary condition and a
 # unique ordinary server predecessor. No new standalone entrances are implied.
 # Requests for a drink, medicine, digging equipment and a boat remain narrative
 # conversations; their mounted objective has no item, transport or extra action.
 reviewed_dialogues = [
-    1805, 1807, 1824, 1844, 1852, 1856, 1859, 1864, 5002, 5009,
+    1805, 1807, 1824, 1844, 1852, 1856, 1859, 1864, 1936, 2504, 5002, 5009,
     5024, 5042, 5043, 5045, 5049, 5062, 5072, 7335, 7345, 7350,
 ]
 # Explicit local two-option menu following the gardener's completed dialogue.
@@ -162,9 +162,19 @@ self_event_missions = [672, 7501, 7517, 7529, 7564, 7602, 7624, 7630, 7652, 7659
 # Require one direct primary successor and both the NPC and dialogue evidence.
 # A missing or changed edge cannot be replaced with a local prerequisite.
 [catalog_turn_in_triggers]
+1811 = 1807
+1841 = 5078
+1851 = 1847
 2386 = 2385
 3213 = 3247
 3230 = 2400
 3248 = 3226
 3267 = 3266
 3330 = 3311
+5021 = 5012
+7341 = 7350
+7344 = 1819
+7363 = 7359
+7705 = 7704
+7707 = 7706
+7709 = 7708

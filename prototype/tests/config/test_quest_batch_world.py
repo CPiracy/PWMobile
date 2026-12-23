@@ -373,11 +373,12 @@ def test_local_completion_requires_exact_trigger_and_matching_actor(batch_world,
 
 
 @pytest.mark.parametrize("problem", ["none", "pickup", "membership", "other_parent", "fork"])
-def test_catalog_completion_trigger_keeps_exact_server_edge(batch_world, monkeypatch, capsys, problem):
+@pytest.mark.parametrize("mission_type", [3, 5])
+def test_catalog_completion_trigger_keeps_exact_server_edge(batch_world, monkeypatch, capsys, problem, mission_type):
     """Compile a mounted trigger-three dialogue after its uniquely specified server predecessor."""
     argv, output = batch_world
     for table in output.parent.rglob("MisBase_JD.txt"):
-        for field, value in (("MisType", 3), ("AutoAccept", 1), ("AutoAcceptTrigerType", 3)):
+        for field, value in (("MisType", mission_type), ("AutoAccept", 1), ("AutoAcceptTrigerType", 3)):
             set_field(table, 7130, field, value)
         set_field(table, 854, "NextMisID0", 7130)
         if problem == "fork":

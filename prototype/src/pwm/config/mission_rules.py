@@ -21,6 +21,7 @@ from pwm.config.mission_catalog import (
 )
 from pwm.config.mission_choices import mounted_choice_routes
 from pwm.config.mission_dialogues import (
+    REVIEWED_DIALOGUE_TYPES,
     additional_conversation_checks,
     dialogue_event_npcs,
     dialogue_membership,
@@ -377,6 +378,7 @@ SERVER_ACTION_TYPES = {
     RefineGear: ((2, 12), (2, 13)),
     PaySilver: ((2, 16), (3, 16), (4, 16), (5, 16)),
 }
+CATALOG_TURN_IN_DIALOGUE_TYPES = ((3, 3), (5, 3))
 
 
 def read_mission_rules(path):
@@ -845,7 +847,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
                 or rule.arrival_report
             ):
                 raise ValueError(f"Unverified manual dialogue for mission {key}")
-            supported_types = ((5, 3),)
+            supported_types = REVIEWED_DIALOGUE_TYPES
         open_defeat = isinstance(rule.action, LootAction) and rule.action.loot.open_defeat_type is not None
         if open_defeat:
             pair = rule.action.loot.open_defeat_type
@@ -867,7 +869,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         mount_ride = isinstance(rule.action, MountRide)
         if rule.turn_in_trigger and (
             catalog[key][0]
-            or catalog[key][2] != (3, 3)
+            or catalog[key][2] not in (CATALOG_TURN_IN_DIALOGUE_TYPES if rule.automatic_from else ((3, 3),))
             or not isinstance(rule.action, Speak)
             or not inspection_at_target(placement)
             or int(row["ScriptID"]) > 0
@@ -875,6 +877,8 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             or (rule.automatic_from and (rule.mission_id != key or key not in verified_completions))
         ):
             raise ValueError(f"Incompatible story completion trigger for mission {key}")
+        if rule.turn_in_trigger and rule.automatic_from:
+            supported_types = CATALOG_TURN_IN_DIALOGUE_TYPES
         automatic_dialogue = automatic and isinstance(rule.action, Speak)
         giverless = invitation_mode or automatic
         dialogue_event = (
@@ -1635,7 +1639,7 @@ def review_catalog_turn_in_dialogues(root, catalog, fields, approvals):
             continue
         if (
             catalog[key][0]
-            or catalog[key][2] != (3, 3)
+            or catalog[key][2] not in CATALOG_TURN_IN_DIALOGUE_TYPES
             or row["AutoAccept"] != "1"
             or row["AutoComit"] != "0"
             or row["AutoAcceptTrigerType"] != "3"

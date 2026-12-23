@@ -14,11 +14,14 @@ from pwm.config.mission_rules import read_mission_rules
 
 
 @pytest.mark.parametrize("wrong_speaker", [False, True])
-def test_reviewed_type_five_is_emitted_only_with_matching_dialogue(batch_world, monkeypatch, capsys, wrong_speaker):
-    """Compile and reload a reviewed type-five continuation through the real world loader."""
+@pytest.mark.parametrize("mission_type", [5, 12])
+def test_reviewed_dialogue_is_emitted_only_with_matching_dialogue(
+    batch_world, monkeypatch, capsys, wrong_speaker, mission_type
+):
+    """Compile and reload a reviewed continuation through the real world loader."""
     argv, output = batch_world
     for table in output.parent.rglob("MisBase_JD.txt"):
-        set_field(table, 7130, "MisType", 5)
+        set_field(table, 7130, "MisType", mission_type)
         set_field(table, 854, "NextMisID0", 7130)
         extend_fields(
             table,

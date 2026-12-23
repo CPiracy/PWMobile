@@ -51,6 +51,97 @@ from pwm.game.global_mount_skins import (
 from pwm.game.global_shop import SILVER_COIN, wallet_balance
 
 
+def leaves_source_scene(mission):
+    """Identify continuations that finish in another map.
+
+    A normal scripted or battle copy returns to its source during completion,
+    whereas an arrival or profession transfer leaves the character in the
+    destination for follow-up objectives.
+
+    Args:
+        mission: Authored continuation.
+
+    Returns:
+        Whether completing the mission leaves its source scene.
+    """
+    return (
+        mission.arrival_scene is not None
+        or mission.transfer_profession is not None
+        or mission.enter_scene_on_turn_in is not None
+    )
+
+
+def continuation_choices(choices, profession, automatic):
+    """Prioritize eligible side branches before automatic deliveries and transfers.
+
+    Args:
+        choices: Authored children of the completed mission.
+        profession: Profession of the character following the route.
+        automatic: ID of the child automatically accepted on delivery, if any.
+
+    Returns:
+        Ordered eligible missions and the rejected profession branches.
+    """
+    eligible, denied = [], []
+    for mission in choices:
+        transfer = mission.transfer_profession
+        if (
+            (mission.copy_scene and profession not in mission.copy_scene.allowed_professions)
+            or (mission.client_accept and profession not in mission.client_accept.allowed_professions)
+            or (transfer is not None and profession != transfer)
+        ):
+            denied.append(mission)
+        else:
+            eligible.append(mission)
+    eligible.sort(
+        key=lambda mission: (
+            leaves_source_scene(mission),
+            mission.mission_id == automatic,
+            mission.mission_id,
+        )
+    )
+    return eligible, denied
+
+
+def next_continuation(state, by_parent, missions, pending, considered, *, completed_parents=()):
+    """Select one reachable child and retain all other eligible branches.
+
+    A completed manual side branch can reveal further descendants before a
+    deferred automatic objective is delivered. Keep the pending queue across
+    those descendants and delay scene transfers until other available work
+    in the source map has been tested.
+
+    Args:
+        state: Current persisted role checkpoint.
+        by_parent: Authored children keyed by prerequisite mission.
+        missions: All missions in the profile.
+        pending: Mutable queue of eligible missions for this character.
+        considered: Mutable set of child IDs already added or rejected.
+        completed_parents: Earlier completed guide missions to consider initially.
+
+    Returns:
+        The next mission or None, followed by newly denied profession branches.
+
+    Raises:
+        AssertionError: Pending branches cannot be reached from this checkpoint.
+    """
+    profession = int(state[5].split(":")[0])
+    denied = []
+    for parent in (*completed_parents, state[4]):
+        choices = [mission for mission in by_parent.get(parent, ()) if mission.mission_id not in considered]
+        if choices:
+            eligible, refused = continuation_choices(choices, profession, missions[parent].auto_accept_next)
+            considered.update(mission.mission_id for mission in choices)
+            pending[:0] = eligible
+            denied.extend(refused)
+    if not pending:
+        return None, denied
+    available = [index for index, mission in enumerate(pending) if mission.copy_source_scene_class == state[2]]
+    assert available, (state, "pending branches unavailable in current scene", pending)
+    index = min(available, key=lambda offset: leaves_source_scene(pending[offset]))
+    return pending.pop(index), denied
+
+
 def entry_updates(client, command):
     """Read matching entry updates under one deadline.
 
@@ -317,10 +408,19 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             return account, role, scene.class_id, saved, mission.mission_id, key
 
     def turn_in(client, mission_id, key):
-        """Require one success and one refusal for the same mission."""
-        follow_up = missions[mission_id].auto_accept_next
+        """Require one success and one refusal for the same mission.
+
+        Args:
+            client: Connected character at the receiver.
+            mission_id: Mission being delivered.
+            key: Character key for diagnostics.
+        """
+        mission = missions[mission_id]
+        follow_up = mission.auto_accept_next
         for success in (1, 0):
             client.send(12895, integer(1, mission_id))
+            if success and mission.pay_silver is not None:
+                assert wait_for(client, MISSION_STATE) == {1: mission_id, 2: 0, 3: 2}, key
             if success and follow_up is not None:
                 accepted = wait_for(client, 10482)
                 assert accepted[2] == 1, (key, follow_up)
@@ -328,6 +428,8 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                 if missions[follow_up].complete_on_accept:
                     for stage in (1, 2):
                         assert wait_for(client, MISSION_STATE) == {1: follow_up, 2: 0, 3: stage}, key
+                elif missions[follow_up].pay_silver is not None or missions[follow_up].reach_level is not None:
+                    assert wait_for(client, MISSION_STATE) == {1: follow_up, 2: 0, 3: 1}, key
             assert wait_for(client, 12550) == {1: mission_id, 2: success}, key
 
     def coordinates(packet):
@@ -429,7 +531,17 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
         return silver, items, titles
 
     def check_reward(state, mission, before, balance):
-        """Compare a delivered reward with all balances held before the objective."""
+        """Compare a delivered reward with balances held before the objective.
+
+        Args:
+            state: Persisted account and role checkpoint.
+            mission: Authored objective with its reward and optional silver fee.
+            before: Role attributes before delivery.
+            balance: Silver, item and title balances before delivery.
+
+        Returns:
+            Persisted character attributes after the confirmed delivery.
+        """
         account, role, *_ = state
         silver, items, titles = balance
         persisted = game.role(account, role)
@@ -439,7 +551,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             items[item] += amount
         if mission.title_id is not None:
             titles.add(mission.title_id)
-        assert holdings(role, mission) == (silver + mission.silver, items, titles), state
+        assert holdings(role, mission) == (silver + mission.silver - (mission.pay_silver or 0), items, titles), state
         return persisted
 
     def check_starter_reward(client, mission, account, role, key):
@@ -523,26 +635,41 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
         return saved
 
     def accept_continuation(pair):
-        """Reach an ordinary giver or check a saved automatic or client acceptance."""
+        """Accept a continuation or check a saved automatic acceptance.
+
+        An ordinary transfer quest has a giver in its previous private scene and
+        an objective in the destination map. Confirm the new assignment and
+        acknowledge it before saving the checkpoint for delivery after restart.
+
+        Args:
+            pair: Persisted checkpoint and eligible continuation.
+
+        Returns:
+            New checkpoint with the current scene and confirmed saved position.
+        """
         state, mission = pair
-        scene = game.scenes[mission.scene_class]
+        scene = game.scenes[mission.copy_source_scene_class]
         account, role, *_ = state
         saved = state[3]
         assigned = scene.class_id
+        assert assigned == state[2], (state, mission.mission_id)
         with select_role(state) as client:
             if mission.npc is not None:
                 saved = walk_area(client, state, scene, saved, mission.npc.area)
             before, balance = game.role(account, role), holdings(role, mission)
             if mission.prerequisites:
                 with web.transaction() as database:
-                    assert mission_store.mission_stage(database, role, state[4]) == mission_store.TURNED_IN, state
+                    assert mission.prerequisite_met(database, role), (state, mission.mission_id)
             else:
                 assert state[4] is None and mission.mission_id in independent
             if mission.npc is None and mission.client_accept is None:
                 assert mission.prerequisites and all(
                     missions[parent].auto_accept_next == mission.mission_id for parent in mission.prerequisites
                 )
-                stage = mission_store.COMPLETED if mission.complete_on_accept else mission_store.ACCEPTED
+                ready = mission.complete_on_accept or (
+                    mission.reach_level is not None and before["level"] >= mission.reach_level
+                )
+                stage = mission_store.COMPLETED if ready else mission_store.ACCEPTED
                 check_saved_mission(client, mission.mission_id, stage)
                 client.send(11257, integer(1, mission.mission_id))
                 assert wait_for(client, 10482) == {2: 0}, state
@@ -566,10 +693,23 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                 elif mission.countdown_seconds:
                     client.send(12895, integer(1, mission.mission_id))
                     assert wait_for(client, 12550) == {1: mission.mission_id, 2: 0}, state
+                elif mission.reach_level is not None or mission.pay_silver is not None:
+                    assert wait_for(client, MISSION_STATE) == {1: mission.mission_id, 2: 0, 3: 1}, state
+                    if mission.reach_level is not None and before["level"] >= mission.reach_level:
+                        assert wait_for(client, MISSION_STATE) == {1: mission.mission_id, 2: 0, 3: 2}, state
                 elif immediate_copy:
                     destination = game.scenes[mission.copy_scene.scene_class]
                     saved = copy_assignment(client, state, destination, destination.spawn, opening=mission.copy_scene)
                     assigned = destination.class_id
+                elif mission.transfer_profession is not None:
+                    assert before["profession"] == mission.transfer_profession, (state, mission.mission_id)
+                    assert wait_for(client, MISSION_STATE) == {1: mission.mission_id, 2: 0, 3: 1}, state
+                    destination = game.scenes[mission.scene_class]
+                    assert not destination.arrival_only, state
+                    saved = copy_assignment(client, state, destination, destination.spawn)
+                    assigned = destination.class_id
+                    with web.transaction() as database:
+                        assert mission_store.mission_stage(database, role, mission.mission_id) == mission_store.ACCEPTED
             assert game.role(account, role)["experience"] == before["experience"], state
             assert holdings(role, mission) == balance, state
         return account, role, assigned, saved, state[4], state[5]
@@ -626,7 +766,18 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
         return point
 
     def copy_assignment(client, state, scene, expected, *, opening=None):
-        """Confirm a normal copy scene assignment and its saved ground position."""
+        """Confirm a scene assignment, acknowledgment and saved ground position.
+
+        Args:
+            client: Connected character receiving the assignment.
+            state: Persisted account and role checkpoint.
+            scene: Expected destination scene.
+            expected: Authored destination position.
+            opening: Optional scripted copy opening.
+
+        Returns:
+            Position sent by the server, including any authored opening mount.
+        """
         account, role, *_ = state
         assignment = wait_for(client, 10954)
         assert (assignment[1], assignment[2], assignment[5]) == (scene.class_id, scene.instance, role), state
@@ -811,22 +962,42 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
         return copy_assignment(client, state, source, copy.return_position), None
 
     def reject_continuation(pair, *, reach_giver=False):
-        """Refuse an unearned continuation for the selected character."""
+        """Refuse an unearned or foreign-profession continuation.
+
+        For a profession transfer, walk to its actual giver. A rejection
+        outside the contact radius would not exercise the profession guard.
+
+        Args:
+            pair: Persisted checkpoint and ineligible continuation.
+            reach_giver: Walk to the giver when testing a missing prerequisite.
+
+        Returns:
+            Updated checkpoint after the rejected request and any walk.
+        """
         state, mission = pair
         account, role, *_ = state
         saved = state[3]
         with select_role(state) as client:
-            if reach_giver and mission.npc is not None:
-                saved = walk_area(client, state, game.scenes[mission.scene_class], saved, mission.npc.area)
+            if (reach_giver or mission.transfer_profession is not None) and mission.npc is not None:
+                assert state[2] == mission.npc.scene_class, (state, mission.mission_id)
+                scene = game.scenes[mission.npc.scene_class]
+                saved = walk_area(client, state, scene, saved, mission.npc.area)
             before, balance = game.role(account, role), holdings(role, mission)
+            if mission.transfer_profession is not None and not reach_giver:
+                assert before["profession"] != mission.transfer_profession, (state, mission.mission_id)
+                with web.transaction() as database:
+                    assert mission.prerequisite_met(database, role), (state, mission.mission_id)
             client.send(11257, integer(1, mission.mission_id))
             assert wait_for(client, 10482) == {2: 0}, state
             if mission.copy_scene or mission.arrival_scene:
                 client.send(MISSION_SPECIAL_OPERATE, integer(1, mission.mission_id))
                 client.send(1)
                 wait_for(client, 2)
-            assert game.role(account, role)["scene_class"] == state[2], state
-            assert game.role(account, role)["experience"] == before["experience"], state
+            after = game.role(account, role)
+            assert (after["scene_class"], after["scene_instance"]) == (state[2], before["scene_instance"]), state
+            assert math.dist(tuple(after[k] for k in "xyz"), saved) < 0.001, state
+            assert after["experience"] == before["experience"], state
+            assert after["skill_soul"] == before["skill_soul"], state
             assert holdings(role, mission) == balance, state
             with web.transaction() as database:
                 assert mission_store.mission_stage(database, role, mission.mission_id) is None, state
@@ -977,22 +1148,52 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
         return account, role, scene.class_id, saved, mission.mission_id, key
 
     def complete_continuation(pair):
-        """Resume an authored objective, complete it, and verify exactly one reward."""
+        """Resume an objective, complete it, and verify exactly one reward.
+
+        Fee and level objectives must use progress earned by the character.
+        A fee is settled directly at delivery and a level objective is ready
+        only once its required level has been reached.
+
+        Args:
+            pair: Saved checkpoint and accepted continuation.
+
+        Returns:
+            New checkpoint and an optional pending timed victory.
+        """
         state, mission = pair
         account, role, _, saved, _, key = state
         scene = game.scenes[mission.scene_class]
         opening = mission.copy_scene if mission.copy_scene and state[2] == mission.copy_scene.scene_class else None
         with select_role(state, copy=opening) as client:
-            ready = mission.complete_on_accept or mission.countdown_seconds
+            before = game.role(account, role)
+            ready = (
+                mission.complete_on_accept
+                or mission.countdown_seconds
+                or (mission.reach_level is not None and before["level"] >= mission.reach_level)
+            )
             waiting = mission.arrival_scene or mission.copy_scene and state[2] != mission.copy_scene.scene_class
             check_saved_mission(client, mission.mission_id, 2 if ready else 3 if waiting else 1)
-            before = game.role(account, role)
             balance = holdings(role, mission)
             deadline = None
             serial = None
-            if not ready:
+            can_pay = (
+                mission.pay_silver is not None
+                and balance[0] >= mission.pay_silver
+                and scene.reaches_objective(saved, mission.turn_in_npc.area)
+            )
+            if not ready and not can_pay:
                 client.send(12895, integer(1, mission.mission_id))
                 assert wait_for(client, 12550) == {1: mission.mission_id, 2: 0}, state
+            if mission.reach_level is not None:
+                assert ready, (state, mission.mission_id, "missing earned level", before["level"], mission.reach_level)
+            if mission.pay_silver is not None:
+                assert balance[0] >= mission.pay_silver, (
+                    state,
+                    mission.mission_id,
+                    "missing earned silver",
+                    balance[0],
+                    mission.pay_silver,
+                )
             if mission.arrival_scene:
                 return complete_arrival(client, state, mission, before, balance), None
             if mission.mount_ride is not None:
@@ -1026,7 +1227,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                 assert wait_for(client, MISSION_STATE) == {1: mission.mission_id, 2: 0, 3: 2}, state
             elif mission.loot:
                 saved = defeat_targets(client, state, mission, scene, saved)
-            elif not ready:
+            elif not ready and mission.pay_silver is None:
                 portals = [p for p in scene.mission_portals if p.mission_id == mission.mission_id]
                 if portals:
                     (portal,) = portals
@@ -1246,6 +1447,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
         list(pool.map(reconnect, states))
 
     latest = {state[0]: state for state in states}
+    delivered = {state[0]: [state[4]] for state in states}
     if interrupt and args.game_guide_delivery_limits:
         rows = localized_rows(args.game_profession_cdn_root, "MisBase", None, ("LimitID",))
         selected = {i for i, row in rows.items() if int(row["LimitID"]) in args.game_guide_delivery_limits}
@@ -1267,6 +1469,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             covered.update(keys)
             for state, (_, mission) in zip(moved, stage, strict=True):
                 latest[state[0]] = (*state[:4], mission.mission_id, state[5])
+                delivered[state[0]].append(mission.mission_id)
             stage = [
                 (state, by_parent[mission.mission_id])
                 for state, (_, mission) in zip(moved, stage, strict=True)
@@ -1285,37 +1488,36 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             careers.setdefault(int(state[5].split(":")[0]), state)
         assert set(careers) == set(scenes)
 
-        deferred = {}
+        deferred, considered = {}, {}
 
-        def candidates(states):
-            """Visit a manual side route before resuming the saved automatic delivery."""
+        def candidates(states, *, include_history=False):
+            """Schedule one continuation per role and collect denied branches.
+
+            Args:
+                states: Current checkpoint for each active character.
+                include_history: Include all previously delivered guide missions.
+
+            Returns:
+                Eligible continuations and rejected profession branches, each
+                paired with its current checkpoint.
+            """
             allowed, denied = [], []
             for state in states:
-                profession = int(state[5].split(":")[0])
-                choices = by_parent.get(state[4], ())
-                eligible = [
-                    mission
-                    for mission in choices
-                    if (not mission.copy_scene or profession in mission.copy_scene.allowed_professions)
-                    and (not mission.client_accept or profession in mission.client_accept.allowed_professions)
-                ]
-                denied.extend((state, mission) for mission in choices if mission not in eligible)
-                pending = deferred.setdefault(state[0], [])
-                if len(eligible) > 1:
-                    automatic = missions[state[4]].auto_accept_next
-                    assert len(eligible) == 2 and automatic is not None, (state, eligible)
-                    (queued,) = (mission for mission in eligible if mission.mission_id == automatic)
-                    eligible.remove(queued)
-                    side = eligible[0]
-                    assert side.npc and side.turn_in_on_interaction and side.requires_interaction, (state, side)
-                    pending.append(queued)
-                if eligible:
-                    allowed.append((state, eligible[0]))
-                elif pending:
-                    allowed.append((state, pending.pop()))
+                account = state[0]
+                mission, refused = next_continuation(
+                    state,
+                    by_parent,
+                    missions,
+                    deferred.setdefault(account, []),
+                    considered.setdefault(account, set()),
+                    completed_parents=delivered[account][:-1] if include_history else (),
+                )
+                denied.extend((state, mission) for mission in refused)
+                if mission is not None:
+                    allowed.append((state, mission))
             return allowed, denied
 
-        stage, denied = candidates(careers.values())
+        stage, denied = candidates(careers.values(), include_history=True)
         if independent:
             job, sex = min(allowed)
             with serve() as (web, game):
@@ -1330,11 +1532,19 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
         covered, completed = set(), {}
         while stage or denied:
             if denied:
+                current = {state[0]: state for state, _ in denied}
                 with serve() as (web, game), ThreadPoolExecutor(12) as pool:
                     for mission_id in sorted({mission.mission_id for _, mission in denied}):
-                        list(
-                            pool.map(reject_continuation, (pair for pair in denied if pair[1].mission_id == mission_id))
-                        )
+                        pairs = [
+                            (current[state[0]], mission)
+                            for state, mission in denied
+                            if mission.mission_id == mission_id
+                        ]
+                        for state in pool.map(reject_continuation, pairs):
+                            current[state[0]] = state
+                stage = [(current.get(state[0], state), mission) for state, mission in stage]
+                completed.update({account: state for account, state in current.items() if account in completed})
+                latest.update({account: state for account, state in current.items() if account not in completed})
                 print(
                     f"Rejected profession branches {sorted({mission.mission_id for _, mission in denied})} across {len(denied)} roles",
                     flush=True,
@@ -1375,7 +1585,8 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                     denied = [
                         (state, mission)
                         for state in (latest | completed).values()
-                        if state[2] == mission.scene_class and not mission.prerequisite_met(database, state[1])
+                        if state[2] == mission.copy_source_scene_class
+                        and not mission.prerequisite_met(database, state[1])
                     ]
                 assert denied, (mission_id, "missing negative test")
                 moved = list(pool.map(lambda pair: reject_continuation(pair, reach_giver=True), denied))

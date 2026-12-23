@@ -31,6 +31,7 @@ from pwm.config.mission_dialogues import (
     additional_conversation_checks,
     dialogue_event_npcs,
     dialogue_membership,
+    manual_report_client_contacts,
     mounted_dialogue_events,
     report_only_dialogue_npc,
     review_manual_dialogues,
@@ -252,8 +253,10 @@ class Dependencies(Model):
         ):
             raise ValueError("A personal level report requires one ordinary automatic primary predecessor")
         if self.report_only_dialogue and (
-            len(self.automatic_from or ()) != 1
-            or self.automatic_from[0].column != "NextMisID0"
+            (
+                self.automatic_from is not None
+                and (len(self.automatic_from) != 1 or self.automatic_from[0].column != "NextMisID0")
+            )
             or self.open_at_npc
             or self.open_at_delivery
             or self.accept_at_report
@@ -273,7 +276,7 @@ class Dependencies(Model):
             or self.choice_prerequisite
             or self.branch
         ):
-            raise ValueError("A report-only dialogue requires one ordinary automatic primary predecessor")
+            raise ValueError("A report-only dialogue requires one ordinary primary predecessor")
         if self.reviewed_dialogue and (
             self.open_at_npc
             or self.open_at_delivery
@@ -480,11 +483,12 @@ class Rule(Dependencies):
                 "automatic_from",
                 "report_only_dialogue",
                 "correct_contact_height",
+                "access",
             }
             if (
                 not isinstance(self.action, Speak)
                 or self.action.visit_before_speech is not None
-                or self.correct_contact_height not in (None, "delivery")
+                or self.correct_contact_height not in ((None, "delivery") if self.automatic_from else (None, "both"))
                 or self.model_dump(exclude_defaults=True).keys() - allowed
             ):
                 raise ValueError("A report-only dialogue requires an explicit ordinary NPC report")
@@ -1099,6 +1103,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         | trials.keys()
         | dialogue_ids
         | reviewed_ids
+        | report_only_ids
         | walk_report_ids
         | workshops
         | workshop_steps
@@ -1208,6 +1213,9 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             report_only_ids - review_report_only_dialogues(root, catalog, report_only_fields, report_only_ids).keys()
         )
     report_only_links = predecessor_links(catalog, report_only_ids)
+    manual_report_contacts = manual_report_client_contacts(
+        root, report_only_fields, {key for key in verified_reports if not selected[key].automatic_from}
+    )
     linked_completions = {
         key: rule.automatic_from[0].mission_id
         for key, rule in selected.items()
@@ -1346,6 +1354,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             if (
                 rule.mission_id != key
                 or key not in verified_reports
+                or (not rule.automatic_from and (rule.access is None or "min_level" not in rule.access))
                 or len(parents) != 1
                 or catalog[parents[0]][0]
                 or catalog[parents[0]][1] != {"NextMisID0": key}
@@ -1696,6 +1705,19 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         if arrival_continuation and (city not in scenes or not scenes[city].arrival_only):
             raise ValueError(f"Mission {key} requires a private arrival scene")
         personal = inherited_contacts(resolved, parents, city) if not rule.public_transfer and not rule.branch else {}
+        if rule.report_only_dialogue and not automatic:
+            confirmed = manual_report_contacts[key]
+            for prefix in ("Acept", "Comit"):
+                npc = int(placement[f"{prefix}NpcDataID"])
+                point = tuple(float(placement[f"{prefix}Pos{axis}"]) for axis in "XYZ")
+                existing = [actor for actor in scenes[city].npcs if actor.data_id == npc] if city in scenes else []
+                if (
+                    confirmed is None
+                    or npc in personal
+                    or (len(existing) != 1 or existing[0].position[::2] != point[::2])
+                    and npc not in confirmed
+                ):
+                    raise ValueError(f"Unverified static report-only contact for mission {key}")
         giver = (
             None
             if giverless or rule.open_at_delivery or rule.accept_at_report
@@ -2040,7 +2062,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
                 ):
                     raise ValueError(f"Unverified choice successor contact for mission {key}")
                 mission["choice_prerequisite"] = rule.choice_prerequisite
-            if automatic_dialogue and not rule.pickup_counts:
+            if (automatic_dialogue or rule.report_only_dialogue) and not rule.pickup_counts:
                 visit = automatic_dialogue_visit(
                     key,
                     rule,

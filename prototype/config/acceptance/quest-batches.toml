@@ -16,6 +16,10 @@ travel_with_reporter = true
 # Check the actor, dialogue, scene and path again when loading the world.
 report_only_dialogues = true
 
+# Accept a manual report only with a verified access rule and a stationary
+# actor available throughout the handoff within the configured level cap.
+manual_report_types = [12]
+
 # Open ordinary standalone reports only with an explicit first-level
 # profession list and no mounted giver, parent or additional effect.
 profession_report_entries = true

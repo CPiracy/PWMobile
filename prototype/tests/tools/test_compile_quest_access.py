@@ -178,6 +178,23 @@ def test_invalid_limit_fields_are_held_before_translating(inputs, changes):
     assert compile_gate(**inputs)["blocked"] == ["malformed_condition"]
 
 
+def test_upper_level_report_families_require_a_matching_operator_selection():
+    """Preparing a later manual handoff must not change earlier ordinary dialogues."""
+    plan = GatePolicy(manual_handoffs=True)
+    record = dict(
+        manual=True,
+        local=[],
+        blocked=[],
+        relation="same_parents",
+        pair=[12, 3],
+        access={"min_level": 59, "any_of": [8]},
+    )
+    rows = {10: record, 11: record | {"pair": [3, 3]}, 12: record | {"pair": [12, 5]}, 13: record | {"manual": False}}
+    assert not apply_gates(plan, {}, rows, {})
+    assert apply_gates(plan, {}, rows, {}, manual_report_types=[12]) == {"10": record["access"]}
+    assert not apply_gates(GatePolicy(), {}, rows, {}, manual_report_types=[12])
+
+
 def test_export_preserves_author_choices_and_isolates_held_rules(tmp_path, inputs):
     """Write a review with complete coverage and apply only the approved condition."""
     plan = tomlkit.parse("""# Human balance

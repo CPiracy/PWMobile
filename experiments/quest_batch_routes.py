@@ -4,6 +4,7 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from graphlib import CycleError, TopologicalSorter
+from typing import Literal
 
 from compile_quest_balance import Offer
 from inspect_missing_missions import client_routes
@@ -61,6 +62,7 @@ class Admissions(Model):
     transfer_after_report: bool = False
     travel_with_reporter: bool = False
     report_only_dialogues: bool = False
+    manual_report_types: list[Literal[2, 3, 5, 12]] = Field(default_factory=list)
     profession_report_entries: bool = False
     personal_level_reports: bool = False
     independent: DistinctMissionIds = Field(default_factory=list)
@@ -352,7 +354,7 @@ def resolve_routes(
         root: Optional mounted profession data.
         steps: Mounted numeric rows for checking intermediate client actions.
         letters: Reviewed self-dialogue objectives with checked trigger 11.
-        report_only_dialogues: Verified automatic report contacts selected by the local family policy.
+        report_only_dialogues: Verified report contacts selected by the respective local family policy.
         access: Explicit author access conditions by decimal mission ID.
         personal_levels: Verified contact-free level reports selected by the local family policy.
 
@@ -363,7 +365,14 @@ def resolve_routes(
         ValueError: A local approval bypasses a dependency or names an unknown mission.
     """
     incoming = predecessor_links(catalog, rows)
-    if report_only_dialogues - rows.keys() or (report_only_dialogues and not policy.report_only_dialogues):
+    if report_only_dialogues - rows.keys() or any(
+        not (
+            policy.report_only_dialogues
+            if rows[key]["AutoAccept"] == "1"
+            else catalog[key][2][0] in policy.manual_report_types
+        )
+        for key in report_only_dialogues
+    ):
         raise ValueError("Report-only dialogue approvals require the opted-in pending family")
     if personal_levels - rows.keys() or (personal_levels and not policy.personal_level_reports):
         raise ValueError("Personal level approvals require the opted-in pending family")
@@ -605,12 +614,19 @@ def resolve_routes(
             else:
                 route = replace(route, fields={"reviewed_dialogue": True})
         if key in report_only_dialogues:
+            automatic = rows[key]["AutoAccept"] == "1"
+            expected = (
+                {"automatic_from": [{"mission_id": route.parents[0], "column": "NextMisID0"}]}
+                if automatic and len(route.parents) == 1
+                else {}
+            )
             if (
-                route.source != "automatic"
+                route.source != ("automatic" if automatic else "direct")
                 or route.blocked
                 or len(route.parents) != 1
-                or route.fields != {"automatic_from": [{"mission_id": route.parents[0], "column": "NextMisID0"}]}
+                or route.fields != expected
                 or settings
+                or (not automatic and not (access or {}).get(str(key), {}).get("min_level"))
             ):
                 route = replace(route, blocked="report_only_dialogue_dependency")
             else:

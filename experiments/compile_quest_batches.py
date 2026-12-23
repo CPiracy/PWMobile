@@ -5,7 +5,7 @@ import json
 import sys
 from collections import Counter
 from contextlib import redirect_stdout
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import tomlkit
@@ -59,6 +59,7 @@ from pwm.config.open_defeats import defeat_catalog, plan_open_defeats
 from pwm.config.quests import Arrival, ChooseBranch, Copy, PaySilver, ReachLevel, RefineGear, Speak, Wait
 from pwm.config.scenario import resolve_scenario
 from pwm.config.world import game_options, parse_options
+from pwm.game.global_game import AutomaticProgression
 from pwm.game.global_inventory import parse_bag
 from pwm.game.global_missions import (
     MissionArea,
@@ -315,7 +316,7 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
         raise ValueError("dialogue_condition")
     report_only_dialogue = conditions.get("report_only_dialogue") is True
     if report_only_dialogue and (
-        goal.kind != "speak" or independent or not automatic or report_only_dialogue_npc((False, {}, pair), row) is None
+        goal.kind != "speak" or independent or report_only_dialogue_npc((False, {}, pair), row) is None
     ):
         raise ValueError("report_only_dialogue_condition")
     reviewed_dialogue = conditions.get("reviewed_dialogue") is True
@@ -487,7 +488,7 @@ def walk(scene, mission, start, kind, *, source=None, defeat_targets=()):
     return start
 
 
-def bind_chains(root, routes, goals, candidates, draft, scenes, quests, tables):
+def bind_chains(root, routes, goals, candidates, draft, scenes, quests, tables, *, maximum_level=None):
     """Dry-run the server loader and keep only checked, connected route prefixes.
 
     Args:
@@ -574,6 +575,15 @@ def bind_chains(root, routes, goals, candidates, draft, scenes, quests, tables):
             if mission.reach_level and mission.reach_level > 1:
                 raise ValueError("unverified_progression")
             if (
+                rules[member].report_only_dialogue
+                and not rules[member].automatic_from
+                and mission.access is not None
+                and mission.access.min_level > 1
+            ):
+                if maximum_level is not None and mission.access.min_level > maximum_level:
+                    raise ValueError("unreachable_access_level")
+                raise ValueError("unverified_progression")
+            if (
                 not mission.turn_in_npc
                 and not mission.turn_in_on_public_move
                 and not mission.arrival_scene
@@ -651,8 +661,8 @@ def blocked_routes(pending):
     return {"groups": dict(groups.most_common()), "unresolved": unresolved}
 
 
-def report_only_dialogue_approvals(root, catalog, details, goals, missions, letters, policy):
-    """Select opted-in automatic conversations with a verified report-only contact.
+def report_only_dialogue_approvals(root, catalog, details, goals, missions, letters, policy, *, access=None):
+    """Select separately opted-in report-only conversations with verified contacts.
 
     Args:
         root: Mounted numeric resource root.
@@ -662,12 +672,14 @@ def report_only_dialogue_approvals(root, catalog, details, goals, missions, lett
         missions: Already loaded runtime missions.
         letters: Pending independently verified reading sources.
         policy: Operator approvals and local route conditions.
+        access: Explicit author access conditions for manual report-only missions.
 
     Returns:
-        Verified candidates; each remains subject to ordinary route and loader checks.
+        Verified candidates and manual family rejections; each candidate remains
+        subject to ordinary route and loader checks.
     """
-    if not policy.report_only_dialogues:
-        return set()
+    if not (policy.report_only_dialogues or policy.manual_report_types):
+        return set(), {}
     reserved = (
         set(policy.independent)
         | set(policy.dialogue_events)
@@ -675,19 +687,48 @@ def report_only_dialogue_approvals(root, catalog, details, goals, missions, lett
         | set(policy.choices)
         | set(map(int, policy.conditions.keys() | policy.practice.keys() | policy.catalog_turn_in_triggers.keys()))
     )
-    candidates = {
+    manual = {
         key
         for key in details.keys() - reserved
-        if goals[key].kind == "speak" and report_only_dialogue_npc(catalog[key], details[key]) is not None
+        if catalog[key][2][0] in policy.manual_report_types
+        and goals[key].kind == "speak"
+        and catalog[key][2] in REPORT_ONLY_DIALOGUE_TYPES
+        and details[key]["AutoAccept"] == "0"
+        and int(details[key]["TarNpcDataID0"]) <= 0
     }
+    automatic = {
+        key
+        for key in details.keys() - reserved
+        if policy.report_only_dialogues
+        and goals[key].kind == "speak"
+        and details[key]["AutoAccept"] == "1"
+        and report_only_dialogue_npc(catalog[key], details[key]) is not None
+    }
+    rejected = {}
+    for key in manual:
+        if report_only_dialogue_npc(catalog[key], details[key]) is None:
+            rejected[key] = "report_only_dialogue_condition"
+        elif not (access or {}).get(str(key), {}).get("min_level"):
+            rejected[key] = "report_only_dialogue_access"
+    candidates = automatic | (manual - rejected.keys())
 
     def review(keys):
-        """Return independently verified members of one selected catalog partition."""
-        rejected = review_report_only_dialogues(root, catalog, details, keys)
-        return {key: key not in rejected for key in keys}
+        """Return independently verified members and reasons for one partition."""
+        refusals = review_report_only_dialogues(root, catalog, details, keys)
+        return {key: refusals.get(key) for key in keys}
 
-    checks, _ = _read_partitioned(candidates, review)
-    verified = {key for key, matched in checks.items() if matched}
+    checks, conflicts = _read_partitioned(candidates, review)
+    rejected.update(
+        {
+            key: checks[key]
+            if checks[key].startswith("report_only_dialogue_")
+            else "report_only_dialogue_" + checks[key]
+            for key in manual & checks.keys()
+            if checks[key]
+        }
+    )
+    rejected.update({key: "report_only_dialogue_source_conflict" for key in manual & conflicts})
+    verified = {key for key, reason in checks.items() if reason is None}
     incoming = predecessor_links(catalog, verified)
     approved = set()
     for key in verified:
@@ -713,7 +754,9 @@ def report_only_dialogue_approvals(root, catalog, details, goals, missions, lett
             and int(details[parent]["ComitNpcDataID"]) > 0
         ):
             approved.add(key)
-    return approved
+    for key in (manual & verified) - approved:
+        rejected[key] = "report_only_dialogue_dependency"
+    return approved, rejected
 
 
 def assemble(baseline, document, admissions, profiles, *, source_review=None):
@@ -780,7 +823,9 @@ def assemble(baseline, document, admissions, profiles, *, source_review=None):
     for key in level_sources.keys() - personal_levels.keys():
         if level_sources[key]["reason"] is None:
             level_sources[key]["reason"] = "goal_threshold_mismatch"
-    report_only = report_only_dialogue_approvals(root, catalog, details, goals, missions, verified_letters, policy)
+    report_only, manual_report_rejections = report_only_dialogue_approvals(
+        root, catalog, details, goals, missions, verified_letters, policy, access=plan.access
+    )
     dependencies = resolve_routes(
         catalog,
         details,
@@ -793,6 +838,9 @@ def assemble(baseline, document, admissions, profiles, *, source_review=None):
         access=plan.access,
         personal_levels=personal_levels.keys(),
     )
+    for key, reason in manual_report_rejections.items():
+        if not dependencies[key].blocked:
+            dependencies[key] = replace(dependencies[key], blocked=reason)
     portals = {key for key, route in dependencies.items() if route.fields.get("portal_entry")}
     destinations = locate_mission_destinations(root, portals, catalog=catalog) if portals else {}
     objectives = {
@@ -899,7 +947,11 @@ def assemble(baseline, document, admissions, profiles, *, source_review=None):
         ),
         personal_levels=personal_levels,
     )
-    admitted, held = bind_chains(root, dependencies, goals, candidates, draft, scenes, quests.copy(), tables)
+    progression = (settings.get("progression") or {}).get("automatic") if policy.manual_report_types else None
+    maximum_level = AutomaticProgression.parse(progression).server_level if progression else None
+    admitted, held = bind_chains(
+        root, dependencies, goals, candidates, draft, scenes, quests.copy(), tables, maximum_level=maximum_level
+    )
     reasons.update(held)
     released = {str(key): candidates[key] for key in admitted}
     combined = document | {"offers": document["offers"] | released}

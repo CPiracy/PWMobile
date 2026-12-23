@@ -182,6 +182,7 @@ def compile_gate(key, base, row, limit, catalog, races, incoming, policy):
     record = dict(
         limit_id=limit["m_Id"],
         manual=base.get("m_AutoAccept") == 0 and base.get("m_AutoAcceptTrigerType") in (0, 1),
+        pair=list(catalog[key][2]),
         relation=parent_relation(set(incoming), declared),
         local=local,
         duplicates=duplicates,
@@ -197,7 +198,7 @@ def compile_gate(key, base, row, limit, catalog, races, incoming, policy):
     return record
 
 
-def apply_gates(policy, families, records, current):
+def apply_gates(policy, families, records, current, *, manual_report_types=()):
     """Select complete opt-in families and reject stale author overrides.
 
     Args:
@@ -205,6 +206,8 @@ def apply_gates(policy, families, records, current):
         families: Approved family for each reviewed mission.
         records: Admission candidates indexed by mission.
         current: Earlier constraints in the source balance document.
+        manual_report_types: Explicitly selected dialogue types whose later level
+            gates must survive preparation even above the active profile cap.
 
     Returns:
         Additional gates keyed by canonical mission selectors.
@@ -233,6 +236,12 @@ def apply_gates(policy, families, records, current):
     result = {}
     for key in sorted(selected):
         entry = records.get(key)
+        later_report = (
+            key not in required
+            and policy.manual_handoffs
+            and entry.get("manual")
+            and any(entry.get("pair") == [kind, 3] for kind in manual_report_types)
+        )
         if key not in starts and (
             not entry
             or entry["blocked"]
@@ -240,6 +249,7 @@ def apply_gates(policy, families, records, current):
             or not entry["access"].get("any_of")
             or entry["access"].get("all_of")
             or entry["access"]["min_level"] != 1
+            and not later_report
         ):
             if key in required:
                 raise ValueError(f"Unverified admission for approved {families[key]} mission {key}")
@@ -391,7 +401,7 @@ def main(argv=None):
             for k, v in settings.conditions.items()
             if v.escort or v.accept_in_arrival
         }
-        selected = apply_gates(policy, families, records, plan.access)
+        selected = apply_gates(policy, families, records, plan.access, manual_report_types=settings.manual_report_types)
         summary = export_plan(args.output_dir, document, records, selected)
     except (OSError, ValueError) as error:
         parser.error(str(error))

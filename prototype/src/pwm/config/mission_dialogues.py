@@ -374,49 +374,137 @@ def review_manual_dialogues(root, catalog, fields, candidates):
     return rejected
 
 
-def report_only_dialogue_npc(entry, fields):
-    """Recognize an automatic conversation with no mounted giver or target.
+def report_only_dialogue_contacts(entry, fields):
+    """Recognize manual or automatic reports whose mounted target is absent.
 
     Args:
         entry: Mounted mission client flag, links and type pair.
         fields: Numeric mission references, triggers and contacts.
 
     Returns:
-        The explicit delivery NPC ID, or None for any incompatible shape.
+        The ordered giver and recipient NPC IDs for manual acceptance or the
+        recipient alone for automatic acceptance, or None for an incompatible shape.
     """
     client, _, pair = entry
+    automatic = fields["AutoAccept"] == "1"
     if (
         client
         or pair not in REPORT_ONLY_DIALOGUE_TYPES
-        or (fields["AutoAccept"], fields["AutoAcceptTrigerType"], fields["AutoComit"]) != ("1", "1", "0")
+        or fields["AutoAccept"] not in ("0", "1")
+        or fields["AutoAcceptTrigerType"] != "1"
+        or fields["AutoComit"] != "0"
         or any(int(fields[name]) > 0 for name in ("ScriptID", "EventTriggerID", "LogicID1", "LogicID2"))
         or any(int(fields[name]) != 0 for name in ("AceptIsFly", "ComitIsFly", "TarPosIsFly0"))
-        or any(
-            float(fields[f"{prefix}{name}{suffix}"]) != -1
-            for prefix, suffix in (("Acept", ""), ("Tar", "0"))
-            for name in ("NpcSceneID", "NpcDataID", "PosX", "PosY", "PosZ")
+        or any(float(fields[f"Tar{name}0"]) != -1 for name in ("NpcSceneID", "NpcDataID", "PosX", "PosY", "PosZ"))
+    ):
+        return None
+    giver, recipient = [
+        (
+            int(fields[f"{prefix}NpcSceneID"]),
+            int(fields[f"{prefix}NpcDataID"]),
+            tuple(float(fields[f"{prefix}Pos{axis}"]) for axis in "XYZ"),
         )
-    ):
+        for prefix in ("Acept", "Comit")
+    ]
+    scene, npc, position = recipient
+    if scene <= 0 or npc <= 0 or not _report_position(position):
         return None
-    npc = int(fields["ComitNpcDataID"])
-    position = tuple(float(fields[f"ComitPos{axis}"]) for axis in "XYZ")
-    if (
-        int(fields["ComitNpcSceneID"]) <= 0
-        or npc <= 0
-        or any(not math.isfinite(value) or value == -1 for value in position)
-        or position == (0, 0, 0)
-    ):
+    if automatic:
+        return (npc,) if giver == (-1, -1, (-1, -1, -1)) else None
+    if giver[0] != scene or giver[1] <= 0 or not _report_position(giver[2]) or (giver[1] == npc and giver != recipient):
         return None
-    return npc
+    return giver[1], npc
+
+
+def _report_position(position):
+    """Check a complete finite numeric NPC contact without correcting it."""
+    return position != (0, 0, 0) and all(math.isfinite(value) and value != -1 for value in position)
+
+
+def report_only_dialogue_npc(entry, fields):
+    """Return the delivery NPC of a compatible report-only conversation."""
+    contacts = report_only_dialogue_contacts(entry, fields)
+    return contacts[-1] if contacts else None
+
+
+def manual_report_client_contacts(root, fields, candidates):
+    """Check whether a manual dialogue has unconditional mounted client NPCs.
+
+    Preserve ordinary static scene actors when no ClientNpc row describes them.
+    A conditional actor in either role must remain held even if a local scene
+    profile already contains that actor.
+
+    Args:
+        root: Mounted numeric resource directory.
+        fields: Verified contact fields indexed by manual mission ID.
+        candidates: Manual report-only mission IDs.
+
+    Returns:
+        Mapping to independently confirmed unconditional NPC IDs, or None for
+        conflicting placement, lifecycle or incomplete localized evidence.
+    """
+    if not candidates:
+        return {}
+    directory = root / "UpdateResPackage/ResData"
+    if {p.parent for p in directory.glob("*/Table/ClientNpc_JD.txt")} != {
+        p.parent for p in directory.glob("*/Table/MisBase_JD.txt")
+    }:
+        return dict.fromkeys(candidates)
+    unconditional = {
+        "CreateMisId": "-1",
+        "CreateMisState": "-1",
+        "RemoveMisId": "-1",
+        "RemoveMisState": "-1",
+        "QiYuTargetID": "-1",
+        "CreatType": "0",
+        "NoCutOut": "0",
+        "FellowDistance": "-1",
+        "FellowDir": "-1",
+        "ForbidSceneType0": "-1",
+        "ForbidSceneType1": "-1",
+        "ForbidSceneType2": "-1",
+        "MinCreateDate": "-1",
+        "MaxCreateDate": "-1",
+    }
+    rows = localized_rows(
+        root, "ClientNpc", None, ("DataID", "FlyDataID", "SceneID", "PosX", "PosY", "PosZ", "FlyStat", *unconditional)
+    )
+    by_contact = defaultdict(list)
+    for row in rows.values():
+        by_contact[int(row["SceneID"]), int(row["DataID"])].append(row)
+    result = {}
+    for key in candidates:
+        confirmed = set()
+        for prefix in ("Acept", "Comit"):
+            placement = fields[key]
+            city, npc = (int(placement[f"{prefix}{name}"]) for name in ("NpcSceneID", "NpcDataID"))
+            point = tuple(float(placement[f"{prefix}Pos{axis}"]) for axis in "XYZ")
+            matches = by_contact[city, npc]
+            if (
+                any(
+                    any(row[name] != value for name, value in unconditional.items())
+                    or int(row["FlyDataID"]) not in (-1, npc)
+                    or int(row["FlyStat"]) not in (-1, 0)
+                    or tuple(float(row[f"Pos{axis}"]) for axis in "XYZ") != point
+                    for row in matches
+                )
+                or len(matches) > 1
+            ):
+                confirmed = None
+                break
+            if matches:
+                confirmed.add(npc)
+        result[key] = confirmed
+    return result
 
 
 def review_report_only_dialogues(root, catalog, fields, candidates):
-    """Verify report-only conversations without inferring an acceptance contact.
+    """Verify report-only conversations with their original acceptance contact.
 
     The report group must address its exact NPC and optionally the player. The
-    acceptance group is the player's own dialogue and the option group may
-    address only the player or that report NPC. No quest action is implied by
-    absent target coordinates.
+    automatic acceptance group is the player's own dialogue. A manual entry
+    requires both acceptance and option groups to address its mounted giver.
+    No quest action is implied by absent target coordinates.
 
     Args:
         root: Mounted numeric resource directory.
@@ -442,14 +530,20 @@ def review_report_only_dialogues(root, catalog, fields, candidates):
             or parent == key
         ):
             rejected[key] = "report_only_dialogue_dependency"
-        elif (npc := report_only_dialogue_npc(catalog[key], fields[key])) is None:
+        elif (npcs := report_only_dialogue_contacts(catalog[key], fields[key])) is None:
             rejected[key] = "report_only_dialogue_condition"
         else:
-            contacts[key] = (npc,)
+            contacts[key] = npcs
     members = dialogue_membership(root, contacts)
     rejected.update({key: "report_only_dialogue_membership" for key in contacts.keys() - members})
     ordinary = {key: contacts[key] for key in members}
-    rejected.update(additional_conversation_checks(root, catalog, ordinary, automatic=True))
+    for automatic in (False, True):
+        selected = {key: npcs for key, npcs in ordinary.items() if fields[key]["AutoAccept"] == str(int(automatic))}
+        rejected.update(additional_conversation_checks(root, catalog, selected, automatic=automatic))
+    approved = ordinary.keys() - rejected.keys()
+    manual = {key for key in approved if fields[key]["AutoAccept"] == "0"}
+    presence = manual_report_client_contacts(root, fields, manual)
+    rejected.update({key: "report_only_dialogue_actor_lifecycle" for key, npcs in presence.items() if npcs is None})
     approved = ordinary.keys() - rejected.keys()
     if not approved:
         return rejected
@@ -487,14 +581,13 @@ def review_report_only_dialogues(root, catalog, fields, candidates):
         ):
             rejected[key] = "report_only_dialogue_additional_condition"
             continue
-        player, recipient = (1, -1), (0, contacts[key][0])
+        player, recipient = (1, -1), (0, contacts[key][-1])
         accept, report, option = ({tuple(line[1:]) for line in groups.get(int(row[name]), ())} for name in group_fields)
-        if (
-            accept != {player}
-            or recipient not in report
-            or report - {player, recipient}
-            or not option
-            or option - {player, recipient}
-        ):
+        if fields[key]["AutoAccept"] == "1":
+            entry_ok = accept == {player} and option and not option - {player, recipient}
+        else:
+            giver = (0, contacts[key][0])
+            entry_ok = giver in accept and giver in option and not (accept | option) - {player, giver}
+        if not entry_ok or recipient not in report or report - {player, recipient}:
             rejected[key] = "report_only_dialogue_lines"
     return rejected

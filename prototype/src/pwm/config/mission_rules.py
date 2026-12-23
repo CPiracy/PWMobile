@@ -287,7 +287,7 @@ SERVER_ACTION_TYPES = {
     Speak: ((2, 3), (3, 3), (4, 3)),
     MountRide: ((2, 7),),
     ReachLevel: ((2, 8),),
-    RefineGear: ((2, 12),),
+    RefineGear: ((2, 12), (2, 13)),
     PaySilver: ((2, 16), (3, 16), (4, 16), (5, 16)),
 }
 
@@ -1107,6 +1107,8 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         elif isinstance(rule.action, RefineGear):
             if len(parents) != 1 or not giver or giver != delivery:
                 raise ValueError(f"Unverified workshop source for mission {key}")
+            if not rule.client_steps and resolved[parents[0]].get("turn_in_npc") != giver:
+                raise ValueError(f"Unverified workshop mentor for mission {key}")
             granted = resolved[parents[0]].get("profession_items", {})
             if (
                 not professions

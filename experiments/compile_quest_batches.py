@@ -78,14 +78,24 @@ def workshop_offer(key, goal, route, row, missions, workshop):
     if (
         workshop is None
         or not workshop.npc_data_id
-        or route.source != "client_steps"
         or route.blocked
         or len(route.parents) != 1
-        or len(route.fields.get("client_steps", ())) != 1
-        or int(row["EventTriggerID"]) != key
-        or int(row["ScriptID"]) <= 0
         or (goal.level or 1) != 1
     ):
+        raise ValueError(error)
+    if route.source == "client_steps" and len(route.fields.get("client_steps", ())) == 1:
+        if int(row["EventTriggerID"]) != key or int(row["ScriptID"]) <= 0:
+            raise ValueError(error)
+        contacts = route.fields | {"script_id": int(row["ScriptID"]), "event_id": key}
+    elif (
+        route.source == "direct"
+        and not route.fields
+        and int(row["EventTriggerID"]) <= 0
+        and int(row["ScriptID"]) <= 0
+        and int(row["AceptNpcDataID"]) == int(row["ComitNpcDataID"]) > 0
+    ):
+        contacts = {}
+    else:
         raise ValueError(error)
     grant = missions.get(route.parents[0])
     if not grant or not grant.profession_items or grant.items != ((workshop.material_id, workshop.material_quantity),):
@@ -93,11 +103,7 @@ def workshop_offer(key, goal, route, row, missions, workshop):
     items = sorted(set(grant.profession_items.values()))
     if not set(items) <= set(workshop.eligible_item_ids):
         raise ValueError(error)
-    return route.fields | {
-        "script_id": int(row["ScriptID"]),
-        "event_id": key,
-        "refine_gear": {"level": 1, "item_ids": items},
-    }
+    return contacts | {"refine_gear": {"level": 1, "item_ids": items}}
 
 
 def infer_offer(goal, pair, row, *, independent, conditions=None):

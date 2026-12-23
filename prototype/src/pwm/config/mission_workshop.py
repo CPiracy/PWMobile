@@ -19,7 +19,29 @@ def workshop_contact(key, rule, catalog, rows, placements, triggers):
         ValueError: A contact, event, script or interaction conflicts with the lesson.
     """
     error = f"Incompatible workshop contact for mission {key}"
-    if not rule.client_steps or len(rule.client_steps) != 1 or rule.event_id != key or not rule.script_id:
+    if not rule.client_steps:
+        row, point = rows[key], placements[key]
+        if (
+            catalog[key][0]
+            or catalog[key][2] != (2, 13)
+            or rule.script_id
+            or rule.event_id
+            or triggers[key]["AutoAcceptTrigerType"] not in ("0", "1")
+            or any(
+                int(row[field]) > 0
+                for field in ("ScriptID", "EventTriggerID", "LogicID1", "LogicID2", "AutoAccept", "AutoComit")
+            )
+            or any(int(point[field]) for field in ("AceptIsFly", "ComitIsFly", "TarPosIsFly0"))
+            or any(int(point["Acept" + field]) <= 0 for field in ("NpcDataID", "NpcSceneID"))
+            or any(
+                float(point["Acept" + field]) != float(point["Comit" + field])
+                or float(point["Tar" + field + "0"]) != -1
+                for field in ("NpcDataID", "NpcSceneID", "PosX", "PosY", "PosZ")
+            )
+        ):
+            raise ValueError(error)
+        return point
+    if len(rule.client_steps) != 1 or rule.event_id != key or not rule.script_id:
         raise ValueError(error)
     step = rule.client_steps[0]
     trainer, lesson = placements[step], placements[key]

@@ -115,3 +115,33 @@ def test_require_supported_equipment_before_approval(lesson, conflict):
         workshop = None
     with pytest.raises(ValueError, match="workshop"):
         workshop_offer(20, goal, route, rows[20], missions, workshop)
+
+
+def test_city_workshop_uses_the_mounted_giver_without_a_synthetic_step(lesson):
+    """Use a rank increase at a local trainer after the preceding material quest.
+
+    Args:
+        lesson: First-rank equipment and mounted contact sample.
+    """
+    goal, _, previous, workshop, rows = lesson
+    route = Route("direct", (18,))
+    row = rows[20] | {"ScriptID": "-1", "EventTriggerID": "-1", "AceptNpcDataID": "51", "ComitNpcDataID": "51"}
+    fields = workshop_offer(20, goal, route, row, {18: previous}, workshop)
+    assert set(fields) == {"refine_gear"}
+    offer = infer_offer(goal, (2, 13), row, independent=False, conditions=fields)
+    action = offer_action(goal, offer)
+    assert action == {"refine_gear": {"level": 1, "item_ids": [77, 78]}}
+    rule = Rule.model_validate({"mission_id": 20, "limit_id": 20, "logic_id": 20, "action": action})
+    catalog = {18: (False, {"NextMisID0": 20}, (2, 6)), 20: (False, {}, (2, 13))}
+    assert workshop_contact(20, rule, catalog, {20: row}, {20: row}, {20: row}) == row
+    for field, value in (
+        ("EventTriggerID", "99"),
+        ("ScriptID", "21"),
+        ("ComitNpcDataID", "60"),
+        ("TarNpcDataID0", "44"),
+        ("ComitPosX", "80"),
+        ("AutoAccept", "1"),
+    ):
+        bad = {20: row | {field: value}}
+        with pytest.raises(ValueError, match="workshop"):
+            workshop_contact(20, rule, catalog, bad, bad, bad)

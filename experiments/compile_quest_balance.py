@@ -135,9 +135,9 @@ def offer_action(goal, offer=None):
             goal.kind != "refine_gear"
             or parameters - {"level"}
             or offer.refine_gear.level != (goal.level or 1)
-            or not offer.client_steps
-            or not offer.script_id
-            or not offer.event_id
+            or len(offer.client_steps or ()) > 1
+            or bool(offer.client_steps) != bool(offer.script_id)
+            or bool(offer.client_steps) != bool(offer.event_id)
             or offer.model_fields_set
             - {"refine_gear", "client_steps", "script_id", "event_id", "correct_contact_height"}
         ):

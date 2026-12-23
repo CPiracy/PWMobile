@@ -82,7 +82,8 @@ goals = [
 
     # Collect defeat drops
     # Count drops credited to the player. Keep distinct targets separate.
-    { kind = "collect_defeat_drops", pay = "hunt", counts = [3], ids = [279, 331, 368] },
+    # Each mentor hands over the weapon and a stone after the three kills.
+    { kind = "collect_defeat_drops", pay = "workshop", counts = [3], ids = [279, 331, 368] },
     { kind = "collect_defeat_drops", pay = "hunt", counts = [4], ids = [471, 5004, 5012, 5066] },
     { kind = "collect_defeat_drops", pay = "hunt", ids = [
         1802, 2056, 2101, 2109, 2218, 2221, 2228, 2233, 2240, 2353, 3355, 3357, 4163, 4797, 7608, 7621
@@ -566,6 +567,7 @@ goals = [
     { kind = "refine_gear", pay = "task", level = 1, ids = [1957, 1958, 1959, 1960, 1961, 1962, 1963] },
     { kind = "refine_gear", pay = "task", level = 4, ids = [1967] },
     { kind = "refine_gear", pay = "task", ids = [5613] },
+    { kind = "refine_gear", pay = "brief", ids = [260, 275, 292] },
 
     # Rescue
     { kind = "rescue", pay = "hunt", counts = [3], ids = [3293] },
@@ -626,7 +628,7 @@ goals = [
         8163, 8164, 8165, 8166
     ] },
     { kind = "speak", pay = "brief", ids = [
-        150, 165, 166, 167, 168, 169, 170, 186, 260, 261, 262, 265, 267, 275, 291, 292, 317, 376, 591,
+        150, 165, 166, 167, 168, 169, 170, 186, 261, 262, 265, 267, 291, 317, 376, 591,
         638, 693, 694, 695, 696, 697, 698, 712, 775, 991, 999, 1000, 1943, 2102, 2365, 2366, 2372, 2384,
         2394, 2410, 2411, 2430, 2436, 2455, 2487, 2495, 2504, 2520, 2534, 2543, 2546, 2549, 2550, 2552,
         2585, 2607, 2661, 2663, 2668, 2670, 2685, 2691, 2714, 2715, 2727, 2805, 2835, 2853, 2858, 2889,
@@ -837,7 +839,7 @@ watch_fireworks = { proof = "Remain in the viewing area until the assigned displ
 # Local practice equipment for the professions that reach the workshop.
 # One matching weapon and one stone, both bound. There is no separate
 # reward for the intermediate client step or for retrying the lesson.
-workshop = { experience = 3, silver = 5, items = [{ item_id = 2000, quantity = 1 }], profession_items = { "9" = 96568, "10" = 96580, "11" = 96592, "13" = 270029 } }
+workshop = { experience = 3, silver = 5, items = [{ item_id = 2000, quantity = 1 }], profession_items = { "0" = 42010, "1" = 47010, "2" = 52010, "3" = 57010, "4" = 62010, "5" = 67010, "6" = 71500, "7" = 74500, "8" = 77500, "9" = 96568, "10" = 96580, "11" = 96592, "12" = 260029, "13" = 270029, "14" = 280029 } }
 brief = { experience = 1, silver = 1 }
 local = { experience = 2, silver = 3 }
 errand = { experience = 3, silver = 5 }

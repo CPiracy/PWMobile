@@ -238,7 +238,8 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
         if (
             goal.kind != "reach"
             or independent
-            or conditions.keys() - {"letter_portal_id"} != {"grounded_if_unspecified", "automatic_from"}
+            or conditions.keys() - {"letter_portal_id", "temporary_report"}
+            != {"grounded_if_unspecified", "automatic_from"}
             or not public_report_walk_npcs(pair, row, grounded_if_unspecified=True)
         ):
             raise ValueError("unverified_grounded_walk")
@@ -812,7 +813,7 @@ def review_letter_walks(root, catalog, details, goals, routes, policy):
         and route.source == "automatic"
         and not route.blocked
         and len(route.parents) == 1
-        and not route.fields.keys() - {"automatic_from", "letter_portal_id"}
+        and not route.fields.keys() - {"automatic_from", "letter_portal_id", "temporary_report"}
         and route.fields.get("automatic_from") == [{"mission_id": route.parents[0], "column": "NextMisID0"}]
         and catalog[route.parents[0]][1] == {"NextMisID0": key}
         and public_report_walk_npcs(catalog[key][2], details[key], grounded_if_unspecified=True)

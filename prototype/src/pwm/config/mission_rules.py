@@ -220,6 +220,7 @@ class Dependencies(Model):
     public_transfer: bool = False
     grounded_if_unspecified: bool = False
     letter_portal_id: Id | None = None
+    temporary_report: bool = False
     prerequisite_id: MissionId | None = None
     turn_in_trigger: Literal[3, 11] | None = None
     prerequisite_any_of: Annotated[DistinctMissionIds, Field(min_length=1)] | None = None
@@ -254,6 +255,8 @@ class Dependencies(Model):
             exclude_defaults=True, include=set(Dependencies.model_fields)
         ).keys() - {"story_entry", "open_at_delivery"}:
             raise ValueError("A local story entry requires its own manual report contact")
+        if self.temporary_report and not self.letter_portal_id:
+            raise ValueError("A temporary report requires a public letter portal")
         if self.refinement_prerequisite and (
             self.client_steps != [self.refinement_prerequisite.client_mission_id]
             or self.automatic_from
@@ -476,6 +479,7 @@ class Rule(Dependencies):
                 "action",
                 "grounded_if_unspecified",
                 "letter_portal_id",
+                "temporary_report",
                 "correct_contact_height",
                 "automatic_from",
                 "fallback_reward",
@@ -2051,7 +2055,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
                 scenes,
                 actors,
                 allow_area=True,
-                move_recipient=rule.move_recipient,
+                move_recipient=rule.move_recipient or rule.temporary_report,
                 personal=personal,
                 correct_height=rule.correct_contact_height in ("delivery", "both"),
             )
@@ -2095,6 +2099,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         mission = dict(
             mission_id=key,
             **({"move_recipient": True} if rule.move_recipient else {}),
+            **({"temporary_report": True} if rule.temporary_report else {}),
             scene_class=city,
             **({"excluded_missions": rule.excluded_missions} if rule.excluded_missions else {}),
             **({"prerequisite_any_of": parents} if parents else {"prerequisite_id": None}),

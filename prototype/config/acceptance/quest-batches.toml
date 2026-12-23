@@ -152,6 +152,8 @@ prerequisite_id = 2425
 letter_portal_id = 901907
 [conditions.2137]
 letter_portal_id = 902137
+# The same recipient has a separate public location. Restore it after this report.
+temporary_report = true
 [conditions.2144]
 letter_portal_id = 902144
 [conditions.2196]

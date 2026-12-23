@@ -64,6 +64,7 @@ LOCAL_FIELDS = {
     "story_entry",
     "grounded_if_unspecified",
     "letter_portal_id",
+    "temporary_report",
 }
 
 

@@ -5788,11 +5788,12 @@ class GameHandler(BaseRequestHandler):
             return npc
         quest, _ = binding
         with self.server.world.transaction() as database:
-            moved = mission_stage(database, self.role_id, quest.mission_id) is not None
+            stage = mission_stage(database, self.role_id, quest.mission_id)
+            moved = stage in (ACCEPTED, COMPLETED) if quest.temporary_report else stage is not None
         return replace(npc, position=quest.turn_in_npc.area.position) if moved else npc
 
     def refresh_recipient(self, quest):
-        """Refresh one actor for the role that accepted or abandoned its route.
+        """Refresh one actor for the role whose personal report changed.
 
         Args:
             quest: Mission whose acceptance state just changed.
@@ -10795,6 +10796,8 @@ class GameHandler(BaseRequestHandler):
             self.sync_eidolon_pack()
         if mission_id == self.server.mount_spirit_mission:
             self.sync_mount_spirit()
+        if quest.temporary_report:
+            self.refresh_recipient(quest)
         if advanced or quest.unlock_function is not None:
             self.sync_mission_function_unlocks(role)
 
@@ -10864,7 +10867,7 @@ class GameHandler(BaseRequestHandler):
         if quest is not None:
             result.mission.CopyFrom(quest.entry(ACCEPTED, scene_class=scene_class))
         self.reply(MISSION_ACCEPT_RESULT, result.SerializeToString())
-        if quest is not None and quest.move_recipient:
+        if quest is not None and (quest.move_recipient or quest.temporary_report):
             self.refresh_recipient(quest)
         if (
             quest is not None
@@ -11345,6 +11348,12 @@ class GameHandler(BaseRequestHandler):
                 role = owned_role(database, self.account.id, self.role_id)
                 if not self.server.transfer_contact_reached(database, role, quest, self.scene, commit=True):
                     diagnose_request(self.server, MISSION_OPERATE_NPC, "mission_not_available")
+                    return
+            binding = self.server.relocated_contacts.get((contact.scene_class, contact.data_id))
+            if binding is not None and binding[0].temporary_report:
+                role = owned_role(database, self.account.id, self.role_id)
+                if role is None or not self.server.temporary_contact_reached(database, role, quest, contact):
+                    diagnose_request(self.server, MISSION_OPERATE_NPC, "wrong_contact")
                     return
             updated = (
                 (not quest.speak or quest.prerequisite_met(database, self.role_id))
@@ -13227,6 +13236,15 @@ class GameHandler(BaseRequestHandler):
             return
         if saved is not None:
             self.enter_scene(saved, destination=arrival_scene, entry_position=portal.destination)
+            record(
+                "game_mission_portal_used",
+                role_id=role_id,
+                portal_id=portal.portal_id,
+                mission_id=portal.mission_id,
+                scene=scene.class_id,
+                destination_scene=arrival_scene.class_id,
+                position=portal.destination,
+            )
             return
         self.area_attempt = None
         self.pickup_attempt = None
@@ -15369,7 +15387,7 @@ class GlobalGameServer(ThreadingTCPServer):
         )
         self.relocated_contacts = {}
         for quest in self.missions.values():
-            if not quest.move_recipient:
+            if not (quest.move_recipient or quest.temporary_report):
                 continue
             city = self.scenes[quest.scene_class]
             recipient = quest.turn_in_npc
@@ -15384,6 +15402,28 @@ class GlobalGameServer(ThreadingTCPServer):
                 or not city.reaches_objective(recipient.area.position, recipient.area)
             ):
                 raise ValueError(f"Invalid relocation for mission {quest.mission_id}")
+            if quest.temporary_report:
+                parent = self.missions[quest.prerequisites[0]]
+                source = self.scenes[parent.scene_class]
+                if (
+                    matches[0].force not in (0, 1)
+                    or recipient.area.contains(matches[0].position)
+                    or sum(
+                        portal.mission_id == quest.mission_id and portal.destination_scene == city.class_id
+                        for portal in source.mission_portals
+                    )
+                    != 1
+                    or any(
+                        contact is not None
+                        and (contact.scene_class, contact.data_id) == key
+                        and contact.area.position[::2] == matches[0].position[::2]
+                        and contact.area.contains(recipient.area.position)
+                        for other in self.missions.values()
+                        if other is not quest
+                        for contact in (other.npc, other.turn_in_npc)
+                    )
+                ):
+                    raise ValueError(f"Invalid temporary report for mission {quest.mission_id}")
             self.relocated_contacts[key] = (quest, matches[0])
         if any(
             bar.reset_item_id is not None and (self.bag is None or bar.reset_item_id not in self.bag.items)
@@ -20068,6 +20108,36 @@ class GlobalGameServer(ThreadingTCPServer):
             and quest.prerequisite_met(database, role["id"])
         )
 
+    def temporary_contact_reached(self, database, role, quest, contact):
+        """Check the actual position of a role-specific report actor before claiming or accepting.
+
+        Args:
+            database: Current mission transaction.
+            role: Stored character attempting the contact.
+            quest: Objective associated with the requested contact.
+            contact: Authored NPC at acceptance or delivery, if any.
+
+        Returns:
+            Whether this contact is visible and reached by the character.
+        """
+        binding = self.relocated_contacts.get((contact.scene_class, contact.data_id)) if contact is not None else None
+        if binding is None or not binding[0].temporary_report:
+            return True
+        personal, actor = binding
+        stage = mission_stage(database, role["id"], personal.mission_id)
+        active = stage in (ACCEPTED, COMPLETED)
+        position = personal.turn_in_npc.area.position if active else actor.position
+        scene = self.scenes[contact.scene_class]
+        return (
+            active == (quest.mission_id == personal.mission_id)
+            and contact.area.position[::2] == position[::2]
+            and role["scene_class"] == contact.scene_class
+            and role["scene_instance"] == scene.instance
+            and role["ground_profile"] == scene.ground_profile
+            and role["hp"] != 0
+            and scene.reaches_objective(tuple(role[axis] for axis in "xyz"), contact.area)
+        )
+
     def change_mission(
         self,
         account_id,
@@ -20169,6 +20239,8 @@ class GlobalGameServer(ThreadingTCPServer):
         with self.world.transaction(write=True) if database is None else nullcontext(database) as database:
             role = owned_role(database, account_id, role_id)
             if role is None:
+                return None
+            if not self.temporary_contact_reached(database, role, quest, quest.turn_in_npc if commit else quest.npc):
                 return None
             if return_handler is not None and (
                 mission_stage(database, role_id, quest.mission_id) != COMPLETED

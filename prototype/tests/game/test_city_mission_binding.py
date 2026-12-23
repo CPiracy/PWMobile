@@ -66,6 +66,9 @@ def test_portal_must_follow_one_ordinary_automatic_letter_walk():
         automatic_from=[{"mission_id": LETTER, "column": "NextMisID0"}],
     )
     assert Rule.model_validate(rule).letter_portal_id == 992
+    assert Rule.model_validate(dict(rule, temporary_report=True)).temporary_report
+    with pytest.raises(ValueError):
+        Rule.model_validate(dict(rule, temporary_report=True, letter_portal_id=None))
     for changes in ({"automatic_from": None}, {"action": {"speak": True}}, {"letter_portal_id": 0}):
         with pytest.raises(ValueError):
             Rule.model_validate(rule | changes)

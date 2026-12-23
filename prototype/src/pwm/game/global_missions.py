@@ -642,6 +642,7 @@ class MissionProfile:
     public_walk_scene: int | None = None
     arrival_entry: MissionArea | None = None
     turn_in_on_return: bool = False
+    temporary_report: bool = False
 
     @property
     def arrival_contact(self):
@@ -801,7 +802,7 @@ class MissionProfile:
         Returns:
             True if a new mission record was created.
         """
-        if self.arrival_entry is not None and automatic_parent not in self.prerequisites:
+        if (self.arrival_entry is not None or self.temporary_report) and automatic_parent not in self.prerequisites:
             return False
         if (self.read_message or self.personal_level_report) and self.prerequisites != (automatic_parent,):
             return False
@@ -1251,6 +1252,14 @@ def parse_missions(profile):
                 raise ValueError("A selected successor requires its declaring choice mission")
         if mission.read_message and missions[mission.prerequisites[0]].auto_accept_next != mission.mission_id:
             raise ValueError("A read-message mission requires its automatic predecessor")
+        if mission.temporary_report:
+            parent = missions[mission.prerequisites[0]]
+            if (
+                not parent.read_message
+                or parent.auto_accept_next != mission.mission_id
+                or parent.scene_class == mission.scene_class
+            ):
+                raise ValueError("A temporary report requires its automatic cross-map letter predecessor")
         if mission.personal_level_report:
             parent = missions[mission.prerequisites[0]]
             if (
@@ -1753,6 +1762,7 @@ def parse_mission(profile, previous_mission_id):
         "profession_items",
         "turn_in_npc",
         "move_recipient",
+        "temporary_report",
         "silver",
         "prerequisite_id",
         "prerequisite_any_of",
@@ -2309,6 +2319,35 @@ def parse_mission(profile, previous_mission_id):
         or "client_accept" in profile
     ):
         raise ValueError("A private defeat mission requires an automatic predecessor and defeat objective")
+    temporary_report = profile.get("temporary_report", False)
+    if (
+        type(temporary_report) is not bool
+        or temporary_report
+        and (
+            npc is not None
+            or turn_in_npc is None
+            or turn_in_npc.data_id is None
+            or turn_in_npc.scene_class != scene_class
+            or len(prerequisites) != 1
+            or area is None
+            or requires_interaction
+            or allow_npc_talk
+            or move_recipient
+            or can_abandon
+            or any(
+                (
+                    turn_in_on_move,
+                    public_move,
+                    turn_in_on_defeat,
+                    arrival_report,
+                    accept_in_arrival,
+                    turn_in_on_interaction,
+                )
+            )
+            or profile.keys() & {"client_accept", "pickup_prerequisite", "area_prerequisite"}
+        )
+    ):
+        raise ValueError("A temporary report requires an automatically accepted ordinary walking objective")
     if turn_in_on_return and (
         copy_scene is None
         or len(copy_scene.defeat_targets) != 1
@@ -2494,6 +2533,7 @@ def parse_mission(profile, previous_mission_id):
         allow_npc_talk=allow_npc_talk or speak,
         speak=speak,
         move_recipient=move_recipient,
+        temporary_report=temporary_report,
         arrival_scene=destination_on_arrival,
         arrival_entry=arrival_entry,
         visit_before_speech=visit_before_speech,

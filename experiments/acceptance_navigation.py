@@ -11,6 +11,7 @@ from itertools import pairwise
 from pwm.game.navigation import wire_height
 
 MAX_SEARCH_POSITIONS = 150_000
+GOAL_WEIGHT = 1.15
 
 
 _ROUTE_CACHE = ContextVar("route_cache", default=None)
@@ -44,6 +45,7 @@ def _cached_route(search):
             require_step,
             pickup,
             MAX_SEARCH_POSITIONS,
+            GOAL_WEIGHT,
         )
         path = cache.get(key)
         contact = scene.reaches_pickup if pickup else scene.reaches_objective
@@ -64,6 +66,8 @@ def _cached_route(search):
 def route_to(scene, start, area, *, require_step=False, pickup=False):
     """Find a bounded walking route ending at the objective.
 
+    Use weighted A* to favor a feasible path within the search budget.
+    Every returned step must pass the scene checks. Paths may be suboptimal.
     Try the ordinary dry terrain first when both endpoints have ground support.
     Extra water states must not exhaust the existing route search budget, and
     any dry candidate must still satisfy the actual swim-enabled scene.
@@ -148,16 +152,17 @@ def route_to(scene, start, area, *, require_step=False, pickup=False):
     if origin is None:
         raise AssertionError(f"Starting position outside checked cells in scene {scene.class_id}: {start}")
     queue, distance, previous = [], {}, {}
+    expanded = set()
 
     def enqueue(point, parent, length):
         """Rank axis-only walks by horizontal steps and height, preferring deeper ties."""
-        if length >= distance.get(point, math.inf):
+        if point in expanded or length >= distance.get(point, math.inf):
             return
         distance[point], previous[point] = length, parent
         x, y, z = point
         tx, ty, tz = target
         heuristic = math.hypot(abs(x - tx) + abs(z - tz), y - ty)
-        heapq.heappush(queue, (length + heuristic, -length, point))
+        heapq.heappush(queue, (length + GOAL_WEIGHT * heuristic, -length, point))
 
     def neighbors(ix, iz):
         """Yield the floor and enabled water surfaces of one navigation cell."""
@@ -179,6 +184,7 @@ def route_to(scene, start, area, *, require_step=False, pickup=False):
         length = -negative_length
         if length != distance[point]:
             continue
+        expanded.add(point)
         end = reached(point)
         if end is not None:
             route = [] if end == point else [end]

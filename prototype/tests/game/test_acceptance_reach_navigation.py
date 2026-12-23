@@ -358,14 +358,17 @@ def test_route_cache_scopes_validated_terrain_and_copied_paths(monkeypatch):
         assert len(pops) > before
 
 
-def test_long_diagonal_preserves_the_checked_search_budget(monkeypatch):
+@pytest.mark.parametrize("rise", [0, 4], ids=["flat", "uneven"])
+def test_long_diagonal_preserves_the_checked_search_budget(monkeypatch, rise):
     """Plan a long diagonal with axis-only steps, without flooding the whole square."""
     import acceptance_navigation as navigation
 
     cells = 44
-    tile = pack("<IBBHH", 0, 1, 0, 250, 200)
+    terrain = b"".join(
+        pack("<IBBHH", 0, 1, 0, 250 + (x + z) % 2 * rise, 200) for z in range(cells) for x in range(cells)
+    )
     grid = pack("<4sI4fii", b"POLE", 2, 0.5, 0.5 * cells, 0.5 * cells, 10, cells, cells)
-    scene = Scene(298, (0.25, 2.5, 0.25), ground=PoleGrid(grid + tile * cells**2), require_ground_contact=True)
+    scene = Scene(298, (0.25, 2.5, 0.25), ground=PoleGrid(grid + terrain), require_ground_contact=True)
     area = MissionArea((20.25, 2.5, 20.25), 0.5)
     monkeypatch.setattr(navigation, "MAX_SEARCH_POSITIONS", 300)
     path = route_to(scene, scene.spawn, area)

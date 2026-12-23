@@ -111,7 +111,24 @@ def continuation_choices(choices, profession, automatic):
     return eligible, denied
 
 
-def exit_for_pending_branch(current, exit_to, pending, children):
+def continuation_portal_sources(profiles):
+    """Index the public departure scenes of cross-map mission portals.
+
+    Args:
+        profiles: Registered scene profiles including non-starting cities.
+
+    Returns:
+        Source scene classes grouped by the mission that authorizes entry.
+    """
+    sources = {}
+    for scene in profiles:
+        for portal in scene.mission_portals:
+            if getattr(portal, "destination_scene", None) is not None:
+                sources.setdefault(portal.mission_id, set()).add(scene.class_id)
+    return sources
+
+
+def exit_for_pending_branch(current, exit_to, pending, children, *, portal_sources=None):
     """Choose a private exit only after all local continuation steps are done.
 
     Args:
@@ -119,15 +136,20 @@ def exit_for_pending_branch(current, exit_to, pending, children):
         exit_to: Registered public destination of the leave operation.
         pending: Previously deferred eligible missions of this character.
         children: Known follow-ups of the mission just delivered.
+        portal_sources: Explicit public departure maps by mission ID.
 
     Returns:
         Whether a pending branch requires a return through this exit.
     """
     sources = {mission.copy_source_scene_class for mission in (*pending, *children)}
+    for mission in (*pending, *children):
+        sources.update((portal_sources or {}).get(mission.mission_id, ()))
     return current not in sources and exit_to in sources
 
 
-def exit_completed_arrival(client, state, mission, web, game, pending, children, copy_assignment):
+def exit_completed_arrival(
+    client, state, mission, web, game, pending, children, copy_assignment, *, portal_sources=None
+):
     """Return to a public map when all current private work is finished.
 
     Args:
@@ -139,13 +161,14 @@ def exit_completed_arrival(client, state, mission, web, game, pending, children,
         pending: Previously deferred eligible missions.
         children: Known follow-up objectives.
         copy_assignment: Verify ordinary exit assignment and acknowledgment.
+        portal_sources: Explicit public departure maps by mission ID.
 
     Returns:
         Unchanged private checkpoint or the verified exit checkpoint.
     """
     account, role, scene_class, _, _, key = state
     scene = game.scenes[scene_class]
-    if not exit_for_pending_branch(scene_class, scene.exit_to, pending, children):
+    if not exit_for_pending_branch(scene_class, scene.exit_to, pending, children, portal_sources=portal_sources):
         return state
     destination = game.scenes[scene.exit_to]
     client.send(LEAVE_COPY_SCENE)
@@ -156,7 +179,15 @@ def exit_completed_arrival(client, state, mission, web, game, pending, children,
 
 
 def next_continuation(
-    state, by_parent, missions, pending, considered, *, completed_parents=(), selected_successors=None
+    state,
+    by_parent,
+    missions,
+    pending,
+    considered,
+    *,
+    completed_parents=(),
+    selected_successors=None,
+    portal_sources=None,
 ):
     """Select one reachable child and retain all other eligible branches.
 
@@ -173,6 +204,7 @@ def next_continuation(
         considered: Mutable set of child IDs already added or rejected.
         completed_parents: Earlier completed guide missions to consider initially.
         selected_successors: Committed exclusive choices by parent mission ID.
+        portal_sources: Explicit public departure maps by mission ID.
 
     Returns:
         The next mission or None, followed by newly denied profession branches.
@@ -200,9 +232,20 @@ def next_continuation(
             denied.extend(refused)
     if not pending:
         return None, denied
-    available = [index for index, mission in enumerate(pending) if mission.copy_source_scene_class == state[2]]
+    available = [
+        index
+        for index, mission in enumerate(pending)
+        if mission.copy_source_scene_class == state[2] or state[2] in (portal_sources or {}).get(mission.mission_id, ())
+    ]
     assert available, (state, "pending branches unavailable in current scene", pending)
-    index = min(available, key=lambda offset: (leaves_source_scene(pending[offset]), pending[offset].public_transfer))
+
+    def departure_priority(offset):
+        """Defer public departures until local or returning tasks have finished."""
+        mission = pending[offset]
+        cross_map = mission.copy_source_scene_class != state[2]
+        return leaves_source_scene(mission) or cross_map, mission.public_transfer or cross_map
+
+    index = min(available, key=departure_priority)
     return pending.pop(index), denied
 
 
@@ -787,6 +830,51 @@ def check_reach_after_walk(client, mission, web, role):
         assert mission_store.mission_stage(database, role, mission.mission_id) == expected
 
 
+def enter_cross_map_portal(client, state, mission, web, game, walk_area, copy_assignment, holdings, before, balance):
+    """Walk to a public portal, confirm its map assignment, and preserve the active mission.
+
+    Args:
+        client: Connected character in the portal source map.
+        state: Current persisted role checkpoint.
+        mission: Accepted cross-map movement and report objective.
+        web: Test world containing mission state.
+        game: Active listener providing registered maps.
+        walk_area: Checked movement to the configured portal entrance.
+        copy_assignment: Verify ordinary scene assignment and acknowledgment.
+        holdings: Read the balances affected by the mission reward.
+        before: Role attributes recorded before the objective.
+        balance: Reward balances recorded before the objective.
+
+    Returns:
+        Checkpoint in the destination map with the same preceding mission.
+    """
+    account, role, current, saved, parent, key = state
+    source, destination = game.scenes[current], game.scenes[mission.scene_class]
+    (portal,) = (
+        portal
+        for portal in source.mission_portals
+        if portal.mission_id == mission.mission_id
+        and getattr(portal, "destination_scene", None) == destination.class_id
+    )
+    assert not mission.action.contains(portal.destination), (state, portal)
+    walk_area(client, state, source, saved, portal.entrance)
+    client.send(11800, integer(1, portal.portal_id))
+    saved = copy_assignment(client, state, destination, portal.destination)
+    assert not mission.action.contains(saved), (state, saved)
+    client.send(12895, integer(1, mission.mission_id))
+    assert wait_for(client, 12550) == {1: mission.mission_id, 2: 0}, state
+    persisted = game.role(account, role)
+    assert (persisted["scene_class"], persisted["scene_instance"]) == (destination.class_id, destination.instance), (
+        state
+    )
+    assert math.dist(tuple(persisted[axis] for axis in "xyz"), saved) < 0.001, state
+    assert all(persisted[field] == before[field] for field in ("experience", "level", "skill_soul")), state
+    assert holdings(role, mission) == balance, state
+    with web.transaction() as database:
+        assert mission_store.mission_stage(database, role, mission.mission_id) == mission_store.ACCEPTED, state
+    return account, role, destination.class_id, saved, parent, key
+
+
 def walk_to_guide(client, scene, mission):
     """Follow both objectives step by step, with real-time pacing in soak mode."""
     paced = soak_enabled()
@@ -830,6 +918,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
     assert sorted(scenes) == list(range(15))
     assert len({scene.class_id for scene in scenes.values()}) == 4
     missions = parse_missions(options["quest"])
+    portal_sources = continuation_portal_sources((primary, *options["extra_scenes"]))
     models = [(job, sex) for job in scenes for sex in (0, 1)]
     allowed = options.get("creation_models", set(models))
     assert {job for job, _ in allowed} == set(scenes)
@@ -1144,11 +1233,14 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             New checkpoint with the current scene and confirmed saved position.
         """
         state, mission = pair
-        scene = game.scenes[mission.copy_source_scene_class]
+        scene = game.scenes[state[2]]
         account, role, *_ = state
         saved = state[3]
         assigned = scene.class_id
-        assert assigned == state[2], (state, mission.mission_id)
+        assert assigned == mission.copy_source_scene_class or assigned in portal_sources.get(mission.mission_id, ()), (
+            state,
+            mission.mission_id,
+        )
         with select_role(state) as client:
             if mission.npc is not None:
                 saved = walk_area(client, state, scene, saved, mission.npc.area)
@@ -1843,7 +1935,16 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             elif mission.loot:
                 saved = defeat_targets(client, state, mission, scene, saved)
             elif not ready and mission.pay_silver is None:
-                portals = [p for p in scene.mission_portals if p.mission_id == mission.mission_id]
+                if state[2] != scene.class_id:
+                    state = enter_cross_map_portal(
+                        client, state, mission, web, game, walk_area, copy_assignment, holdings, before, balance
+                    )
+                    saved = state[3]
+                portals = [
+                    p
+                    for p in scene.mission_portals
+                    if p.mission_id == mission.mission_id and getattr(p, "destination_scene", None) is None
+                ]
                 if portals:
                     (portal,) = portals
                     walk_area(client, state, scene, saved, portal.entrance)
@@ -1917,6 +2018,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             deferred[account],
             by_parent.get(mission.mission_id, ()),
             copy_assignment,
+            portal_sources=portal_sources,
         )
 
     def complete_arrival_walk(client, state, mission, saved, before, balance):
@@ -1966,6 +2068,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             deferred[account],
             by_parent.get(mission.mission_id, ()),
             copy_assignment,
+            portal_sources=portal_sources,
         )
 
     def complete_walk_reward(client, state, mission, saved, before, balance):
@@ -2190,6 +2293,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                     considered.setdefault(account, set()),
                     completed_parents=delivered[account][:-1] if include_history else (),
                     selected_successors=choice_selections.get(account, {}),
+                    portal_sources=portal_sources,
                 )
                 denied.extend((state, mission) for mission in refused)
                 if mission is not None:

@@ -737,6 +737,61 @@ for file in "${world[@]}"; do args+=(--config "$file"); done
 pwm --database "$out/check.sqlite3" --game-port 0 "${args[@]}" --check-acceptance-profile
 ```
 
+### Admit NPC jobs in batches
+
+Run this block after building the explicit offers above, before the separate
+full-world check returns 2. Start each run from the reviewed world in the
+same shell. Use a fresh output directory so a failed build cannot leave an
+older profile in place.
+
+[Entry permissions](acceptance/quest-batches.toml) name ordinary, unlinked
+side jobs with reviewed local admission. A missing parent alone cannot
+establish eligibility. The compiler checks mounted actors, flags, links,
+terrain and objectives. It follows a single unconditional continuation
+only after its parent is available. The five supported actions are a
+conversation, a walk, a wait, a silver payment and a level check. A search
+with no recipient requires one valid ground target and an explicit report
+there. Walking to that point alone does not grant the reward.
+
+```bash
+batch="$out/batch"
+profiles=()
+for file in "${world[@]}"; do profiles+=(--profile "$file"); done
+python ../experiments/compile_quest_batches.py --baseline "$out/base.json" \
+    --balance "$plan" --policy config/acceptance/quest-batches.toml \
+    "${profiles[@]}" --output-dir "$batch"
+python ../experiments/prepare_quest_world.py --maps "$BASE/maps.toml" \
+    --missions "$BASE/lab-missions.toml" --world config/acceptance/quest-world.toml \
+    --review-dir "$batch" --output-dir "$batch"
+world=("$batch/maps.toml" "$MASK" "$batch/lab-missions.toml" "${trade[@]}")
+inspect_world "${world[@]}" > "$batch/remaining.json"
+python ../experiments/audit_quest_balance.py --catalog-root "$CDN" \
+    --baseline "$out/base.json" --remaining "$batch/remaining.json" \
+    --balance "$batch/balance.toml" > "$batch/audit.json"
+export PWM_ACCEPTANCE_PROFILE=$(IFS=:; echo "${world[*]}")
+make -j1 acceptance-coverage EXTRA_SHOPS=1 REPORTS="$batch"
+```
+
+In `batch.json`, `matched` counts compatible action shapes. Only `added`
+lists newly enabled quests. Each `pending` row records its first rejection
+and any reusable offer parameters. `frontier.groups` counts each pending
+ID once at the first unresolved step of one upstream path. Alternative
+paths and later conditions still need review. `frontier.unresolved` lists
+IDs without a traced entry. Use `audit.json` for alternative predecessors,
+branches, cycle membership and reward references. Run the separate strict
+check with the updated `world` array.
+
+The audit's `mechanics` section groups the pending rows by objective kind,
+mission type, logic type and acceptance mode. `count` is the group size.
+`entries` lists the first blocked steps of this type. `paths_via_entries`
+counts every traced path through those entries, including the entry itself.
+These paths can contain different kinds of objectives. Plan work by that
+count and inspect the actual trigger before enabling a group.
+
+Use a full checkout with the protocol and progression test fixtures.
+A run with `-j3` can shorten the three independent scenarios on an idle
+host. Keep the full regression separate when checking network deadlines.
+
 ### Draft an author worklist
 
 From `prototype`, turn an existing JSON report produced with `--references`

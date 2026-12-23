@@ -12,9 +12,10 @@ from prepare_mounted_copy_scene import copy_scene_profile
 from pydantic import Field
 
 from pwm.config.base import Model, Name, read_profile_document
+from pwm.config.combat import Combat, Target
 from pwm.config.documents import ConfigFiles
 from pwm.config.mission_catalog import read_mission_server_rows
-from pwm.config.mission_rules import read_mission_rules, select_mission_rules
+from pwm.config.mission_rules import LootAction, read_mission_rules, select_mission_rules
 from pwm.config.profile_fields import Id, IdKey
 from pwm.config.scenario import argument_name, resolve_scenario
 from pwm.config.starter_missions import fixed_reward, mission_documents
@@ -25,6 +26,7 @@ class WorldPlan(Model):
 
     layouts: Annotated[list[Name], Field(min_length=1)]
     mount_min_level: dict[IdKey, Id]
+    combat_targets: list[Target] = Field(default_factory=list)
 
 
 def reference(path, destination):
@@ -221,6 +223,56 @@ def prepare_map_scenes(document, world, world_path, root, arguments, destination
         profiles["extra_scene"].append(tomlkit.item(profile))
 
 
+def prepare_combat_profile(base, world, rules):
+    """Add only private opponents referenced by reviewed automatic defeat rules.
+
+    Args:
+        base: Resolved base attacks and targets.
+        world: Local author settings for mounted private maps.
+        rules: Validated quest rules for this profile.
+
+    Returns:
+        The validated combined combat configuration.
+
+    Raises:
+        ValueError: A target is absent, duplicated or awards extra experience.
+    """
+    expected = {
+        (rule.mission_id, spawn.server_id)
+        for rule in rules
+        if rule.turn_in_on_defeat and isinstance(rule.action, LootAction)
+        for spawn in rule.action.loot.spawn
+    }
+    additions = [target.model_dump(exclude_unset=True) for target in world.combat_targets]
+    if any(type(target.get("requires_mission")) is not int for target in additions):
+        raise ValueError("Private combat target coverage mismatch")
+    provided = {(target["requires_mission"], target["server_id"]) for target in additions}
+    if expected != provided or len(provided) != len(additions):
+        raise ValueError("Private combat target coverage mismatch")
+    if any(
+        set(target) != {"scene_class", "server_id", "hp", "requires_mission", "experience"} or target["experience"] != 0
+        for target in additions
+    ):
+        raise ValueError("Private combat requires a mission-gated opponent without additional awards")
+    targets = [*base["targets"], *additions]
+    if len({(target["scene_class"], target["server_id"]) for target in targets}) != len(targets):
+        raise ValueError("Duplicate combat target")
+    combined = {**base, "targets": targets}
+    Combat.model_validate(combined)
+    return combined
+
+
+def encode_nulls(value):
+    """Preserve explicit legacy JSON null fields in generated TOML profiles."""
+    if value is None:
+        return {"json_null": True}
+    if isinstance(value, dict):
+        return {key: encode_nulls(child) for key, child in value.items()}
+    if isinstance(value, list):
+        return [encode_nulls(child) for child in value]
+    return value
+
+
 def prepare_world(maps, missions, world_path, review_dir, output_dir):
     """Assemble two new launch documents while retaining every original input.
 
@@ -252,6 +304,20 @@ def prepare_world(maps, missions, world_path, review_dir, output_dir):
     map_document = relocate_document(maps, output_dir)
     mission_document = relocate_document(missions, output_dir)
     prepare_map_scenes(map_document, world, world_path, root, arguments, output_dir)
+    selected = list(read_mission_rules(rules).values())
+    if world.combat_targets or any(rule.turn_in_on_defeat for rule in selected):
+        base = arguments.get("game_combat")
+        if base is None:
+            raise ValueError("Private defeats require a base combat profile")
+        base = read_profile_document(base) if isinstance(base, Path) else base
+        combined = prepare_combat_profile(base, world, selected)
+        for document in (map_document, mission_document):
+            profiles = document.get("scenario", {}).get("profiles", {})
+            if "combat" in profiles:
+                profiles["combat"] = tomlkit.item(encode_nulls(combined))
+                break
+        else:
+            raise ValueError("Missing combat profile in the output documents")
     scenario = mission_document.setdefault("scenario", tomlkit.table())
     inputs = scenario.setdefault("inputs", tomlkit.table())
     for key, path in (("mission_rules", rules), ("starter_rewards", rewards)):

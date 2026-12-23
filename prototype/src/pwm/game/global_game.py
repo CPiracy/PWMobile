@@ -463,6 +463,7 @@ from pwm.game.global_missions import (
     parse_missions,
     register_copy_route,
     requested_mission_id,
+    validate_arrival_defeat,
     validate_arrival_scene,
     validate_arrival_walk,
     validate_mission_rewards,
@@ -6570,6 +6571,7 @@ class GameHandler(BaseRequestHandler):
             buff,
             drops,
             peer_awards,
+            turn_ins,
         ) = result
         shared = self.server.shared_targets.get(self.scene.class_id, {})
         buff_start_ms = None
@@ -6659,6 +6661,9 @@ class GameHandler(BaseRequestHandler):
                 ]
             for peer, player in recipients:
                 peer.write_reply(DROP_ITEM_INFO, drop.packet(), expected_player=player)
+        for quest, reward in turn_ins:
+            record("game_mission_turned_in", role_id=self.role_id, mission_id=quest.mission_id)
+            self.publish_mission_turn_in(quest, reward)
         if isinstance(return_route, CopyVictory):
             self.publish_copy_victory(return_route)
         elif return_route is not None and (role := self.server.role(self.account.id, self.role_id)) is not None:
@@ -10706,6 +10711,19 @@ class GameHandler(BaseRequestHandler):
         self.reply(MISSION_ACCEPT_RESULT, result.SerializeToString())
         if quest is not None and quest.move_recipient:
             self.refresh_recipient(quest)
+        if (
+            quest is not None
+            and quest.turn_in_on_defeat
+            and self.scene_acknowledged
+            and self.scene.class_id == quest.scene_class
+        ):
+            targets = {
+                actor.server_id
+                for actor in self.scene.npcs
+                if (target := self.server.combat_targets.get((self.scene.class_id, actor.server_id))) is not None
+                and target.requires_mission == quest.mission_id
+            }
+            self.publish_scene_npcs(npc_ids=targets)
         if quest is not None and (
             include_state
             or entering_copy
@@ -10907,7 +10925,7 @@ class GameHandler(BaseRequestHandler):
             storage_errors.Error: The role state could not be read or saved.
         """
         quest = self.server.missions.get(mission_id)
-        if quest is not None and (quest.arrival_scene is not None or quest.turn_in_on_move):
+        if quest is not None and (quest.arrival_scene is not None or quest.arrival_continuation):
             self.enter_mission_arrival_scene(quest)
             return
         if (
@@ -10956,14 +10974,14 @@ class GameHandler(BaseRequestHandler):
         Args:
             quest: Validated arrival mission that identifies the source and destination.
         """
-        destination = self.server.scenes[quest.scene_class if quest.turn_in_on_move else quest.arrival_scene]
+        destination = self.server.scenes[quest.scene_class if quest.arrival_continuation else quest.arrival_scene]
         if (
             self.role_id is None
             or not self.scene_acknowledged
             or self.role_selection_pending
             or (
                 self.scene.class_id != destination.exit_to
-                if quest.turn_in_on_move
+                if quest.arrival_continuation
                 else self.scene.class_id != quest.scene_class
                 or not self.scene.reaches_objective(self.position, quest.npc.area)
             )
@@ -14617,6 +14635,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 raise ValueError(f"Scene {profile.class_id} jump landing: {issue}")
         self.arrival_quests = {}
         self.arrival_walk_quests = {}
+        self.arrival_defeat_quests = {}
         self.copy_event_quests = {}
         self.copy_battle_missions = {}
         self.copy_leave_positions = {}
@@ -14631,6 +14650,9 @@ class GlobalGameServer(ThreadingTCPServer):
             if quest.turn_in_on_move:
                 validate_arrival_walk(quest, self.scenes)
                 self.arrival_walk_quests.setdefault(quest.scene_class, []).append(quest)
+            if quest.turn_in_on_defeat:
+                validate_arrival_defeat(quest, self.scenes)
+                self.arrival_defeat_quests.setdefault(quest.scene_class, []).append(quest)
             if quest.enter_scene_on_turn_in is not None:
                 destination = self.scenes.get(quest.enter_scene_on_turn_in)
                 if destination is None or not destination.accepts_turn_in_from(quest.scene_class):
@@ -14743,6 +14765,17 @@ class GlobalGameServer(ThreadingTCPServer):
             self.wallet_defaults.setdefault(SILVER_COIN, 0)
         self.shared_targets = {}
         for (scene_class, actor_id), target in self.combat_targets.items():
+            if self.scenes[scene_class].arrival_only:
+                quest = self.missions.get(target.requires_mission)
+                actor = next(npc for npc in self.scenes[scene_class].npcs if npc.server_id == actor_id)
+                if (
+                    target.shared_respawn_ms is not None
+                    or quest is None
+                    or not quest.turn_in_on_defeat
+                    or quest.scene_class != scene_class
+                    or quest.loot.npc_data_id != actor.data_id
+                ):
+                    raise ValueError("A private arrival combat target requires its exact defeat mission")
             if target.shared_respawn_ms is None:
                 continue
             if not self.scene_players or scene_class in self.copy_event_quests:
@@ -14800,6 +14833,19 @@ class GlobalGameServer(ThreadingTCPServer):
                 ):
                     raise ValueError("An active portal requires at least one remaining target")
         for quest in self.missions.values():
+            if quest.turn_in_on_defeat:
+                scene = self.scenes[quest.scene_class]
+                actors = [
+                    actor
+                    for actor in scene.npcs
+                    if actor.data_id == quest.loot.npc_data_id
+                    and (target := self.combat_targets.get((scene.class_id, actor.server_id))) is not None
+                    and target.requires_mission == quest.mission_id
+                    and target.shared_respawn_ms is None
+                ]
+                if len(actors) * quest.loot.per_defeat < quest.loot.count:
+                    raise ValueError(f"Mission {quest.mission_id} lacks its private defeat targets")
+                self.copy_battle_missions.setdefault(scene.class_id, set()).add(quest.mission_id)
             copy = quest.copy_scene
             if copy is None or not copy.defeat_targets:
                 continue
@@ -17126,7 +17172,7 @@ class GlobalGameServer(ThreadingTCPServer):
         group_room = self.group_admission and scene.class_id in self.visit_maps
         if (
             target_id == role_id
-            or (not group_room and self.scenes.get(scene.class_id) is not scene)
+            or (not group_room and not scene.arrival_only and self.scenes.get(scene.class_id) is not scene)
             or (target_id not in seen and (scene.class_id, target_id) not in self.combat_targets)
         ):
             return None
@@ -17134,6 +17180,8 @@ class GlobalGameServer(ThreadingTCPServer):
         with self.world.transaction(write=True) as database:
             role = owned_role(database, account_id, role_id)
             if role is None or not role["hp"] or (role["scene_class"] or self.scene.class_id) != scene.class_id:
+                return None
+            if scene.arrival_only and not self.permits_room_action(database, role, scene):
                 return None
             if group_room:
                 root = self.assigned_copy(database, role)
@@ -17363,6 +17411,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 updated = self.credit_experience(database, role, amount)
                 award = updated, amount, updated["level"] != role["level"]
             progress = []
+            turn_ins = []
             activeness = None
             activity = self.activeness
             activity_day = activity.day(self.world.clock()) if activity is not None and defeated else None
@@ -17400,9 +17449,22 @@ class GlobalGameServer(ThreadingTCPServer):
                         mission.loot is not None
                         and mission.scene_class == scene.class_id
                         and mission.loot.npc_data_id == actor.data_id
+                        and (
+                            not mission.turn_in_on_defeat
+                            or self.combat_targets[scene.class_id, actor.server_id].requires_mission
+                            == mission.mission_id
+                        )
                         and (result := mission.credit_defeat(database, role_id)) is not None
                     ):
                         progress.append((mission.mission_id, *result))
+                        if mission.turn_in_on_defeat and result[1] == COMPLETED:
+                            reward = self.change_mission(
+                                account_id, role_id, mission, commit=True, from_defeat=True, database=database
+                            )
+                            if reward is None:
+                                database.rollback()
+                                return None
+                            turn_ins.append((mission, reward))
                 health[actor.server_id] = 0
             if defeated:
                 defeated_ids = {actor.server_id for actor in defeated}
@@ -17472,6 +17534,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 buff,
                 drops,
                 peer_awards,
+                turn_ins,
             )
 
     def defeat_experience(self, database, scene, pools):
@@ -17759,6 +17822,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 for quest in (
                     *self.arrival_quests.get(scene.class_id, ()),
                     *self.arrival_walk_quests.get(scene.class_id, ()),
+                    *self.arrival_defeat_quests.get(scene.class_id, ()),
                 )
             )
         )
@@ -17780,7 +17844,7 @@ class GlobalGameServer(ThreadingTCPServer):
         if mission_id is None:
             return self.can_restore_arrival(database, role, scene)
         quest = self.missions.get(mission_id)
-        if quest is not None and quest.turn_in_on_move:
+        if quest is not None and quest.arrival_continuation:
             return (
                 quest.scene_class == scene.class_id
                 and role["scene_class"] == scene.exit_to
@@ -19044,6 +19108,7 @@ class GlobalGameServer(ThreadingTCPServer):
         from_arrival=False,
         from_mount=None,
         from_move=False,
+        from_defeat=False,
         database=None,
     ):
         """Accept a mission or commit one turn-in and its rewards.
@@ -19062,7 +19127,8 @@ class GlobalGameServer(ThreadingTCPServer):
             from_arrival: Whether a confirmed private scene entry completes the arrival objective.
             from_mount: Newly mounted skin when completing an automatic training ride.
             from_move: Whether a validated saved walk completes the private objective.
-            database: Optional existing write transaction for a checked movement or mount transition.
+            from_defeat: Whether a verified final defeat completes the private objective.
+            database: Optional existing write transaction for a checked movement, mount transition or defeat.
 
         Returns:
             True for acceptance, a role dictionary for immediate copy entry,
@@ -19071,11 +19137,30 @@ class GlobalGameServer(ThreadingTCPServer):
         Raises:
             storage_errors.Error: A database operation in the transaction failed.
         """
-        if from_move and database is None:
-            raise ValueError("A walking mission requires the position transaction")
+        if (from_move or from_defeat) and database is None:
+            raise ValueError("A private mission requires the action transaction")
         with self.world.transaction(write=True) if database is None else nullcontext(database) as database:
             role = owned_role(database, account_id, role_id)
             if role is None:
+                return None
+            if from_defeat:
+                if (
+                    not commit
+                    or not quest.turn_in_on_defeat
+                    or from_move
+                    or from_arrival
+                    or from_interaction
+                    or role["scene_class"] != quest.scene_class
+                    or role["scene_instance"] != role_id
+                    or role["hp"] == 0
+                    or not quest.prerequisite_met(database, role_id)
+                    or not (
+                        self.can_restore_arrival(database, role, self.scenes[quest.scene_class])
+                        or mission_store.mission_arrival(database, role_id, quest.mission_id) == quest.scene_class
+                    )
+                ):
+                    return None
+            elif commit and quest.turn_in_on_defeat:
                 return None
             if from_move:
                 if (

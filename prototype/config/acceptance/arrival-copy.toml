@@ -4,3 +4,19 @@ class_id = 146
 exit_to = 6
 move_speed = 3.6
 arrival_only = true
+
+# Local test portals between disconnected floors. These IDs belong to this server.
+# Each requires the active stage, an owned instance and proximity to the source.
+[[mission_portal]]
+portal_id = 900393
+mission_id = 393
+source = [350.66, 341.39, 98.38]
+radius = 0.5
+destination = [113.55, 300.04, 103.21]
+
+[[mission_portal]]
+portal_id = 900394
+mission_id = 394
+source = [350.66, 341.39, 98.38]
+radius = 0.5
+destination = [113.55, 300.04, 103.21]

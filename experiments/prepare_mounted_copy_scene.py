@@ -12,6 +12,7 @@ from pydantic import Field, TypeAdapter
 from pwm.config.base import Model, read_profile_document
 from pwm.config.mission_catalog import localized_rows
 from pwm.config.profile_fields import Distance, Id, Point
+from pwm.config.scenes import Portal
 from pwm.game.global_game import parse_scene
 from pwm.game.navigation import PoleGrid
 
@@ -51,6 +52,7 @@ class ArrivalLayout(Model):
     exit_to: Id
     move_speed: Distance
     arrival_only: Literal[True]
+    mission_portal: list[Portal] = Field(default_factory=list)
 
 
 def copy_scene_profile(root, layout):
@@ -90,6 +92,8 @@ def copy_scene_profile(root, layout):
             move_speed=layout.move_speed,
             arrival_only=True,
         )
+        if layout.mission_portal:
+            profile["mission_portal"] = [portal.model_dump(exclude_none=True) for portal in layout.mission_portal]
         scene = parse_scene(profile, grids={poles: ground})
         if not scene.accepts_entry_position(entry, scene.ground_profile):
             raise ValueError(f"Unreachable mounted arrival for scene {layout.class_id}")

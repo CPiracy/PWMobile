@@ -2,6 +2,42 @@
 # Layout paths are relative to this document.
 layouts = ["fishing-copy.toml", "arrival-copy.toml"]
 
+# Local encounter health. The mission grants the payout once, each defeat pays zero.
+[[combat_targets]]
+scene_class = 146
+server_id = 21003931
+hp = 40
+requires_mission = 393
+experience = 0
+
+[[combat_targets]]
+scene_class = 146
+server_id = 21003932
+hp = 40
+requires_mission = 393
+experience = 0
+
+[[combat_targets]]
+scene_class = 146
+server_id = 21003933
+hp = 40
+requires_mission = 393
+experience = 0
+
+[[combat_targets]]
+scene_class = 146
+server_id = 21003934
+hp = 40
+requires_mission = 393
+experience = 0
+
+[[combat_targets]]
+scene_class = 146
+server_id = 21003940
+hp = 80
+requires_mission = 394
+experience = 0
+
 # Allow the authored mount tutorials in the original starter cities.
 [mount_min_level]
 "38" = 1

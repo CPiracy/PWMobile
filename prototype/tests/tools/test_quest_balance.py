@@ -324,3 +324,24 @@ def test_balance_requires_one_positive_silver_charge_without_refund(report, plan
     goal["counts"] = [8, 9]
     with pytest.raises(ValueError, match="Unsupported"):
         compile_balance(report, plan)
+
+
+@pytest.mark.parametrize("count, enabled", [(2, True), (1, False), (3, False)])
+def test_private_defeat_offer(report, plan, count, enabled):
+    """Compile the exact reviewed count and reject mismatched private opponents."""
+    plan["goals"][2].update(kind="defeat", counts=[count])
+    plan["offers"]["22"] = dict(
+        turn_in_on_defeat=True,
+        defeat_spawn=[{"server_id": 301, "offset": [0, 0]}, {"server_id": 302, "offset": [1, 0]}],
+        automatic_from=[{"mission_id": 20, "column": "NextMisID0"}],
+        script_id=1069,
+    )
+    if not enabled:
+        with pytest.raises(ValueError, match="Unsupported private defeat"):
+            compile_balance(report, plan)
+        return
+    rule = compile_balance(report, plan)["rules"][-1]
+    assert rule["turn_in_on_defeat"]
+    assert rule["action"]["loot"]["count"] == 2
+    assert rule["action"]["loot"]["per_defeat"] == 1
+    assert rule["action"]["loot"]["spawn"] == plan["offers"]["22"]["defeat_spawn"]

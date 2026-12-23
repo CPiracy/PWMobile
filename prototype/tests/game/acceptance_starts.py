@@ -610,13 +610,16 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             assert wait_for(client, MISSION_PARAM) == {1: mission.mission_id, 2: 0, 3: 0, 4: count}, state
             if count == mission.loot.count:
                 assert wait_for(client, MISSION_STATE) == {1: mission.mission_id, 2: 0, 3: 2}, state
+                if mission.turn_in_on_defeat:
+                    assert wait_for(client, 12550) == {1: mission.mission_id, 2: 1}, state
             for _ in range(3):
                 client.send(USE_SKILL, integer(1, attack.skill_id) + integer(2, actor.server_id))
             client.send(1)
             wait_for(client, 2)
             with web.transaction() as database:
                 states = {key: (stage, value) for key, stage, value in mission_store.snapshot(database, role)}
-                assert states[mission.mission_id] == (2 if count == mission.loot.count else 1, count), state
+                stage = 3 if mission.turn_in_on_defeat else 2
+                assert states[mission.mission_id] == (stage if count == mission.loot.count else 1, count), state
             if count == mission.loot.count:
                 break
         assert count == mission.loot.count, (state, mission.mission_id, count)
@@ -880,6 +883,53 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
         client.send(12895, integer(1, mission.mission_id))
         assert wait_for(client, 12550) == {1: mission.mission_id, 2: 0}, state
 
+    def complete_arrival_battle(client, state, mission, saved, before, balance):
+        """Use the accepted-stage portal and defeat only the private encounter.
+
+        Args:
+            client: Acknowledged loopback connection inside its private arrival scene.
+            state: Persisted account, role and journey checkpoint.
+            mission: Authored private defeat objective.
+            saved: Current confirmed position.
+            before: Role attributes before the objective.
+            balance: Reward balances before the objective.
+
+        Returns:
+            Updated private checkpoint after the successful battle.
+        """
+        account, role, _, _, _, key = state
+        scene = game.scenes[mission.scene_class]
+        actor = next(
+            npc
+            for npc in scene.npcs
+            if (target := game.combat_targets.get((scene.class_id, npc.server_id))) is not None
+            and target.requires_mission == mission.mission_id
+        )
+        attack = game.attacks[game.role(account, role)["profession"]]
+        area = MissionArea(actor.position, min(0.9, attack.effect.radius))
+        try:
+            route_to(scene, saved, area)
+        except AssertionError:
+            (portal,) = [item for item in scene.mission_portals if item.mission_id == mission.mission_id]
+            walk_area(client, state, scene, saved, portal.entrance)
+            client.send(11800, integer(1, portal.portal_id))
+            packet = wait_for(client, 12856)
+            assert packet[1] == role, state
+            assert tuple(packet[tag] for tag in (2, 3, 4)) == tuple(
+                struct.pack("<f", axis) for axis in portal.destination
+            ), state
+            assert wait_for(client, 11804)[1] > 0, state
+            persisted = game.role(account, role)
+            saved = tuple(persisted[axis] for axis in "xyz")
+            assert math.dist(saved, portal.destination) < 0.001, state
+            assert (persisted["scene_class"], persisted["scene_instance"]) == (scene.class_id, role), state
+            assert holdings(role, mission) == balance, state
+        saved = defeat_targets(client, state, mission, scene, saved)
+        check_reward(state, mission, before, balance)
+        with web.transaction() as database:
+            assert mission_store.mission_stage(database, role, mission.mission_id) == mission_store.TURNED_IN, state
+        return account, role, scene.class_id, saved, mission.mission_id, key
+
     def complete_continuation(pair):
         """Resume an authored objective, complete it, and verify exactly one reward."""
         state, mission = pair
@@ -905,6 +955,8 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                 return (account, role, mission.scene_class, saved, mission.mission_id, key), None
             if mission.turn_in_on_move:
                 return complete_arrival_walk(client, state, mission, saved, before, balance), None
+            if mission.turn_in_on_defeat:
+                return complete_arrival_battle(client, state, mission, saved, before, balance), None
             if mission.copy_scene and mission.copy_scene.events:
                 saved, deadline = complete_story_copy(client, state, mission, scene)
             elif mission.copy_scene:

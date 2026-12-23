@@ -32,6 +32,7 @@ from pwm.game.global_missions import (
     mount_ride_issues,
     parse_missions,
     register_copy_route,
+    validate_arrival_defeat,
     validate_arrival_scene,
     validate_arrival_walk,
     validate_mission_rewards,
@@ -336,6 +337,11 @@ def acceptance_gaps(
                 validate_arrival_scene(mission, registered)
             except ValueError as error:
                 gaps.append(f"Mission {mission.mission_id}: {error}")
+        if mission.turn_in_on_defeat:
+            try:
+                validate_arrival_defeat(mission, registered)
+            except ValueError as error:
+                gaps.append(f"Mission {mission.mission_id}: {error}")
         if mission.turn_in_on_move:
             try:
                 validate_arrival_walk(mission, registered)
@@ -469,7 +475,7 @@ def acceptance_gaps(
                 key
                 for key, profile in registered.items()
                 if key not in instance_maps
-                and getattr(profile, "supports_public_lines", False)
+                and (getattr(profile, "supports_public_lines", False) or profile.arrival_only)
                 and not getattr(profile, "extra_lines", 0)
             }
             gaps.extend(mission_loot_gaps(missions, registered, targets, fixed_instance_scenes=fixed_instances))

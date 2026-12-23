@@ -10,7 +10,7 @@ from draft_mission_worklist import draft_worklist
 from pydantic import Field
 
 from pwm.config.base import Model, Name, read_json_profile, read_profile_document
-from pwm.config.mission_rules import AutomaticLink
+from pwm.config.mission_rules import AutomaticLink, Spawn
 from pwm.config.profile_fields import Balance, Count, Distance, Id, IdKey
 from pwm.config.quests import DistinctMissionIds, RideTarget
 
@@ -46,6 +46,8 @@ class Offer(Model):
     move_recipient: bool = False
     report_at_area: bool = False
     turn_in_on_move: bool = False
+    turn_in_on_defeat: bool = False
+    defeat_spawn: list[Spawn] | None = None
     target_height: int | float | None = None
     dialogue: bool = False
     mount_ride: RideTarget | None = None
@@ -81,6 +83,23 @@ def offer_action(goal, offer=None):
         ValueError: The goal requires any other completion signal.
     """
     parameters = goal.model_fields_set - {"kind", "pay", "ids"}
+    if offer and (offer.turn_in_on_defeat or offer.defeat_spawn is not None):
+        spawns = offer.defeat_spawn
+        if (
+            offer.turn_in_on_defeat
+            and spawns
+            and goal.kind == "defeat"
+            and parameters == {"counts"}
+            and goal.counts == [len(spawns)]
+            and len({spawn.server_id for spawn in spawns}) == len(spawns)
+            and len({tuple(spawn.offset) for spawn in spawns}) == len(spawns)
+            and offer.automatic_from
+            and offer.script_id
+            and not offer.model_fields_set
+            - {"turn_in_on_defeat", "defeat_spawn", "automatic_from", "script_id", "event_id"}
+        ):
+            return {"loot": {"count": len(spawns), "per_defeat": 1, "spawn": [spawn.model_dump() for spawn in spawns]}}
+        raise ValueError(f"Unsupported private defeat: {goal.kind}")
     if offer and (offer.target_height is not None or offer.turn_in_on_move):
         if not (
             offer.turn_in_on_move
@@ -216,6 +235,7 @@ def compile_balance(report, document):
                         "arrival_scene",
                         "mount_ride",
                         "target_height",
+                        "defeat_spawn",
                     },
                 ),
             },

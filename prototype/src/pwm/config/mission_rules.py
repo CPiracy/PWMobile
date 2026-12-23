@@ -133,6 +133,7 @@ class Rule(Model):
     client_steps: Annotated[DistinctIds, Field(min_length=1)] | None = None
     turn_in_on_interaction: bool = False
     turn_in_on_move: bool = False
+    turn_in_on_defeat: bool = False
     automatic_from: Annotated[list[AutomaticLink], Field(min_length=1)] | None = None
     prerequisite_alternatives: Annotated[list[Id], Field(min_length=2)] | None = None
     mounted_target_scene: int | None = None
@@ -159,7 +160,7 @@ class Rule(Model):
 
 
 SERVER_ACTION_TYPES = {
-    LootAction: ((2, 6),),
+    LootAction: ((2, 2), (2, 6)),
     ReachAction: ((2, 3), (2, 5), (2, 7), (2, 12), (4, 5)),
     Copy: ((2, 7),),
     Arrival: ((2, 7),),
@@ -391,6 +392,10 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
         client_objective = rule.client_action or (invitation_mode and isinstance(rule.action, ReachAction))
         travel = isinstance(rule.action, Arrival)
         arrival_walk = rule.turn_in_on_move
+        arrival_defeat = rule.turn_in_on_defeat
+        arrival_continuation = arrival_walk or arrival_defeat
+        if arrival_defeat:
+            supported_types = ((2, 2),)
         if arrival_walk:
             supported_types = ((2, 5),)
         if (
@@ -443,7 +448,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
                     or not (
                         isinstance(rule.action, (Immediate, MountRide, ReachLevel, PaySilver))
                         or automatic_dialogue
-                        or arrival_walk
+                        or arrival_continuation
                     )
                 )
             )
@@ -455,6 +460,18 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
                     or not isinstance(rule.action, ReachAction)
                     or rule.action.reach.requires_interaction
                     or rule.action.reach.target_kind != "area"
+                    or rule.turn_in_on_interaction
+                    or row["IsCanAbandon"] != "0"
+                )
+            )
+            or (catalog[key][2] == (2, 2) and not arrival_defeat)
+            or (
+                arrival_defeat
+                and (
+                    not automatic
+                    or not isinstance(rule.action, LootAction)
+                    or rule.action.loot.per_defeat != 1
+                    or arrival_walk
                     or rule.turn_in_on_interaction
                     or row["IsCanAbandon"] != "0"
                 )
@@ -483,7 +500,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
             or max(0, int(row["ScriptID"])) != (rule.script_id or 0)
             or max(0, int(row["EventTriggerID"])) != (rule.event_id or 0)
             or int(row["AutoAccept"]) != int(automatic)
-            or int(row["AutoComit"]) != int(rule.turn_in_on_interaction or travel or mount_ride or arrival_walk)
+            or int(row["AutoComit"]) != int(rule.turn_in_on_interaction or travel or mount_ride or arrival_continuation)
             or (travel and (rule.turn_in_on_interaction or giverless or row["IsCanAbandon"] != "0"))
             or (rule.turn_in_on_interaction and not (area_interaction or (rule.client_action and rule.event_id)))
             or (key in object_targets and not rule.turn_in_on_interaction)
@@ -511,8 +528,8 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
             raise ValueError(f"Unconfigured cross-map route for mission {key}")
         if any(int(placement[field]) for field in ("AceptIsFly", "ComitIsFly", "TarPosIsFly0")):
             raise ValueError(f"Unsupported flying objective for mission {key}")
-        if arrival_walk and (city not in scenes or not scenes[city].arrival_only):
-            raise ValueError(f"Walking mission {key} requires a private arrival scene")
+        if arrival_continuation and (city not in scenes or not scenes[city].arrival_only):
+            raise ValueError(f"Mission {key} requires a private arrival scene")
         giver = (
             None
             if giverless or rule.open_at_delivery
@@ -543,9 +560,9 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
         elif travel:
             validate_mounted_arrival(root, key, placement, scenes, city, rule.action.arrival_scene)
             delivery = None
-        elif arrival_walk and rule.action.reach.point == "target":
+        elif arrival_defeat or (arrival_walk and rule.action.reach.point == "target"):
             if int(placement["ComitNpcDataID"]) > 0 or any(float(placement[f"ComitPos{axis}"]) >= 0 for axis in "XYZ"):
-                raise ValueError(f"Walking mission {key} has a different delivery contact")
+                raise ValueError(f"Mission {key} has a different delivery contact")
             delivery = None
         elif rule.client_action:
             if any(int(placement[field]) > 0 for field in ("ComitNpcSceneID", "ComitNpcDataID")):
@@ -614,9 +631,9 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
                 int(placement["AceptNpcDataID"]) > 0
                 or (
                     int(placement["AceptNpcSceneID"]) > 0
-                    and not (arrival_walk and int(placement["AceptNpcSceneID"]) == city)
+                    and not (arrival_continuation and int(placement["AceptNpcSceneID"]) == city)
                 )
-                or (arrival_walk and any(float(placement[f"AceptPos{axis}"]) >= 0 for axis in "XYZ"))
+                or (arrival_continuation and any(float(placement[f"AceptPos{axis}"]) >= 0 for axis in "XYZ"))
             )
         ):
             raise ValueError(f"Giverless mission {key} has a mounted acceptance contact")
@@ -638,12 +655,15 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
             if (
                 city != int(placement["TarNpcSceneID0"])
                 or npc_id <= 0
-                or npc_id in (giver["data_id"], delivery.get("data_id"))
+                or (not arrival_defeat and npc_id in (giver["data_id"], delivery.get("data_id")))
             ):
                 raise ValueError(f"Invalid defeat target for mission {key}")
             loot = rule.action.loot
             scenes[city] = spawn_defeat_targets(key, scenes[city], placement, npc_id, actors[npc_id], loot)
             mission["action"] = {"loot": {"npc_data_id": npc_id, "count": loot.count, "per_defeat": loot.per_defeat}}
+            if arrival_defeat:
+                mission["turn_in_on_defeat"] = True
+                del mission["turn_in_npc"]
         elif isinstance(rule.action, Copy):
             copy = rule.action.copy_scene
             admitted = set(copy.allowed_professions)

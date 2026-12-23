@@ -219,3 +219,37 @@ def test_relative_tree_can_move_after_generation(world_inputs, tmp_path):
     assert args["game_profession_cdn_root"] == relocated / "cdn"
     assert args["game_mission_rules"] == [relocated / "source/base-rules.toml", relocated / "review/rules.toml"]
     assert args["game_extra_scene"][-1]["ground_poles"] == str(relocated / "cdn/SubResPackage/Map/trial.poles")
+
+
+def test_private_defeat_world_uses_reviewed_combat():
+    """Preserve base combat and require exact coverage of a new private encounter."""
+    from prepare_quest_world import WorldPlan, prepare_combat_profile
+
+    from pwm.config.mission_rules import Rule
+
+    rule = Rule.model_validate(
+        {
+            "mission_id": 200,
+            "limit_id": 2,
+            "logic_id": 20,
+            "turn_in_on_defeat": True,
+            "action": {"loot": {"count": 1, "per_defeat": 1, "spawn": [{"server_id": 300, "offset": [0, 0]}]}},
+        }
+    )
+    base = {
+        "attacks": [{"profession": 0, "skill_id": 101, "min_level": 1, "damage": 20, "cooldown_ms": 1000, "radius": 3}],
+        "targets": [{"scene_class": 17, "server_id": 100, "hp": 20}],
+    }
+    target = {"scene_class": 20, "server_id": 300, "hp": 40, "requires_mission": 200, "experience": 0}
+    plan = WorldPlan(layouts=["arrival.toml"], mount_min_level={}, combat_targets=[target])
+    merged = prepare_combat_profile(base, plan, [rule])
+    assert merged["attacks"] == base["attacks"]
+    assert merged["targets"] == [*base["targets"], target]
+    for mission in (201, None):
+        plan.combat_targets[0].requires_mission = mission
+        with pytest.raises(ValueError, match="coverage"):
+            prepare_combat_profile(base, plan, [rule])
+    missing = {key: value for key, value in target.items() if key != "requires_mission"}
+    plan = WorldPlan(layouts=["arrival.toml"], mount_min_level={}, combat_targets=[missing])
+    with pytest.raises(ValueError, match="coverage"):
+        prepare_combat_profile(base, plan, [rule])

@@ -152,12 +152,13 @@ goals = [
     # Defeat
     { kind = "defeat", pay = "hunt", counts = [3], ids = [3, 648, 649, 3298] },
     { kind = "defeat", pay = "hunt", ids = [
-        6, 297, 306, 394, 593, 809, 810, 1828, 1832, 1868, 2071, 2074, 2570, 2712, 3294, 3326, 3388,
+        6, 297, 306, 593, 809, 810, 1828, 1832, 1868, 2071, 2074, 2570, 2712, 3294, 3326, 3388,
         3405, 3424, 3449, 3457, 3479, 3486, 4004, 4136, 4167, 4199, 4230, 4345, 4347, 4379, 4405, 4418,
         4456, 4485, 4544, 4618, 4756, 4876, 5200, 5201, 5202, 5203, 5204, 5205, 5206, 5207, 5208, 5209,
         5210, 5211, 5220, 5221, 5222, 5223, 5224, 5225, 5226, 5227, 5228, 5229, 5230, 5231, 5232, 5233,
         7553, 7576, 7603, 7629, 7667, 8033
     ] },
+    { kind = "defeat", pay = "hunt", counts = [1], ids = [394] },
     { kind = "defeat", pay = "hunt", counts = [4], ids = [393, 454, 463, 474, 537, 4408, 4617] },
     { kind = "defeat", pay = "hunt", counts = [5], ids = [655, 662, 2073, 4862, 4923, 7736, 7737, 7757] },
     { kind = "defeat", pay = "elite", counts = [10], ids = [
@@ -759,6 +760,8 @@ return = { experience = 0, silver = 2 }
 # The selected floor at the second point is the one reachable from the first.
 391 = { reach_point = "delivery", turn_in_on_move = true, script_id = 1069, automatic_from = [{ mission_id = 325, column = "NextMisID0" }, { mission_id = 345, column = "NextMisID0" }, { mission_id = 365, column = "NextMisID0" }] }
 392 = { reach_point = "target", target_height = 341.39, turn_in_on_move = true, script_id = 1069, event_id = 5058, automatic_from = [{ mission_id = 391, column = "NextMisID1" }] }
+393 = { turn_in_on_defeat = true, script_id = 1069, automatic_from = [{ mission_id = 392, column = "NextMisID0" }], defeat_spawn = [{ server_id = 21003931, offset = [0, 0] }, { server_id = 21003932, offset = [0.5, 0] }, { server_id = 21003933, offset = [-0.5, 0] }, { server_id = 21003934, offset = [0, 0.5] }] }
+394 = { turn_in_on_defeat = true, script_id = 1069, automatic_from = [{ mission_id = 393, column = "NextMisID0" }], defeat_spawn = [{ server_id = 21003940, offset = [0, 0] }] }
 
 # Training token on parent turn-in. Ownership alone does not complete a ride.
 902 = { script_id = 1076, automatic_from = [{ mission_id = 901, column = "NextMisID0" }], mount_ride = { item_id = 20136, mount_id = 14 } }

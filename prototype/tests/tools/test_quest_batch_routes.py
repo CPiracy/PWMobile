@@ -215,3 +215,221 @@ def test_forecast_counts_only_prepared_descendants_after_a_single_repair():
         "by_blocker": {10: [11, 12, 15, 18, 19], 13: [14], 20: [15, 19]},
         "requires_more": [16, 17],
     }
+
+
+@pytest.mark.parametrize(
+    "existing, candidates, blocked, expected, reasons",
+    [
+        ({1}, {2, 3}, set(), [2, 3], {}),
+        (set(), {1, 2, 3}, set(), [1, 2, 3], {}),
+        (set(), {2, 3}, set(), [], {2: "pending_parent", 3: "pending_parent"}),
+        ({1}, {2, 3}, {3}, [2], {3: "bad_handoff"}),
+        ({1}, {2, 3}, {2}, [], {2: "bad_handoff", 3: "pending_parent"}),
+    ],
+)
+def test_alternative_cycle(existing, candidates, blocked, expected, reasons):
+    """Reach an OR cycle only through approved and checked external entries.
+
+    Args:
+        existing: Already available mission IDs.
+        candidates: New mission IDs under review.
+        blocked: Mission IDs with failed handoffs.
+        expected: Admitted IDs in discovery order.
+        reasons: Expected rejection reasons.
+    """
+    plan = routes({1: node(2), 2: node(3), 3: node(2)}, independent=[1])
+    checks = []
+
+    def check(key, parents):
+        """Record all handoffs and reject unsupported missions."""
+        checks.append((key, parents))
+        if key in blocked:
+            raise ValueError("bad_handoff")
+
+    assert select_chains(plan, candidates, check, existing=existing) == (expected, reasons)
+    if 3 in expected:
+        assert (2, (1,)) in checks
+        assert (2, (1, 3)) not in checks
+
+
+@pytest.mark.parametrize("independent_back_edge", [False, True])
+def test_back_edge_is_only_ignored_when_it_requires_the_target(independent_back_edge):
+    """Keep every alternative that can precede the target in a role history.
+
+    Args:
+        independent_back_edge: Whether the back edge has a second external entry.
+    """
+    from quest_batch_routes import Route
+
+    plan = {
+        2: Route("alternatives", (1, 3), {"prerequisite_alternatives": [1, 3]}),
+        3: Route("alternatives", (2, 4), {"prerequisite_alternatives": [2, 4]})
+        if independent_back_edge
+        else Route("direct", (2,)),
+        5: Route("direct", (1,)),
+    }
+    checks = []
+    selected, held = select_chains(plan, plan, lambda k, p: checks.append((k, p)), existing={1, 4})
+    if independent_back_edge:
+        assert selected == [5]
+        assert held == {2: "nonlinear_dependency", 3: "nonlinear_dependency"}
+        assert checks == [(5, (1,))]
+    else:
+        assert selected == [5, 2, 3] and not held
+        assert checks == [(5, (1,)), (2, (1,)), (3, (2,))]
+        assert plan[2].fields["prerequisite_alternatives"] == [1, 3]
+
+
+@pytest.mark.parametrize("sibling_available", [False, True])
+def test_alternative_cycle_requires_automatic_sibling(sibling_available):
+    """Require every sibling rule even with a viable external entry.
+
+    Args:
+        sibling_available: Whether the mandatory neighboring rule is enabled.
+    """
+    from quest_batch_routes import Route
+
+    plan = {
+        2: Route("alternatives", (1, 3), {"prerequisite_alternatives": [1, 3]}, automatic_sibling=4),
+        3: Route("direct", (2,)),
+    }
+    selected, held = select_chains(plan, plan, lambda *_: None, existing={1, 4} if sibling_available else {1})
+    assert selected == ([2, 3] if sibling_available else [])
+    assert held == ({} if sibling_available else {2: "pending_automatic", 3: "pending_parent"})
+
+
+def test_acyclic_alternative_preserves_topological_checks():
+    """Keep the old order and the full active handoff set in acyclic graphs."""
+    from quest_batch_routes import Route
+
+    plan = {
+        2: Route("alternatives", (1, 3), {"prerequisite_alternatives": [1, 3]}),
+        3: Route("direct", (4,)),
+        4: Route("direct", (1,)),
+        5: Route("direct", (1,)),
+    }
+    checks = []
+    assert select_chains(plan, reversed(plan), lambda k, p: checks.append((k, p)), existing={1}) == ([4, 5, 3, 2], {})
+    assert checks == [(4, (1,)), (5, (1,)), (3, (4,)), (2, (1, 3))]
+
+
+def test_closed_alternative_cycle_has_no_external_entry():
+    """Reject every member of an OR cycle whose alternatives remain internal."""
+    from quest_batch_routes import Route
+
+    plan = {
+        2: Route("alternatives", (3, 4), {"prerequisite_alternatives": [3, 4]}),
+        3: Route("direct", (2,)),
+        4: Route("direct", (2,)),
+    }
+    checks = []
+    assert select_chains(plan, plan, lambda *args: checks.append(args)) == (
+        [],
+        {2: "cyclic_dependency", 3: "cyclic_dependency", 4: "cyclic_dependency"},
+    )
+    assert not checks
+
+
+@pytest.mark.parametrize("blocked", [None, "unsupported_action"])
+def test_independent_cycle_with_known_blocker(blocked):
+    """Retain an available alternative when the other branch is definitely rejected.
+
+    Args:
+        blocked: Explicit reason the second candidate cannot be reviewed.
+    """
+    from quest_batch_routes import Route
+
+    plan = {
+        2: Route("alternatives", (1, 3), {"prerequisite_alternatives": [1, 3]}),
+        3: Route("alternatives", (2, 4), {"prerequisite_alternatives": [2, 4]}, blocked=blocked),
+    }
+    checks = []
+    result = select_chains(plan, plan, lambda k, p: checks.append((k, p)), existing={1, 4})
+    if blocked:
+        assert result == ([2], {3: blocked})
+        assert checks == [(2, (1,))]
+    else:
+        assert result == ([], {2: "nonlinear_dependency", 3: "nonlinear_dependency"})
+        assert not checks
+
+
+def test_unknown_entry_to_independent_cycle_is_pending():
+    """Distinguish a missing external entry from a closed component."""
+    from quest_batch_routes import Route
+
+    plan = {
+        2: Route("alternatives", (1, 3), {"prerequisite_alternatives": [1, 3]}),
+        3: Route("alternatives", (2, 4), {"prerequisite_alternatives": [2, 4]}),
+    }
+    assert select_chains(plan, plan, lambda *_: pytest.fail("unexpected handoff")) == (
+        [],
+        {2: "pending_parent", 3: "pending_parent"},
+    )
+
+
+def test_linearization_respects_all_required_siblings_and_preserves_input():
+    """An otherwise independent alternative may be blocked by a mandatory prerequisite."""
+    from pwm.config.mission_catalog import linearize_prerequisites
+
+    incoming = {2: (1, 3), 3: (2, 4, 5), 5: (2,)}
+    alternatives = {2: (1, 3), 3: (2, 4)}
+    expected = {2: (1,), 3: (2, 4, 5), 5: (2,)}
+    assert linearize_prerequisites(incoming, alternatives, existing={1, 4}) == expected
+    assert incoming == {2: (1, 3), 3: (2, 4, 5), 5: (2,)}
+    assert alternatives == {2: (1, 3), 3: (2, 4)}
+
+
+def test_unknown_alternative_does_not_create_an_independent_back_edge():
+    """Use a known root while retaining a missing declared alternative."""
+    from quest_batch_routes import Route
+
+    plan = {
+        2: Route("alternatives", (1, 3), {"prerequisite_alternatives": [1, 3]}),
+        3: Route("alternatives", (2, 4), {"prerequisite_alternatives": [2, 4]}),
+    }
+    checks = []
+    assert select_chains(plan, plan, lambda k, p: checks.append((k, p)), existing={1}) == ([2, 3], {})
+    assert checks == [(2, (1,)), (3, (2,))]
+
+
+def test_failed_independent_entry_does_not_prevent_other_cycle_entry():
+    """Use actual successful prerequisites when deciding whether a back edge is independent."""
+    from quest_batch_routes import Route
+
+    plan = {
+        2: Route("alternatives", (1, 3), {"prerequisite_alternatives": [1, 3]}),
+        3: Route("alternatives", (2, 4), {"prerequisite_alternatives": [2, 4]}),
+        4: Route("root"),
+    }
+    checks = []
+
+    def check(key, parents):
+        """Reject the independent root before reviewing its cycle neighbors."""
+        checks.append((key, parents))
+        if key == 4:
+            raise ValueError("bad_handoff")
+
+    assert select_chains(plan, plan, check, existing={1}) == ([2, 3], {4: "bad_handoff"})
+    assert checks == [(4, ()), (2, (1,)), (3, (2,))]
+
+
+@pytest.mark.parametrize("blocked_by_target", [False, True])
+def test_unreachable_alternative_cycle_cannot_hide_working_entry(blocked_by_target):
+    """Publish an independent entry beside a closed or externally gated branch.
+
+    Args:
+        blocked_by_target: Whether the unavailable branch also depends on the target.
+    """
+    from quest_batch_routes import Route
+
+    plan = {
+        2: Route("alternatives", (1, 3), {"prerequisite_alternatives": [1, 3]}),
+        3: Route("direct", (2, 4)) if blocked_by_target else Route("direct", (4,)),
+        4: Route("direct", (3,)),
+    }
+    checks = []
+    assert select_chains(plan, plan, lambda k, p: checks.append((k, p)), existing={1}) == (
+        [2],
+        {3: "cyclic_dependency", 4: "cyclic_dependency"},
+    )
+    assert checks == [(2, (1,))]

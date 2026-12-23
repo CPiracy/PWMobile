@@ -10,7 +10,13 @@ from inspect_missing_missions import client_routes
 from pydantic import Field, model_validator
 
 from pwm.config.base import Model, Name
-from pwm.config.mission_catalog import localized_rows, predecessor_links, profession_column
+from pwm.config.mission_catalog import (
+    linearize_prerequisites,
+    localized_rows,
+    positive_closure,
+    predecessor_links,
+    profession_column,
+)
 from pwm.config.mission_choices import mounted_choice_routes
 from pwm.config.mission_dialogues import review_dialogue_events, review_manual_dialogues
 from pwm.config.mission_pickups import PickupAction
@@ -509,7 +515,11 @@ def resolve_routes(catalog, rows, policy, configured, *, root=None, steps=None):
 
 
 def select_chains(routes, candidates, check, *, existing=()):
-    """Verify every live route before publishing its descendants.
+    """Verify every first-admission route before publishing its descendants.
+
+    Keep every declared alternative, but only validate a parent that can precede
+    the one-time admission. Mutually independent cyclic entries cannot be checked
+    in the loader's linear order and are withheld.
 
     Args:
         routes: Mounted and locally supplied dependency plans.
@@ -521,41 +531,67 @@ def select_chains(routes, candidates, check, *, existing=()):
         Admitted IDs in deterministic order and the first failure for each other ID.
     """
     enabled = set(existing)
-    ids = set(candidates)
-    pending = TopologicalSorter()
+    ids = set(candidates) - enabled
+    incoming, alternatives = {}, {}
     for key in sorted(ids):
         route = routes[key]
-        required = ids.intersection((*route.parents, route.automatic_sibling))
-        pending.add(key, *sorted(required))
-    try:
-        pending.prepare()
-    except CycleError:
-        pass
+        incoming[key] = route.parents
+        if route.automatic_sibling is not None:
+            incoming[key] += (route.automatic_sibling,)
+        if "prerequisite_alternatives" in route.fields or "prerequisite_any_of" in route.fields:
+            alternatives[key] = route.parents
+    remaining = dict(incoming)
+    review = remaining.copy()
     admitted, held = [], {}
-    while pending.is_active():
-        for key in sorted(pending.get_ready()):
-            pending.done(key)
-            route = routes[key]
-            if route.blocked:
-                held[key] = route.blocked
-                continue
-            if route.automatic_sibling is not None and route.automatic_sibling not in enabled:
-                held[key] = "pending_automatic"
-                continue
-            parents = tuple(parent for parent in route.parents if parent in enabled)
-            alternatives = "prerequisite_alternatives" in route.fields or "prerequisite_any_of" in route.fields
-            if route.parents and (not parents or (not alternatives and parents != route.parents)):
-                held[key] = "pending_parent"
-                continue
-            try:
-                check(key, parents)
-            except ValueError as error:
-                held[key] = str(error)
-                continue
-            enabled.add(key)
-            admitted.append(key)
-    for key in ids - enabled - held.keys():
-        held[key] = "cyclic_dependency"
+    blocked = {key for key in ids if routes[key].blocked}
+    while remaining:
+        pending = TopologicalSorter()
+        for key, parents in review.items():
+            pending.add(key, *sorted(remaining.keys() & set(parents)))
+        try:
+            pending.prepare()
+        except CycleError:
+            pass
+        while pending.is_active():
+            for key in sorted(pending.get_ready()):
+                pending.done(key)
+                remaining.pop(key)
+                route = routes[key]
+                if route.blocked:
+                    held[key] = route.blocked
+                    continue
+                if route.automatic_sibling is not None and route.automatic_sibling not in enabled:
+                    held[key] = "pending_automatic"
+                    continue
+                parents = tuple(parent for parent in route.parents if parent in enabled and parent in review[key])
+                if (key in alternatives and not parents) or (key not in alternatives and parents != route.parents):
+                    held[key] = "pending_parent"
+                    continue
+                try:
+                    check(key, parents)
+                except ValueError as error:
+                    held[key] = str(error)
+                    continue
+                enabled.add(key)
+                admitted.append(key)
+        if not remaining:
+            break
+        stalled_review = {key: review[key] for key in remaining}
+        review = linearize_prerequisites(remaining, alternatives, existing=enabled, blocked=blocked)
+        if review == stalled_review:
+            break
+    if remaining:
+        reachable = positive_closure(remaining, alternatives, existing=enabled, blocked=blocked)
+        missing = {parent for parents in remaining.values() for parent in parents if parent not in remaining}
+        possible = positive_closure(remaining, alternatives, existing=enabled | missing, blocked=blocked)
+        for key in sorted(remaining):
+            if key in reachable:
+                held[key] = "nonlinear_dependency"
+            elif key in possible:
+                sibling = routes[key].automatic_sibling
+                held[key] = "pending_automatic" if sibling is not None and sibling not in enabled else "pending_parent"
+            else:
+                held[key] = routes[key].blocked or "cyclic_dependency"
     return admitted, held
 
 

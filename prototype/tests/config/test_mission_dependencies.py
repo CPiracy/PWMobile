@@ -131,6 +131,21 @@ def test_inactive_catalog_alternative_cannot_be_an_exclusion():
         authored_predecessors(catalog, {32: rule}, {30})
 
 
+@pytest.mark.parametrize("mounted", [True, False])
+def test_alternative_unlocked_only_after_first_completion_does_not_block_loading(mounted):
+    """Keep the live entrances and discard only a circular return for first-time admission."""
+    catalog = {key: (False, {"NextMisID0": 32} if mounted else {}, (4, 3)) for key in (30, 31, 33)}
+    catalog[32] = (False, {"NextMisID0": 33}, (4, 3))
+    field = "prerequisite_alternatives" if mounted else "prerequisite_any_of"
+    rule = Rule(mission_id=32, limit_id=1, logic_id=2, action={"speak": True}, **{field: [30, 31, 33]})
+    followup = Rule(mission_id=33, limit_id=2, logic_id=3, action={"speak": True})
+
+    incoming = authored_predecessors(catalog, {32: rule, 33: followup}, {30, 31})
+
+    assert incoming == {32: [30, 31], 33: [32]}
+    assert getattr(rule, field) == [30, 31, 33]
+
+
 def test_invitation_cannot_return_to_a_missing_giver():
     """Validate the return selector before the loader dereferences a missing NPC."""
     with pytest.raises(ValueError, match="giver"):

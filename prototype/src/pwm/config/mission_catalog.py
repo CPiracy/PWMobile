@@ -2,11 +2,13 @@
 
 import csv
 import re
+from collections import defaultdict, deque
 from collections.abc import Set
 from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
 from functools import wraps
+from graphlib import CycleError, TopologicalSorter
 
 _COUNTER = re.compile(r"/([1-9][0-9]{0,8})\s*$")
 
@@ -323,6 +325,108 @@ def read_mission_contacts(root, keys):
         for field in ("NpcSceneID", "NpcDataID", "PosX", "PosY", "PosZ")
     )
     return localized_rows(root, "MisDictionary", keys, (*fields, "AceptIsFly", "ComitIsFly", "TarPosIsFly0"))
+
+
+def positive_closure(incoming, alternatives, *, existing=(), blocked=()):
+    """Find missions with an entry through positive requirements.
+
+    Args:
+        incoming: All prerequisite IDs by pending mission, including alternative IDs.
+        alternatives: Optional OR group by mission. Other incoming IDs are mandatory.
+        existing: Already available missions.
+        blocked: Mission IDs that cannot become available during this analysis.
+
+    Returns:
+        Existing missions and pending missions with a structurally reachable entry.
+    """
+    blocked = set(blocked)
+    enabled = set(existing) - blocked
+    following = defaultdict(set)
+    required, choices = {}, {}
+    for key in incoming.keys() - enabled - blocked:
+        parents = set(incoming[key])
+        choices[key] = set(alternatives.get(key, ()))
+        required[key] = parents - choices[key]
+        for parent in parents:
+            following[parent].add(key)
+    queue = deque(enabled)
+    for key in required:
+        if not required[key] and key not in alternatives:
+            enabled.add(key)
+            queue.append(key)
+    while queue:
+        parent = queue.popleft()
+        for key in following[parent] - enabled:
+            required[key].discard(parent)
+            if choices[key] is not None and parent in choices[key]:
+                choices[key] = None
+            if not required[key] and (key not in alternatives or choices[key] is None):
+                enabled.add(key)
+                queue.append(key)
+    return enabled
+
+
+def _stalled_prerequisites(incoming):
+    """Return pending missions that cannot be topologically ordered.
+
+    Args:
+        incoming: Dependency IDs by mission.
+
+    Returns:
+        Mission IDs left after exhausting the acyclic entries.
+    """
+    sorter = TopologicalSorter(incoming)
+    try:
+        sorter.prepare()
+    except CycleError:
+        pass
+    else:
+        return set()
+    stalled = set(incoming)
+    while ready := sorter.get_ready():
+        stalled.difference_update(ready)
+        sorter.done(*ready)
+    return stalled
+
+
+def linearize_prerequisites(incoming, alternatives, *, existing=(), blocked=()):
+    """Remove stalled OR entries that cannot precede a mission's first admission.
+
+    For a rule with a reachable independent entry, omit stalled alternative
+    parents that cannot be reached without the destination. Preserve genuinely
+    independent entrances even if they prevent a linear ordering, and retain a
+    closed cycle when no alternate entrance exists.
+
+    Args:
+        incoming: All prerequisite IDs by pending mission, including alternative IDs.
+        alternatives: OR groups indexed by pending mission. Other incoming IDs are mandatory.
+        existing: Previously configured mission IDs.
+        blocked: Known unavailable missions, whose own review cannot require a parent.
+
+    Returns:
+        Prerequisite tuples in source order for topological review. Cycles that cannot
+        be represented by this review remain in the returned graph.
+    """
+    result = {key: tuple(parents) for key, parents in incoming.items()}
+    stalled = _stalled_prerequisites(result)
+    blocked = set(blocked)
+    if stalled & blocked:
+        for key in stalled & blocked:
+            result[key] = ()
+        stalled = _stalled_prerequisites(result)
+    if not stalled:
+        return result
+    acyclic = {key: parents for key, parents in incoming.items() if key not in stalled}
+    enabled = positive_closure(acyclic, alternatives, existing=existing, blocked=blocked)
+    cyclic = {key: incoming[key] for key in stalled}
+    for key in sorted(alternatives.keys() & stalled):
+        independent = positive_closure(cyclic, alternatives, existing=enabled, blocked=blocked | {key})
+        parents = set(alternatives[key])
+        if not parents & independent:
+            continue
+        back_edges = parents & (stalled - independent)
+        result[key] = tuple(parent for parent in result[key] if parent not in back_edges)
+    return result
 
 
 def predecessor_links(catalog, keys):

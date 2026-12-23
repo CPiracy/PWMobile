@@ -9,6 +9,7 @@ from pydantic import Field, TypeAdapter, ValidationError, model_validator
 
 from pwm.config.base import Model, Name
 from pwm.config.mission_catalog import (
+    linearize_prerequisites,
     localized_rows,
     predecessor_links,
     profession_column,
@@ -2059,7 +2060,15 @@ def authored_predecessors(catalog, selected, existing, *, active_followups=None)
             or any(other not in configured and other not in catalog for other in excluded)
         ):
             raise ValueError(f"Invalid excluded missions for mission {key}")
-    return incoming
+    alternatives = {
+        key: incoming[key]
+        for key, rule in selected.items()
+        if rule.prerequisite_alternatives or rule.prerequisite_any_of
+    }
+    if not alternatives:
+        return incoming
+    ordered = linearize_prerequisites(incoming, alternatives, existing=existing)
+    return {key: list(parents) for key, parents in ordered.items()}
 
 
 def bind_underwater_copy(key, rule, placement, scenes, professions):

@@ -17,7 +17,12 @@ from test_mission_dialogues import extend_fields, set_field
 from test_profession_starts import add_synthetic_continuation, setup_guide_deliveries
 from test_profession_starts import world as world
 
+from pwm.config.documents import ConfigFiles
 from pwm.config.mission_rules import read_mission_rules, review_catalog_turn_in_dialogues
+from pwm.config.scenario import resolve_scenario
+from pwm.config.world import game_options, parse_options
+from pwm.db.missions import COMPLETED, TURNED_IN
+from pwm.game.global_missions import parse_missions
 
 
 @pytest.fixture
@@ -372,15 +377,32 @@ def test_local_completion_requires_exact_trigger_and_matching_actor(batch_world,
     assert rules[7130].action.speak and not rules[7130].open_at_delivery
 
 
-@pytest.mark.parametrize("problem", ["none", "pickup", "membership", "other_parent", "fork"])
-@pytest.mark.parametrize("mission_type", [3, 5])
-def test_catalog_completion_trigger_keeps_exact_server_edge(batch_world, monkeypatch, capsys, problem, mission_type):
-    """Compile a mounted trigger-three dialogue after its uniquely specified server predecessor."""
+@pytest.mark.parametrize(
+    "problem, mode, mission_type",
+    [
+        (problem, "explicit", kind)
+        for kind in (3, 5)
+        for problem in ("none", "pickup", "membership", "other_parent", "fork")
+    ]
+    + [(problem, "family", kind) for kind in (3, 5) for problem in ("none", "pickup", "membership", "fork")]
+    + [(problem, "story", 2) for problem in ("none", "pickup", "membership", "no_gate", "no_history", "unavailable")],
+)
+def test_catalog_completion_trigger_keeps_exact_server_edge(
+    batch_world, monkeypatch, capsys, problem, mode, mission_type
+):
+    """Compile a checked mounted completion link or a locally gated story entry."""
     argv, output = batch_world
     for table in output.parent.rglob("MisBase_JD.txt"):
-        for field, value in (("MisType", mission_type), ("AutoAccept", 1), ("AutoAcceptTrigerType", 3)):
+        for field, value in (
+            ("MisType", mission_type),
+            ("AutoAccept", int(mode != "story")),
+            ("AutoAcceptTrigerType", 1 if mode == "story" else 3),
+        ):
             set_field(table, 7130, field, value)
-        set_field(table, 854, "NextMisID0", 7130)
+        if mode == "story":
+            set_field(table, 7130, "AutoComit", 1)
+        else:
+            set_field(table, 854, "NextMisID0", 7130)
         if problem == "fork":
             extend_fields(table, {"NextMisID1": -1})
             set_field(table, 854, "NextMisID1", 7131)
@@ -423,7 +445,7 @@ def test_catalog_completion_trigger_keeps_exact_server_edge(batch_world, monkeyp
                 "SearchMove": 1,
             },
         )
-        set_field(dictionary, 7130, "SkipAcceptUI", 1)
+        set_field(dictionary, 7130, "SkipAcceptUI", int(mode != "story"))
         if problem == "pickup":
             set_field(dictionary, 7130, "IsAutoPickUp", 1)
         actors = table.with_name("NpcAttr_JD.txt")
@@ -448,7 +470,19 @@ def test_catalog_completion_trigger_keeps_exact_server_edge(batch_world, monkeyp
     inspect([*argv[:3], str(output.parent / "base.toml"), "--references"])
     (output.parent / "baseline.json").write_text(capsys.readouterr().out)
     declared = 7100 if problem == "other_parent" else 854
-    (output.parent / "roots.toml").write_text(f"[catalog_turn_in_triggers]\n7130={declared}\n")
+    if mode == "story":
+        (output.parent / "roots.toml").write_text("[conditions.7130]\nstory_entry=true\n")
+        if problem != "no_gate":
+            with (output.parent / "balance.toml").open("a") as stream:
+                stream.write("\n[access.7130]\nmin_level=1\n")
+                if problem != "no_history":
+                    stream.write(f"any_of=[{7132 if problem == 'unavailable' else 854}]\n")
+    else:
+        (output.parent / "roots.toml").write_text(
+            "catalog_completion_family = true\n"
+            if mode == "family"
+            else f"[catalog_turn_in_triggers]\n7130={declared}\n"
+        )
     monkeypatch.setattr(sys, "argv", ["compile_quest_batches", *argv])
     compile_batches()
     report = json.loads((output / "batch.json").read_text())
@@ -460,16 +494,29 @@ def test_catalog_completion_trigger_keeps_exact_server_edge(batch_world, monkeyp
                 "pickup": "dialogue_additional_condition",
                 "membership": "dialogue_condition",
                 "other_parent": "catalog_turn_in_dependency",
-                "fork": "catalog_turn_in_dependency",
+                "fork": "trigger" if mode == "family" else "catalog_turn_in_dependency",
+                "no_gate": "story_entry_access",
+                "no_history": "story_entry_access",
+                "unavailable": "story_entry_access",
             }[problem]
         )
+        if problem == "unavailable":
+            assert report["pending"]["7130"]["dependency"]["parents"] == [7132]
         return
     assert report["added"] == [7130, 7131], report["reasons"]
     rules = {rule.mission_id: rule for rule in read_mission_rules(output / "rules.toml").values()}
-    assert rules[7130].turn_in_trigger == 3 and rules[7130].prerequisite_id is None
-    assert [edge.model_dump() for edge in rules[7130].automatic_from] == [{"mission_id": 854, "column": "NextMisID0"}]
+    if mode == "story":
+        assert report["admitted_routes"]["7130"]["parents"] == [854]
+        assert rules[7130].story_entry and rules[7130].open_at_delivery
+        assert rules[7130].access == {"min_level": 1, "any_of": [854]}
+    else:
+        assert rules[7130].turn_in_trigger == 3 and rules[7130].prerequisite_id is None
+        assert [edge.model_dump() for edge in rules[7130].automatic_from] == [
+            {"mission_id": 854, "column": "NextMisID0"}
+        ]
     plan = BalancePlan.model_validate(tomllib.loads((output / "balance.toml").read_text()))
-    assert not Admissions(catalog_turn_in_triggers={"7130": 854}).remaining(plan.offers).catalog_turn_in_triggers
+    if mode != "story":
+        assert not Admissions(catalog_turn_in_triggers={"7130": 854}).remaining(plan.offers).catalog_turn_in_triggers
     capsys.readouterr()
     profile = output / "world.toml"
     profile.write_text(
@@ -478,6 +525,25 @@ def test_catalog_completion_trigger_keeps_exact_server_edge(batch_world, monkeyp
     )
     inspect([*argv[:2], "--profile", str(profile), "--references"])
     assert [row["mission_id"] for row in json.loads(capsys.readouterr().out)["missions"]] == [7132, 7133]
+    if mode == "story":
+        _, arguments = parse_options(
+            [],
+            database=":memory:",
+            api_port=0,
+            game_port=0,
+            allow_registration=False,
+            require_game=True,
+            scenario=resolve_scenario(ConfigFiles.load([Path(argv[1]), profile])),
+        )
+        _, settings = game_options(arguments)
+        mission = parse_missions(settings["quest"])[7130]
+        assert mission.npc == mission.turn_in_npc
+        assert not mission.turn_in_on_interaction
+        role = {"level": 1, "profession": 0}
+        assert mission.access.reasons(role, {}) == ("any_of",)
+        assert mission.access.reasons(role, {854: COMPLETED}) == ("any_of",)
+        assert mission.access.reasons(role, {854: TURNED_IN}) == ()
+
     for path in output.parent.rglob("MisDictionary_JD.txt"):
         set_field(path, 7130, "IsAutoPickUp", 1)
     with pytest.raises(SystemExit) as exc:

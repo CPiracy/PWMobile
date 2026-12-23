@@ -51,6 +51,7 @@ from pwm.config.mission_rules import (
     public_walk_shape,
     report_search,
     reports_at_target,
+    story_entry_npc,
     survey_destination,
     travels_with_reporter,
 )
@@ -94,6 +95,7 @@ SKIP_ACTION_PREFIXES = (
     "reviewed_dialogue_",
     "report_only_dialogue_",
     "personal_level_",
+    "story_entry_",
 )
 
 
@@ -215,6 +217,12 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
         ):
             raise ValueError("unverified_portal")
         offer = Offer(**conditions)
+        offer_action(goal, offer)
+        return offer
+    if conditions.get("story_entry"):
+        if not independent or goal.kind != "speak" or not story_entry_npc(pair, row):
+            raise ValueError("story_entry_condition")
+        offer = Offer(open_at_delivery=True, dialogue=True, correct_contact_height="delivery", **conditions)
         offer_action(goal, offer)
         return offer
     if goal.kind not in ACTIONS:
@@ -565,6 +573,8 @@ def bind_chains(root, routes, goals, candidates, draft, scenes, quests, tables, 
         for member in group:
             mission = parsed[member]
             preceding = parents if member == key else (key,)
+            if rules[member].story_entry:
+                preceding = ()
             available_endpoints = endpoints | trial_endpoints
             available_silver = silver | trial_silver
             if any(parent not in available_endpoints for parent in preceding):
@@ -930,7 +940,7 @@ def assemble(baseline, document, admissions, profiles, *, source_review=None):
                 goals[key],
                 catalog[key][2],
                 details[key],
-                independent=dependencies[key].source == "root",
+                independent=dependencies[key].source in ("root", "story_entry"),
                 conditions=fields,
             )
         except ValueError as error:
@@ -976,6 +986,9 @@ def assemble(baseline, document, admissions, profiles, *, source_review=None):
         dialogue_events=dialogue_events,
         defeats=defeat_rows,
         completion_dialogues=completion_dialogues,
+        story_entries=frozenset(
+            key for key in candidates if dependencies[key].fields.get("story_entry") and not dependencies[key].blocked
+        ),
         choices=choices,
         reviewed_dialogues=reviewed_dialogues,
         letters=verified_letters,
@@ -1001,7 +1014,7 @@ def assemble(baseline, document, admissions, profiles, *, source_review=None):
     reasons.update(held)
     released = {str(key): candidates[key] for key in admitted}
     combined = document | {"offers": document["offers"] | released}
-    local = {key: dependencies[key].parents for key in reasons if dependencies[key].source == "local"}
+    local = {key: dependencies[key].parents for key in reasons if dependencies[key].source in ("local", "story_entry")}
     graph = summarize_graph(catalog, set(reasons), configured | set(admitted), local=local)
     routes = blocked_routes({"mission_id": key, **row} for key, row in graph.items())
     for key, report in open_defeats.items():

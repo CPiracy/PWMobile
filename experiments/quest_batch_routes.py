@@ -11,6 +11,7 @@ from inspect_missing_missions import client_routes
 from pydantic import Field, model_validator
 
 from pwm.config.base import Model, Name
+from pwm.config.mission_access import MissionAccess
 from pwm.config.mission_catalog import (
     linearize_prerequisites,
     localized_rows,
@@ -22,7 +23,14 @@ from pwm.config.mission_choices import mounted_choice_routes
 from pwm.config.mission_dialogues import review_dialogue_events, review_manual_dialogues
 from pwm.config.mission_escorts import escort_routes
 from pwm.config.mission_pickups import PickupAction
-from pwm.config.mission_rules import PickupCounts, review_catalog_turn_in_dialogues, travels_with_reporter
+from pwm.config.mission_rules import (
+    CATALOG_TURN_IN_DIALOGUE_TYPES,
+    PickupCounts,
+    review_catalog_turn_in_dialogues,
+    review_story_entries,
+    story_entry_access,
+    travels_with_reporter,
+)
 from pwm.config.mission_training import training_route, training_script
 from pwm.config.open_defeats import OpenDefeatPolicy
 from pwm.config.profile_fields import Count, Id, IdKey
@@ -45,6 +53,7 @@ LOCAL_FIELDS = {
     "client_accept",
     "move_recipient",
     "accept_at_report",
+    "story_entry",
     "grounded_if_unspecified",
 }
 
@@ -70,6 +79,7 @@ class Admissions(Model):
     dialogue_events: DistinctMissionIds = Field(default_factory=list)
     reviewed_dialogues: DistinctMissionIds = Field(default_factory=list)
     choices: DistinctMissionIds = Field(default_factory=list)
+    catalog_completion_family: bool = False
     catalog_turn_in_triggers: dict[IdKey, Id] = Field(default_factory=dict)
     professions: dict[Name, Count] = Field(default_factory=dict)
     conditions: dict[IdKey, Offer] = Field(default_factory=dict)
@@ -400,6 +410,31 @@ def resolve_routes(
         raise ValueError("Catalog completion approvals require pending, exclusively selected missions")
     if approved_triggers and root is None:
         raise ValueError("Catalog completion approvals require mounted catalog evidence")
+    if policy.catalog_completion_family:
+        if root is None:
+            raise ValueError("Catalog completion family requires mounted catalog evidence")
+        explicit = (
+            roots
+            | dialogue_ids
+            | choice_ids
+            | set(policy.reviewed_dialogues)
+            | chosen_successors.keys()
+            | set(map(int, policy.conditions.keys() | policy.practice.keys()))
+            | letters
+            | report_only_dialogues
+            | personal_levels
+        )
+        for key in rows.keys() - explicit - approved_triggers.keys():
+            if (
+                catalog[key][2] not in CATALOG_TURN_IN_DIALOGUE_TYPES
+                or rows[key]["AutoAccept"] != "1"
+                or rows[key]["AutoAcceptTrigerType"] != "3"
+            ):
+                continue
+            if len(incoming[key]) == 1:
+                parent = next(iter(incoming[key]))
+                if not catalog[parent][0] and catalog[parent][1] == {"NextMisID0": key}:
+                    approved_triggers[key] = parent
     trigger_rejections = review_catalog_turn_in_dialogues(root, catalog, rows, approved_triggers)
     reviewed_ids = set(policy.reviewed_dialogues)
     if (
@@ -417,6 +452,10 @@ def resolve_routes(
     ):
         raise ValueError("Reviewed dialogue approvals require exclusively selected pending mounted missions")
     reviewed_rejections = review_manual_dialogues(root, catalog, rows, reviewed_ids)
+    story_ids = {int(key) for key, offer in policy.conditions.items() if offer.story_entry}
+    if story_ids and root is None:
+        raise ValueError("Story entries require mounted catalog evidence")
+    story_rejections = review_story_entries(root, catalog, rows, story_ids)
     server = set(configured) | rows.keys()
     bridges = client_routes(catalog, server, rows)
     if any(
@@ -537,6 +576,20 @@ def resolve_routes(
         if settings:
             if settings.model_fields_set - LOCAL_FIELDS:
                 raise ValueError(f"Only missing local conditions may be configured for mission {key}")
+            if settings.story_entry:
+                if settings.model_fields_set != {"story_entry"} or route.source != "root" or key in roots:
+                    raise ValueError(f"A story entry requires an exclusive unlinked story mission {key}")
+                gate = (access or {}).get(str(key))
+                history = MissionAccess.parse(gate, key) if gate else None
+                parents = set(history.all_of + history.any_of) if history else set()
+                if key in story_rejections:
+                    blocked = story_rejections[key]
+                elif not story_entry_access(key, gate, configured):
+                    blocked = "story_entry_access"
+                else:
+                    blocked = None
+                    parents &= configured
+                route = Route("story_entry", tuple(sorted(parents)), blocked=blocked)
             if settings.grounded_if_unspecified and (
                 settings.model_fields_set != {"grounded_if_unspecified"}
                 or route.source != "automatic"
@@ -647,6 +700,7 @@ def resolve_routes(
         if (
             route.source == "root"
             and key not in roots
+            and key not in story_ids
             and not route.blocked
             and not (
                 policy.profession_report_entries

@@ -207,6 +207,7 @@ class Dependencies(Model):
 
     open_at_npc: bool = False
     open_at_delivery: bool = False
+    story_entry: bool = False
     accept_at_report: MissionId | None = None
     accept_in_arrival: bool = False
     escort: bool = False
@@ -245,6 +246,10 @@ class Dependencies(Model):
         Raises:
             ValueError: Competing declarations define how to enter the same mission.
         """
+        if self.story_entry and self.model_dump(
+            exclude_defaults=True, include=set(Dependencies.model_fields)
+        ).keys() - {"story_entry", "open_at_delivery"}:
+            raise ValueError("A local story entry requires its own manual report contact")
         if self.personal_level_report and (
             len(self.automatic_from or ()) != 1
             or self.automatic_from[0].column != "NextMisID0"
@@ -812,6 +817,7 @@ class MissionTables:
     defeats: tuple | None = None
     choices: dict | None = None
     completion_dialogues: frozenset[int] = frozenset()
+    story_entries: frozenset[int] = frozenset()
     reviewed_dialogues: frozenset[int] = frozenset()
     letters: frozenset[int] = frozenset()
     escorts: dict | None = None
@@ -1216,6 +1222,13 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
     manual_report_contacts = manual_report_client_contacts(
         root, report_only_fields, {key for key in verified_reports if not selected[key].automatic_from}
     )
+    story_ids = {key for key, rule in selected.items() if rule.story_entry}
+    story_fields = {key: rows[key] | placements[key] | triggers[key] for key in story_ids}
+    verified_story = (
+        story_ids & tables.story_entries
+        if tables
+        else story_ids - review_story_entries(root, catalog, story_fields, story_ids).keys()
+    )
     linked_completions = {
         key: rule.automatic_from[0].mission_id
         for key, rule in selected.items()
@@ -1299,7 +1312,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             rule.open_at_npc
             or incoming[key]
             or rule.mission_id is None
-            or catalog[key][2] != (4, 3)
+            or catalog[key][2] != ((2, 3) if rule.story_entry else (4, 3))
             or not isinstance(rule.action, Speak)
             or any(int(placement[field]) > 0 for field in ("AceptNpcSceneID", "AceptNpcDataID"))
             or any(float(placement[f"AceptPos{axis}"]) != -1 for axis in "XYZ")
@@ -1307,9 +1320,16 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             or int(row["EventTriggerID"]) > 0
             or int(row["ScriptID"]) > 0
             or int(row["AutoAccept"]) != 0
-            or int(row["AutoComit"]) != 0
+            or int(row["AutoComit"]) != int(rule.story_entry)
         ):
             raise ValueError(f"Independent delivery mission {key} requires an explicit ordinary dialogue side job")
+        if rule.story_entry and (
+            not rule.open_at_delivery
+            or key not in verified_story
+            or not story_entry_npc(catalog[key][2], story_fields[key])
+            or not story_entry_access(key, rule.access, resolved.keys() | selected.keys())
+        ):
+            raise ValueError(f"Unverified local story entry for mission {key}")
         supported_types = ((2, 13),) if key in trials else SERVER_ACTION_TYPES[type(rule.action)]
         extended_walk = (
             key in walk_reports
@@ -1648,6 +1668,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             or int(row["AutoComit"])
             != int(
                 rule.turn_in_on_interaction
+                or rule.story_entry
                 or travel
                 or mount_ride
                 or arrival_walk
@@ -2245,6 +2266,78 @@ def inspection_at_target(placement):
         )
         and all(float(placement[f"TarPos{axis}0"]) == float(placement[f"ComitPos{axis}"]) for axis in "XYZ")
     )
+
+
+def story_entry_npc(pair, row):
+    """Find the real report actor of a manual unassigned story dialogue.
+
+    Args:
+        pair: Mounted mission and logic types.
+        row: Mounted trigger, script, and contact data.
+
+    Returns:
+        The positive NPC ID, or None for any incompatible objective.
+    """
+    if (
+        pair != (2, 3)
+        or row["AutoAccept"] != "0"
+        or row["AutoComit"] != "1"
+        or row["AutoAcceptTrigerType"] not in ("0", "1")
+        or any(int(row[name]) > 0 for name in ("ScriptID", "EventTriggerID", "LogicID1", "LogicID2"))
+        or any(int(row[name]) != 0 for name in ("AceptIsFly", "ComitIsFly", "TarPosIsFly0"))
+        or not inspection_at_target(row)
+        or not all(math.isfinite(float(row[f"ComitPos{axis}"])) for axis in "XYZ")
+        or all(float(row[f"ComitPos{axis}"]) == -1 for axis in "XYZ")
+    ):
+        return None
+    return int(row["ComitNpcDataID"])
+
+
+def story_entry_access(key, gate, available):
+    """Require an authored positive history gate with a reachable completion.
+
+    Args:
+        key: Local story mission ID.
+        gate: Authored role conditions retained by the runtime mission.
+        available: Server mission IDs available to satisfy the gate.
+
+    Returns:
+        Whether at least one history constraint and its references are available.
+    """
+    access = MissionAccess.parse(gate, key) if gate else None
+    return bool(
+        access
+        and (access.any_of or access.all_of)
+        and set(access.all_of) <= available
+        and (not access.any_of or set(access.any_of) & available)
+    )
+
+
+def review_story_entries(root, catalog, fields, candidates):
+    """Require an unlinked story report and confirmed peaceful dialogue membership.
+
+    Args:
+        root: Mounted numeric tables.
+        catalog: Complete mission links and type pairs.
+        fields: Mounted acceptance and contact data by candidate mission ID.
+        candidates: Explicit local story entry approvals.
+
+    Returns:
+        Refusal reasons by mission ID, excluding verified contacts.
+    """
+    if not candidates:
+        return {}
+    links = predecessor_links(catalog, candidates)
+    contacts = {
+        key: (npc,)
+        for key in candidates
+        if not catalog[key][0] and not links[key] and (npc := story_entry_npc(catalog[key][2], fields[key]))
+    }
+    rejected = {key: "story_entry_condition" for key in candidates if key not in contacts}
+    membership = dialogue_membership(root, contacts)
+    rejected.update({key: "dialogue_condition" for key in contacts.keys() - membership})
+    rejected.update(additional_conversation_checks(root, catalog, {key: contacts[key] for key in membership}))
+    return rejected
 
 
 def review_catalog_turn_in_dialogues(root, catalog, fields, approvals):

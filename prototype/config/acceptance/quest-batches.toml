@@ -23,9 +23,11 @@ dialogue_events = [
 # Reviewed ordinary type-five conversations. Require both mounted NPC dialogue
 # lists, mutually consistent speaker groups, no secondary condition and a
 # unique ordinary server predecessor. No new standalone entrances are implied.
+# Requests for a drink, medicine, digging equipment and a boat remain narrative
+# conversations; their mounted objective has no item, transport or extra action.
 reviewed_dialogues = [
-    1805, 1807, 1824, 1852, 1856, 1859, 1864, 5002, 5009,
-    5042, 5043, 5049, 5062, 5072, 7345, 7350,
+    1805, 1807, 1824, 1844, 1852, 1856, 1859, 1864, 5002, 5009,
+    5024, 5042, 5043, 5045, 5049, 5062, 5072, 7335, 7345, 7350,
 ]
 # Explicit local two-option menu following the gardener's completed dialogue.
 # Both successors must be validated and released together; the server records the chosen one.
@@ -82,6 +84,11 @@ defeat_targets = [21003231]
 # Read each target's displayed count from all mounted locales. A local
 # list of distinct counts is allowed only if the counters are absent.
 [pickups]
+# The next two manual departures require all three distinct pickups and a
+# confirmed private arrival. A same-ID event denotes the arrival in this world.
+# Keep the journey atomic until the destination acknowledges the transfer.
+278 = "cdn"
+699 = "cdn"
 277 = "cdn"
 328 = "cdn"
 3268 = "cdn"

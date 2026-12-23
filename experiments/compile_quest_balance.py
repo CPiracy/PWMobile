@@ -287,6 +287,17 @@ def offer_action(goal, offer=None):
         raise ValueError(f"Unsupported riding objective: {goal.kind}")
     if offer and offer.arrival_scene:
         if (
+            goal.kind == "survey"
+            and parameters == {"radius"}
+            and goal.radius
+            and offer.pickup_counts
+            and len(offer.client_steps or ()) == 1
+            and (not offer.event_id or offer.event_id in goal.ids)
+            and not offer.model_fields_set
+            - {"arrival_scene", "client_steps", "pickup_counts", "pickup_action", "event_id"}
+        ):
+            return {"arrival_scene": offer.arrival_scene, "departure_radius": goal.radius}
+        if (
             goal.kind == "change_scene"
             and not parameters
             and offer.script_id

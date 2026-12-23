@@ -4,6 +4,7 @@ import sqlite3
 import struct
 import unittest
 from copy import deepcopy
+from dataclasses import replace
 
 import pytest
 import test_arrival_walk_quests as walk_fixture
@@ -12,8 +13,16 @@ from loopback_client import position
 from protocol.fixture_fields import integer
 
 from pwm.db import missions as mission_store
-from pwm.game.global_game import Scene, SceneNpc
-from pwm.game.global_missions import ACCEPTED, COMPLETED, TURNED_IN, parse_missions, validate_pickup_scene
+from pwm.game.global_game import MissionPortal, Scene, SceneNpc
+from pwm.game.global_missions import (
+    ACCEPTED,
+    COMPLETED,
+    TURNED_IN,
+    MissionArea,
+    parse_missions,
+    validate_arrival_scene,
+    validate_pickup_scene,
+)
 from pwm.game.navigation import PoleGrid
 
 CITY, PRIOR, HIDDEN, NEXT = 11, 7621, 7622, 7623
@@ -59,6 +68,41 @@ def profiles(automatic):
             "silver": 11,
         },
     ]
+
+
+def test_pickup_departure_area_requires_collection_in_the_source_scene():
+    """Permit a contact without an actor only for an arrival bound to a local pickup."""
+    plan = profiles(False)
+    departure = plan[-1]
+    del departure["turn_in_npc"]
+    departure.update(npc={"position": list(RECIPIENT), "radius": 0.5}, action={"arrival_scene": 185})
+    mission = parse_missions(plan)[NEXT]
+    assert mission.arrival_scene == 185 and mission.npc.data_id is None
+    assert mission.npc.area.position == RECIPIENT and not mission.abandonable
+    departure["pickup_prerequisite"]["scene_class"] = 185
+    with pytest.raises(ValueError):
+        parse_missions(plan)
+    del departure["pickup_prerequisite"]
+    with pytest.raises(ValueError):
+        parse_missions(plan)
+
+
+def test_pickup_journey_can_return_to_its_own_city_with_a_quest_portal():
+    """Keep local quest portals separate from permission to return to the same city."""
+    plan = profiles(False)
+    departure = plan[-1]
+    del departure["turn_in_npc"]
+    departure.update(npc={"position": list(RECIPIENT), "radius": 0.5}, action={"arrival_scene": 185})
+    mission = parse_missions(plan)[NEXT]
+    portal = MissionPortal(1, PRIOR, MissionArea(POINTS[0], 0.2), POINTS[2])
+    source = replace(flat_scene(), mission_portal=portal)
+    destination = Scene(185, SPAWN, ground=source.ground, require_ground_contact=True, exit_to=CITY, arrival_only=True)
+    validate_arrival_scene(mission, {CITY: source, 185: destination})
+    assert source.supports_public_return and not source.supports_public_recovery
+    with pytest.raises(ValueError):
+        validate_arrival_scene(
+            mission, {CITY: source, 185: replace(destination, exit_to=12), 12: replace(source, class_id=12)}
+        )
 
 
 def flat_scene():

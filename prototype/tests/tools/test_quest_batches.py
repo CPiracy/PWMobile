@@ -108,6 +108,48 @@ def test_unlinked_side_contact_requires_specific_permission(direct):
             infer_offer(goal, pair, fields, independent=independent)
 
 
+@pytest.mark.parametrize("event", [-1, 890])
+def test_survey_requires_a_checked_pickup_and_departure(direct, event):
+    """Bind the intermediate pickup to an area and a distinct private destination.
+
+    Args:
+        direct: Mounted contact data.
+        event: Optional matching local arrival event.
+    """
+    goal = Goal(ids=[890], kind="survey", pay="local", radius=0.5)
+    departure = direct | {
+        "AutoComit": "1",
+        "EventTriggerID": str(event),
+        "AceptNpcDataID": "-1",
+        "AceptPosX": "1",
+        "AceptPosY": "2",
+        "ComitNpcSceneID": "-1",
+        "ComitNpcDataID": "-1",
+        "ComitPosX": "-1",
+        "ComitPosY": "-1",
+        "ComitPosZ": "-1",
+        "TarNpcDataID0": "-1",
+        "TarNpcSceneID0": "50",
+    }
+    fields = {"client_steps": [889], "pickup_counts": "cdn"}
+    offer = infer_offer(goal, (2, 7), departure, independent=False, conditions=fields)
+    assert offer_action(goal, offer) == {"arrival_scene": 50, "departure_radius": 0.5}
+    assert offer.event_id == (event if event > 0 else None)
+    for change in (
+        {"ComitNpcDataID": "99"},
+        {"EventTriggerID": "891"},
+        {"TarPosZ0": "10"},
+        {"AutoComit": "0"},
+        {"TarNpcSceneID0": "40"},
+        {"ScriptID": "9"},
+        {"LogicID1": "42"},
+    ):
+        with pytest.raises(ValueError):
+            infer_offer(goal, (2, 7), departure | change, independent=False, conditions=fields)
+    with pytest.raises(ValueError):
+        infer_offer(goal, (2, 7), departure, independent=False, conditions={"client_steps": [889]})
+
+
 def test_chains_are_order_independent_and_stop_at_failed_edges():
     """Resolve children only after a reachable parent with no branch ambiguity."""
     graph = {

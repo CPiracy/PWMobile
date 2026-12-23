@@ -35,16 +35,18 @@ from pwm.config.mission_rules import (
     public_walk_shape,
     report_search,
     reports_at_target,
+    survey_destination,
     travels_with_reporter,
 )
 from pwm.config.open_defeats import defeat_catalog, plan_open_defeats
-from pwm.config.quests import ChooseBranch, Copy, PaySilver, ReachLevel, RefineGear, Speak, Wait
+from pwm.config.quests import Arrival, ChooseBranch, Copy, PaySilver, ReachLevel, RefineGear, Speak, Wait
 from pwm.config.scenario import resolve_scenario
 from pwm.config.world import game_options, parse_options
 from pwm.game.global_inventory import parse_bag
-from pwm.game.global_missions import MissionArea, parse_missions, validate_pickup_scene
+from pwm.game.global_missions import MissionArea, parse_missions, validate_arrival_scene, validate_pickup_scene
 
 ACTIONS = {
+    "survey": Arrival,
     "speak": Speak,
     "choose_branch": ChooseBranch,
     "inspect": Speak,
@@ -128,6 +130,16 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
     if goal.kind not in ACTIONS:
         raise ValueError("other_mechanic")
     conditions = conditions or {}
+    if goal.kind == "survey":
+        if independent or pair != (2, 7) or not conditions.get("pickup_counts"):
+            raise ValueError("unverified_survey")
+        destination = survey_destination(row)
+        event = int(row["EventTriggerID"])
+        if not destination or (event > 0 and event not in goal.ids):
+            raise ValueError("survey_destination")
+        offer = Offer(arrival_scene=destination, **conditions, **({"event_id": event} if event > 0 else {}))
+        offer_action(goal, offer)
+        return offer
     open_defeat = goal.kind in ("defeat", "collect_defeat_drops")
     collection = goal.kind == "collect_defeat_drops" and conditions.get("event_id") == int(row["EventTriggerID"])
     if open_defeat and (independent or not conditions.get("open_defeat_type")):
@@ -355,6 +367,10 @@ def bind_chains(root, routes, goals, candidates, draft, scenes, quests, tables):
     endpoints.update(
         {key: {mission.action.position} for key, mission in existing.items() if mission.turn_in_on_public_move}
     )
+    for key, mission in existing.items():
+        if mission.arrival_scene:
+            validate_arrival_scene(mission, scenes)
+            endpoints[key] = {tuple(scenes[mission.arrival_scene].spawn)}
     silver = {}
 
     def check(key, parents):
@@ -402,7 +418,9 @@ def bind_chains(root, routes, goals, candidates, draft, scenes, quests, tables):
                 raise ValueError("unverified_funds")
             if mission.reach_level and mission.reach_level > 1:
                 raise ValueError("unverified_progression")
-            if (not mission.turn_in_npc and not mission.turn_in_on_public_move) or (not preceding and not mission.npc):
+            if (not mission.turn_in_npc and not mission.turn_in_on_public_move and not mission.arrival_scene) or (
+                not preceding and not mission.npc
+            ):
                 raise ValueError("unverified_handoff")
             starts = (
                 set().union(*(available_endpoints[parent] for parent in preceding))
@@ -431,6 +449,9 @@ def bind_chains(root, routes, goals, candidates, draft, scenes, quests, tables):
                 )
                 for start in sorted(starts)
             }
+            if mission.arrival_scene:
+                validate_arrival_scene(mission, trial)
+                trial_endpoints[member] = {tuple(trial[mission.arrival_scene].spawn)}
             trial_silver[member] = available + mission.silver - (mission.pay_silver or 0)
         endpoints.update(trial_endpoints)
         silver.update(trial_silver)

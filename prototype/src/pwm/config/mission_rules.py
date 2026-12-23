@@ -12,6 +12,7 @@ from pwm.config.mission_catalog import (
     linearize_prerequisites,
     localized_rows,
     predecessor_links,
+    private_arrival_point,
     profession_column,
     read_mission_contacts,
     read_mission_links,
@@ -646,8 +647,11 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
     workshop_steps = {step for key in workshops for step in (selected[key].client_steps or ())}
     dialogue_ids = {key for key, rule in selected.items() if rule.dialogue_event}
     reviewed_ids = {key for key, rule in selected.items() if rule.reviewed_dialogue}
+    collection_steps = {key: rule.client_steps[0] for key, rule in selected.items() if rule.pickup_counts}
+    departures = {key for key in collection_steps if isinstance(selected[key].action, Arrival)}
     triggered = (
         automatic_ids
+        | departures
         | choice_ids
         | manual_ids
         | trial_steps
@@ -665,11 +669,15 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
     for key in automatic_ids:
         if triggers[key]["AutoAcceptTrigerType"] != str(selected[key].turn_in_trigger or 1):
             raise ValueError(f"Unsupported automatic trigger for mission {key}")
-    collection_steps = {key: rule.client_steps[0] for key, rule in selected.items() if rule.pickup_counts}
     pickups = (
         load_pickup_prerequisites(
             root,
             {step: selected[key].pickup_counts for key, step in collection_steps.items()},
+            predecessors={
+                step: incoming[key][0]
+                for key, step in collection_steps.items()
+                if key in departures and len(incoming[key]) == 1
+            },
             actions={
                 step: selected[key].pickup_action
                 for key, step in collection_steps.items()
@@ -881,6 +889,18 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         )
         client_objective = rule.client_action or (invitation_mode and isinstance(rule.action, ReachAction))
         travel = isinstance(rule.action, Arrival)
+        pickup_departure = key in departures
+        if travel and (
+            (rule.action.departure_radius is not None) != pickup_departure
+            or (
+                pickup_departure
+                and (
+                    survey_destination(row | placement | triggers[key]) != rule.action.arrival_scene
+                    or (rule.event_id and rule.event_id != key)
+                )
+            )
+        ):
+            raise ValueError(f"Incompatible departure area for mission {key}")
         arrival_walk = rule.turn_in_on_move
         public_walk = rule.turn_in_on_public_move
         arrival_defeat = rule.turn_in_on_defeat
@@ -1053,7 +1073,10 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
                 or public_walk
                 or key in choice_ids
             )
-            or (travel and (rule.turn_in_on_interaction or giverless or row["IsCanAbandon"] != "0"))
+            or (
+                travel
+                and (rule.turn_in_on_interaction or giverless or (not pickup_departure and row["IsCanAbandon"] != "0"))
+            )
             or (rule.turn_in_on_interaction and not (area_interaction or (rule.client_action and rule.event_id)))
             or (key in object_targets and not rule.turn_in_on_interaction)
             or row["IsCanAbandon"] not in ("0", "1")
@@ -1095,10 +1118,13 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
                 "Acept",
                 scenes,
                 actors,
+                allow_area=pickup_departure,
                 personal=personal,
                 correct_height=rule.correct_contact_height in ("giver", "both"),
             )
         )
+        if pickup_departure:
+            giver["radius"] = rule.action.departure_radius
         if parent_id := rule.accept_at_report:
             if (
                 parents != [parent_id]
@@ -1197,7 +1223,9 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
                 raise ValueError(f"Unverified departure conversation for mission {key}")
             delivery = giver
         elif travel:
-            validate_mounted_arrival(root, key, placement, scenes, city, rule.action.arrival_scene)
+            validate_mounted_arrival(
+                root, key, placement, scenes, city, rule.action.arrival_scene, pickup_departure=pickup_departure
+            )
             delivery = None
         elif arrival_defeat or public_walk or (arrival_walk and rule.action.reach.point == "target"):
             if int(placement["ComitNpcDataID"]) > 0 or any(float(placement[f"ComitPos{axis}"]) >= 0 for axis in "XYZ"):
@@ -1266,7 +1294,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             **({"prerequisite_any_of": parents} if parents else {"prerequisite_id": None}),
             npc=giver,
             **({"turn_in_npc": delivery} if not mount_ride else {}),
-            can_abandon=row["IsCanAbandon"] == "1" and not automatic,
+            can_abandon=row["IsCanAbandon"] == "1" and not automatic and not travel,
             **reward,
         )
         if rule.pickup_counts:
@@ -1278,26 +1306,41 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
                 or not rule.mission_id
                 or pickup["scene_class"] != city
                 or any(int(step[name]) for name in ("AceptIsFly", "ComitIsFly"))
-                or contact(step_id, step, city, "Acept", scenes, actors, correct_height=True)
-                != resolved[parents[0]].get("turn_in_npc")
-                or not (
-                    (
-                        automatic_dialogue
-                        and catalog[step_id][2] == (3, 9)
-                        and rows[step_id]["AutoComit"] == "1"
-                        and all(
-                            float(step["Comit" + name]) == -1
-                            for name in ("NpcDataID", "NpcSceneID", "PosX", "PosY", "PosZ")
-                        )
-                        and inspection_at_target(placement)
+            ):
+                raise ValueError(f"Incompatible pickup route for mission {key}")
+            parent = resolved[parents[0]]
+            if pickup_departure:
+                if (
+                    not parent.get("turn_in_on_public_move")
+                    or catalog[step_id][2] != (2, 9)
+                    or rows[step_id]["AutoAccept"] != "1"
+                    or rows[step_id]["AutoComit"] != "0"
+                    or int(step["AceptNpcSceneID"]) != city
+                    or int(step["AceptNpcDataID"]) != -1
+                    or int(step["ComitNpcSceneID"]) != city
+                    or int(step["ComitNpcDataID"]) != -1
+                    or any(float(step[f"ComitPos{axis}"]) != float(placement[f"AceptPos{axis}"]) for axis in "XYZ")
+                ):
+                    raise ValueError(f"Incompatible pickup departure for mission {key}")
+            elif contact(step_id, step, city, "Acept", scenes, actors, correct_height=True) != parent.get(
+                "turn_in_npc"
+            ) or not (
+                (
+                    automatic_dialogue
+                    and catalog[step_id][2] == (3, 9)
+                    and rows[step_id]["AutoComit"] == "1"
+                    and all(
+                        float(step["Comit" + name]) == -1
+                        for name in ("NpcDataID", "NpcSceneID", "PosX", "PosY", "PosZ")
                     )
-                    or (
-                        not giverless
-                        and isinstance(rule.action, LootAction)
-                        and catalog[step_id][2] in ((2, 9), (4, 9))
-                        and rows[step_id]["AutoComit"] == "0"
-                        and contact(step_id, step, city, "Comit", scenes, actors, correct_height=True) == giver
-                    )
+                    and inspection_at_target(placement)
+                )
+                or (
+                    not giverless
+                    and isinstance(rule.action, LootAction)
+                    and catalog[step_id][2] in ((2, 9), (4, 9))
+                    and rows[step_id]["AutoComit"] == "0"
+                    and contact(step_id, step, city, "Comit", scenes, actors, correct_height=True) == giver
                 )
             ):
                 raise ValueError(f"Incompatible pickup route for mission {key}")
@@ -1416,7 +1459,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             mission["action"] = rule.action.model_dump()
         elif travel:
             del mission["turn_in_npc"]
-            mission["action"] = rule.action.model_dump()
+            mission["action"] = {"arrival_scene": rule.action.arrival_scene}
         elif mount_ride:
             mission["action"] = rule.action.model_dump()
         elif isinstance(rule.action, RefineGear):
@@ -2120,7 +2163,37 @@ def bind_underwater_copy(key, rule, placement, scenes, professions):
     return rule.model_copy(update={"action": action, "return_point": "giver"})
 
 
-def validate_mounted_arrival(root, key, placement, scenes, city, destination_id):
+def survey_destination(row):
+    """Find a private destination referenced by a pickup departure area.
+
+    Args:
+        row: Combined numeric objective, contact and trigger fields.
+
+    Returns:
+        The distinct scene ID for a single manual, grounded departure, or None.
+    """
+    destination = int(row["TarNpcSceneID0"])
+    source = int(row["AceptNpcSceneID"])
+    if (
+        source <= 0
+        or destination <= 0
+        or destination == source
+        or row["AutoAccept"] != "0"
+        or row["AutoAcceptTrigerType"] not in ("0", "1")
+        or row["AutoComit"] != "1"
+        or any(int(row[field]) > 0 for field in ("LogicID1", "LogicID2", "ScriptID"))
+        or any(int(row[field]) for field in ("AceptIsFly", "ComitIsFly", "TarPosIsFly0"))
+        or any(
+            int(row[field]) != -1 for field in ("AceptNpcDataID", "TarNpcDataID0", "ComitNpcDataID", "ComitNpcSceneID")
+        )
+        or any(float(row[f"ComitPos{axis}"]) != -1 for axis in "XYZ")
+        or any(float(row[f"AceptPos{axis}"]) != float(row[f"TarPos{axis}0"]) for axis in "XYZ")
+    ):
+        return None
+    return destination
+
+
+def validate_mounted_arrival(root, key, placement, scenes, city, destination_id, *, pickup_departure=False):
     """Check a shared travel destination against its mounted source and scene entry.
 
     The source NPC can also appear in the delivery columns for an automatic
@@ -2134,6 +2207,7 @@ def validate_mounted_arrival(root, key, placement, scenes, city, destination_id)
         scenes: All registered scene profiles.
         city: Source scene containing the acceptance NPC.
         destination_id: Selected arrival scene from the author rule.
+        pickup_departure: Check a pickup area with its own city-specific copy and return.
 
     Raises:
         ValueError: The destination, automatic turn-in contact or entry is inconsistent.
@@ -2144,7 +2218,7 @@ def validate_mounted_arrival(root, key, placement, scenes, city, destination_id)
     if (
         city == destination_id
         or int(placement["TarNpcSceneID0"]) != destination_id
-        or int(placement["ComitNpcSceneID"]) != destination_id
+        or int(placement["ComitNpcSceneID"]) != (-1 if pickup_departure else destination_id)
         or int(placement["TarNpcDataID0"]) > 0
         or (
             delivery_actor > 0
@@ -2161,11 +2235,14 @@ def validate_mounted_arrival(root, key, placement, scenes, city, destination_id)
         ("Type", "CopySceneID", "SourceSceneClass", "Entry_x", "Entry_y", "Entry_z"),
     )[destination_id]
     entry = tuple(float(row[f"Entry_{axis}"]) for axis in "xyz")
+    if pickup_departure and destination and destination.ground is not None:
+        entry = private_arrival_point(destination.ground, entry, destination_id)
     if (
         int(row["Type"]) != 2
         or int(row["CopySceneID"]) <= 0
-        or int(row["SourceSceneClass"]) != -1
+        or int(row["SourceSceneClass"]) != (city if pickup_departure else -1)
         or destination is None
+        or (pickup_departure and destination.exit_to != city)
         or not destination.arrival_only
         or not destination.require_ground_contact
         or tuple(destination.spawn) != entry

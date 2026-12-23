@@ -382,3 +382,88 @@ def test_absent_counts_need_an_explicit_fallback(tmp_path):
     with pytest.raises(ValueError, match="counter"):
         load_pickup_prerequisites(tmp_path, {328: "cdn"})
     assert load_pickup_prerequisites(tmp_path, {328: [1, 1, 1]})
+
+
+def automatic_fixture(root):
+    """Add an unconditional server predecessor to the collection catalog.
+
+    Args:
+        root: Isolated mounted resource root.
+
+    Returns:
+        Paths for the synthetic localized tables.
+    """
+    paths = progress_fixture(root)
+    for (_, name), path in paths.items():
+        if name != "MisBase":
+            continue
+        header, *rows = path.read_text().splitlines()
+        parent = (7010, 3, 5, 0, 100, -1, -1, -1, -1, 0, 1, 1, 3379, -1)
+        path.write_text(
+            header
+            + "\tNextMisID0\tNextMisID1\n"
+            + "\n".join(row + "\t-1\t-1" for row in rows)
+            + "\n"
+            + "\t".join(map(str, parent))
+            + "\n"
+        )
+        change_field(path, 3379, "AutoAccept", 1)
+        change_field(path, 3379, "AutoAcceptTrigerType", 1)
+        change_field(path, 3379, "AutoComit", 0)
+    return paths
+
+
+def test_automatic_pickup_requires_verified_unconditional_predecessor(tmp_path):
+    """Admit an automatic pickup only with its known server predecessor.
+
+    Args:
+        tmp_path: Isolated catalog fixture.
+    """
+    automatic_fixture(tmp_path)
+    with pytest.raises(ValueError):
+        load_pickup_prerequisites(tmp_path, {3379: "cdn"})
+    config = load_pickup_prerequisites(tmp_path, {3379: "cdn", 328: "cdn"}, predecessors={3379: 7010})
+    assert config[3379]["targets"][0]["count"] == 3
+    assert [row["object_id"] for row in config[3379]["targets"][0]["objects"]] == [298, 299, 300]
+    assert len(config[328]["targets"]) == 3
+
+
+@pytest.mark.parametrize(
+    ("key", "field", "value"),
+    [
+        (3379, "AutoAcceptTrigerType", 0),
+        (3379, "AutoAcceptTrigerType", 3),
+        (3379, "AutoAccept", 0),
+        (7010, "IsClientMis", 1),
+        (7010, "NextMisID0", -1),
+        (7010, "NextMisID1", 328),
+        (328, "NextMisID0", 3379),
+    ],
+)
+def test_automatic_pickup_rejects_conflicting_route(tmp_path, key, field, value):
+    """Reject missing, branched or conflicting predecessor evidence.
+
+    Args:
+        tmp_path: Isolated catalog fixture.
+        key: Record with modified evidence.
+        field: Source field conflicting with the approved route.
+        value: Conflicting field value.
+    """
+    for (_, name), path in automatic_fixture(tmp_path).items():
+        if name == "MisBase":
+            change_field(path, key, field, value)
+    with pytest.raises(ValueError):
+        load_pickup_prerequisites(tmp_path, {3379: "cdn"}, predecessors={3379: 7010})
+
+
+@pytest.mark.parametrize("predecessors", [{}, {3379: 328}, {3379: True}, {328: 7010}, {3379: 0}])
+def test_automatic_pickup_rejects_invalid_predecessor_approval(tmp_path, predecessors):
+    """Refuse an absent, unselected or incorrectly typed predecessor.
+
+    Args:
+        tmp_path: Isolated catalog fixture.
+        predecessors: Invalid local route evidence.
+    """
+    automatic_fixture(tmp_path)
+    with pytest.raises(ValueError):
+        load_pickup_prerequisites(tmp_path, {3379: "cdn"}, predecessors=predecessors)

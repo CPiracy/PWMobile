@@ -7,7 +7,12 @@ from typing import Annotated, Literal
 from pydantic import Field
 
 from pwm.config.base import Model
-from pwm.config.mission_catalog import localized_rows, progress_counts
+from pwm.config.mission_catalog import (
+    localized_rows,
+    progress_counts,
+    read_mission_links,
+    unconditional_predecessors,
+)
 from pwm.config.quests import DistinctIds
 
 _MISSION_FIELDS = (
@@ -54,7 +59,7 @@ class PickupAction(Model):
     object_ids: Annotated[DistinctIds, Field(min_length=1)]
 
 
-def pickup_prerequisite(mission_id, counts, mission, placement, objects, *, action=None):
+def pickup_prerequisite(mission_id, counts, mission, placement, objects, *, action=None, automatic=False):
     """Match explicit target counts to distinct mounted pickup groups.
 
     Multi-target steps bind each target coordinate to exactly one Index group.
@@ -69,6 +74,7 @@ def pickup_prerequisite(mission_id, counts, mission, placement, objects, *, acti
         placement: Validated mounted target coordinates and scene references.
         objects: Numeric PickItems records associated with this mission.
         action: Explicit local timed action and its exact mounted object IDs.
+        automatic: Whether an unconditional server predecessor was verified.
 
     Returns:
         The server pickup prerequisite for the following mission.
@@ -82,8 +88,8 @@ def pickup_prerequisite(mission_id, counts, mission, placement, objects, *, acti
         or int(mission["MisType"]) <= 0
         or int(mission["LogicType"]) != 9
         or any(int(mission[field]) > 0 for field in ("ScriptID", "EventTriggerID"))
-        or int(mission["AutoAccept"]) != 0
-        or int(mission["AutoAcceptTrigerType"]) not in (0, 1)
+        or int(mission["AutoAccept"]) != int(automatic)
+        or int(mission["AutoAcceptTrigerType"]) not in ((1,) if automatic else (0, 1))
         or int(mission["AutoComit"]) not in (0, 1)
         or [int(mission[f"LogicID{index}"]) > 0 for index in range(3)] != [index < len(counts) for index in range(3)]
     ):
@@ -169,18 +175,22 @@ def pickup_prerequisite(mission_id, counts, mission, placement, objects, *, acti
     return {"pickup_mission_id": mission_id, "scene_class": scene_class, "targets": targets}
 
 
-def load_pickup_prerequisites(root, counts, *, actions=None):
+def load_pickup_prerequisites(root, counts, *, actions=None, predecessors=None):
     """Load explicitly approved pickup targets from every available table version.
 
     Use matching displayed totals from the mounted dictionaries. Local
     counts may only fill missing totals. Some catalogs omit
     PickItems in individual languages; verify every version actually supplied.
+    An automatic pickup must have the explicitly selected server predecessor
+    and no alternative incoming branch in the mounted mission links.
 
     Args:
         root: Mounted numeric catalog root.
         counts: Mapping from positive pickup mission IDs to 'cdn' or explicit
             fallback counts in mounted target order.
         actions: Explicit per-mission local actions with their exact object IDs.
+        predecessors: Approved automatic pickup mission IDs mapped to their
+            unique unconditional server predecessor IDs.
 
     Returns:
         Server prerequisite dictionaries indexed by pickup mission ID.
@@ -206,6 +216,16 @@ def load_pickup_prerequisites(root, counts, *, actions=None):
     actions = {key: PickupAction.model_validate(value) for key, value in (actions or {}).items()}
     if actions.keys() - counts.keys():
         raise ValueError("A local pickup action requires a selected pickup mission")
+    predecessors = predecessors or {}
+    if any(
+        type(key) is not int or key not in counts or type(parent) is not int or parent <= 0
+        for key, parent in predecessors.items()
+    ):
+        raise ValueError("An automatic pickup requires a selected mission and a positive server predecessor")
+    if predecessors:
+        incoming = unconditional_predecessors(read_mission_links(root), predecessors, "automatic pickup")
+        if any(incoming[key] != [parent] for key, parent in predecessors.items()):
+            raise ValueError("An automatic pickup requires its unique mounted server predecessor")
     if not counts:
         return {}
 
@@ -243,6 +263,14 @@ def load_pickup_prerequisites(root, counts, *, actions=None):
         for key in ids.intersection((int(row["MissionID"]), int(row["TriggerMisId"]))):
             objects[key][object_id] = row
     return {
-        key: pickup_prerequisite(key, required[key], missions[key], targets[key], objects[key], action=actions.get(key))
+        key: pickup_prerequisite(
+            key,
+            required[key],
+            missions[key],
+            targets[key],
+            objects[key],
+            action=actions.get(key),
+            automatic=key in predecessors,
+        )
         for key in sorted(ids)
     }

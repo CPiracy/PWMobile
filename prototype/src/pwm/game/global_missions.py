@@ -1023,7 +1023,8 @@ def validate_arrival_scene(quest, scenes):
         or not source.reaches_objective(quest.npc.area.position, quest.npc.area)
         or not destination.arrival_only
         or exit_scene.arrival_only
-        or not exit_scene.supports_public_recovery
+        or not exit_scene.supports_public_return
+        or (exit_scene is not source and not exit_scene.supports_public_recovery)
         or not exit_scene.require_ground_contact
         or not exit_scene.accepts_entry_position(
             destination.exit_position or exit_scene.spawn, exit_scene.ground_profile
@@ -1439,7 +1440,13 @@ def parse_mission(profile, previous_mission_id):
         type(auto_accept_next) is not int or not 1 <= auto_accept_next <= MAX_MISSION_ID
     ):
         raise ValueError("Invalid automatic follow-up ID")
-    npc = parse_mission_npc(profile["npc"], scene_class) if profile["npc"] is not None else None
+    arrival_objective = isinstance(action, dict) and action.keys() == {"arrival_scene"}
+    pickup_departure = arrival_objective and "pickup_prerequisite" in profile
+    npc = (
+        parse_mission_npc(profile["npc"], scene_class, allow_area=pickup_departure)
+        if profile["npc"] is not None
+        else None
+    )
     start_professions = profile.get("start_professions", [])
     if (
         not isinstance(start_professions, list)
@@ -1450,7 +1457,6 @@ def parse_mission(profile, previous_mission_id):
         raise ValueError(
             "An automatic starting mission requires unique professions and no acceptance NPC or prerequisite"
         )
-    arrival_objective = isinstance(action, dict) and action.keys() == {"arrival_scene"}
     public_move = profile.get("turn_in_on_public_move", False)
     turn_in_npc = (
         None
@@ -1852,6 +1858,8 @@ def parse_mission(profile, previous_mission_id):
         if not prerequisites or start_professions or client_accept is not None or (npc is None and not speak):
             raise ValueError("A pickup prerequisite requires a prior mission and a manual or speaking objective")
         pickup = parse_pickup_prerequisite(profile["pickup_prerequisite"])
+        if pickup_departure and pickup.scene_class != scene_class:
+            raise ValueError("A departure requires pickup in its source scene")
     choice_prerequisite = profile.get("choice_prerequisite")
     if "choice_prerequisite" in profile and (
         type(choice_prerequisite) is not int

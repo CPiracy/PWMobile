@@ -5,7 +5,7 @@ from typing import Annotated
 from pydantic import AfterValidator, Field, model_validator
 
 from pwm.config.base import Model
-from pwm.config.profile_fields import Area, Balance, Count, Id, IndexKey, ItemAmount, NullMarker, Point
+from pwm.config.profile_fields import Area, Balance, Count, Distance, Id, IndexKey, ItemAmount, NullMarker, Point
 
 MissionId = Annotated[int, Field(gt=0, le=8191)]
 
@@ -193,6 +193,7 @@ class Arrival(Model):
     """Travel to a registered private arrival scene before automatic turn-in."""
 
     arrival_scene: Id
+    departure_radius: Distance | None = None
 
 
 class Wait(Model):

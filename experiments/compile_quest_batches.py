@@ -14,18 +14,27 @@ from audit_quest_balance import report_missions, summarize_graph
 from compile_authored_mission_rules import export_toml
 from compile_quest_balance import BalancePlan, Offer, compile_balance, offer_action
 from quest_batch_routes import Admissions, forecast_dependencies, resolve_routes, select_chains
+from quest_dialogue_contacts import _read_partitioned
 from quest_level_goals import materialize_levels
 
 from pwm.config.base import read_json_profile, read_profile_document
 from pwm.config.documents import ConfigFiles
 from pwm.config.mission_catalog import (
     localized_rows,
+    predecessor_links,
     read_mission_contacts,
     read_mission_links,
     read_mission_server_rows,
 )
 from pwm.config.mission_destinations import locate_mission_destinations
-from pwm.config.mission_dialogues import REVIEWED_DIALOGUE_TYPES, dialogue_event_npcs, reviewed_dialogue_npcs
+from pwm.config.mission_dialogues import (
+    REPORT_ONLY_DIALOGUE_TYPES,
+    REVIEWED_DIALOGUE_TYPES,
+    dialogue_event_npcs,
+    report_only_dialogue_npc,
+    review_report_only_dialogues,
+    reviewed_dialogue_npcs,
+)
 from pwm.config.mission_escorts import escort_routes, load_escort_prerequisites
 from pwm.config.mission_letters import read_letter_sources
 from pwm.config.mission_rules import (
@@ -75,7 +84,7 @@ ACTIONS = {
 }
 
 
-SKIP_ACTION_PREFIXES = ("dialogue_", "choice_", "catalog_turn_in_", "reviewed_dialogue_")
+SKIP_ACTION_PREFIXES = ("dialogue_", "choice_", "catalog_turn_in_", "reviewed_dialogue_", "report_only_dialogue_")
 
 
 def workshop_offer(key, goal, route, row, missions, workshop):
@@ -271,6 +280,11 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
     )
     if conditions.get("dialogue_event") and not dialogue_event:
         raise ValueError("dialogue_condition")
+    report_only_dialogue = conditions.get("report_only_dialogue") is True
+    if report_only_dialogue and (
+        goal.kind != "speak" or independent or not automatic or report_only_dialogue_npc((False, {}, pair), row) is None
+    ):
+        raise ValueError("report_only_dialogue_condition")
     reviewed_dialogue = conditions.get("reviewed_dialogue") is True
     if reviewed_dialogue and (
         goal.kind != "speak"
@@ -371,6 +385,8 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
         supported = (tuple(offer.open_defeat_type),)
     if reviewed_dialogue:
         supported = REVIEWED_DIALOGUE_TYPES
+    if report_only_dialogue:
+        supported = REPORT_ONLY_DIALOGUE_TYPES
     if goal.kind == "speak" and trigger == 3 and conditions.get("automatic_from"):
         supported = CATALOG_TURN_IN_DIALOGUE_TYPES
     if pair not in supported:
@@ -470,6 +486,11 @@ def bind_chains(root, routes, goals, candidates, draft, scenes, quests, tables):
         if mission.arrival_scene:
             validate_arrival_scene(mission, scenes)
             endpoints[key] = {tuple(scenes[mission.arrival_scene].spawn)}
+    for key, mission in existing.items():
+        if mission.read_message and len(mission.prerequisites) == 1:
+            parent = mission.prerequisites[0]
+            if parent in endpoints and existing[parent].scene_class == mission.scene_class:
+                endpoints[key] = endpoints[parent].copy()
     silver = {}
 
     def check(key, parents):
@@ -594,6 +615,71 @@ def blocked_routes(pending):
     return {"groups": dict(groups.most_common()), "unresolved": unresolved}
 
 
+def report_only_dialogue_approvals(root, catalog, details, goals, missions, letters, policy):
+    """Select opted-in automatic conversations with a verified report-only contact.
+
+    Args:
+        root: Mounted numeric resource root.
+        catalog: Verified mounted quest graph.
+        details: Numeric references of pending server missions.
+        goals: Authored objectives by mission ID.
+        missions: Already loaded runtime missions.
+        letters: Pending independently verified reading sources.
+        policy: Operator approvals and local route conditions.
+
+    Returns:
+        Verified candidates; each remains subject to ordinary route and loader checks.
+    """
+    if not policy.report_only_dialogues:
+        return set()
+    reserved = (
+        set(policy.independent)
+        | set(policy.dialogue_events)
+        | set(policy.reviewed_dialogues)
+        | set(policy.choices)
+        | set(map(int, policy.conditions.keys() | policy.practice.keys() | policy.catalog_turn_in_triggers.keys()))
+    )
+    candidates = {
+        key
+        for key in details.keys() - reserved
+        if goals[key].kind == "speak" and report_only_dialogue_npc(catalog[key], details[key]) is not None
+    }
+
+    def review(keys):
+        """Return independently verified members of one selected catalog partition."""
+        rejected = review_report_only_dialogues(root, catalog, details, keys)
+        return {key: key not in rejected for key in keys}
+
+    checks, _ = _read_partitioned(candidates, review)
+    verified = {key for key, matched in checks.items() if matched}
+    incoming = predecessor_links(catalog, verified)
+    approved = set()
+    for key in verified:
+        parent = next(iter(incoming[key]))
+        city = int(details[key]["ComitNpcSceneID"])
+        if parent in missions:
+            previous = missions[parent]
+            if (
+                previous.scene_class == city
+                and previous.auto_accept_next is None
+                and not previous.enter_scene_on_turn_in
+                and (
+                    previous.read_message
+                    or previous.turn_in_npc is not None
+                    and previous.turn_in_npc.data_id is not None
+                    and previous.turn_in_npc.scene_class == city
+                )
+            ):
+                approved.add(key)
+        elif parent in letters or (
+            parent in details
+            and int(details[parent]["ComitNpcSceneID"]) == city
+            and int(details[parent]["ComitNpcDataID"]) > 0
+        ):
+            approved.add(key)
+    return approved
+
+
 def assemble(baseline, document, admissions, profiles):
     """Infer static rules, then release the subset reached on the actual terrain.
 
@@ -644,7 +730,17 @@ def assemble(baseline, document, admissions, profiles):
     policy = admissions.remaining(plan.offers)
     letters = read_letter_sources(root, {k for k in pending if goals[k].kind == "read_message"}, catalog=catalog)
     verified_letters = frozenset(k for k, entry in letters.items() if entry["reason"] is None)
-    dependencies = resolve_routes(catalog, details, policy, configured, root=root, steps=rows, letters=verified_letters)
+    report_only = report_only_dialogue_approvals(root, catalog, details, goals, missions, verified_letters, policy)
+    dependencies = resolve_routes(
+        catalog,
+        details,
+        policy,
+        configured,
+        root=root,
+        steps=rows,
+        letters=verified_letters,
+        report_only_dialogues=report_only,
+    )
     portals = {key for key, route in dependencies.items() if route.fields.get("portal_entry")}
     destinations = locate_mission_destinations(root, portals, catalog=catalog) if portals else {}
     objectives = {
@@ -732,6 +828,13 @@ def assemble(baseline, document, admissions, profiles):
             root,
             escort_routes(catalog, {key for key, fields in candidates.items() if fields.get("escort")}),
             catalog=catalog,
+        ),
+        report_only_dialogues=frozenset(
+            key
+            for key in report_only
+            if key in candidates
+            and dependencies[key].fields.get("report_only_dialogue")
+            and not dependencies[key].blocked
         ),
     )
     admitted, held = bind_chains(root, dependencies, goals, candidates, draft, scenes, quests.copy(), tables)

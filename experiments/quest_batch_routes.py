@@ -59,6 +59,7 @@ class Admissions(Model):
 
     transfer_after_report: bool = False
     travel_with_reporter: bool = False
+    report_only_dialogues: bool = False
     independent: DistinctMissionIds = Field(default_factory=list)
     dialogue_events: DistinctMissionIds = Field(default_factory=list)
     reviewed_dialogues: DistinctMissionIds = Field(default_factory=list)
@@ -298,7 +299,9 @@ def catalog_route(key, edges, catalog, bridge, professions, row):
     return Route("direct", parents)
 
 
-def resolve_routes(catalog, rows, policy, configured, *, root=None, steps=None, letters=frozenset()):
+def resolve_routes(
+    catalog, rows, policy, configured, *, root=None, steps=None, letters=frozenset(), report_only_dialogues=frozenset()
+):
     """Add missing local constraints without overriding catalog conditions.
 
     Args:
@@ -309,6 +312,7 @@ def resolve_routes(catalog, rows, policy, configured, *, root=None, steps=None, 
         root: Optional mounted profession data.
         steps: Mounted numeric rows for checking intermediate client actions.
         letters: Reviewed self-dialogue objectives with checked trigger 11.
+        report_only_dialogues: Verified automatic report contacts selected by the local family policy.
 
     Returns:
         One route for every pending server mission.
@@ -317,6 +321,8 @@ def resolve_routes(catalog, rows, policy, configured, *, root=None, steps=None, 
         ValueError: A local approval bypasses a dependency or names an unknown mission.
     """
     incoming = predecessor_links(catalog, rows)
+    if report_only_dialogues - rows.keys() or (report_only_dialogues and not policy.report_only_dialogues):
+        raise ValueError("Report-only dialogue approvals require the opted-in pending family")
     roots = set(policy.independent)
     if any(key not in rows or incoming[key] for key in roots):
         raise ValueError("Standalone approvals require unlinked, pending catalog entries")
@@ -545,6 +551,17 @@ def resolve_routes(catalog, rows, policy, configured, *, root=None, steps=None, 
                 route = replace(route, blocked=reviewed_rejections.get(key, "reviewed_dialogue_dependency"))
             else:
                 route = replace(route, fields={"reviewed_dialogue": True})
+        if key in report_only_dialogues:
+            if (
+                route.source != "automatic"
+                or route.blocked
+                or len(route.parents) != 1
+                or route.fields != {"automatic_from": [{"mission_id": route.parents[0], "column": "NextMisID0"}]}
+                or settings
+            ):
+                route = replace(route, blocked="report_only_dialogue_dependency")
+            else:
+                route = replace(route, fields=route.fields | {"report_only_dialogue": True})
         if route.source == "root" and key not in roots and not route.blocked:
             route = replace(route, blocked="unapproved_entry")
         if route.fields.get("turn_in_trigger") and route.fields.get("prerequisite_id"):

@@ -9,6 +9,7 @@ from pwm.config.mission_catalog import localized_rows, predecessor_links
 _DIALOGUE_COLUMNS = tuple(f"MisID{index}" for index in range(1, 101))
 _CONTACTS = (("Acept", ""), ("Tar", "0"), ("Comit", ""))
 REVIEWED_DIALOGUE_TYPES = ((5, 3), (12, 3))
+REPORT_ONLY_DIALOGUE_TYPES = ((2, 3), (3, 3), (5, 3), (12, 3))
 
 
 def dialogue_event_npcs(mission_id, entry, fields):
@@ -367,4 +368,130 @@ def review_manual_dialogues(root, catalog, fields, candidates):
     approved_contacts = {key: npcs for key, npcs in matched.items() if key not in rejected}
     lines = dialogue_line_speakers(root, approved_contacts)
     rejected.update({key: "reviewed_dialogue_lines" for key in approved_contacts.keys() - lines})
+    return rejected
+
+
+def report_only_dialogue_npc(entry, fields):
+    """Recognize an automatic conversation with no mounted giver or target.
+
+    Args:
+        entry: Mounted mission client flag, links and type pair.
+        fields: Numeric mission references, triggers and contacts.
+
+    Returns:
+        The explicit delivery NPC ID, or None for any incompatible shape.
+    """
+    client, _, pair = entry
+    if (
+        client
+        or pair not in REPORT_ONLY_DIALOGUE_TYPES
+        or (fields["AutoAccept"], fields["AutoAcceptTrigerType"], fields["AutoComit"]) != ("1", "1", "0")
+        or any(int(fields[name]) > 0 for name in ("ScriptID", "EventTriggerID", "LogicID1", "LogicID2"))
+        or any(int(fields[name]) != 0 for name in ("AceptIsFly", "ComitIsFly", "TarPosIsFly0"))
+        or any(
+            float(fields[f"{prefix}{name}{suffix}"]) != -1
+            for prefix, suffix in (("Acept", ""), ("Tar", "0"))
+            for name in ("NpcSceneID", "NpcDataID", "PosX", "PosY", "PosZ")
+        )
+    ):
+        return None
+    npc = int(fields["ComitNpcDataID"])
+    position = tuple(float(fields[f"ComitPos{axis}"]) for axis in "XYZ")
+    if (
+        int(fields["ComitNpcSceneID"]) <= 0
+        or npc <= 0
+        or any(not math.isfinite(value) or value == -1 for value in position)
+        or position == (0, 0, 0)
+    ):
+        return None
+    return npc
+
+
+def review_report_only_dialogues(root, catalog, fields, candidates):
+    """Verify report-only conversations without inferring an acceptance contact.
+
+    The report group must address its exact NPC and optionally the player. The
+    acceptance group is the player's own dialogue and the option group may
+    address only the player or that report NPC. No quest action is implied by
+    absent target coordinates.
+
+    Args:
+        root: Mounted numeric resource directory.
+        catalog: Validated mission graph.
+        fields: Mission reference, trigger and contact fields by candidate ID.
+        candidates: Explicitly selected report-only candidate IDs.
+
+    Returns:
+        Refusal reasons by mission ID, excluding verified report contacts.
+    """
+    if not candidates:
+        return {}
+    incoming = predecessor_links(catalog, candidates)
+    rejected, contacts = {}, {}
+    for key in candidates:
+        edges = incoming[key]
+        parent = next(iter(edges), None)
+        if (
+            len(edges) != 1
+            or catalog[parent][0]
+            or edges[parent] != ["NextMisID0"]
+            or catalog[parent][1] != {"NextMisID0": key}
+            or parent == key
+        ):
+            rejected[key] = "report_only_dialogue_dependency"
+        elif (npc := report_only_dialogue_npc(catalog[key], fields[key])) is None:
+            rejected[key] = "report_only_dialogue_condition"
+        else:
+            contacts[key] = (npc,)
+    members = dialogue_membership(root, contacts)
+    rejected.update({key: "report_only_dialogue_membership" for key in contacts.keys() - members})
+    ordinary = {key: contacts[key] for key in members}
+    rejected.update(additional_conversation_checks(root, catalog, ordinary, automatic=True))
+    approved = ordinary.keys() - rejected.keys()
+    if not approved:
+        return rejected
+    group_fields = ("AceptDesc", "ComitDesc", "OptDesc")
+    refs = localized_rows(
+        root,
+        "MisDictionary",
+        approved,
+        (*group_fields, "AutoBattleAfterSearch", "ShowPermanentEffect", "InUnAceptList"),
+        optional=True,
+        canonical_integers=True,
+    )
+    groups = dialogue_line_groups(
+        root, {int(row[name]) for row in refs.values() for name in group_fields if int(row[name]) > 0}
+    )
+    scenes = localized_rows(
+        root,
+        "SceneClass",
+        {int(fields[key]["ComitNpcSceneID"]) for key in approved},
+        ("Type", "CopySceneID"),
+        optional=True,
+        canonical_integers=True,
+    )
+    for key in approved:
+        row = refs.get(key)
+        scene = scenes.get(int(fields[key]["ComitNpcSceneID"]))
+        if (
+            row is None
+            or row["AutoBattleAfterSearch"] != "0"
+            or row["ShowPermanentEffect"] != "0"
+            or row["InUnAceptList"] != "1"
+            or scene is None
+            or scene["Type"] not in ("0", "1")
+            or int(scene["CopySceneID"]) > 0
+        ):
+            rejected[key] = "report_only_dialogue_additional_condition"
+            continue
+        player, recipient = (1, -1), (0, contacts[key][0])
+        accept, report, option = ({tuple(line[1:]) for line in groups.get(int(row[name]), ())} for name in group_fields)
+        if (
+            accept != {player}
+            or recipient not in report
+            or report - {player, recipient}
+            or not option
+            or option - {player, recipient}
+        ):
+            rejected[key] = "report_only_dialogue_lines"
     return rejected

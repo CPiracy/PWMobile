@@ -11,6 +11,11 @@ transfer_after_report = true
 # report NPC and end in conversation with that actor on a second map.
 # Acceptance moves the role to the destination map's regular entry.
 travel_with_reporter = true
+
+# Accept a report-only conversation from one completed public handoff.
+# Check the actor, dialogue, scene and path again when loading the world.
+report_only_dialogues = true
+
 # A listed self-event requires matching contact coordinates and NPC dialogue
 # membership in every mounted locale. The character must accept, speak and
 # deliver through the ordinary quest flow.
@@ -110,8 +115,9 @@ prerequisite_id = 4144
 prerequisite_id = 2952
 [conditions.4575]
 prerequisite_id = 2996
+# Start the archive letter at the scholar who receives its follow-up.
 [conditions.4640]
-prerequisite_id = 2410
+prerequisite_id = 4173
 [conditions.4651]
 prerequisite_id = 2903
 [conditions.4671]

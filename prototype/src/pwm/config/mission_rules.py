@@ -25,12 +25,15 @@ from pwm.config.mission_catalog import (
 from pwm.config.mission_choices import mounted_choice_routes
 from pwm.config.mission_destinations import validate_portal_arrival
 from pwm.config.mission_dialogues import (
+    REPORT_ONLY_DIALOGUE_TYPES,
     REVIEWED_DIALOGUE_TYPES,
     additional_conversation_checks,
     dialogue_event_npcs,
     dialogue_membership,
     mounted_dialogue_events,
+    report_only_dialogue_npc,
     review_manual_dialogues,
+    review_report_only_dialogues,
     reviewed_dialogue_npcs,
 )
 from pwm.config.mission_escorts import escort_routes, load_escort_prerequisites
@@ -170,6 +173,7 @@ class Dependencies(Model):
     escort: bool = False
     dialogue_event: bool = False
     reviewed_dialogue: bool = False
+    report_only_dialogue: bool = False
     public_transfer: bool = False
     prerequisite_id: MissionId | None = None
     turn_in_trigger: Literal[3, 11] | None = None
@@ -200,6 +204,29 @@ class Dependencies(Model):
         Raises:
             ValueError: Competing declarations define how to enter the same mission.
         """
+        if self.report_only_dialogue and (
+            len(self.automatic_from or ()) != 1
+            or self.automatic_from[0].column != "NextMisID0"
+            or self.open_at_npc
+            or self.open_at_delivery
+            or self.accept_at_report
+            or self.accept_in_arrival
+            or self.dialogue_event
+            or self.reviewed_dialogue
+            or self.public_transfer
+            or self.local_parents
+            or self.turn_in_trigger
+            or self.excluded_missions
+            or self.prerequisite_alternatives
+            or self.pickup_counts
+            or self.pickup_action
+            or self.client_steps
+            or self.portal_entry
+            or self.area_action
+            or self.choice_prerequisite
+            or self.branch
+        ):
+            raise ValueError("A report-only dialogue requires one ordinary automatic primary predecessor")
         if self.reviewed_dialogue and (
             self.open_at_npc
             or self.open_at_delivery
@@ -355,6 +382,25 @@ class Rule(Dependencies):
                 or self.action.reach.target_height is not None
             ):
                 raise ValueError("A rescue requires its original endpoint, action and public report")
+        if self.report_only_dialogue:
+            allowed = {
+                "limit_id",
+                "logic_id",
+                "mission_id",
+                "bonus_id",
+                "fallback_reward",
+                "action",
+                "automatic_from",
+                "report_only_dialogue",
+                "correct_contact_height",
+            }
+            if (
+                not isinstance(self.action, Speak)
+                or self.action.visit_before_speech is not None
+                or self.correct_contact_height not in (None, "delivery")
+                or self.model_dump(exclude_defaults=True).keys() - allowed
+            ):
+                raise ValueError("A report-only dialogue requires an explicit ordinary NPC report")
         if isinstance(self.action, ReadMessage) or self.turn_in_trigger == 11:
             allowed = {
                 "limit_id",
@@ -662,6 +708,7 @@ class MissionTables:
     reviewed_dialogues: frozenset[int] = frozenset()
     letters: frozenset[int] = frozenset()
     escorts: dict | None = None
+    report_only_dialogues: frozenset[int] = frozenset()
 
 
 def bind_letter(key, rule, row, parents, resolved, scenes, rewards):
@@ -865,6 +912,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
     workshop_steps = {step for key in workshops for step in (selected[key].client_steps or ())}
     dialogue_ids = {key for key, rule in selected.items() if rule.dialogue_event}
     reviewed_ids = {key for key, rule in selected.items() if rule.reviewed_dialogue}
+    report_only_ids = {key for key, rule in selected.items() if rule.report_only_dialogue}
     collection_steps = {key: rule.client_steps[0] for key, rule in selected.items() if rule.pickup_counts}
     departures = {key for key in collection_steps if isinstance(selected[key].action, Arrival)}
     triggered = (
@@ -965,6 +1013,19 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         }
     else:
         verified_reviewed = reviewed_ids - review_manual_dialogues(root, catalog, reviewed_fields, reviewed_ids).keys()
+    report_only_fields = {key: rows[key] | placements[key] | triggers[key] for key in report_only_ids}
+    if tables:
+        verified_reports = {
+            key
+            for key in report_only_ids
+            if key in tables.report_only_dialogues
+            and report_only_dialogue_npc(catalog[key], report_only_fields[key]) is not None
+        }
+    else:
+        verified_reports = (
+            report_only_ids - review_report_only_dialogues(root, catalog, report_only_fields, report_only_ids).keys()
+        )
+    report_only_links = predecessor_links(catalog, report_only_ids)
     linked_completions = {
         key: rule.automatic_from[0].mission_id
         for key, rule in selected.items()
@@ -1060,6 +1121,17 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         supported_types = ((2, 13),) if key in trials else SERVER_ACTION_TYPES[type(rule.action)]
         if rule.portal_entry:
             supported_types = ((3, 7),)
+        if rule.report_only_dialogue:
+            if (
+                rule.mission_id != key
+                or key not in verified_reports
+                or len(parents) != 1
+                or catalog[parents[0]][0]
+                or catalog[parents[0]][1] != {"NextMisID0": key}
+                or report_only_links[key] != {parents[0]: ["NextMisID0"]}
+            ):
+                raise ValueError(f"Unverified report-only dialogue for mission {key}")
+            supported_types = REPORT_ONLY_DIALOGUE_TYPES
         if rule.reviewed_dialogue:
             if (
                 rule.mission_id != key
@@ -1982,6 +2054,24 @@ def automatic_dialogue_visit(
     if len(parents) != 1 or rule.mission_id is None:
         raise ValueError(error)
     parent = resolved[parents[0]]
+    if rule.report_only_dialogue:
+        previous = parent.get("turn_in_npc", parent.get("npc")) or {}
+        scene = scenes[city]
+        if (
+            parent["scene_class"] != city
+            or parent.get("enter_scene_on_turn_in")
+            or parent.get("auto_accept_next")
+            or scene.arrival_only
+            or not scene.supports_public_return
+            or not scene.require_ground_contact
+            or not (
+                parent.get("action", {}).get("read_message") is True
+                or previous.get("data_id")
+                and previous.get("scene_class", city) == city
+            )
+        ):
+            raise ValueError(f"A report-only dialogue requires its available public predecessor for mission {key}")
+        return None
     previous = parent.get("turn_in_npc", parent.get("npc"))
     if previous is None:
         raise ValueError(error)

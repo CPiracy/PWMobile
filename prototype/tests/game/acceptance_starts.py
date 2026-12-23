@@ -1504,6 +1504,8 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                 complete_training_ride(client, state, mission)
                 check_reward(state, mission, before, balance)
                 return (account, role, mission.scene_class, saved, mission.mission_id, key), None
+            if mission.turn_in_on_public_move:
+                return complete_walk_reward(client, state, mission, saved, before, balance), None
             if mission.turn_in_on_move:
                 return complete_arrival_walk(client, state, mission, saved, before, balance), None
             if mission.arrival_report:
@@ -1640,9 +1642,37 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             with web.transaction() as database:
                 assert mission_store.mission_stage(database, role, mission.mission_id) == mission_store.ACCEPTED, state
 
+        return complete_walk_reward(client, state, mission, saved, before, balance)
+
+    def complete_walk_reward(client, state, mission, saved, before, balance):
+        """Verify the actual movement-triggered delivery and its unique reward.
+
+        Args:
+            client: Acknowledged loopback connection.
+            state: Persisted account, role and journey checkpoint.
+            mission: Authored public or private walking objective.
+            saved: Current confirmed position.
+            before: Role attributes before the objective.
+            balance: Reward balances before the objective.
+
+        Returns:
+            Updated checkpoint after the successful movement.
+        """
+        account, role, _, _, _, key = state
+        scene = game.scenes[mission.scene_class]
+
         def verify_turn_in():
             """Read the actual movement-triggered completion and reward acknowledgements."""
             assert wait_for(client, MISSION_STATE) == {1: mission.mission_id, 2: 0, 3: 2}, state
+            if follow_up := mission.auto_accept_next:
+                accepted = wait_for(client, 10482)
+                assert accepted[2] == 1, (state, follow_up)
+                case.assert_mission_entry(accepted[1], follow_up, 1)
+                if missions[follow_up].complete_on_accept:
+                    for stage in (1, 2):
+                        assert wait_for(client, MISSION_STATE) == {1: follow_up, 2: 0, 3: stage}, state
+                elif missions[follow_up].pay_silver is not None or missions[follow_up].reach_level is not None:
+                    assert wait_for(client, MISSION_STATE) == {1: follow_up, 2: 0, 3: 1}, state
             assert wait_for(client, 12550) == {1: mission.mission_id, 2: 1}, state
 
         saved = walk_area(client, state, scene, saved, mission.action, require_step=True, on_arrival=verify_turn_in)

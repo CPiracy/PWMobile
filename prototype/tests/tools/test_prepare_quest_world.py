@@ -39,6 +39,7 @@ bag = "bag.json"
 
 [scenario.profiles.scene]
 class_id = 17
+require_ground_contact = true
 spawn = [0.25, 2.5, 0.25]
 ground_poles = "../cdn/SubResPackage/Map/trial.poles"
 ground_mesh = ["local-mesh.json", "../shared/second-mesh.json"]
@@ -102,6 +103,7 @@ arrival_only = true
     world = layouts / "quest-world.toml"
     world.write_text("""
 layouts = ["story-copy.toml", "arrival-copy.toml"]
+pole_swim_scenes = [17]
 [mount_min_level]
 "17" = 1
 "18" = 2
@@ -157,6 +159,7 @@ def test_prepares_two_portable_documents_without_copying_inputs(world_inputs, tm
     assert args["game_starter_rewards"] == [missions.parent / "base-rewards.toml", review / "rewards.toml"]
     primary = args["game_scene"]
     assert primary["mount_min_level"] == 1
+    assert primary["allow_pole_swim"] is True
     assert primary["mission_portal"]["mission_id"] == 100
     assert primary["ground_mesh"] == [str(maps.parent / "local-mesh.json"), str(tmp_path / "shared/second-mesh.json")]
     raw = tomlkit.parse(generated_maps.read_text())
@@ -164,6 +167,7 @@ def test_prepares_two_portable_documents_without_copying_inputs(world_inputs, tm
     scenes = args["game_extra_scene"]
     assert [scene["class_id"] for scene in scenes] == [18, 19, 20]
     assert scenes[0]["mount_min_level"] == 2
+    assert all("allow_pole_swim" not in scene for scene in scenes)
     assert scenes[0]["npcs"][0]["data_id"] == 761
     assert scenes[1]["exit_to"] == 17
     assert scenes[2]["exit_to"] == 18 and scenes[2]["arrival_only"] is True
@@ -178,7 +182,16 @@ def test_prepares_two_portable_documents_without_copying_inputs(world_inputs, tm
 
 @pytest.mark.parametrize(
     "problem",
-    ["missing_rules", "missing_rewards", "wrong_reference", "missing_price", "duplicate_copy", "unknown_mount"],
+    [
+        "missing_rules",
+        "missing_rewards",
+        "wrong_reference",
+        "missing_price",
+        "duplicate_copy",
+        "unknown_mount",
+        "unchecked_swim",
+        "unknown_swim",
+    ],
 )
 def test_refuses_invalid_inputs_before_emitting_profiles(world_inputs, tmp_path, problem):
     """Keep both destinations absent when the reviewed references or layout are invalid."""
@@ -192,6 +205,9 @@ def test_refuses_invalid_inputs_before_emitting_profiles(world_inputs, tmp_path,
         path.write_text(path.read_text().replace("logic_id = 20", "logic_id = 21"))
     elif problem == "missing_price":
         (review / "rewards.toml").write_text("[rewards]\n")
+    elif problem in ("unchecked_swim", "unknown_swim"):
+        selection = "[18]" if problem == "unchecked_swim" else "[301]"
+        world.write_text(world.read_text().replace("[17]", selection))
     elif problem == "duplicate_copy":
         world.write_text(world.read_text().replace('"arrival-copy.toml"', '"story-copy.toml"'))
     else:

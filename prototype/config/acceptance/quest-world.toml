@@ -2,6 +2,9 @@
 # Layout paths are relative to this document.
 layouts = ["fishing-copy.toml", "arrival-copy.toml", "training-copy.toml"]
 
+# The approach to each underwater lesson is on the mounted water surface.
+pole_swim_scenes = [11, 91]
+
 # Two basic hits per practice target. The reward is issued only on report.
 practice_target_hp = 40
 

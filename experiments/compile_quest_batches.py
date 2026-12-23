@@ -32,6 +32,7 @@ from pwm.config.mission_rules import (
     Rule,
     inspection_at_target,
     load_continuations,
+    public_walk_shape,
     reports_at_target,
     travels_with_reporter,
 )
@@ -133,10 +134,13 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
     training = goal.kind == "training_defeat"
     automatic = bool(conditions.get("automatic_from") or trigger or training)
     interaction = bool(conditions.get("turn_in_on_interaction"))
+    public_walk = (
+        goal.kind == "reach" and not independent and not automatic and not interaction and public_walk_shape(pair, row)
+    )
     triggers = (str(trigger or 1),) if automatic else ("0", "1")
     if (
         row["AutoAccept"] != str(int(automatic))
-        or row["AutoComit"] != str(int(interaction))
+        or row["AutoComit"] != str(int(interaction or public_walk))
         or row["AutoAcceptTrigerType"] not in triggers
     ):
         raise ValueError("trigger")
@@ -190,6 +194,13 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
         if pair != (2, 3) or independent or automatic or giver <= 0 or delivery > 0:
             raise ValueError("unverified_area_interaction")
         offer = Offer(reach_point="delivery", correct_contact_height="giver", **conditions)
+    elif public_walk:
+        offer = Offer(
+            turn_in_on_public_move=True,
+            reach_point="target",
+            correct_contact_height="giver",
+            **conditions,
+        )
     elif workshop:
         if independent or automatic or not conditions.get("refine_gear"):
             raise ValueError("unverified_workshop")
@@ -276,7 +287,8 @@ def walk(scene, mission, start, kind, *, source=None, defeat_targets=()):
     if kind in ("reach", "speak", "inspect"):
         visits.append((mission.action, kind == "reach"))
     visits.extend((MissionArea(actor.position, 0.5), False) for actor in defeat_targets)
-    visits.append((mission.turn_in_npc.area, False))
+    if mission.turn_in_npc:
+        visits.append((mission.turn_in_npc.area, False))
     for index, (area, require_step) in enumerate(visits):
         if mission.copy_scene and index == len(visits) - 1:
             if not mission.copy_scene.return_position:
@@ -314,6 +326,9 @@ def bind_chains(root, routes, goals, candidates, draft, scenes, quests, tables):
         for key, mission in existing.items()
         if mission.turn_in_npc and not mission.move_recipient and not mission.enter_scene_on_turn_in
     }
+    endpoints.update(
+        {key: {mission.action.position} for key, mission in existing.items() if mission.turn_in_on_public_move}
+    )
     silver = {}
 
     def check(key, parents):
@@ -336,7 +351,7 @@ def bind_chains(root, routes, goals, candidates, draft, scenes, quests, tables):
             raise ValueError("unverified_funds")
         if mission.reach_level and mission.reach_level > 1:
             raise ValueError("unverified_progression")
-        if not mission.turn_in_npc or (not parents and not mission.npc):
+        if (not mission.turn_in_npc and not mission.turn_in_on_public_move) or (not parents and not mission.npc):
             raise ValueError("unverified_handoff")
         starts = set().union(*(endpoints[parent] for parent in parents)) if parents else {mission.npc.area.position}
         source = (

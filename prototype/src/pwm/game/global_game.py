@@ -471,6 +471,7 @@ from pwm.game.global_missions import (
     validate_arrival_walk,
     validate_mission_rewards,
     validate_pickup_scene,
+    validate_public_walk,
     validate_transfer_scene,
 )
 from pwm.game.global_mount_skins import (
@@ -10591,7 +10592,9 @@ class GameHandler(BaseRequestHandler):
         contact = None
         if quest is None:
             reason = "mission_not_found"
-        elif not self.scene_acknowledged or (quest.transfers_on_accept and self.role_selection_pending):
+        elif not self.scene_acknowledged or (
+            (quest.transfers_on_accept or quest.turn_in_on_public_move) and self.role_selection_pending
+        ):
             reason = "scene_not_ready"
         else:
             npc = quest.turn_in_npc if commit else quest.npc
@@ -10606,7 +10609,13 @@ class GameHandler(BaseRequestHandler):
                 if commit and quest.countdown_seconds and self.mission_timer_due(self.server.world.clock()):
                     self.sync_missions()
                 if not quest.transfers_on_accept:
-                    result = self.server.change_mission(self.account.id, self.role_id, quest, commit=commit)
+                    result = self.server.change_mission(
+                        self.account.id,
+                        self.role_id,
+                        quest,
+                        commit=commit,
+                        contact_scene=self.scene if quest.turn_in_on_public_move else None,
+                    )
                 else:
                     try:
                         result = self.server.change_mission(
@@ -13990,6 +13999,17 @@ class GameHandler(BaseRequestHandler):
                     mission_progress=landing is None and self.scene_acknowledged and moved,
                     move_from=self.position if landing is None else None,
                     maze_walk=landing is None and self.scene_acknowledged and moved and fields.get(5, 0) == 0,
+                    public_walk=(
+                        landing is None
+                        and attempt is None
+                        and slide is None
+                        and self.scene_acknowledged
+                        and not self.role_selection_pending
+                        and moved
+                        and fields.get(5, 0) == 0
+                        and self.practice_aircraft is None
+                        and self.airbus_ride is None
+                    ),
                 )
         except storage_errors.OperationalError as error:
             if not write_contention(error, include_locked=False):
@@ -14896,6 +14916,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.pickup_quests = {}
         self.arrival_quests = {}
         self.arrival_walk_quests = {}
+        self.public_walk_quests = {}
         self.arrival_defeat_quests = {}
         self.arrival_report_quests = {}
         self.copy_event_quests = {}
@@ -14947,6 +14968,17 @@ class GlobalGameServer(ThreadingTCPServer):
             if quest.turn_in_on_move:
                 validate_arrival_walk(quest, self.scenes)
                 self.arrival_walk_quests.setdefault(quest.scene_class, []).append(quest)
+            if quest.turn_in_on_public_move:
+                validate_public_walk(quest, self.scenes)
+                if (
+                    quest.scene_class in admission_counts.keys() | copy_destinations | self.visit_maps
+                    or home_scene is not None
+                    and quest.scene_class == home_scene.class_id
+                    or self.wedding_route is not None
+                    and self.scenes[quest.scene_class] is self.wedding_route[1]
+                ):
+                    raise ValueError("A public walking mission cannot require separate scene admission")
+                self.public_walk_quests.setdefault(quest.scene_class, []).append(quest)
             if quest.arrival_report:
                 validate_arrival_walk(quest, self.scenes)
                 self.arrival_report_quests.setdefault(quest.scene_class, []).append(quest)
@@ -19562,6 +19594,33 @@ class GlobalGameServer(ThreadingTCPServer):
             and all(mission_stage(database, role["id"], key) is None for key in quest.choice)
         )
 
+    def public_walk_contact(self, database, role, quest, scene, area, *, inclusive):
+        """Check the persisted public role and its current mission contact.
+
+        Args:
+            database: Transaction containing the character and mission state.
+            role: Stored character at the proposed contact.
+            quest: Public movement mission with a required previous turn-in.
+            scene: Live acknowledged public scene.
+            area: Acceptance NPC or final movement area.
+            inclusive: Whether contact at the exact radius boundary is valid.
+
+        Returns:
+            Whether the role has the local contact and its actual prerequisites.
+        """
+        registered = self.scenes[quest.scene_class]
+        return (
+            role is not None
+            and scene is not None
+            and bool(role["hp"])
+            and role["scene_class"] == scene.class_id == quest.scene_class
+            and (scene is registered or self.public_line_scene(registered, scene.instance) is scene)
+            and (role["scene_instance"] == scene.instance or (role["scene_instance"] is None and scene is registered))
+            and role["ground_profile"] == scene.ground_profile
+            and quest.prerequisite_met(database, role["id"])
+            and scene.reaches_objective(tuple(role[axis] for axis in "xyz"), area, inclusive=inclusive)
+        )
+
     def change_mission(
         self,
         account_id,
@@ -19595,7 +19654,7 @@ class GlobalGameServer(ThreadingTCPServer):
             from_interaction: Whether the interaction completes and turns in the mission together.
             from_arrival: Whether a confirmed private scene entry completes the arrival objective.
             from_mount: Newly mounted skin when completing an automatic training ride.
-            from_move: Whether a validated saved walk completes the private objective.
+            from_move: Whether a validated saved walk completes the movement objective.
             from_defeat: Whether a verified final defeat completes the private objective.
             database: Optional existing write transaction for a checked movement, mount transition or defeat.
             contact_scene: Acknowledged live scene for a transfer or branch choice.
@@ -19623,6 +19682,12 @@ class GlobalGameServer(ThreadingTCPServer):
                 ):
                     return None
             elif choice_selection is not None:
+                return None
+            if (
+                quest.turn_in_on_public_move
+                and not commit
+                and not self.public_walk_contact(database, role, quest, contact_scene, quest.npc.area, inclusive=True)
+            ):
                 return None
             if quest.transfers_on_accept and not self.transfer_contact_reached(
                 database, role, quest, contact_scene, commit=commit
@@ -19662,7 +19727,15 @@ class GlobalGameServer(ThreadingTCPServer):
                     return None
             elif commit and quest.turn_in_on_defeat:
                 return None
-            if from_move:
+            if from_move and quest.turn_in_on_public_move:
+                if (
+                    not commit
+                    or from_arrival
+                    or from_interaction
+                    or not self.public_walk_contact(database, role, quest, contact_scene, quest.action, inclusive=False)
+                ):
+                    return None
+            elif from_move:
                 if (
                     not commit
                     or not quest.turn_in_on_move
@@ -19678,7 +19751,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     )
                 ):
                     return None
-            elif commit and quest.turn_in_on_move:
+            elif commit and (quest.turn_in_on_move or quest.turn_in_on_public_move):
                 return None
             if from_arrival:
                 if not commit or quest.arrival_scene is None or from_interaction:
@@ -21346,6 +21419,7 @@ class GlobalGameServer(ThreadingTCPServer):
         mission_progress=False,
         move_from=None,
         maze_walk=False,
+        public_walk=False,
     ):
         """Store a position before publishing it and advance any reached objectives.
 
@@ -21358,6 +21432,7 @@ class GlobalGameServer(ThreadingTCPServer):
             mission_progress: Whether to advance objectives reached by this move.
             move_from: Starting position of a walking request, if this save is a move.
             maze_walk: Whether the move is an ordinary client walk in the opt-in maze.
+            public_walk: Whether an acknowledged local move can complete a public journey.
 
         Returns:
             Completed missions and any newly reached authored maze event, or
@@ -21376,6 +21451,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 and not quest.requires_interaction
                 and not quest.speak
                 and not quest.turn_in_on_move
+                and not quest.turn_in_on_public_move
                 and not quest.arrival_report
                 and quest.scene_class == scene.class_id
                 and scene.reaches_objective(position, quest.action)
@@ -21428,6 +21504,31 @@ class GlobalGameServer(ThreadingTCPServer):
                         if mission_stage(database, role_id, quest.mission_id) == ACCEPTED
                         and scene.reaches_objective(position, quest.action, inclusive=False)
                     )
+            if public_walk and scene.class_id in self.public_walk_quests:
+                role = owned_role(database, account_id, role_id)
+                registered = self.scenes[scene.class_id]
+                if (
+                    role is not None
+                    and bool(role["hp"])
+                    and role["scene_class"] == scene.class_id
+                    and (scene is registered or self.public_line_scene(registered, scene.instance) is scene)
+                    and (
+                        role["scene_instance"] == scene.instance
+                        or (role["scene_instance"] is None and scene is registered)
+                    )
+                    and role["ground_profile"] == scene.ground_profile
+                    and move_from is not None
+                    and math.dist(move_from, position) > 0
+                    and math.dist(move_from, tuple(role[axis] for axis in "xyz")) < 0.001
+                    and scene.accepts_move(move_from, position)
+                ):
+                    walking_quests = tuple(
+                        quest
+                        for quest in self.public_walk_quests[scene.class_id]
+                        if mission_stage(database, role_id, quest.mission_id) == ACCEPTED
+                        and quest.prerequisite_met(database, role_id)
+                        and scene.reaches_objective(position, quest.action, inclusive=False)
+                    )
             if check_passage:
                 phase = current_copy_event(database, role_id, copy_quest.mission_id)
                 if phase is not None and phase < len(events):
@@ -21448,7 +21549,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 if quest.advance(database, role_id, ACCEPTED, COMPLETED)
             )
             for quest in walking_quests:
-                result = self.change_mission(account_id, role_id, quest, commit=True, from_move=True, database=database)
+                result = self.change_mission(
+                    account_id, role_id, quest, commit=True, from_move=True, database=database, contact_scene=scene
+                )
                 if result is None:
                     database.rollback()
                     return None

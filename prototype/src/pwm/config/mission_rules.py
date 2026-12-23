@@ -219,6 +219,7 @@ class Rule(Dependencies):
     client_action: bool = False
     turn_in_on_interaction: bool = False
     turn_in_on_move: bool = False
+    turn_in_on_public_move: bool = False
     turn_in_on_defeat: bool = False
     arrival_report: bool = False
     mounted_target_scene: int | None = None
@@ -440,6 +441,59 @@ def reports_at_target(placement):
     )
 
 
+def public_walk_shape(pair, fields):
+    """Recognize a manual, automatic movement report in the giver's own map.
+
+    Args:
+        pair: Mounted mission and logic types.
+        fields: Numeric flags, trigger and mounted contacts.
+
+    Returns:
+        Whether the mission has one local area and no extra action.
+    """
+    return (
+        pair == (2, 5)
+        and fields["AutoAcceptTrigerType"] == "1"
+        and fields["AutoAccept"] == "0"
+        and fields["AutoComit"] == "1"
+        and all(int(fields[name]) == 0 for name in ("AceptIsFly", "ComitIsFly", "TarPosIsFly0"))
+        and all(int(fields[name]) <= 0 for name in ("ScriptID", "EventTriggerID", "LogicID1", "LogicID2"))
+        and reports_at_target(fields)
+    )
+
+
+def public_walk_point(key, scene, point, radius):
+    """Resolve the actual surface near the mounted movement objective.
+
+    Args:
+        key: Quest ID used in diagnostics.
+        scene: Loaded public scene with navigation data.
+        point: Mounted target coordinates.
+        radius: Mounted objective radius.
+
+    Returns:
+        A verified dry or water-surface waypoint.
+
+    Raises:
+        ValueError: The target is ambiguous, underwater or unsupported.
+    """
+    ground = scene.ground
+    if not scene.require_ground_contact or not ground or scene.arrival_only or not scene.supports_public_return:
+        raise ValueError(f"Unverified public movement map for mission {key}")
+    x, y, z = point
+    surfaces = {top for _, top in ground.water_layers(x, z) if abs(top - y) <= min(radius, ground.step)}
+    if surfaces:
+        if len(surfaces) != 1 or not scene.allow_pole_swim:
+            raise ValueError(f"Ambiguous or disabled water surface for mission {key}")
+        target = (x, surfaces.pop(), z)
+        if scene.accepts_move(target, target):
+            return list(target)
+        raise ValueError(f"Unsupported water surface for mission {key}")
+    if ground.in_water(point):
+        raise ValueError(f"Submerged movement objective for mission {key}")
+    return grounded_objective(key, scene.class_id, point, ground)
+
+
 @dataclass(frozen=True)
 class MissionTables:
     """Hold one compiler pass's validated links, references, placements, triggers and actors."""
@@ -487,7 +541,12 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
     manual_ids = {
         key
         for key, rule in selected.items()
-        if rule.open_at_delivery or rule.public_transfer or (rule.report_at_area and catalog[key][2] == (4, 5))
+        if (
+            rule.open_at_delivery
+            or rule.public_transfer
+            or rule.turn_in_on_public_move
+            or (rule.report_at_area and catalog[key][2] == (4, 5))
+        )
     }
     trials = {key: rule.client_steps for key, rule in selected.items() if rule.branch and rule.client_steps}
     trial_steps = {step for steps in trials.values() for step in steps}
@@ -660,6 +719,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         client_objective = rule.client_action or (invitation_mode and isinstance(rule.action, ReachAction))
         travel = isinstance(rule.action, Arrival)
         arrival_walk = rule.turn_in_on_move
+        public_walk = rule.turn_in_on_public_move
         arrival_defeat = rule.turn_in_on_defeat
         arrival_report = rule.arrival_report
         arrival_continuation = arrival_walk or arrival_defeat or arrival_report
@@ -719,6 +779,27 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
                         or automatic_dialogue
                         or arrival_continuation
                     )
+                )
+            )
+            or (
+                public_walk
+                and (
+                    not parents
+                    or giverless
+                    or not isinstance(rule.action, ReachAction)
+                    or rule.action.reach.point != "target"
+                    or rule.action.reach.requires_interaction
+                    or rule.action.reach.target_kind != "area"
+                    or rule.turn_in_on_interaction
+                    or rule.report_at_area
+                    or rule.public_transfer
+                    or rule.move_recipient
+                    or rule.branch
+                    or rule.client_steps
+                    or rule.client_copy
+                    or rule.client_action
+                    or arrival_continuation
+                    or not public_walk_shape(catalog[key][2], row | placement | triggers[key])
                 )
             )
             or (mount_ride and (not automatic or rule.turn_in_on_interaction or rule.client_action))
@@ -800,7 +881,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             or max(0, int(row["EventTriggerID"])) != (rule.event_id or 0)
             or int(row["AutoAccept"]) != int(automatic or key in trials)
             or int(row["AutoComit"])
-            != int(rule.turn_in_on_interaction or travel or mount_ride or arrival_walk or arrival_defeat)
+            != int(rule.turn_in_on_interaction or travel or mount_ride or arrival_walk or arrival_defeat or public_walk)
             or (travel and (rule.turn_in_on_interaction or giverless or row["IsCanAbandon"] != "0"))
             or (rule.turn_in_on_interaction and not (area_interaction or (rule.client_action and rule.event_id)))
             or (key in object_targets and not rule.turn_in_on_interaction)
@@ -914,7 +995,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         elif travel:
             validate_mounted_arrival(root, key, placement, scenes, city, rule.action.arrival_scene)
             delivery = None
-        elif arrival_defeat or (arrival_walk and rule.action.reach.point == "target"):
+        elif arrival_defeat or public_walk or (arrival_walk and rule.action.reach.point == "target"):
             if int(placement["ComitNpcDataID"]) > 0 or any(float(placement[f"ComitPos{axis}"]) >= 0 for axis in "XYZ"):
                 raise ValueError(f"Mission {key} has a different delivery contact")
             delivery = None
@@ -1152,12 +1233,19 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
                 if len(heights) != 1 or abs(y - reach.target_height) > 2 * ground.step:
                     raise ValueError(f"Invalid authored objective height for mission {key}")
                 point = [x, heights.pop(), z]
-            point = grounded_objective(key, city, point, ground)
+            point = (
+                public_walk_point(key, scenes[city], point, reach.radius)
+                if public_walk
+                else grounded_objective(key, city, point, ground)
+            )
             mission["action"] = dict(
                 position=list(point), radius=reach.radius, requires_interaction=reach.requires_interaction
             )
             if arrival_report:
                 mission["arrival_report"] = True
+            elif public_walk:
+                mission["turn_in_on_public_move"] = True
+                del mission["turn_in_npc"]
             elif arrival_walk:
                 mission["turn_in_on_move"] = True
                 if delivery is None:

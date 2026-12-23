@@ -19,7 +19,7 @@ from pwm.config.inventory import CatalogBag
 from pwm.config.mission_catalog import localized_rows, read_mission_links, read_mission_server_rows
 from pwm.config.mission_rules import LootAction, read_mission_rules, select_mission_rules
 from pwm.config.profile_fields import Distance, Id, IdKey, ItemAmount
-from pwm.config.quests import Copy, DistinctMissionIds, MissionId, ProfessionItems
+from pwm.config.quests import Copy, DistinctIds, DistinctMissionIds, MissionId, ProfessionItems
 from pwm.config.scenario import argument_name, resolve_scenario
 from pwm.config.starter_missions import fixed_reward, mission_documents
 from pwm.game.global_equipment import WEAPON_SLOT
@@ -60,6 +60,7 @@ class WorldPlan(Model):
     practice_target_hp: Id | None = None
     mount_min_level: dict[IdKey, Id]
     combat_targets: list[Target] = Field(default_factory=list)
+    pole_swim_scenes: DistinctIds = Field(default_factory=list)
     shared_copies: DistinctMissionIds = Field(default_factory=list)
     refinement: RefinementPlan | None = None
 
@@ -379,6 +380,11 @@ def prepare_map_scenes(document, world, world_path, root, arguments, destination
         if class_id in existing:
             raise ValueError(f"Duplicate scene class {class_id}")
         existing[class_id] = scene
+    for key in world.pole_swim_scenes:
+        scene = existing.get(key)
+        if not isinstance(scene, Mapping) or not scene.get("ground_poles") or not scene.get("require_ground_contact"):
+            raise ValueError(f"Surface swimming requires an inline scene with checked terrain for {key}")
+        scene["allow_pole_swim"] = True
     for key, level in world.mount_min_level.items():
         scene = existing.get(int(key))
         if not isinstance(scene, Mapping):

@@ -46,6 +46,7 @@ class Offer(Dependencies):
     report_at_area: bool = False
     turn_in_on_interaction: bool = False
     turn_in_on_move: bool = False
+    turn_in_on_public_move: bool = False
     turn_in_on_defeat: bool = False
     arrival_report: bool = False
     defeat_spawn: list[Spawn] | None = None
@@ -153,6 +154,24 @@ def offer_action(goal, offer=None):
         ):
             raise ValueError("An area interaction requires one manual destination")
         return {"reach": {"point": "delivery", "radius": goal.radius, "requires_interaction": True}}
+    if offer and offer.turn_in_on_public_move:
+        if (
+            goal.kind != "reach"
+            or parameters != {"radius"}
+            or offer.reach_point != "target"
+            or offer.model_fields_set
+            - {
+                "turn_in_on_public_move",
+                "reach_point",
+                "correct_contact_height",
+                "excluded_missions",
+                "prerequisite_alternatives",
+                "prerequisite_id",
+                "prerequisite_any_of",
+            }
+        ):
+            raise ValueError("A public movement objective requires one local area")
+        return {"reach": {"point": "target", "radius": goal.radius, "requires_interaction": False}}
     if offer and offer.copy_scene:
         training = (
             goal.kind == "training_defeat"

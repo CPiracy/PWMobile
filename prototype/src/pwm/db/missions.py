@@ -32,6 +32,9 @@ class Progress(Base):
     arrival_scene: Mapped[int | None]
     arrival_origin: Mapped[str | None]
     selected_successor: Mapped[int | None] = mapped_column(CheckConstraint("selected_successor BETWEEN 1 AND 8191"))
+    reward_item_guid: Mapped[int | None] = mapped_column(CheckConstraint("reward_item_guid > 0"))
+    refined_item_guid: Mapped[int | None] = mapped_column(CheckConstraint("refined_item_guid > 0"))
+    verified_refinement_rank: Mapped[int | None] = mapped_column(CheckConstraint("verified_refinement_rank > 0"))
 
 
 class PickupReceipt(Base):
@@ -89,6 +92,9 @@ def initialize_missions(database):
         add_column(database, Progress.arrival_origin)
     if "selected_successor" not in columns:
         add_column(database, Progress.selected_successor)
+    for name in ("reward_item_guid", "refined_item_guid", "verified_refinement_rank"):
+        if name not in columns:
+            add_column(database, getattr(Progress, name))
 
 
 def _key(role_id, mission_id):
@@ -146,6 +152,89 @@ def advance(database, role_id, mission_id, previous, stage):
     """Keep concurrent turn-ins from advancing the same mission twice."""
     change = update(Progress.__table__).where(_key(role_id, mission_id), Progress.stage == previous)
     return execute(database, change.values(stage=stage, copy_deadline=None)).rowcount == 1
+
+
+def record_reward_item(database, role_id, mission_id, guid):
+    """Record the exact bound item issued by a submitted profession reward.
+
+    Args:
+        database: Transaction containing the reward and submission.
+        role_id: Character receiving the item.
+        mission_id: Submitted awarding mission.
+        guid: Newly issued item instance ID.
+    """
+    statement = update(Progress).where(_key(role_id, mission_id), Progress.stage == TURNED_IN)
+    change_one(database, statement.values(reward_item_guid=guid), "Could not record issued mission item")
+
+
+def complete_refinement(database, role_id, mission_id, guid, rank):
+    """Complete an accepted refinement lesson and store the upgraded GUID.
+
+    Args:
+        database: Transaction containing a successful upgrade.
+        role_id: Item owner.
+        mission_id: Accepted refinement mission.
+        guid: Actual upgraded item instance.
+        rank: Newly saved refinement rank.
+
+    Returns:
+        Whether the required mission transition occurred.
+    """
+    statement = update(Progress).where(_active(role_id, mission_id))
+    return (
+        execute(
+            database,
+            statement.values(
+                stage=COMPLETED,
+                refined_item_guid=guid,
+                verified_refinement_rank=rank,
+                copy_deadline=None,
+            ),
+        ).rowcount
+        == 1
+    )
+
+
+def extend_refinement(database, role_id, guid, previous_rank, rank):
+    """Record a consecutive successful upgrade after its original lesson was submitted.
+
+    Args:
+        database: Transaction containing the new item rank.
+        role_id: Item owner.
+        guid: Actual upgraded item instance.
+        previous_rank: Rank before this operation.
+        rank: Newly saved refinement rank.
+    """
+    matches = (
+        Progress.character_id == role_id,
+        Progress.stage == TURNED_IN,
+        Progress.refined_item_guid == guid,
+        Progress.verified_refinement_rank == previous_rank,
+    )
+    expected = execute(database, select(func.count()).select_from(Progress).where(*matches)).fetchone()[0]
+    statement = update(Progress).where(*matches).values(verified_refinement_rank=rank)
+    if expected and execute(database, statement).rowcount != expected:
+        raise IntegrityError("Could not record completed refinement prerequisite")
+
+
+def refinement_proof(database, role_id, grant_id, lesson_id):
+    """Read the issued GUID and completed lesson's consecutive refinement evidence.
+
+    Args:
+        database: Current character transaction.
+        role_id: Character being checked.
+        grant_id: Server mission issuing the original weapon.
+        lesson_id: Completed server refinement lesson.
+
+    Returns:
+        The matching issued GUID and earned rank, or None without complete proof.
+    """
+    guid = _read(database, Progress.reward_item_guid, _key(role_id, grant_id) & (Progress.stage == TURNED_IN))
+    if guid is None:
+        return None
+    lesson = _key(role_id, lesson_id) & (Progress.stage == TURNED_IN) & (Progress.refined_item_guid == guid)
+    rank = _read(database, Progress.verified_refinement_rank, lesson)
+    return (guid, rank) if rank is not None else None
 
 
 def selected_successor(database, role_id, mission_id):

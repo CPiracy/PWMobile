@@ -262,6 +262,14 @@ class MountRide(Model):
     mount_ride: RideTarget
 
 
+class RefinementPrerequisite(Model):
+    """A non-paying client lesson that requires another earned refinement rank."""
+
+    client_mission_id: MissionId
+    grant_mission_id: MissionId
+    level: Annotated[int, Field(ge=2)]
+
+
 class RefinementTarget(Model):
     """Identify the eligible items and rank required for a refinement objective."""
 
@@ -359,6 +367,7 @@ class Quest(Model):
     experience: Balance | None = None
     items: list[ItemAmount] | None = None
     profession_items: ProfessionItems | None = None
+    refinement_prerequisite: RefinementPrerequisite | None = None
     turn_in_npc: Destination | None = None
     silver: Balance | None = None
     prerequisite_id: MissionId | NullMarker | None = None

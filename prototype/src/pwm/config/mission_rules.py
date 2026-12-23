@@ -62,6 +62,7 @@ from pwm.config.quests import (
     ReachLevel,
     ReadMessage,
     RefineGear,
+    RefinementPrerequisite,
     Speak,
     Wait,
 )
@@ -226,6 +227,7 @@ class Dependencies(Model):
     prerequisite_alternatives: Annotated[DistinctMissionIds, Field(min_length=2)] | None = None
     pickup_counts: PickupCounts | None = None
     pickup_action: PickupAction | None = None
+    refinement_prerequisite: RefinementPrerequisite | None = None
     client_steps: Annotated[DistinctMissionIds, Field(min_length=1)] | None = None
     portal_entry: bool = False
     area_action: bool = False
@@ -252,6 +254,15 @@ class Dependencies(Model):
             exclude_defaults=True, include=set(Dependencies.model_fields)
         ).keys() - {"story_entry", "open_at_delivery"}:
             raise ValueError("A local story entry requires its own manual report contact")
+        if self.refinement_prerequisite and (
+            self.client_steps != [self.refinement_prerequisite.client_mission_id]
+            or self.automatic_from
+            or self.branch
+            or self.local_parents
+            or self.open_at_npc
+            or self.open_at_delivery
+        ):
+            raise ValueError("A refinement prerequisite requires its exact intermediate client step")
         if self.personal_level_report and (
             len(self.automatic_from or ()) != 1
             or self.automatic_from[0].column != "NextMisID0"
@@ -1488,6 +1499,27 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         )
         if extended_walk:
             supported_types = (*supported_types, catalog[key][2])
+        if gate := rule.refinement_prerequisite:
+            if (
+                len(parents) != 1
+                or rule.client_steps != [gate.client_mission_id]
+                or catalog[gate.client_mission_id] != (True, {"NextMisID0": key}, (2, 13))
+                or resolved[parents[0]].get("action", {}).get("refine_gear", {}).get("level", gate.level) >= gate.level
+            ):
+                raise ValueError(f"Unverified intermediate refinement for mission {key}")
+            parent, step = parents[0], gate.client_mission_id
+            step_fields = rows[step]
+            trigger = localized_rows(root, "MisBase", {step}, ("AutoAcceptTrigerType",))[step]
+            positions = read_mission_contacts(root, {parent, step})
+            if (
+                step_fields["AutoAccept"] != "0"
+                or step_fields["AutoComit"] != "0"
+                or trigger["AutoAcceptTrigerType"] not in ("0", "1")
+                or any(int(step_fields[name]) > 0 for name in ("ScriptID", "EventTriggerID", "LogicID1", "LogicID2"))
+                or any(positions[step][name] != positions[parent][name] for name in positions[step])
+                or any(int(positions[step][name]) != 0 for name in ("AceptIsFly", "ComitIsFly", "TarPosIsFly0"))
+            ):
+                raise ValueError(f"Unverified client refinement source for mission {key}")
         if (rule.grounded_if_unspecified or rule.letter_portal_id) and (
             not extended_walk
             or len(parents) != 1
@@ -2345,6 +2377,8 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         reachable[key] = professions
         additions.append(mission)
     for mission in additions:
+        if gate := selected[mission["mission_id"]].refinement_prerequisite:
+            mission["refinement_prerequisite"] = gate.model_dump()
         if access := selected[mission["mission_id"]].access:
             mission["access"] = access
     for key, target_id in object_targets.items():

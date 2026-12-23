@@ -216,6 +216,67 @@ class MissionRefinementTest(unittest.TestCase):
             self.assertEqual(send("POST", path.format(guids[SECOND]), body={})[1]["level"], 1)
             self.assertEqual(self.stage(web, role), ACCEPTED)
 
+    def test_second_refinement_gate_uses_the_earned_weapon_and_survives_restart(self):
+        """The client step is only a later successful upgrade of the issued weapon."""
+        grant_id, next_id, step_id, source_id = QUEST - 1, QUEST + 2, QUEST + 1, QUEST + 3
+        grant = MISSION | {
+            "mission_id": grant_id,
+            "action": {"complete_on_accept": True},
+            "profession_items": {str(profession): FIRST for profession in range(15)},
+            "items": [{"item_id": MATERIAL, "quantity": 1}],
+        }
+        first = MISSION | {"prerequisite_id": grant_id}
+        successor = MISSION | {
+            "mission_id": next_id,
+            "prerequisite_id": QUEST,
+            "action": {"complete_on_accept": True},
+            "refinement_prerequisite": {"client_mission_id": step_id, "grant_mission_id": grant_id, "level": 2},
+        }
+        bag = BAG | {"refinement": RULE | {"ladder": [{"material_quantity": 1, "min_level": 1}]}}
+        supply = MISSION | {
+            "mission_id": source_id,
+            "prerequisite_id": QUEST,
+            "action": {"complete_on_accept": True},
+            "items": [{"item_id": MATERIAL, "quantity": 1}],
+        }
+        missions = [grant, first, supply, successor]
+        with self.start(bag=bag, mission=missions) as (web, game):
+            role, _, send, guids = self.prepare(web, game, materials=2)
+            self.assertTrue(game.change_mission("local", role, game.missions[grant_id], commit=False))
+            self.assertTrue(game.change_mission("local", role, game.missions[grant_id], commit=True))
+            bag_items = send("GET", f"/characters/{role}/inventory")[1]["items"]
+            (earned,) = [
+                item["guid"] for item in bag_items if item["item_id"] == FIRST and item["guid"] != guids[FIRST]
+            ]
+            self.assertTrue(game.change_mission("local", role, game.missions[QUEST], commit=False))
+            path = f"/characters/{role}/refinement/{{}}"
+            self.assertEqual(send("POST", path.format(earned), body={})[1]["level"], 1)
+            self.assertTrue(game.change_mission("local", role, game.missions[QUEST], commit=True))
+            self.assertFalse(game.change_mission("local", role, game.missions[next_id], commit=False))
+            for level in (1, 2):
+                self.assertEqual(send("POST", path.format(guids[FIRST]), body={})[1]["level"], level)
+            self.assertFalse(game.change_mission("local", role, game.missions[next_id], commit=False))
+            self.assertEqual(
+                send("POST", path.format(earned), body={}), (409, {"error": "refinement_material_required"})
+            )
+            self.assertTrue(game.change_mission("local", role, game.missions[source_id], commit=False))
+            self.assertTrue(game.change_mission("local", role, game.missions[source_id], commit=True))
+            with closing(web.connect()) as database, database:
+                database.execute(
+                    "CREATE TRIGGER skip_extension BEFORE UPDATE OF verified_refinement_rank ON global_missions "
+                    "WHEN OLD.stage = 3 BEGIN SELECT RAISE(IGNORE); END"
+                )
+            inventory = f"/characters/{role}/inventory"
+            before = send("GET", inventory)
+            self.assertEqual(send("POST", path.format(earned), body={}), (503, {"error": "storage_unavailable"}))
+            self.assertEqual(send("GET", path.format(earned))[1]["level"], 1)
+            self.assertEqual(send("GET", inventory), before)
+            with closing(web.connect()) as database, database:
+                database.execute("DROP TRIGGER skip_extension")
+            self.assertEqual(send("POST", path.format(earned), body={})[1]["level"], 2)
+        with self.start(bag=bag, mission=missions) as (_, game):
+            self.assertTrue(game.change_mission("local", role, game.missions[next_id], commit=False))
+
     def test_auto_upgrade_counts_only_newly_crossed_target_rank(self):
         """A lower rank, stopped order and replay cannot satisfy the rank-two objective."""
         rule = RULE | {"ladder": [{"material_quantity": 2, "min_level": 1}], "allow_auto": True}

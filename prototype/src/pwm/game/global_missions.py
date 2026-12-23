@@ -7,6 +7,7 @@ from time import time
 
 from pwm.config.mission_access import MissionAccess
 from pwm.db import missions as mission_store
+from pwm.db import refinement as refinement_store
 from pwm.db.errors import IntegrityError
 from pwm.db.missions import ACCEPTED, COMPLETED, TURNED_IN
 from pwm.db.missions import MISSION_SCHEMA as MISSION_SCHEMA
@@ -15,7 +16,8 @@ from pwm.db.missions import initialize_missions as initialize_missions
 from pwm.db.missions import mission_stage as mission_stage
 from pwm.db.missions import mission_timers as mission_timers
 from pwm.db.roles import mission_access_role
-from pwm.game.global_inventory import positive_item_integer
+from pwm.game.global_equipment import EQUIPMENT_PACK
+from pwm.game.global_inventory import BACKPACK, positive_item_integer
 from pwm.game.global_shop import MAX_BALANCE
 from pwm.protocol.catalog import command_type
 from pwm.protocol.messages import message_type, varint_request
@@ -549,6 +551,32 @@ class MissionMountRide:
 
 
 @dataclass(frozen=True)
+class MissionRefinementPrerequisite:
+    """Require a successful later improvement of the exact issued weapon."""
+
+    client_mission_id: int
+    grant_mission_id: int
+    level: int
+
+    def met(self, database, role_id, lesson_id):
+        """Check awarded item identity, saved proof, and its current owned rank.
+
+        Args:
+            database: Character transaction.
+            role_id: Item owner.
+            lesson_id: Prior server refinement lesson.
+
+        Returns:
+            Whether the non-paying client objective was earned and remains valid.
+        """
+        proof = mission_store.refinement_proof(database, role_id, self.grant_mission_id, lesson_id)
+        if proof is None or proof[1] < self.level:
+            return False
+        item = refinement_store.owned_item(database, role_id, proof[0], BACKPACK, EQUIPMENT_PACK)
+        return item is not None and tuple(item)[3:5] == (1, 1) and (item[5] or 0) >= self.level
+
+
+@dataclass(frozen=True)
 class MissionRefineGear:
     """Eligible equipment alternatives and the required new refinement rank."""
 
@@ -606,6 +634,7 @@ class MissionProfile:
     choice: tuple[int, int] | None = None
     choice_prerequisite: int | None = None
     refine_gear: MissionRefineGear | None = None
+    refinement_prerequisite: MissionRefinementPrerequisite | None = None
     profession_items: dict[str, int] = field(default_factory=dict, hash=False)
     read_message: bool = False
     personal_level_report: bool = False
@@ -705,6 +734,10 @@ class MissionProfile:
             Whether a required precursor is turned in and all exclusions are clear.
         """
         prerequisites = self.prerequisites
+        if self.refinement_prerequisite is not None and not self.refinement_prerequisite.met(
+            database, role_id, prerequisites[0]
+        ):
+            return False
         if self.access is not None:
             role = mission_access_role(database, role_id)
             stages = (
@@ -857,13 +890,14 @@ class MissionProfile:
             database, role["id"], ACCEPTED, COMPLETED
         )
 
-    def complete_refinement_objective(self, database, role, item_id, previous_level, level):
+    def complete_refinement_objective(self, database, role, item_id, guid, previous_level, level):
         """Credit a qualifying rank increase in the caller's refinement transaction.
 
         Args:
             database: Write transaction containing the equipment and mission updates.
             role: Stored character snapshot in the same transaction.
             item_id: Catalog item ID of the upgraded equipment.
+            guid: Actual upgraded item instance.
             previous_level: Rank before the refinement order.
             level: Successfully saved rank after the order.
 
@@ -885,7 +919,7 @@ class MissionProfile:
             or not self.prerequisite_met(database, role_id)
         ):
             return False
-        if not self.advance(database, role_id, ACCEPTED, COMPLETED):
+        if not mission_store.complete_refinement(database, role_id, self.mission_id, guid, level):
             raise IntegrityError("Could not complete the refinement objective")
         return True
 
@@ -1136,6 +1170,24 @@ def parse_missions(profile):
     for mission in missions.values():
         if mission.access is not None and (mission.start_professions or mission.choice_prerequisite is not None):
             raise ValueError("Mission access is not supported on starting or automatic choice missions")
+        if gate := mission.refinement_prerequisite:
+            step_id = gate.client_mission_id
+            lesson = missions[mission.prerequisites[0]]
+            grant = missions.get(gate.grant_mission_id)
+            if (
+                step_id in missions
+                or step_id in local_ids
+                or grant is None
+                or not grant.profession_items
+                or lesson.refine_gear is None
+                or lesson.prerequisites != (grant.mission_id,)
+                or lesson.auto_accept_next is not None
+                or lesson.scene_class != mission.scene_class
+                or gate.level <= lesson.refine_gear.level
+                or not set(grant.profession_items.values()) <= set(lesson.refine_gear.item_ids)
+            ):
+                raise ValueError("A refinement step requires its earlier workshop grant and lesson")
+            local_ids.add(step_id)
         if mission.pickup_prerequisite is not None:
             pickup_id = mission.pickup_prerequisite.pickup_mission_id
             if pickup_id in missions or pickup_id in local_ids:
@@ -1725,6 +1777,7 @@ def parse_mission(profile, previous_mission_id):
         "public_transfer",
         "pickup_prerequisite",
         "area_prerequisite",
+        "refinement_prerequisite",
         "choice_prerequisite",
         "enter_scene_on_turn_in",
         "personal_level_report",
@@ -2362,6 +2415,28 @@ def parse_mission(profile, previous_mission_id):
             or "choice_prerequisite" in profile
         ):
             raise ValueError("A client area step requires one predecessor and manual local acceptance")
+    refinement_prerequisite = None
+    if "refinement_prerequisite" in profile:
+        value = profile["refinement_prerequisite"]
+        if (
+            not isinstance(value, dict)
+            or value.keys() != {"client_mission_id", "grant_mission_id", "level"}
+            or any(
+                type(value[name]) is not int or not 1 <= value[name] <= MAX_MISSION_ID
+                for name in ("client_mission_id", "grant_mission_id")
+            )
+            or type(value["level"]) is not int
+            or value["level"] < 2
+            or len(prerequisites) != 1
+            or npc is None
+            or start_professions
+            or client_accept is not None
+            or pickup is not None
+            or area_prerequisite is not None
+            or "choice_prerequisite" in profile
+        ):
+            raise ValueError("A refinement prerequisite requires one manual mission after its lesson")
+        refinement_prerequisite = MissionRefinementPrerequisite(**value)
     choice_prerequisite = profile.get("choice_prerequisite")
     if "choice_prerequisite" in profile and (
         type(choice_prerequisite) is not int
@@ -2458,6 +2533,7 @@ def parse_mission(profile, previous_mission_id):
         excluded_missions=tuple(excluded_missions),
         mount_ride=mount_ride,
         refine_gear=refine_gear,
+        refinement_prerequisite=refinement_prerequisite,
         profession_items=dict(profession_items),
         access=access,
         read_message=read_message,

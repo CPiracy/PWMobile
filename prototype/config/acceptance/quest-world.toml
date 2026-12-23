@@ -81,3 +81,5 @@ experience = 0
 grant_after = 5611
 min_level = 4
 radius = 2
+# A second authored rank requires a separate earned stone.
+ladder = [{ material_quantity = 1, min_level = 4 }]

@@ -17,7 +17,7 @@ from quest_encounters import EncounterPlan
 from pwm.config.base import Model, Name, read_profile_document
 from pwm.config.combat import Combat, Target
 from pwm.config.documents import ConfigFiles
-from pwm.config.inventory import CatalogBag
+from pwm.config.inventory import CatalogBag, RefinementStep
 from pwm.config.mission_catalog import (
     localized_rows,
     read_mission_contacts,
@@ -40,6 +40,7 @@ class RefinementPlan(Model):
     npc_data_id: Id | None = None
     min_level: Id
     radius: Distance
+    ladder: list[RefinementStep] | None = None
 
     @field_validator("radius")
     @classmethod
@@ -288,6 +289,11 @@ def prepare_training_bag(arguments, plan, reward):
             raise ValueError("Refinement training conflicts with the base refinement rule")
         prior_ids = existing.get("item_ids") or [existing["item_id"]]
         target_ids = list(dict.fromkeys([*prior_ids, *target_ids]))
+    if plan.ladder is not None:
+        ladder = [step.model_dump() for step in plan.ladder]
+        if existing.get("ladder") not in (None, ladder):
+            raise ValueError("Training ladder conflicts with the base refinement rule")
+        costs["ladder"] = ladder
     selection["refinement"] = (
         {key: value for key, value in existing.items() if key not in {"item_id", "item_ids"}}
         | costs

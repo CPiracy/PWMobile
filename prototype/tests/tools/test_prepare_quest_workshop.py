@@ -269,3 +269,19 @@ def test_first_training_contact_is_read_from_the_mounted_step(workshop_inputs, c
     with pytest.raises(SystemExit):
         run(cli_args(inputs, tmp_path / "invalid"))
     assert not (tmp_path / "invalid").exists()
+
+
+def test_authored_second_step_does_not_change_the_first_reward(workshop_inputs, tmp_path):
+    """The extra rank requires a separate earned stone without increasing the seed reward."""
+    inputs, _, _ = workshop_inputs
+    _, _, world, review = inputs
+    document = tomlkit.parse(world.read_text())
+    document["refinement"]["ladder"] = [{"material_quantity": 1, "min_level": 4}]
+    world.write_text(document.as_string())
+    reward = (review / "rewards.toml").read_bytes()
+    output = tmp_path / "prepared"
+    run(cli_args(inputs, output))
+    generated = read_profile_document(output / "training-bag.toml")["refinement"]
+    assert generated["material_quantity"] == 1
+    assert generated["ladder"] == [{"material_quantity": 1, "min_level": 4}]
+    assert (review / "rewards.toml").read_bytes() == reward

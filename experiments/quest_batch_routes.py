@@ -60,6 +60,7 @@ LOCAL_FIELDS = {
     "client_accept",
     "move_recipient",
     "accept_at_report",
+    "refinement_prerequisite",
     "story_entry",
     "grounded_if_unspecified",
     "letter_portal_id",
@@ -126,9 +127,9 @@ class Admissions(Model):
         conditions = {}
         for key, gate in self.conditions.items():
             if current := offers.get(key):
-                if gate.model_fields_set - LOCAL_FIELDS or any(
-                    getattr(current, name) != getattr(gate, name) for name in gate.model_fields_set
-                ):
+                if gate.model_fields_set - (
+                    LOCAL_FIELDS | ({"client_steps"} if gate.refinement_prerequisite else set())
+                ) or any(getattr(current, name) != getattr(gate, name) for name in gate.model_fields_set):
                     raise ValueError(f"Local condition conflicts with existing mission {key}")
             else:
                 conditions[key] = gate
@@ -617,8 +618,19 @@ def resolve_routes(
         ):
             route = replace(route, blocked="client_condition")
         if settings:
-            if settings.model_fields_set - LOCAL_FIELDS:
+            if settings.model_fields_set - (
+                LOCAL_FIELDS | ({"client_steps"} if settings.refinement_prerequisite else set())
+            ):
                 raise ValueError(f"Only missing local conditions may be configured for mission {key}")
+            if settings.refinement_prerequisite and (
+                settings.model_fields_set != {"refinement_prerequisite", "client_steps"}
+                or route.source != "client_steps"
+                or route.blocked
+                or len(route.parents) != 1
+                or route.fields != {"client_steps": settings.client_steps}
+                or catalog[settings.refinement_prerequisite.client_mission_id][2] != (2, 13)
+            ):
+                raise ValueError(f"A refinement gate requires its exact intermediate client lesson for mission {key}")
             if settings.story_entry:
                 if settings.model_fields_set != {"story_entry"} or route.source != "root" or key in roots:
                     raise ValueError(f"A story entry requires an exclusive unlinked story mission {key}")

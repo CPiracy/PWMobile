@@ -14636,6 +14636,10 @@ class GlobalGameServer(ThreadingTCPServer):
             mission for mission in self.missions.values() if mission.refine_gear is not None
         )
         refinement = self.bag.refinement if self.bag is not None else None
+        for mission in self.missions.values():
+            gate = mission.refinement_prerequisite
+            if gate is not None and (refinement is None or gate.level > 1 + len(refinement.ladder)):
+                raise ValueError(f"Mission {mission.mission_id} requires a supported refinement prerequisite rank")
         for mission in self.refinement_missions:
             target = mission.refine_gear
             if (
@@ -20445,11 +20449,19 @@ class GlobalGameServer(ThreadingTCPServer):
             previous_level = role["level"]
             slots = {}
             grant = ItemDelivery.for_world(self.world, "reward", "Mission")
-            for item_id, quantity in items:
+            for index, (item_id, quantity) in enumerate(items):
                 updated = grant(database, role_id, self.bag, item_id, quantity)
                 if updated is None:
                     database.rollback()
                     return None
+                if quest.profession_items and index == len(items) - 1:
+                    issued = [
+                        item
+                        for item in updated.values()
+                        if item and item.item_id == item_id and item.bound and item.quantity == 1
+                    ]
+                    if len(issued) == 1:
+                        mission_store.record_reward_item(database, role_id, quest.mission_id, issued[0].guid)
                 slots.update(updated)
             if quest.experience:
                 role = self.credit_experience(database, role, quest.experience)
@@ -21312,10 +21324,13 @@ class GlobalGameServer(ThreadingTCPServer):
             if upgraded is not None:
                 pack, slot, stack, previous_level = upgraded
                 level = state["level"]
+                mission_store.extend_refinement(database, role_id, stack.guid, previous_level, level)
                 completed = [
                     mission.mission_id
                     for mission in self.refinement_missions
-                    if mission.complete_refinement_objective(database, role, stack.item_id, previous_level, level)
+                    if mission.complete_refinement_objective(
+                        database, role, stack.item_id, stack.guid, previous_level, level
+                    )
                 ]
                 if (
                     trainer is not None

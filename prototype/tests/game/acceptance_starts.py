@@ -94,6 +94,7 @@ def continuation_choices(choices, profession, automatic):
             (mission.copy_scene and profession not in mission.copy_scene.allowed_professions)
             or (mission.client_accept and profession not in mission.client_accept.allowed_professions)
             or (transfer is not None and profession != transfer)
+            or (mission.access and mission.access.professions and profession not in mission.access.professions)
         ):
             denied.append(mission)
         else:
@@ -1467,7 +1468,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
         account, role, *_ = state
         saved = state[3]
         with select_role(state) as client:
-            if (reach_giver or mission.transfer_profession is not None) and mission.npc is not None:
+            if (reach_giver or mission.transfer_profession is not None or mission.access) and mission.npc is not None:
                 assert state[2] == mission.npc.scene_class, (state, mission.mission_id)
                 scene = game.scenes[mission.npc.scene_class]
                 saved = walk_area(client, state, scene, saved, mission.npc.area)
@@ -1475,7 +1476,14 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             if mission.transfer_profession is not None and not reach_giver:
                 assert before["profession"] != mission.transfer_profession, (state, mission.mission_id)
                 with web.transaction() as database:
-                    assert mission.prerequisite_met(database, role), (state, mission.mission_id)
+                    structural = replace(mission, access=None)
+                    assert structural.prerequisite_met(database, role), (state, mission.mission_id)
+                    if (
+                        mission.access
+                        and mission.access.professions
+                        and before["profession"] not in mission.access.professions
+                    ):
+                        assert not mission.prerequisite_met(database, role), (state, mission.mission_id)
             client.send(11257, integer(1, mission.mission_id))
             assert wait_for(client, 10482) == {2: 0}, state
             if mission.copy_scene or mission.arrival_scene:

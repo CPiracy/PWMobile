@@ -66,6 +66,16 @@ def profile():
     ]
 
 
+def test_transfer_and_admission_must_allow_the_same_profession():
+    """Reject a contradictory transfer before the character reaches the private giver."""
+    rows = profile()
+    rows[-1]["access"] = {"professions": [0], "any_of": [REPORT]}
+    with pytest.raises(ValueError, match="every prerequisite"):
+        parse_missions(rows)
+    rows[-1]["access"]["professions"] = [1]
+    assert parse_missions(rows)[SECOND_BRANCH].transfer_profession == 1
+
+
 def scenes():
     """Return checked terrain for the private journey and both ordinary maps."""
     floor = struct.pack("<IBBHH", 0, 1, 0, 250, 200)

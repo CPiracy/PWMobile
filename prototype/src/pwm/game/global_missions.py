@@ -1014,6 +1014,11 @@ def has_prerequisite_route(mission, missions, order, *, profession=None, active_
         ):
             continue
         restrictions = [current.start_professions]
+        if current.access:
+            if started.intersection(current.access.excluded):
+                continue
+            restrictions.append(current.access.professions)
+            blocked = blocked.union(current.access.excluded)
         if current.transfer_profession is not None:
             restrictions.append((current.transfer_profession,))
         restrictions.extend(

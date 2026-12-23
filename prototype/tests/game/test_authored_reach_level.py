@@ -99,19 +99,24 @@ def test_reach_level_publishes_completion_to_connected_role(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("level", "gate", "expected"),
+    ("level", "gate", "minimum", "expected"),
     [
-        (3, False, "objective requires level 3"),
-        (2, False, None),
-        (3, True, "has no route at or below level 2"),
+        (3, False, 1, "objective requires level 3"),
+        (2, False, 1, None),
+        (3, True, 1, "has no route at or below level 2"),
+        (None, False, 3, "admission requires level 3"),
+        (None, True, 3, "has no route at or below level 2"),
+        (None, False, 2, None),
+        (2, False, 3, "admission requires level 3"),
     ],
 )
-def test_strict_level_objective_reachability(level, gate, expected):
+def test_strict_level_objective_reachability(level, gate, minimum, expected):
     """Report unreachable levels and any objective blocking its own manual advancement."""
     from pwm.config.acceptance import acceptance_gaps
 
     scene = fixture.Scene(41, (0.0, 0.0, 0.0), start_professions=(1,))
-    quest = dict(fixture.LAB_QUEST, mission_id=7101, action={"reach_level": level})
+    action = {"reach_level": level} if level else {"complete_on_accept": True}
+    quest = dict(fixture.LAB_QUEST, mission_id=7101, action=action, access={"min_level": minimum})
     options = dict(
         quest=quest,
         starting_stats=fixture.LAB_STARTING_STATS,
@@ -133,7 +138,7 @@ def test_strict_level_objective_reachability(level, gate, expected):
             "required_mission": 7101,
         }
     gaps = acceptance_gaps(scene, options)
-    level_gaps = [gap for gap in gaps if "objective requires level" in gap or "has no route at or below" in gap]
+    level_gaps = [gap for gap in gaps if "requires level" in gap or "has no route at or below" in gap]
     assert bool(level_gaps) == (expected is not None)
     if expected is not None:
         assert any(expected in gap for gap in level_gaps)

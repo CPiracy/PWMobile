@@ -114,6 +114,20 @@ def test_access_requires_available_predecessors(required):
         parse_missions([profile(1), profile(2, prerequisite_id=1, access=required)])
 
 
+@pytest.mark.parametrize("final", [{"professions": [1]}, {"excluded": [1]}])
+def test_access_constraints_follow_every_mission_in_the_route(final):
+    """Reject gates incompatible with the only route even through a neutral step."""
+    chain = [
+        profile(1, access={"professions": [0]}),
+        profile(2, prerequisite_id=1),
+        profile(3, prerequisite_id=2, access=final),
+    ]
+    with pytest.raises(ValueError, match="every prerequisite"):
+        parse_missions(chain)
+    chain[1]["prerequisite_id"] = None
+    assert 3 in parse_missions(chain)
+
+
 def test_access_checks_only_its_referenced_history():
     """Ignore unrelated records while retrieving all requested stages for this role."""
     from pwm.db.missions import access_stages

@@ -5,6 +5,7 @@ from dataclasses import replace
 import acceptance_starts
 import pytest
 
+from pwm.config.mission_access import MissionAccess
 from pwm.game.global_missions import MissionArea, MissionNpc, MissionProfile
 
 
@@ -31,6 +32,13 @@ def test_multiple_manual_children_precede_the_automatic_child():
     allowed, denied = acceptance_starts.continuation_choices((automatic, second, first), profession=0, automatic=12)
     assert [mission.mission_id for mission in allowed] == [11, 13, 12]
     assert denied == []
+
+
+def test_access_restricts_the_scheduler_even_without_a_profession_transfer():
+    """Exercise foreign gated branches as refusals for each role."""
+    branch = profile(19, access=MissionAccess(professions=(0, 2)))
+    assert acceptance_starts.continuation_choices([branch], 0, None) == ([branch], [])
+    assert acceptance_starts.continuation_choices([branch], 1, None) == ([], [branch])
 
 
 def test_queue_visits_all_children_and_descendants_once():

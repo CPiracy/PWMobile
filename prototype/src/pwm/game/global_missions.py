@@ -301,6 +301,7 @@ class MissionProfile:
     pay_silver: int | None = None
     turn_in_on_defeat: bool = False
     arrival_report: bool = False
+    transfer_profession: int | None = None
 
     @property
     def arrival_continuation(self):
@@ -564,7 +565,7 @@ def has_prerequisite_route(mission, missions, order, *, profession=None, active_
     """Check that one profession satisfies all admission conditions along an entire route.
 
     Earlier missions have already passed validation. A new restriction can
-    invalidate their previously viable choices, including instance admission.
+    invalidate their previously viable choices, including instance admission and profession transfers.
     Automatic starting missions already passed their initial mission exclusions
     in profile order. Their instance admission restrictions still apply.
     Shared ancestors may be reached with different professions and restrictions. Drop IDs
@@ -603,6 +604,8 @@ def has_prerequisite_route(mission, missions, order, *, profession=None, active_
         ):
             continue
         restrictions = [current.start_professions]
+        if current.transfer_profession is not None:
+            restrictions.append((current.transfer_profession,))
         restrictions.extend(
             entry.allowed_professions for entry in (current.client_accept, current.copy_scene) if entry is not None
         )
@@ -634,6 +637,7 @@ def parse_missions(profile):
     Each prerequisite of a mission available only as an automatic follow-up
     must point to it because turning in any one prerequisite can open the route.
     A prerequisite path must satisfy mission and instance exclusions and profession restrictions.
+    Each profession transfer is a manual branch after a private arrival report.
 
     Args:
         profile: A mission configuration, an ordered list, or None.
@@ -668,10 +672,27 @@ def parse_missions(profile):
     unlocks = [mission.unlock_function for mission in missions.values() if mission.unlock_function is not None]
     if len(unlocks) != len(set(unlocks)):
         raise ValueError("An unlocked function must have one mission prerequisite")
+    transfer_branches = set()
     for mission in missions.values():
+        if mission.transfer_profession is not None:
+            for parent in mission.prerequisites:
+                report = missions[parent]
+                branch = parent, mission.transfer_profession
+                if (
+                    not report.arrival_report
+                    or report.scene_class != mission.npc.scene_class
+                    or branch in transfer_branches
+                ):
+                    raise ValueError("A profession transfer requires one manual branch per private report")
+                transfer_branches.add(branch)
         if mission.auto_accept_next is not None:
             target = missions.get(mission.auto_accept_next)
-            if target is None or mission.mission_id not in target.prerequisites or target.client_accept is not None:
+            if (
+                target is None
+                or mission.mission_id not in target.prerequisites
+                or target.client_accept is not None
+                or target.transfer_profession is not None
+            ):
                 raise ValueError("An automatic follow-up must be a later mission requiring its predecessor")
         if mission.mount_ride is not None and any(
             missions[parent].scene_class != mission.scene_class or missions[parent].enter_scene_on_turn_in is not None
@@ -753,6 +774,36 @@ def validate_arrival_defeat(quest, scenes):
     scene = scenes.get(quest.scene_class)
     if scene is None or not scene.arrival_only:
         raise ValueError("A private defeat mission requires an arrival-only scene")
+
+
+def validate_transfer_scene(quest, scenes):
+    """Require a real source and delivery NPC along a checked scene transfer.
+
+    Args:
+        quest: Parsed profession transfer mission.
+        scenes: All registered scene profiles.
+
+    Raises:
+        ValueError: The private source, ordinary destination or contacts are invalid.
+    """
+    source = scenes.get(quest.npc.scene_class)
+    destination = scenes.get(quest.scene_class)
+    if (
+        source is None
+        or not source.arrival_only
+        or destination is None
+        or not destination.supports_public_return
+        or not destination.accepts_entry_position(destination.spawn, destination.ground_profile)
+    ):
+        raise ValueError("A profession transfer requires a private source and ordinary destination")
+    for scene, contact in ((source, quest.npc), (destination, quest.turn_in_npc)):
+        if not any(
+            actor.data_id == contact.data_id
+            and actor.position[::2] == contact.area.position[::2]
+            and scene.reaches_objective(actor.position, contact.area)
+            for actor in scene.npcs
+        ):
+            raise ValueError("A profession transfer requires an actor at each mission contact")
 
 
 def register_copy_route(quest, scenes, scripted_quests, leave_positions):
@@ -958,6 +1009,7 @@ def parse_mission(profile, previous_mission_id):
     return position for its Leave action. A scripted copy can announce a first
     event that has a start message as soon as the server assigns the scene.
     A prerequisite_any_of list replaces the single or default predecessor.
+    A profession transfer uses different acceptance and delivery scenes.
 
     Args:
         profile: Mission configuration loaded from the server profile.
@@ -990,6 +1042,7 @@ def parse_mission(profile, previous_mission_id):
         "turn_in_on_move",
         "turn_in_on_defeat",
         "arrival_report",
+        "transfer_profession",
         "enter_scene_on_turn_in",
     }
     if not isinstance(profile, dict) or profile.keys() - optional != {"scene_class", "mission_id", "npc", "action"}:
@@ -1363,6 +1416,18 @@ def parse_mission(profile, previous_mission_id):
         client_accept = MissionClientAccept(values["logic_id"], values["min_level"], profession, professions)
     elif copy_scene is not None and npc is None and not prerequisites:
         raise ValueError("A mission copy requires an acceptance NPC, client acceptance or an automatic predecessor")
+    transfer_profession = profile.get("transfer_profession")
+    if "transfer_profession" in profile and (
+        not valid_profession(transfer_profession)
+        or not speak
+        or npc is None
+        or npc.scene_class == scene_class
+        or not prerequisites
+        or can_abandon
+        or start_professions
+        or client_accept is not None
+    ):
+        raise ValueError("A profession transfer requires manual acceptance and a remote speech objective")
     if type(experience) is not int or not 0 <= experience <= MAX_EXPERIENCE:
         raise ValueError("Invalid mission experience award")
     if type(silver) is not int or not 0 <= silver <= MAX_BALANCE:
@@ -1399,6 +1464,7 @@ def parse_mission(profile, previous_mission_id):
         turn_in_on_move=turn_in_on_move,
         turn_in_on_defeat=turn_in_on_defeat,
         arrival_report=arrival_report,
+        transfer_profession=transfer_profession,
         silver=silver,
         skill_soul=skill_soul,
         loot=loot,

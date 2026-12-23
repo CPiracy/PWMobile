@@ -467,6 +467,7 @@ from pwm.game.global_missions import (
     validate_arrival_scene,
     validate_arrival_walk,
     validate_mission_rewards,
+    validate_transfer_scene,
 )
 from pwm.game.global_mount_skins import (
     FASHION_ADD,
@@ -10505,6 +10506,8 @@ class GameHandler(BaseRequestHandler):
 
         Preserve the ordering of the turn-in result, reward updates, and any
         automatic follow-up. Include Spirit in the existing attribute packet.
+        A profession transfer saves the public destination before announcing
+        acceptance and assigning the new scene.
 
         Args:
             message: Native request ID for acceptance or turn-in.
@@ -10520,7 +10523,7 @@ class GameHandler(BaseRequestHandler):
         contact = None
         if quest is None:
             reason = "mission_not_found"
-        elif not self.scene_acknowledged:
+        elif not self.scene_acknowledged or (quest.transfer_profession is not None and self.role_selection_pending):
             reason = "scene_not_ready"
         else:
             npc = quest.turn_in_npc if commit else quest.npc
@@ -10534,7 +10537,15 @@ class GameHandler(BaseRequestHandler):
             if near_npc or client_accept or starter:
                 if commit and quest.countdown_seconds and self.mission_timer_due(self.server.world.clock()):
                     self.sync_missions()
-                result = self.server.change_mission(self.account.id, self.role_id, quest, commit=commit)
+                if quest.transfer_profession is None:
+                    result = self.server.change_mission(self.account.id, self.role_id, quest, commit=commit)
+                else:
+                    try:
+                        result = self.server.change_mission(
+                            self.account.id, self.role_id, quest, commit=commit, contact_scene=self.scene
+                        )
+                    except storage_errors.Error as error:
+                        record("game_mission_transfer_failed", role_id=self.role_id, reason=type(error).__name__)
                 if result is not None:
                     source = {}
                     if client_accept:
@@ -10567,6 +10578,10 @@ class GameHandler(BaseRequestHandler):
             diagnose_request(self.server, message, reason, contact=contact)
         if not commit:
             if isinstance(result, dict):
+                if quest.transfer_profession is not None:
+                    self.publish_mission_acceptance(quest, include_state=True)
+                    self.enter_scene(result, destination=self.server.scenes[quest.scene_class])
+                    return
                 self.publish_mission_acceptance(quest, entering_copy=True)
                 self.enter_scene(
                     result, destination=self.server.scenes[quest.copy_scene.scene_class], copy_mission_id=mission_id
@@ -11129,6 +11144,7 @@ class GameHandler(BaseRequestHandler):
 
         A player may already be inside the goal on acceptance or reconnection.
         Use the same terrain checks as walking and leave the reward for turn-in.
+        A profession transfer also revalidates the stored location and admission.
 
         Args:
             payload: Original command bytes for checking field presence.
@@ -11142,7 +11158,11 @@ class GameHandler(BaseRequestHandler):
         if quest is None or not quest.allow_npc_talk:
             diagnose_request(self.server, MISSION_OPERATE_NPC, "mission_not_available")
             return
-        if not self.scene_acknowledged or self.role_id is None:
+        if (
+            not self.scene_acknowledged
+            or self.role_id is None
+            or (quest.transfer_profession is not None and self.role_selection_pending)
+        ):
             diagnose_request(self.server, MISSION_OPERATE_NPC, "scene_not_ready")
             return
         actor = next((npc for npc in self.scene.npcs if npc.server_id == fields[4]), None)
@@ -11165,6 +11185,11 @@ class GameHandler(BaseRequestHandler):
             diagnose_request(self.server, MISSION_OPERATE_NPC, "path_blocked")
             return
         with self.server.world.transaction(write=True) as database:
+            if quest.transfer_profession is not None:
+                role = owned_role(database, self.account.id, self.role_id)
+                if not self.server.transfer_contact_reached(database, role, quest, self.scene, commit=True):
+                    diagnose_request(self.server, MISSION_OPERATE_NPC, "mission_not_available")
+                    return
             updated = (
                 (not quest.speak or quest.prerequisite_met(database, self.role_id))
                 and mission_store.dialogue_visit_met(database, self.role_id, quest.mission_id, quest.speech_visit_key)
@@ -14660,6 +14685,16 @@ class GlobalGameServer(ThreadingTCPServer):
                 profile.validate_exit(self.scenes[profile.exit_to])
                 self.copy_leave_positions[profile.class_id] = profile.exit_position
         for quest in self.missions.values():
+            if quest.transfer_profession is not None:
+                validate_transfer_scene(quest, self.scenes)
+                if (
+                    quest.scene_class in admission_counts.keys() | copy_destinations | self.visit_maps
+                    or home_scene is not None
+                    and quest.scene_class == home_scene.class_id
+                    or self.wedding_route is not None
+                    and self.scenes[quest.scene_class] is self.wedding_route[1]
+                ):
+                    raise ValueError("A profession transfer destination cannot have separate admission")
             if quest.arrival_scene is not None:
                 validate_arrival_scene(quest, self.scenes)
                 self.arrival_quests.setdefault(quest.arrival_scene, []).append(quest)
@@ -19126,6 +19161,36 @@ class GlobalGameServer(ThreadingTCPServer):
             handler.enter_scene(role, destination=scene, entry_position=entry_position, observe_match=observe_match)
         return True
 
+    def transfer_contact_reached(self, database, role, quest, scene, *, commit):
+        """Check the persisted role and its instance before an inter-scene delivery action.
+
+        The live handler independently checks the acknowledged scene and contact
+        radius. Revalidate the saved position while recording mission progress to
+        ensure that a stale session cannot transfer or complete a branch.
+
+        Args:
+            database: Transaction containing the saved role and mission state.
+            role: Stored character snapshot, or None.
+            quest: Profession transfer profile.
+            scene: Acknowledged live scene, or None for a non-contact operation.
+            commit: Use the delivery contact instead of the private acceptance NPC.
+
+        Returns:
+            Whether the character currently qualifies for this mission contact.
+        """
+        contact = quest.turn_in_npc if commit else quest.npc
+        return (
+            role is not None
+            and scene is not None
+            and role["hp"] != 0
+            and role["profession"] == quest.transfer_profession
+            and role["scene_class"] == contact.scene_class == scene.class_id
+            and role["scene_instance"] == scene.instance
+            and quest.prerequisite_met(database, role["id"])
+            and scene.reaches_objective(tuple(role[axis] for axis in "xyz"), contact.area)
+            and (commit or scene.arrival_only and self.can_restore_arrival(database, role, scene))
+        )
+
     def change_mission(
         self,
         account_id,
@@ -19139,6 +19204,7 @@ class GlobalGameServer(ThreadingTCPServer):
         from_move=False,
         from_defeat=False,
         database=None,
+        contact_scene=None,
     ):
         """Accept a mission or commit one turn-in and its rewards.
 
@@ -19158,9 +19224,10 @@ class GlobalGameServer(ThreadingTCPServer):
             from_move: Whether a validated saved walk completes the private objective.
             from_defeat: Whether a verified final defeat completes the private objective.
             database: Optional existing write transaction for a checked movement, mount transition or defeat.
+            contact_scene: Acknowledged live scene for profession transfer acceptance or delivery.
 
         Returns:
-            True for acceptance, a role dictionary for immediate copy entry,
+            True for acceptance, a role dictionary for immediate scene entry,
             a tuple of rewards and follow-up data for hand-in, or None on refusal.
 
         Raises:
@@ -19171,6 +19238,10 @@ class GlobalGameServer(ThreadingTCPServer):
         with self.world.transaction(write=True) if database is None else nullcontext(database) as database:
             role = owned_role(database, account_id, role_id)
             if role is None:
+                return None
+            if quest.transfer_profession is not None and not self.transfer_contact_reached(
+                database, role, quest, contact_scene, commit=commit
+            ):
                 return None
             if (
                 commit
@@ -19285,6 +19356,8 @@ class GlobalGameServer(ThreadingTCPServer):
                     return None
                 if copy is not None and copy.enter_on_accept and quest.mission_id != self.cultivation_mission:
                     return self.save_copy_position(database, account_id, role, self.scenes[copy.scene_class])
+                if quest.transfer_profession is not None:
+                    return self.save_copy_position(database, account_id, role, self.scenes[quest.scene_class])
                 return True
             if quest.visit_before_speech is not None and not mission_store.dialogue_visit_met(
                 database, role_id, quest.mission_id, quest.speech_visit_key

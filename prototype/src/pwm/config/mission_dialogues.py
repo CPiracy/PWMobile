@@ -498,11 +498,126 @@ def manual_report_client_contacts(root, fields, candidates):
     return result
 
 
+def report_only_guest_speakers(root, catalog, fields, guests):
+    """Verify a passive participant in the report group following a letter.
+
+    Args:
+        root: Mounted numeric resource directory.
+        catalog: Complete mission links and type pairs.
+        fields: Original numeric report contacts by mission.
+        guests: Mission IDs mapped to the letter, extra actor, and dialogue line IDs.
+
+    Returns:
+        Mission IDs whose additional speaker is a verified stationary participant.
+    """
+    if not guests:
+        return set()
+    from pwm.config.mission_letters import read_letter_sources
+
+    actors = localized_rows(
+        root, "NpcAttr", {npc for _, npc, _ in guests.values()}, _PEACEFUL_NPC_FIELDS, optional=True
+    )
+    passive = {
+        npc
+        for npc, row in actors.items()
+        if row["NpcType"] == "0"
+        and row["ForceId"] == "1"
+        and row["CombatNPC"] == "0"
+        and row["IsBoss"] == "0"
+        and all(int(row[field]) <= 0 for field in ("ScriptID", "SkillstrategyIndex", "MissionNpcFlag"))
+    }
+    if not passive:
+        return set()
+    queues = localized_rows(root, "NpcAttr", passive, ("DefaultSkillQueue",), optional=True)
+    pending = {
+        key: (parent, npc, lines)
+        for key, (parent, npc, lines) in guests.items()
+        if npc in queues and int(queues[npc]["DefaultSkillQueue"]) <= 0 and catalog[key][1].keys() == {"NextMisID0"}
+    }
+    if not pending:
+        return set()
+    directory = root / "UpdateResPackage/ResData"
+    if {p.parent for p in directory.glob("*/Table/ClientNpc_JD.txt")} != {
+        p.parent for p in directory.glob("*/Table/MisBase_JD.txt")
+    }:
+        return set()
+    letters = read_letter_sources(root, {parent for parent, _, _ in pending.values()}, catalog=catalog)
+    expected = {
+        "QiYuTargetID": "-1",
+        "CreatType": "0",
+        "NoCutOut": "0",
+        "FellowDistance": "-1",
+        "FellowDir": "-1",
+        "ForbidSceneType0": "-1",
+        "ForbidSceneType1": "-1",
+        "ForbidSceneType2": "-1",
+        "MinCreateDate": "-1",
+        "MaxCreateDate": "-1",
+    }
+    rows = localized_rows(
+        root,
+        "ClientNpc",
+        None,
+        (
+            "DataID",
+            "FlyDataID",
+            "SceneID",
+            "PosX",
+            "PosY",
+            "PosZ",
+            "FlyStat",
+            "CreateMisId",
+            "RemoveMisId",
+            "CreateMisState",
+            "RemoveMisState",
+            *expected,
+        ),
+    )
+    effects = localized_rows(
+        root,
+        "MisDialog",
+        {line for _, _, lines in pending.values() for line in lines},
+        ("CameraType", "LifeTime", "SoundID", "EffectID", "AnimID", "IsBlank"),
+        optional=True,
+    )
+    verified = set()
+    for key, (parent, npc, lines) in pending.items():
+        scene = int(fields[key]["ComitNpcSceneID"])
+        candidates = [
+            row for row in rows.values() if int(row["DataID"]) == npc and int(row["CreateMisId"]) in (parent, key)
+        ]
+        if letters[parent]["reason"] is not None or len(candidates) != 1:
+            continue
+        row = candidates[0]
+        if (
+            int(row["SceneID"]) != scene
+            or int(row["FlyDataID"]) not in (-1, npc)
+            or int(row["FlyStat"]) not in (-1, 0)
+            or row["CreateMisState"] not in ("1", "2")
+            or int(row["RemoveMisId"]) != catalog[key][1]["NextMisID0"]
+            or row["RemoveMisState"] != "2"
+            or not _report_position(tuple(float(row[f"Pos{axis}"]) for axis in "XYZ"))
+            or any(row[field] != value for field, value in expected.items())
+        ):
+            continue
+        if all(
+            line in effects
+            and int(effects[line]["CameraType"]) in (0, 1)
+            and int(effects[line]["LifeTime"]) >= 0
+            and effects[line]["IsBlank"] == "0"
+            and all(int(effects[line][name]) in (-1, 0) for name in ("SoundID", "EffectID", "AnimID"))
+            for line in lines
+        ):
+            verified.add(key)
+    return verified
+
+
 def review_report_only_dialogues(root, catalog, fields, candidates):
     """Verify report-only conversations with their original acceptance contact.
 
-    The report group must address its exact NPC and optionally the player. The
-    automatic acceptance group is the player's own dialogue. A manual entry
+    The report group must address its exact NPC and optionally the player. A
+    verified letter may have an additional stationary passive participant in
+    the report group. The automatic acceptance group is the player's own dialogue. A manual entry
     requires both acceptance and option groups to address its mounted giver.
     No quest action is implied by absent target coordinates.
 
@@ -567,6 +682,18 @@ def review_report_only_dialogues(root, catalog, fields, candidates):
         optional=True,
         canonical_integers=True,
     )
+    guests = {}
+    for key in approved & refs.keys():
+        if fields[key]["AutoAccept"] != "1":
+            continue
+        report = groups.get(int(refs[key]["ComitDesc"]), ())
+        other = {tuple(line[1:]) for line in report} - {(1, -1), (0, contacts[key][-1])}
+        if len(other) == 1:
+            speaker_type, npc = next(iter(other))
+            if speaker_type == 0 and npc > 0:
+                lines = [line[0] for name in group_fields for line in groups.get(int(refs[key][name]), ())]
+                guests[key] = (next(iter(incoming[key])), npc, lines)
+    verified_guests = report_only_guest_speakers(root, catalog, fields, guests)
     for key in approved:
         row = refs.get(key)
         scene = scenes.get(int(fields[key]["ComitNpcSceneID"]))
@@ -588,6 +715,6 @@ def review_report_only_dialogues(root, catalog, fields, candidates):
         else:
             giver = (0, contacts[key][0])
             entry_ok = giver in accept and giver in option and not (accept | option) - {player, giver}
-        if not entry_ok or recipient not in report or report - {player, recipient}:
+        if not entry_ok or recipient not in report or (report - {player, recipient} and key not in verified_guests):
             rejected[key] = "report_only_dialogue_lines"
     return rejected

@@ -1,16 +1,24 @@
 """Require verified report-only speaker groups before ordinary automatic dialogue admission."""
 
+import csv
 import json
+import struct
 import sys
 
 import pytest
 from compile_quest_batches import main as compile_batches
 from inspect_missing_missions import main as inspect
 from test_mission_dialogues import extend_fields, set_field
+from test_mission_letters import change_field
+from test_mission_letters import letters as letters
+from test_mission_walk_reports import grounded_letters as grounded_letters
+from test_mission_walk_reports import write_rows
 from test_profession_starts import world as world
 from test_quest_batch_world import batch_world as batch_world
 
-from pwm.config.mission_rules import Rule, read_mission_rules
+from pwm.config.mission_rules import Rule, load_continuations, read_mission_rules
+from pwm.game.global_game import Scene
+from pwm.game.navigation import PoleGrid
 
 MISSION, PARENT = 7130, 854
 
@@ -282,3 +290,89 @@ def test_report_only_batch_reuses_existing_reader_parent_endpoint(batch_world):
     parsed = parse_missions(quests)
     assert parsed[PARENT].read_message and parsed[PARENT].auto_accept_next == MISSION
     assert parsed[MISSION].speak and parsed[MISSION].npc is None and parsed[MISSION].turn_in_npc.data_id == 52
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [
+        None,
+        "self_created",
+        "combat",
+        "effect",
+        "wrong_scene",
+        "wrong_parent",
+        "early_removal",
+        "follows",
+        "duplicate",
+        "missing_recipient",
+    ],
+)
+def test_letter_report_may_include_a_verified_passive_guest(grounded_letters, problem):
+    """Keep the real report actor as the only gameplay contact, even in a group conversation."""
+    change_field(grounded_letters, "MisBase", "LogicType", 3, key=502)
+    for key in ("AceptIsFly", "ComitIsFly", "TarPosIsFly0"):
+        change_field(grounded_letters, "MisDictionary", key, 0, key=502)
+    for key in ("TarNpcSceneID0", "TarNpcDataID0", "TarPosX0", "TarPosY0", "TarPosZ0"):
+        change_field(grounded_letters, "MisDictionary", key, -1, key=502)
+    change_field(grounded_letters, "NpcAttr", "CombatNPC", 0, key=52)
+    for table in grounded_letters.rglob("NpcAttr_JD.txt"):
+        with table.open(encoding="utf-8", newline="") as stream:
+            actors = list(csv.DictReader(stream, delimiter="\t"))
+        write_rows(table, actors + [actors[0] | {"Id": 53, "CombatNPC": int(problem == "combat")}])
+        path = table.with_name("ClientNpc_JD.txt")
+        with path.open(encoding="utf-8", newline="") as stream:
+            placements = list(csv.DictReader(stream, delimiter="\t"))
+        guest = placements[0] | {
+            "Id": 703,
+            "DataID": 53,
+            "FlyDataID": -1,
+            "CreateMisId": 601 if problem == "wrong_parent" else 502 if problem == "self_created" else 501,
+            "CreateMisState": 2 if problem == "self_created" else 1,
+            "RemoveMisId": 502 if problem == "early_removal" else 503,
+            "RemoveMisState": 2,
+            "SceneID": 7 if problem == "wrong_scene" else 6,
+            "FellowDistance": 1 if problem == "follows" else -1,
+        }
+        write_rows(path, placements + [guest] + ([guest | {"Id": 704}] if problem == "duplicate" else []))
+        path = table.with_name("MisDialog_JD.txt")
+        with path.open(encoding="utf-8", newline="") as stream:
+            lines = list(csv.DictReader(stream, delimiter="\t"))
+        if problem == "missing_recipient":
+            lines = [line for line in lines if line["Id"] != "50220"]
+        write_rows(
+            path,
+            lines
+            + [
+                lines[0]
+                | {
+                    "Id": 50221,
+                    "GroupID": 5022,
+                    "SpeakerType": 0,
+                    "SpeakerID": 53,
+                    "EffectID": 12 if problem == "effect" else -1,
+                },
+                lines[0] | {"Id": 50230, "GroupID": 5023},
+            ],
+        )
+        table.with_name("SceneClass_JD.txt").write_text("Id\tType\tCopySceneID\n6\t1\t0\n")
+    floor = struct.pack("<IBBHH", 0, 1, 0, 1000, 600)
+    ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 30.0, 30.0, 0.0, 60, 60) + floor * 3600)
+    parent = {"mission_id": 501, "scene_class": 6, "npc": None, "action": {"read_message": True}}
+    scene = Scene(6, (10, 10, 10), ground=ground, require_ground_contact=True)
+    rule = Rule(
+        mission_id=502,
+        limit_id=502,
+        logic_id=5020,
+        automatic_from=[{"mission_id": 501, "column": "NextMisID0"}],
+        report_only_dialogue=True,
+        action={"speak": True},
+    )
+    args = (grounded_letters, {502: rule}, {"501": {"experience": 1, "silver": 1}}, [parent], {6: scene})
+    if problem not in (None, "self_created"):
+        with pytest.raises(ValueError):
+            load_continuations(*args)
+        return
+    [mission] = load_continuations(*args)
+    assert parent["auto_accept_next"] == 502 and mission["prerequisite_any_of"] == [501]
+    assert mission["npc"] is None and mission["turn_in_npc"]["data_id"] == 52
+    assert mission["action"] == {"speak": True}

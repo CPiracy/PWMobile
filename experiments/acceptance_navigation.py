@@ -150,12 +150,14 @@ def route_to(scene, start, area, *, require_step=False, pickup=False):
     queue, distance, previous = [], {}, {}
 
     def enqueue(point, parent, length):
-        """Retain the shortest known path to an accepted surface point."""
+        """Rank axis-only walks by horizontal steps and height, preferring deeper ties."""
         if length >= distance.get(point, math.inf):
             return
         distance[point], previous[point] = length, parent
-        heuristic = max(0, math.dist(point, area.position) - area.radius)
-        heapq.heappush(queue, (length + heuristic, length, point))
+        x, y, z = point
+        tx, ty, tz = target
+        heuristic = math.hypot(abs(x - tx) + abs(z - tz), y - ty)
+        heapq.heappush(queue, (length + heuristic, -length, point))
 
     def neighbors(ix, iz):
         """Yield the floor and enabled water surfaces of one navigation cell."""
@@ -173,7 +175,8 @@ def route_to(scene, start, area, *, require_step=False, pickup=False):
             if point != start and abs(point[1] - start[1]) <= step and scene.accepts_move(start, point):
                 enqueue(point, None, math.dist(start, point))
     while queue and len(distance) <= MAX_SEARCH_POSITIONS:
-        _, length, point = heapq.heappop(queue)
+        _, negative_length, point = heapq.heappop(queue)
+        length = -negative_length
         if length != distance[point]:
             continue
         end = reached(point)

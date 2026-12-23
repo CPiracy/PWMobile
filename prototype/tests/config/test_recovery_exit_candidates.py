@@ -11,21 +11,31 @@ from pwm.game.global_game import Scene
 from pwm.game.navigation import PoleGrid, wire_height
 
 
+@pytest.mark.parametrize("arrival_only", [True, False])
 @pytest.mark.parametrize("height, expected_x", [(3.5, 1.25), (2.5, 1.25), (-180, 0.25)])
-def test_private_recovery_uses_the_same_height_limit_as_the_checked_entry(monkeypatch, height, expected_x):
+def test_private_recovery_uses_the_same_height_limit_as_the_checked_entry(
+    monkeypatch, height, expected_x, arrival_only
+):
     """Keep local correction but reject a stale projection onto an unrelated floor.
 
     Args:
         monkeypatch: Replace the mounted scene table.
         height: Candidate return height in the table.
         expected_x: Selected catalog or mission entry coordinate.
+        arrival_only: Admit only an arrival or allow a full private battle.
     """
     header = struct.pack("<4sI4fii", b"POLE", 2, 0.5, 2.0, 0.5, 0.0, 4, 1)
     floor = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
     grid = PoleGrid(header + floor * 4)
     point = (0.25, 2.5, 0.25)
     scene = Scene(
-        19, point, ground=grid, require_ground_contact=True, exit_to=17, arrival_only=True, safe_point_fallback=point
+        19,
+        point,
+        ground=grid,
+        require_ground_contact=True,
+        exit_to=17,
+        arrival_only=arrival_only,
+        safe_point_fallback=point,
     )
     table = {19: {"Safe_x": 1.25, "Safe_y": height, "Safe_z": 0.25}}
     monkeypatch.setattr("pwm.config.recovery.localized_rows", lambda *args, **kwargs: table)

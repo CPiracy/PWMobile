@@ -139,7 +139,11 @@ def resolve_recovery_points(root, scenes, *, report_recovery=False):
                     except ValueError:
                         catalog_error = "Invalid Safe coordinate"
                         continue
-                    if scene.arrival_only and fallback is not None:
+                    if (
+                        scene.exit_to is not None
+                        and fallback is not None
+                        and (scene.arrival_only or fallback == scene.spawn)
+                    ):
                         point = private_arrival_point(scene.ground, point, scene.class_id)
                 else:
                     point = fallback

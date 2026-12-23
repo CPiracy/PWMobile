@@ -147,6 +147,8 @@ def copy_scene_profile(root, layout):
         profile["environment_id"] = layout.environment_id
     grids = {poles: ground}
     scene = parse_scene(profile, grids=grids)
+    if layout.story_entry is not None:
+        profile["safe_point_fallback"] = list(scene.spawn)
     mission_ids = {actor.target_mission_id for actor in layout.actors if isinstance(actor, MissionActor)}
     targets = (
         localized_rows(

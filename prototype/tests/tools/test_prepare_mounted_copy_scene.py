@@ -128,7 +128,12 @@ def test_prepare_copy_cli_preserves_its_authored_layout(copy_tables, capsys):
 
 @pytest.mark.parametrize("entry", [[0.75, 2.4, 0.25], [2, 2.5, 0.25], [0.75, 5, 0.25]])
 def test_story_entry_uses_checked_coordinates_instead_of_the_generic_map_entry(copy_tables, entry):
-    """Keep distinct mission arrivals on shared terrain and refuse invalid overrides."""
+    """Keep checked story entries available for recovery on shared terrain.
+
+    Args:
+        copy_tables: Synthetic private map and actor resources.
+        entry: Candidate story entrance on or outside the checked floor.
+    """
     from prepare_mounted_copy_scene import copy_scene_profile
 
     layout = {
@@ -144,6 +149,7 @@ def test_story_entry_uses_checked_coordinates_instead_of_the_generic_map_entry(c
         return
     scene = parse_scene(copy_scene_profile(copy_tables, layout))
     assert scene.spawn == (0.75, 2.5, 0.25)
+    assert scene.safe_point_fallback == scene.spawn
     assert scene.npcs[0].position == (0.25, 2.5, 0.25)
     with pytest.raises(ValueError):
         copy_scene_profile(copy_tables, layout | {"spawn_height_fallback": 2.5})

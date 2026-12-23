@@ -86,3 +86,29 @@ actor_base = 30000000
 "2073" = [1, 2]
 "2118" = [1, 2]
 "2861" = [4, 2]
+
+# Ordinary public hunts use the mounted target and objective count.
+# Defeat drops are credited counters. These rows grant no tradeable items.
+"1804" = [5, 2]
+"1823" = [5, 2]
+"3298" = [4, 2]
+"7346" = [5, 2]
+"7355" = [5, 2]
+"7364" = [5, 2]
+"7514" = [2, 6]
+"7605" = [2, 6]
+"7610" = [2, 6]
+"7614" = [2, 6]
+"7626" = [2, 6]
+"7657" = [2, 6]
+"7665" = [2, 6]
+
+# Require one direct primary successor and both the NPC and dialogue evidence.
+# A missing or changed edge cannot be replaced with a local prerequisite.
+[catalog_turn_in_triggers]
+2386 = 2385
+3213 = 3247
+3230 = 2400
+3248 = 3226
+3267 = 3266
+3330 = 3311

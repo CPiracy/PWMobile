@@ -9,13 +9,15 @@ from pathlib import Path
 import compile_quest_batches as batches
 import pytest
 from compile_authored_mission_rules import export_toml
-from compile_quest_balance import compile_balance
+from compile_quest_balance import BalancePlan, compile_balance
 from compile_quest_batches import main as compile_batches
 from inspect_missing_missions import main as inspect
+from quest_batch_routes import Admissions
+from test_mission_dialogues import extend_fields, set_field
 from test_profession_starts import add_synthetic_continuation, setup_guide_deliveries
 from test_profession_starts import world as world
 
-from pwm.config.mission_rules import read_mission_rules
+from pwm.config.mission_rules import read_mission_rules, review_catalog_turn_in_dialogues
 
 
 @pytest.fixture
@@ -364,3 +366,123 @@ def test_local_completion_requires_exact_trigger_and_matching_actor(batch_world,
     rules = {rule.mission_id: rule for rule in read_mission_rules(output / "rules.toml").values()}
     assert rules[7130].prerequisite_id == parent and rules[7130].turn_in_trigger == 3
     assert rules[7130].action.speak and not rules[7130].open_at_delivery
+
+
+@pytest.mark.parametrize("problem", ["none", "pickup", "membership", "other_parent", "fork"])
+def test_catalog_completion_trigger_keeps_exact_server_edge(batch_world, monkeypatch, capsys, problem):
+    """Compile a mounted trigger-three dialogue after its uniquely specified server predecessor."""
+    argv, output = batch_world
+    for table in output.parent.rglob("MisBase_JD.txt"):
+        for field, value in (("MisType", 3), ("AutoAccept", 1), ("AutoAcceptTrigerType", 3)):
+            set_field(table, 7130, field, value)
+        set_field(table, 854, "NextMisID0", 7130)
+        if problem == "fork":
+            extend_fields(table, {"NextMisID1": -1})
+            set_field(table, 854, "NextMisID1", 7131)
+        extend_fields(
+            table,
+            {
+                "RealMisId": -1,
+                "AddSpeedBuff": 0,
+                "IsCanAskHelp": 0,
+                "IsFriendMis": 0,
+                "AutoSendMailWriterName": "",
+                "AutoSendMailContent": "",
+                **{f"MisStateNeedMove{index}": -1 for index in range(1, 5)},
+            },
+        )
+        dictionary = table.with_name("MisDictionary_JD.txt")
+        rows = [line.split("\t") for line in dictionary.read_text().splitlines()]
+        header, *data = rows
+        row = next(item for item in data if item[0] == "7130")
+        for field in ("NpcDataID", "NpcSceneID", "PosX", "PosY", "PosZ"):
+            row[header.index("Acept" + field)] = "-1"
+            row[header.index("Tar" + field + "0")] = row[header.index("Comit" + field)]
+        npc = int(row[header.index("ComitNpcDataID")])
+        dictionary.write_text("\n".join("\t".join(item) for item in rows) + "\n")
+        extend_fields(
+            dictionary,
+            {
+                **{f"TarNpc{field}{index}": -1 for field in ("DataID", "SceneID") for index in (1, 2)},
+                **{f"TarPos{axis}{index}": -1 for axis in "XYZ" for index in (1, 2)},
+                "TarPosIsFly1": 0,
+                "TarPosIsFly2": 0,
+                "UsableItemID": -1,
+                "UnhideNpcDataID": -1,
+                "IsAutoPickUp": 0,
+                "PrepareAutoPickupTime": 0,
+                "IsAutoSearch": 0,
+                "AutoBattleAfterSearch": 0,
+                "SkipAcceptUI": 0,
+                "SkipComitUI": 0,
+                "SearchMove": 1,
+            },
+        )
+        set_field(dictionary, 7130, "SkipAcceptUI", 1)
+        if problem == "pickup":
+            set_field(dictionary, 7130, "IsAutoPickUp", 1)
+        actors = table.with_name("NpcAttr_JD.txt")
+        extend_fields(
+            actors,
+            {
+                "NpcType": 0,
+                "CombatNPC": 0,
+                "IsBoss": 0,
+                "ScriptID": -1,
+                "SkillstrategyIndex": -1,
+                "MissionNpcFlag": 0,
+                "DialogID": -1,
+            },
+        )
+        set_field(actors, npc, "DialogID", 295)
+        dialogs = table.with_name("NpcDialog_JD.txt")
+        columns = ["Id", *(f"MisID{i}" for i in range(1, 101))]
+        row = ["295", "7130" if problem != "membership" else "-1", *("-1" for _ in range(99))]
+        dialogs.write_text("\t".join(columns) + "\n" + "\t".join(row) + "\n")
+
+    inspect([*argv[:3], str(output.parent / "base.toml"), "--references"])
+    (output.parent / "baseline.json").write_text(capsys.readouterr().out)
+    declared = 7100 if problem == "other_parent" else 854
+    (output.parent / "roots.toml").write_text(f"[catalog_turn_in_triggers]\n7130={declared}\n")
+    monkeypatch.setattr(sys, "argv", ["compile_quest_batches", *argv])
+    compile_batches()
+    report = json.loads((output / "batch.json").read_text())
+    if problem != "none":
+        assert not report["added"]
+        assert (
+            report["pending"]["7130"]["reason"]
+            == {
+                "pickup": "dialogue_additional_condition",
+                "membership": "dialogue_condition",
+                "other_parent": "catalog_turn_in_dependency",
+                "fork": "catalog_turn_in_dependency",
+            }[problem]
+        )
+        return
+    assert report["added"] == [7130, 7131], report["reasons"]
+    rules = {rule.mission_id: rule for rule in read_mission_rules(output / "rules.toml").values()}
+    assert rules[7130].turn_in_trigger == 3 and rules[7130].prerequisite_id is None
+    assert [edge.model_dump() for edge in rules[7130].automatic_from] == [{"mission_id": 854, "column": "NextMisID0"}]
+    plan = BalancePlan.model_validate(tomllib.loads((output / "balance.toml").read_text()))
+    assert not Admissions(catalog_turn_in_triggers={"7130": 854}).remaining(plan.offers).catalog_turn_in_triggers
+    capsys.readouterr()
+    profile = output / "world.toml"
+    profile.write_text(
+        "[scenario]\nguide_delivery_limits=[71,72]\n[scenario.inputs]\n"
+        'starter_rewards=["../rewards.json","rewards.toml"]\nmission_rules=["rules.toml"]\n'
+    )
+    inspect([*argv[:2], "--profile", str(profile), "--references"])
+    assert [row["mission_id"] for row in json.loads(capsys.readouterr().out)["missions"]] == [7132, 7133]
+    for path in output.parent.rglob("MisDictionary_JD.txt"):
+        set_field(path, 7130, "IsAutoPickUp", 1)
+    with pytest.raises(SystemExit) as exc:
+        inspect([*argv[:2], "--profile", str(profile), "--references"])
+    assert exc.value.code == 2
+
+
+def test_catalog_completion_never_treats_a_client_only_parent_as_server_report():
+    """Reject the exact link if the required source is client-only."""
+    catalog = {2370: (True, {"NextMisID0": 2390}, (3, 14)), 2390: (False, {}, (3, 3))}
+    assert review_catalog_turn_in_dialogues(None, catalog, {2390: {}}, {2390: 2370}) == {
+        2390: "catalog_turn_in_dependency"
+    }

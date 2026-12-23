@@ -497,7 +497,7 @@ def assemble(baseline, document, admissions, profiles):
     open_defeats = plan_open_defeats(defeat_rows, scenes, objectives, policy.open_defeats)
     candidates, reasons = {}, {}
     for key in sorted(pending):
-        if (blocked := dependencies[key].blocked) and blocked.startswith(("dialogue_", "choice_")):
+        if (blocked := dependencies[key].blocked) and blocked.startswith(("dialogue_", "choice_", "catalog_turn_in_")):
             reasons[key] = blocked
             continue
         try:
@@ -541,8 +541,20 @@ def assemble(baseline, document, admissions, profiles):
         for key, route in dependencies.items()
         if route.fields.get("choose_branch") and not route.blocked
     }
+    completion_dialogues = frozenset(
+        key
+        for key in candidates
+        if dependencies[key].source == "catalog_turn_in_trigger" and not dependencies[key].blocked
+    )
     tables = MissionTables(
-        catalog, rows, details, actors, dialogue_events=dialogue_events, defeats=defeat_rows, choices=choices
+        catalog,
+        rows,
+        details,
+        actors,
+        dialogue_events=dialogue_events,
+        defeats=defeat_rows,
+        completion_dialogues=completion_dialogues,
+        choices=choices,
     )
     admitted, held = bind_chains(root, dependencies, goals, candidates, draft, scenes, quests.copy(), tables)
     reasons.update(held)

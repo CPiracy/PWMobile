@@ -10,6 +10,7 @@ from pydantic import Field, TypeAdapter, ValidationError, model_validator
 from pwm.config.base import Model, Name
 from pwm.config.mission_catalog import (
     localized_rows,
+    predecessor_links,
     profession_column,
     read_mission_contacts,
     read_mission_links,
@@ -17,7 +18,12 @@ from pwm.config.mission_catalog import (
     unconditional_predecessors,
 )
 from pwm.config.mission_choices import mounted_choice_routes
-from pwm.config.mission_dialogues import dialogue_event_npcs, mounted_dialogue_events
+from pwm.config.mission_dialogues import (
+    additional_conversation_checks,
+    dialogue_event_npcs,
+    dialogue_membership,
+    mounted_dialogue_events,
+)
 from pwm.config.mission_pickups import load_pickup_prerequisites
 from pwm.config.mission_training import training_contacts, training_route
 from pwm.config.mission_workshop import workshop_contact
@@ -190,8 +196,20 @@ class Dependencies(Model):
             or self.turn_in_trigger
         ):
             raise ValueError("A chosen successor requires only its declared mounted choice prerequisite")
-        if self.turn_in_trigger is not None and not self.prerequisite_id:
-            raise ValueError("A local completion trigger requires one explicit prerequisite")
+        if (
+            self.turn_in_trigger is not None
+            and not self.prerequisite_id
+            and (
+                len(self.automatic_from or ()) != 1
+                or self.automatic_from[0].column != "NextMisID0"
+                or self.client_steps
+                or self.branch
+                or self.prerequisite_alternatives
+                or self.open_at_npc
+                or self.open_at_delivery
+            )
+        ):
+            raise ValueError("A completion trigger requires one local prerequisite or one mounted primary link")
         if self.local_parents and (
             (self.prerequisite_id is not None and self.prerequisite_any_of is not None)
             or self.prerequisite_alternatives
@@ -550,6 +568,7 @@ class MissionTables:
     dialogue_events: frozenset[int] = frozenset()
     defeats: tuple | None = None
     choices: dict | None = None
+    completion_dialogues: frozenset[int] = frozenset()
 
 
 def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
@@ -676,6 +695,19 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         dialogue_events = dialogue_shapes & tables.dialogue_events
     else:
         dialogue_events = mounted_dialogue_events(root, catalog, event_fields, dialogue_ids)
+    linked_completions = {
+        key: rule.automatic_from[0].mission_id
+        for key, rule in selected.items()
+        if rule.turn_in_trigger and rule.automatic_from
+    }
+    if tables:
+        verified_completions = linked_completions.keys() & tables.completion_dialogues
+    else:
+        completion_fields = {key: rows[key] | placements[key] | triggers[key] for key in linked_completions}
+        verified_completions = (
+            linked_completions.keys()
+            - review_catalog_turn_in_dialogues(root, catalog, completion_fields, linked_completions).keys()
+        )
     contacts = {
         int(row[prefix + "NpcDataID"])
         for row in placements.values()
@@ -767,8 +799,9 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             or not inspection_at_target(placement)
             or int(row["ScriptID"]) > 0
             or int(row["EventTriggerID"]) > 0
+            or (rule.automatic_from and (rule.mission_id != key or key not in verified_completions))
         ):
-            raise ValueError(f"Incompatible local story trigger for mission {key}")
+            raise ValueError(f"Incompatible story completion trigger for mission {key}")
         automatic_dialogue = automatic and isinstance(rule.action, Speak)
         giverless = invitation_mode or automatic
         dialogue_event = (
@@ -1393,6 +1426,55 @@ def inspection_at_target(placement):
         )
         and all(float(placement[f"TarPos{axis}0"]) == float(placement[f"ComitPos{axis}"]) for axis in "XYZ")
     )
+
+
+def review_catalog_turn_in_dialogues(root, catalog, fields, approvals):
+    """Verify explicitly approved trigger-three assignments after a real server report.
+
+    Args:
+        root: Mounted numeric catalog.
+        catalog: Complete client flags and link graph.
+        fields: Source conditions and contact positions indexed by child mission ID.
+        approvals: Requested child-to-parent edges.
+
+    Returns:
+        Refusal reasons by child mission ID, excluding verified assignments.
+    """
+    if not approvals:
+        return {}
+    incoming = predecessor_links(catalog, approvals)
+    rejected, contacts = {}, {}
+    for key, parent in approvals.items():
+        row = fields[key]
+        if (
+            parent not in catalog
+            or catalog[parent][0]
+            or incoming[key] != {parent: ["NextMisID0"]}
+            or catalog[parent][1] != {"NextMisID0": key}
+        ):
+            rejected[key] = "catalog_turn_in_dependency"
+            continue
+        if (
+            catalog[key][0]
+            or catalog[key][2] != (3, 3)
+            or row["AutoAccept"] != "1"
+            or row["AutoComit"] != "0"
+            or row["AutoAcceptTrigerType"] != "3"
+            or any(int(row[name]) > 0 for name in ("ScriptID", "EventTriggerID", "LogicID1", "LogicID2"))
+            or any(int(row[name]) != 0 for name in ("AceptIsFly", "ComitIsFly", "TarPosIsFly0"))
+            or not inspection_at_target(row)
+            or not all(math.isfinite(float(row[f"ComitPos{axis}"])) for axis in "XYZ")
+            or all(float(row[f"ComitPos{axis}"]) == -1 for axis in "XYZ")
+        ):
+            rejected[key] = "catalog_turn_in_condition"
+            continue
+        contacts[key] = (int(row["ComitNpcDataID"]),)
+    membership = dialogue_membership(root, contacts)
+    rejected.update({key: "dialogue_condition" for key in contacts.keys() - membership})
+    rejected.update(
+        additional_conversation_checks(root, catalog, {key: contacts[key] for key in membership}, automatic=True)
+    )
+    return rejected
 
 
 def automatic_dialogue_visit(key, rule, placement, city, scenes, actors, resolved, parents, delivery, steps):

@@ -177,6 +177,38 @@ def additional_conversation_checks(root, catalog, contacts, *, automatic=False):
     return rejected
 
 
+def dialogue_membership(root, contacts):
+    """Return missions listed by every required NPC in all mounted languages."""
+    if not contacts:
+        return set()
+    directory = root / "UpdateResPackage/ResData"
+    languages = {path.parent.parent for path in directory.glob("*/Table/MisBase_JD.txt")}
+    if not languages or any(
+        {path.parent.parent for path in directory.glob(f"*/Table/{table}_JD.txt")} != languages
+        for table in ("MisDictionary", "NpcAttr", "NpcDialog")
+    ):
+        raise ValueError("Missing or inconsistent dialogue catalog languages")
+    actors = localized_rows(
+        root,
+        "NpcAttr",
+        {npc for npcs in contacts.values() for npc in npcs},
+        ("DialogID",),
+        optional=True,
+        canonical_integers=True,
+    )
+    dialogue_ids = {int(row["DialogID"]) for row in actors.values() if int(row["DialogID"]) > 0}
+    dialogs = (
+        localized_rows(root, "NpcDialog", dialogue_ids, _DIALOGUE_COLUMNS, optional=True, canonical_integers=True)
+        if dialogue_ids
+        else {}
+    )
+    return {
+        key
+        for key, npcs in contacts.items()
+        if all(npc in actors and str(key) in dialogs.get(int(actors[npc]["DialogID"]), {}).values() for npc in npcs)
+    }
+
+
 def review_dialogue_events(root, catalog, fields, candidates):
     """Verify NPC-to-dialogue membership for all candidate self-events together.
 
@@ -202,32 +234,8 @@ def review_dialogue_events(root, catalog, fields, candidates):
     rejected = {key: "dialogue_condition" for key in candidates if key not in contacts}
     if not contacts:
         return rejected
-    directory = root / "UpdateResPackage/ResData"
-    languages = {path.parent.parent for path in directory.glob("*/Table/MisBase_JD.txt")}
-    if not languages or any(
-        {path.parent.parent for path in directory.glob(f"*/Table/{table}_JD.txt")} != languages
-        for table in ("MisDictionary", "NpcAttr", "NpcDialog")
-    ):
-        raise ValueError("Missing or inconsistent dialogue catalog languages")
-    actors = localized_rows(
-        root,
-        "NpcAttr",
-        {npc for npcs in contacts.values() for npc in npcs},
-        ("DialogID",),
-        optional=True,
-        canonical_integers=True,
-    )
-    dialogue_ids = {int(row["DialogID"]) for row in actors.values() if int(row["DialogID"]) > 0}
-    dialogs = (
-        localized_rows(root, "NpcDialog", dialogue_ids, _DIALOGUE_COLUMNS, optional=True, canonical_integers=True)
-        if dialogue_ids
-        else {}
-    )
-    for key, npcs in contacts.items():
-        if any(
-            npc not in actors or str(key) not in dialogs.get(int(actors[npc]["DialogID"]), {}).values() for npc in npcs
-        ):
-            rejected[key] = "dialogue_condition"
+    verified = dialogue_membership(root, contacts)
+    rejected.update({key: "dialogue_condition" for key in contacts.keys() - verified})
     expanded = {
         key: npcs
         for key, npcs in contacts.items()

@@ -13,7 +13,7 @@ from pwm.config.base import Model, Name
 from pwm.config.mission_catalog import localized_rows, predecessor_links, profession_column
 from pwm.config.mission_choices import mounted_choice_routes
 from pwm.config.mission_dialogues import review_dialogue_events
-from pwm.config.mission_rules import PickupCounts, travels_with_reporter
+from pwm.config.mission_rules import PickupCounts, review_catalog_turn_in_dialogues, travels_with_reporter
 from pwm.config.mission_training import training_route, training_script
 from pwm.config.open_defeats import OpenDefeatPolicy
 from pwm.config.profile_fields import Count, Id, IdKey
@@ -48,6 +48,7 @@ class Admissions(Model):
     independent: DistinctMissionIds = Field(default_factory=list)
     dialogue_events: DistinctMissionIds = Field(default_factory=list)
     choices: DistinctMissionIds = Field(default_factory=list)
+    catalog_turn_in_triggers: dict[IdKey, Id] = Field(default_factory=dict)
     professions: dict[Name, Count] = Field(default_factory=dict)
     conditions: dict[IdKey, Offer] = Field(default_factory=dict)
     pickups: dict[IdKey, PickupCounts] = Field(default_factory=dict)
@@ -123,6 +124,18 @@ class Admissions(Model):
                 for child_id in current.choose_branch.successors
             ):
                 raise ValueError(f"Local choice approval conflicts with existing mission {key}")
+        catalog_triggers = {}
+        for key, parent in self.catalog_turn_in_triggers.items():
+            current = offers.get(key)
+            if current is None:
+                catalog_triggers[key] = parent
+            elif not (
+                current.turn_in_trigger == 3
+                and len(current.automatic_from or ()) == 1
+                and current.automatic_from[0].mission_id == parent
+                and current.automatic_from[0].column == "NextMisID0"
+            ):
+                raise ValueError(f"Catalog completion approval conflicts with existing mission {key}")
         if self.open_defeats is not None:
             for key, pair in self.open_defeats.mission_types.items():
                 if (current := offers.get(key)) is not None and (
@@ -137,6 +150,7 @@ class Admissions(Model):
                 "practice": practice,
                 "dialogue_events": dialogues,
                 "choices": choices,
+                "catalog_turn_in_triggers": catalog_triggers,
             }
         )
 
@@ -276,6 +290,14 @@ def resolve_routes(catalog, rows, policy, configured, *, root=None, steps=None):
         raise ValueError("Choice approvals require linked pending missions and mounted menu evidence")
     verified_choices = mounted_choice_routes(root, catalog, rows, choice_ids)
     chosen_successors = {child: key for key, successors in verified_choices.items() for child in successors}
+    approved_triggers = {int(key): parent for key, parent in policy.catalog_turn_in_triggers.items()}
+    if approved_triggers.keys() - rows.keys() or approved_triggers.keys() & (
+        roots | dialogue_ids | choice_ids | set(map(int, policy.conditions.keys() | policy.practice.keys()))
+    ):
+        raise ValueError("Catalog completion approvals require pending, exclusively selected missions")
+    if approved_triggers and root is None:
+        raise ValueError("Catalog completion approvals require mounted catalog evidence")
+    trigger_rejections = review_catalog_turn_in_dialogues(root, catalog, rows, approved_triggers)
     server = set(configured) | rows.keys()
     bridges = client_routes(catalog, server, rows)
     if any(
@@ -287,6 +309,19 @@ def resolve_routes(catalog, rows, policy, configured, *, root=None, steps=None):
     routes, auto_targets = {}, defaultdict(set)
     for key in sorted(rows):
         route = catalog_route(key, incoming[key], catalog, bridges.get(key), professions, rows[key])
+        if key in approved_triggers:
+            if key in trigger_rejections:
+                route = replace(route, blocked=trigger_rejections[key])
+            else:
+                parent = approved_triggers[key]
+                route = Route(
+                    "catalog_turn_in_trigger",
+                    (parent,),
+                    {
+                        "automatic_from": [{"mission_id": parent, "column": "NextMisID0"}],
+                        "turn_in_trigger": 3,
+                    },
+                )
         if (
             policy.travel_with_reporter
             and route.source == "direct"
@@ -403,7 +438,7 @@ def resolve_routes(catalog, rows, policy, configured, *, root=None, steps=None):
                 route = replace(route, fields=route.fields | {"event_id": key, "dialogue_event": True})
         if route.source == "root" and key not in roots and not route.blocked:
             route = replace(route, blocked="unapproved_entry")
-        if route.fields.get("turn_in_trigger"):
+        if route.fields.get("turn_in_trigger") and route.fields.get("prerequisite_id"):
             auto_targets[route.fields["prerequisite_id"]].add(key)
         for edge in route.fields.get("automatic_from", ()):
             auto_targets[edge["mission_id"]].add(key)

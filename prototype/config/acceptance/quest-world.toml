@@ -1,0 +1,9 @@
+# Additional mounted copies required by the reviewed quest playtest.
+# Layout paths are relative to this document.
+layouts = ["fishing-copy.toml", "arrival-copy.toml"]
+
+# Allow the authored mount tutorials in the original starter cities.
+[mount_min_level]
+"38" = 1
+"91" = 1
+"11" = 1

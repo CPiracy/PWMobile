@@ -1,0 +1,295 @@
+#!/usr/bin/env python3
+"""Assemble reviewed quest rules and mounted copy layouts into two launch documents."""
+
+import argparse
+import os
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Annotated
+
+import tomlkit
+from prepare_mounted_copy_scene import copy_scene_profile
+from pydantic import Field
+
+from pwm.config.base import Model, Name, read_profile_document
+from pwm.config.documents import ConfigFiles
+from pwm.config.mission_catalog import read_mission_server_rows
+from pwm.config.mission_rules import read_mission_rules, select_mission_rules
+from pwm.config.profile_fields import Id, IdKey
+from pwm.config.scenario import argument_name, resolve_scenario
+from pwm.config.starter_missions import fixed_reward, mission_documents
+
+
+class WorldPlan(Model):
+    """Choose local copy layouts and explicit mount admission levels."""
+
+    layouts: Annotated[list[Name], Field(min_length=1)]
+    mount_min_level: dict[IdKey, Id]
+
+
+def reference(path, destination):
+    """Represent a resolved local reference relative to the generated document.
+
+    Args:
+        path: Resolved referenced file or directory.
+        destination: Directory owning the generated document.
+
+    Returns:
+        Relative reference when the paths share a filesystem, otherwise an absolute path.
+    """
+    try:
+        return os.path.relpath(path, destination)
+    except ValueError:
+        return str(path)
+
+
+def rebased_reference(original, resolved, destination):
+    """Keep authored absolute references and rebase relative ones.
+
+    Args:
+        original: Original reference in its owning document.
+        resolved: Reference resolved by the scenario reader.
+        destination: Directory owning the generated document.
+
+    Returns:
+        A reference to the same input from the new location.
+    """
+    if Path(original).is_absolute():
+        return str(resolved)
+    return reference(resolved, destination)
+
+
+def rebase_scene(scene, resolved, destination):
+    """Relocate nested terrain references while preserving the scene table.
+
+    Args:
+        scene: Editable TOML scene table.
+        resolved: Scene with terrain references resolved by the scenario reader.
+        destination: Directory owning the generated document.
+    """
+    for field in ("ground_poles", "ground_mesh"):
+        value = scene.get(field)
+        if isinstance(value, str):
+            scene[field] = rebased_reference(value, resolved[field], destination)
+        elif isinstance(value, list):
+            scene[field] = [
+                rebased_reference(original, path, destination)
+                for original, path in zip(value, resolved[field], strict=True)
+            ]
+
+
+def relocate_document(source, destination):
+    """Move the document's path references without rebuilding its TOML structure.
+
+    Args:
+        source: Source map or mission document.
+        destination: Directory owning the generated document.
+
+    Returns:
+        Editable TOML with references resolved against their original owner.
+    """
+    document = tomlkit.parse(source.read_text(encoding="utf-8"))
+    arguments = resolve_scenario(ConfigFiles.load([source]))
+    scenario = document.get("scenario", {})
+    for key, value in scenario.get("inputs", {}).items():
+        resolved = arguments[argument_name(key)]
+        if isinstance(value, str):
+            scenario["inputs"][key] = rebased_reference(value, resolved, destination)
+        else:
+            scenario["inputs"][key] = [
+                rebased_reference(original, path, destination) for original, path in zip(value, resolved, strict=True)
+            ]
+    profiles = scenario.get("profiles", {})
+    for key, profile in profiles.items():
+        resolved = arguments[argument_name(key)]
+        if isinstance(profile, str):
+            profiles[key] = rebased_reference(profile, resolved, destination)
+        elif key == "extra_scene":
+            for index, value in enumerate(profile):
+                if isinstance(value, str):
+                    profile[index] = rebased_reference(value, resolved[index], destination)
+                else:
+                    rebase_scene(value, resolved[index], destination)
+        elif key == "quest" and isinstance(profile, list) and all(isinstance(item, str) for item in profile):
+            profiles[key] = [
+                rebased_reference(original, path, destination) for original, path in zip(profile, resolved, strict=True)
+            ]
+        elif key in ("scene", "home_scene"):
+            rebase_scene(profile, resolved, destination)
+        elif key == "bigworld_chat" and isinstance(profile.get("relay_directory"), str):
+            profile["relay_directory"] = rebased_reference(
+                profile["relay_directory"], resolved["relay_directory"], destination
+            )
+    return document
+
+
+def path_list(paths):
+    """Normalize a single local reference or a list of references.
+
+    Args:
+        paths: Optional path or collection returned by the scenario reader.
+
+    Returns:
+        Ordered paths suitable for the existing rule and reward readers.
+    """
+    if paths is None:
+        return []
+    return paths if isinstance(paths, list) else [paths]
+
+
+def reviewed_inputs(root, arguments, review_dir):
+    """Validate the compiled rule selections and fixed reward references.
+
+    Args:
+        root: Mounted numeric catalog root.
+        arguments: Resolved base scenario inputs.
+        review_dir: Existing directory produced by the quest balance compiler.
+
+    Returns:
+        The validated rule and reward file paths.
+
+    Raises:
+        ValueError: A reviewed selector or reward is missing, ambiguous or invalid.
+    """
+    rules = review_dir / "rules.toml"
+    rewards = review_dir / "rewards.toml"
+    selected_rules = read_mission_rules(rules)
+    read_mission_rules([*path_list(arguments.get("game_mission_rules")), rules])
+    rows = read_mission_server_rows(root)
+    selected = select_mission_rules(rows, selected_rules)
+    prices = {}
+    for path, entries in mission_documents(
+        [*path_list(arguments.get("game_starter_rewards")), rewards], section="rewards"
+    ):
+        if not isinstance(entries, dict):
+            raise ValueError(f"{path}: Expected fixed rewards keyed by bonus ID")
+        for key, reward in entries.items():
+            if not key.isdecimal() or int(key) <= 0 or str(int(key)) in prices:
+                raise ValueError(f"{path}: Invalid or duplicate bonus reference {key}")
+            prices[str(int(key))] = reward
+    for key, rule in selected.items():
+        if rule.fallback_reward is None:
+            fixed_reward(prices, rows[key], key)
+        elif int(rows[key]["BonusID"]) > 0:
+            raise ValueError(f"Fallback reward conflicts with bonus reference for mission {key}")
+    return rules, rewards
+
+
+def prepare_map_scenes(document, world, world_path, root, arguments, destination):
+    """Apply mount admission and generate the requested mounted copy profiles.
+
+    Args:
+        document: Editable map TOML.
+        world: Validated world preparation plan.
+        world_path: Owner of the relative copy layouts.
+        root: Mounted catalog root.
+        arguments: Resolved original scenario settings for existing scene references.
+        destination: Directory owning the generated map document.
+
+    Raises:
+        ValueError: A scene, mount rule or copy layout is missing or repeated.
+    """
+    profiles = document.get("scenario", {}).get("profiles", {})
+    if "scene" not in profiles:
+        raise ValueError("Map document requires a primary scene")
+    existing = {}
+    for scene, resolved in zip(
+        [profiles["scene"], *profiles.get("extra_scene", [])],
+        [arguments["game_scene"], *arguments.get("game_extra_scene", [])],
+        strict=True,
+    ):
+        profile = scene if isinstance(scene, Mapping) else read_profile_document(resolved)
+        class_id = profile["class_id"]
+        if class_id in existing:
+            raise ValueError(f"Duplicate scene class {class_id}")
+        existing[class_id] = scene
+    for key, level in world.mount_min_level.items():
+        scene = existing.get(int(key))
+        if not isinstance(scene, Mapping):
+            raise ValueError(f"Mount level requires an existing inline scene {key}")
+        scene["mount_min_level"] = level
+    if "extra_scene" not in profiles:
+        profiles["extra_scene"] = tomlkit.aot()
+    for name in world.layouts:
+        layout = (world_path.parent / name).resolve()
+        profile = copy_scene_profile(root, read_profile_document(layout))
+        profile["ground_poles"] = reference(Path(profile["ground_poles"]), destination)
+        class_id = profile["class_id"]
+        if class_id in existing:
+            raise ValueError(f"Duplicate scene class {class_id}")
+        existing[class_id] = profile
+        profiles["extra_scene"].append(tomlkit.item(profile))
+
+
+def prepare_world(maps, missions, world_path, review_dir, output_dir):
+    """Assemble two new launch documents while retaining every original input.
+
+    Args:
+        maps: Existing map scenario document.
+        missions: Existing mission scenario document.
+        world_path: World plan containing copy layouts and mount levels.
+        review_dir: Directory containing compiled reviewed rules and rewards.
+        output_dir: Destination for the two generated TOML documents.
+
+    Raises:
+        ValueError: An input, reviewed reference or requested scene is invalid.
+        OSError: Either output cannot be created without replacing an existing file.
+    """
+    maps, missions, world_path, review_dir, output_dir = (
+        path.resolve() for path in (maps, missions, world_path, review_dir, output_dir)
+    )
+    destinations = [output_dir / "maps.toml", output_dir / "lab-missions.toml"]
+    if any(path.exists() or path.is_symlink() for path in destinations):
+        raise ValueError("Both generated profile paths must be new")
+    arguments = resolve_scenario(ConfigFiles.load([maps, missions]))
+    root = arguments.get("game_profession_cdn_root")
+    if root is None:
+        raise ValueError("Map scenario requires a mounted profession CDN root")
+    if output_dir.is_relative_to(root):
+        raise ValueError("Write generated profiles outside the mounted resource tree")
+    world = WorldPlan.model_validate(read_profile_document(world_path))
+    rules, rewards = reviewed_inputs(root, arguments, review_dir)
+    map_document = relocate_document(maps, output_dir)
+    mission_document = relocate_document(missions, output_dir)
+    prepare_map_scenes(map_document, world, world_path, root, arguments, output_dir)
+    scenario = mission_document.setdefault("scenario", tomlkit.table())
+    inputs = scenario.setdefault("inputs", tomlkit.table())
+    for key, path in (("mission_rules", rules), ("starter_rewards", rewards)):
+        previous = inputs.get(key, [])
+        inputs[key] = [*([previous] if isinstance(previous, str) else previous), reference(path, output_dir)]
+    contents = [map_document.as_string(), mission_document.as_string()]
+    output_dir.mkdir(parents=True, exist_ok=True)
+    created = []
+    try:
+        for path, content in zip(destinations, contents, strict=True):
+            with path.open("x", encoding="utf-8") as file:
+                created.append(path)
+                file.write(content)
+        resolve_scenario(ConfigFiles.load(destinations))
+    except (OSError, ValueError):
+        for path in created:
+            path.unlink()
+        raise
+
+
+def main(argv=None):
+    """Create the two launch profiles using local mounted content and a reviewed draft.
+
+    Args:
+        argv: Optional command-line arguments.
+    """
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--maps", type=Path, required=True, help="Base map TOML document")
+    parser.add_argument("--missions", type=Path, required=True, help="Base mission TOML document")
+    parser.add_argument("--world", type=Path, required=True, help="Authored quest world layout TOML")
+    parser.add_argument("--review-dir", type=Path, required=True, help="Directory with compiled rules and rewards TOML")
+    parser.add_argument("--output-dir", type=Path, required=True, help="Destination for generated launch documents")
+    args = parser.parse_args(argv)
+    try:
+        prepare_world(args.maps, args.missions, args.world, args.review_dir, args.output_dir)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    main()

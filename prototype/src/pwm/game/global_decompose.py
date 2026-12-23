@@ -36,9 +36,11 @@ def resolve_decomposition(bag, rules):
     if bag is None:
         raise ValueError("craft.decompose requires a table-backed bag")
     protected = set(bag.equipment)
-    for rule in (bag.container, bag.refinement, bag.gem_socket, bag.reward_box):
+    for rule in (bag.container, bag.gem_socket, bag.reward_box):
         if rule is not None:
             protected.add(rule.item_id)
+    if bag.refinement is not None:
+        protected.update(bag.refinement.eligible_item_ids)
     inputs = {
         item_id: item.decompose_id
         for item_id, item in bag.items.items()

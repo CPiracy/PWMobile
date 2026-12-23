@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from pwm.config.base import Model
 from pwm.config.profile_fields import Balance, Count, Id, IdKey, Pair
@@ -73,7 +73,8 @@ class RefinementStep(Model):
 class Refinement(RefinementStep):
     """Backpack refinement costs and optional NPC requirements."""
 
-    item_id: Id
+    item_id: Id | None = None
+    item_ids: Annotated[list[Id], Field(min_length=1)] | None = None
     material_id: Id
     npc_data_id: Id | None = None
     npc_radius: Id | None = None
@@ -81,6 +82,22 @@ class Refinement(RefinementStep):
     allow_transfer: bool | None = None
     allow_auto: bool | None = None
     physical_attack_bonus_by_rank: list[Count] | None = None
+
+    @model_validator(mode="after")
+    def distinct_targets(self):
+        """Require one singular or grouped target selection.
+
+        Returns:
+            The validated refinement profile.
+
+        Raises:
+            ValueError: Target declarations are missing, ambiguous or repeated.
+        """
+        if (self.item_id is None) == (self.item_ids is None):
+            raise ValueError("Refinement requires exactly one target selection")
+        if self.item_ids is not None and len(set(self.item_ids)) != len(self.item_ids):
+            raise ValueError("Refinement targets must be distinct")
+        return self
 
 
 class GemSocket(Model):

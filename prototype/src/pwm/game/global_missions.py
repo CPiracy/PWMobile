@@ -6,6 +6,7 @@ from math import dist
 from time import time
 
 from pwm.db import missions as mission_store
+from pwm.db.errors import IntegrityError
 from pwm.db.missions import ACCEPTED, COMPLETED, TURNED_IN
 from pwm.db.missions import MISSION_SCHEMA as MISSION_SCHEMA
 from pwm.db.missions import current_copy_event as current_copy_event
@@ -263,6 +264,14 @@ class MissionMountRide:
 
 
 @dataclass(frozen=True)
+class MissionRefineGear:
+    """Eligible equipment alternatives and the required new refinement rank."""
+
+    item_ids: tuple[int, ...]
+    level: int
+
+
+@dataclass(frozen=True)
 class MissionProfile:
     scene_class: int
     mission_id: int
@@ -302,6 +311,7 @@ class MissionProfile:
     turn_in_on_defeat: bool = False
     arrival_report: bool = False
     transfer_profession: int | None = None
+    refine_gear: MissionRefineGear | None = None
 
     @property
     def arrival_continuation(self):
@@ -450,6 +460,38 @@ class MissionProfile:
             and self.prerequisite_met(database, role["id"])
             and self.advance(database, role["id"], ACCEPTED, COMPLETED)
         )
+
+    def complete_refinement_objective(self, database, role, item_id, previous_level, level):
+        """Credit a qualifying rank increase in the caller's refinement transaction.
+
+        Args:
+            database: Write transaction containing the equipment and mission updates.
+            role: Stored character snapshot in the same transaction.
+            item_id: Catalog item ID of the upgraded equipment.
+            previous_level: Rank before the refinement order.
+            level: Successfully saved rank after the order.
+
+        Returns:
+            Whether the objective newly completed.
+
+        Raises:
+            IntegrityError: A qualifying accepted objective could not advance.
+        """
+        target = self.refine_gear
+        role_id = role["id"]
+        if (
+            target is None
+            or not role["hp"]
+            or role["scene_class"] != self.scene_class
+            or item_id not in target.item_ids
+            or not previous_level < target.level <= level
+            or mission_stage(database, role_id, self.mission_id) != ACCEPTED
+            or not self.prerequisite_met(database, role_id)
+        ):
+            return False
+        if not self.advance(database, role_id, ACCEPTED, COMPLETED):
+            raise IntegrityError("Could not complete the refinement objective")
+        return True
 
     def credit_defeat(self, database, role_id):
         """Apply progress for one qualifying defeat up to the configured objective.
@@ -1147,6 +1189,7 @@ def parse_mission(profile, previous_mission_id):
     pay_silver = None
     reach_level = None
     mount_ride = None
+    refine_gear = None
     speak = False
     visit_before_speech = None
     destination_on_arrival = None
@@ -1296,6 +1339,19 @@ def parse_mission(profile, previous_mission_id):
             ):
                 raise ValueError("A speaking waypoint requires an automatic prerequisite and a valid area")
             visit_before_speech = parse_area(visit["position"], visit["radius"])
+    elif action.keys() == {"refine_gear"}:
+        values = action["refine_gear"]
+        if (
+            not isinstance(values, dict)
+            or values.keys() != {"item_ids", "level"}
+            or not isinstance(values["item_ids"], list)
+            or not values["item_ids"]
+            or not all(map(positive_item_integer, values["item_ids"]))
+            or len(set(values["item_ids"])) != len(values["item_ids"])
+            or not positive_item_integer(values["level"])
+        ):
+            raise ValueError("A refinement objective requires distinct item IDs and a positive rank")
+        refine_gear = MissionRefineGear(tuple(values["item_ids"]), values["level"])
     elif action.keys() == {"reach_level"}:
         reach_level = action["reach_level"]
         if not positive_item_integer(reach_level):
@@ -1485,4 +1541,5 @@ def parse_mission(profile, previous_mission_id):
         prerequisite_any_of=tuple(alternatives),
         excluded_missions=tuple(excluded_missions),
         mount_ride=mount_ride,
+        refine_gear=refine_gear,
     )

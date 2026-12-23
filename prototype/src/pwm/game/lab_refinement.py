@@ -93,19 +93,22 @@ def move_refinement(database, role_id, source_guid, destination_guid, rule):
         destination_guid: GUID of the distinct unranked item.
         rule: Authored refinement profile supplying the eligible item ID.
     Returns:
-        The rank saved on the destination item.
+        The catalog item ID and rank saved on the destination item.
     Raises:
         local_rules.RuleError: The items or ranks are ineligible.
         IntegrityError: The rank write was skipped.
     """
-    ranks = refinement.transfer_candidates(database, role_id, rule.item_id, source_guid, destination_guid)
+    item = refinement.owned_item(database, role_id, destination_guid, BACKPACK, EQUIPMENT_PACK)
+    require(item is not None and item[2] in rule.eligible_item_ids, "refinement_item_unavailable", 404)
+    item_id = item[2]
+    ranks = refinement.transfer_candidates(database, role_id, item_id, source_guid, destination_guid)
     require(ranks.keys() == {source_guid, destination_guid}, "refinement_item_unavailable", 404)
     level = ranks[source_guid]
     require(level is not None, "refinement_source_unranked")
     require(ranks[destination_guid] is None, "refinement_destination_ranked")
 
     refinement.move_rank(database, source_guid, destination_guid)
-    return level
+    return item_id, level
 
 
 def transfer_refinement(database, role_id, source_guid, destination_guid, rule, request_id):
@@ -136,8 +139,8 @@ def transfer_refinement(database, role_id, source_guid, destination_guid, rule, 
         require(receipt[0] == command, "request_id_reused")
         return json.loads(receipt[1])
 
-    level = move_refinement(database, role_id, source_guid, destination_guid, rule)
-    result = {"source_guid": source_guid, "destination_guid": destination_guid, "item_id": rule.item_id, "level": level}
+    item_id, level = move_refinement(database, role_id, source_guid, destination_guid, rule)
+    result = {"source_guid": source_guid, "destination_guid": destination_guid, "item_id": item_id, "level": level}
     save_receipt(database, role_id, key, command, json.dumps(result))
     return result
 
@@ -159,7 +162,7 @@ def refinement_state(database, role, guid, rule, *, improve=False, request=None)
 
     Returns:
         The refinement state, changed material slots, and newly upgraded item
-        as a pack ID, slot, and stack tuple, or None if no upgrade was made.
+        as a pack ID, slot, stack and prior rank, or None if no upgrade was made.
 
     Raises:
         local_rules.RuleError: The item or upgrade requirements are unavailable.
@@ -168,12 +171,16 @@ def refinement_state(database, role, guid, rule, *, improve=False, request=None)
     require(0 < guid <= MAX_BAG_GUID, "invalid_refinement_guid", 400)
     role_id = role["id"]
     item = refinement.owned_item(database, role_id, guid, BACKPACK, EQUIPMENT_PACK)
-    require(item is not None and tuple(item)[2:5] == (rule.item_id, 1, 1), "refinement_item_unavailable", 404)
+    require(
+        item is not None and item[2] in rule.eligible_item_ids and tuple(item)[3:5] == (1, 1),
+        "refinement_item_unavailable",
+        404,
+    )
     pack, target_slot, item_id, bound, quantity, rank = item
     if request is not None:
         require(pack == request.pack, "refinement_item_unavailable", 404)
     level = rank or 0
-    state = {"guid": guid, "item_id": rule.item_id, "level": level}
+    state = {"guid": guid, "item_id": item_id, "level": level}
     if not improve or level >= 1 + len(rule.ladder):
         return state, {}, None
 
@@ -194,7 +201,11 @@ def refinement_state(database, role, guid, rule, *, improve=False, request=None)
         if not remaining:
             break
     refinement.save_next_level(database, guid, level)
-    return state | {"level": level + 1}, changes, (pack, target_slot, Stack(item_id, guid, bool(bound), quantity))
+    return (
+        state | {"level": level + 1},
+        changes,
+        (pack, target_slot, Stack(item_id, guid, bool(bound), quantity), level),
+    )
 
 
 def refine_automatically(database, role, guid, rule, target_level, request_id):
@@ -229,6 +240,7 @@ def refine_automatically(database, role, guid, rule, target_level, request_id):
     require(rule.allow_auto, "refinement_auto_unavailable", 404)
     require(1 <= target_level <= 1 + len(rule.ladder), "invalid_refinement_target_level", 400)
     state, changes, upgraded = refinement_state(database, role, guid, rule)
+    previous_level = state["level"]
     reason = "target_reached"
     while state["level"] < target_level:
         try:
@@ -241,5 +253,7 @@ def refine_automatically(database, role, guid, rule, target_level, request_id):
         changes.update(consumed)
 
     result = state | {"target_level": target_level, "stop_reason": reason}
+    if upgraded is not None:
+        upgraded = (*upgraded[:3], previous_level)
     save_receipt(database, role_id, key, command, json.dumps(result))
     return result, changes, upgraded

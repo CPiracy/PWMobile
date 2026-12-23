@@ -7,6 +7,7 @@ import struct
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from dataclasses import replace
 from functools import partial
 from threading import Lock
 from time import monotonic, sleep
@@ -24,10 +25,12 @@ from pwm.config.mission_catalog import localized_rows, read_mission_server_rows
 from pwm.config.mission_rules import read_mission_rules, select_mission_rules
 from pwm.db import combat as combat_store
 from pwm.db import missions as mission_store
+from pwm.db.refinement import refinement_levels
 from pwm.db.titles import load_titles
 from pwm.game.global_combat import SKILL_FINISH, TARGET_HP, USE_SKILL
+from pwm.game.global_equipment import EQUIPMENT_PACK, load_equipment
 from pwm.game.global_game import LEAVE_COPY_SCENE
-from pwm.game.global_inventory import USE_ITEM, load_bag
+from pwm.game.global_inventory import BACKPACK, UPDATE_ITEM, USE_ITEM, load_bag
 from pwm.game.global_missions import (
     MISSION_ABANDON,
     MISSION_ABANDON_RESULT,
@@ -49,6 +52,7 @@ from pwm.game.global_mount_skins import (
     load_mount_skins,
 )
 from pwm.game.global_shop import SILVER_COIN, wallet_balance
+from pwm.game.lab_refinement import REFINE_EQUIPMENT, REFINE_RESULT
 
 
 def leaves_source_scene(mission):
@@ -140,6 +144,110 @@ def next_continuation(state, by_parent, missions, pending, considered, *, comple
     assert available, (state, "pending branches unavailable in current scene", pending)
     index = min(available, key=lambda offset: leaves_source_scene(pending[offset]))
     return pending.pop(index), denied
+
+
+def complete_refinement(client, state, mission, web, game, walk_area):
+    """Raise one earned equipment item's rank by one using its material stack.
+
+    Use a real native request at the authored refiner. Observe the result,
+    material and equipment updates and mission completion in that order. Check
+    the exact persisted inventory change independently of the wire result.
+
+    Args:
+        client: Connected character with the accepted refinement objective.
+        state: Current persisted role checkpoint.
+        mission: Authored refinement mission.
+        web: Test world containing the character and mission state.
+        game: Game listener supplying its authored equipment rule and maps.
+        walk_area: Checked navigation function for the current connection.
+
+    Returns:
+        Confirmed position and the item ID, GUID and rank of the refined gear.
+
+    Raises:
+        AssertionError: The role lacks the earned items or required level,
+            the profile does not support a one-material step, or the native
+            response or persisted state is incorrect.
+    """
+    account, role, _, saved, _, _ = state
+    goal = mission.refine_gear
+    rule = game.bag.refinement if game.bag is not None else None
+    assert rule is not None and rule.npc_data_id is not None, (state, mission.mission_id, "missing refinement rule")
+    assert 1 <= goal.level <= len(rule.ladder) + 1, (state, mission.mission_id, goal.level)
+    step = rule if goal.level == 1 else rule.ladder[goal.level - 2]
+    assert step.material_quantity == 1, (state, mission.mission_id, step.material_quantity)
+    assert game.role(account, role)["level"] >= step.min_level, (state, mission.mission_id, step.min_level)
+    with web.transaction() as database:
+        bag = load_bag(database, role)
+        equipped = load_equipment(database, role)
+        ranks = {
+            guid: rank
+            for item_id in rule.eligible_item_ids
+            for guid, rank in refinement_levels(database, role, item_id).items()
+        }
+        assert mission_store.mission_stage(database, role, mission.mission_id) == mission_store.ACCEPTED, state
+    target = next(
+        (
+            (pack, slot, stack)
+            for pack, slots in ((EQUIPMENT_PACK, equipped), (BACKPACK, bag))
+            for slot, stack in slots.items()
+            if stack.item_id in goal.item_ids
+            and stack.item_id in rule.eligible_item_ids
+            and stack.item_id in game.bag.equipment
+            and stack.bound
+            and stack.quantity == 1
+            and ranks.get(stack.guid, 0) == goal.level - 1
+        ),
+        None,
+    )
+    assert target is not None, (state, mission.mission_id, "missing earned eligible gear", goal.item_ids)
+    pack, gear_slot, gear = target
+    material = next(((slot, stack) for slot, stack in bag.items() if stack.item_id == rule.material_id), None)
+    assert material is not None, (state, mission.mission_id, "missing earned refinement material", rule.material_id)
+    material_slot, stone = material
+    scene = game.scenes[mission.scene_class]
+    refiners = [npc for npc in scene.npcs if npc.data_id == rule.npc_data_id]
+    assert refiners, (state, mission.mission_id, "missing refiner", scene.class_id, rule.npc_data_id)
+    npc = min(refiners, key=lambda actor: math.dist(saved, actor.position))
+    saved = walk_area(client, state, scene, saved, MissionArea(npc.position, min(0.9, rule.npc_radius)))
+    assert math.dist(saved, npc.position) <= rule.npc_radius, (state, mission.mission_id, saved)
+    client.send(
+        REFINE_EQUIPMENT,
+        integer(1, pack) + integer(2, gear.guid) + integer(3, stone.guid) + integer(7, npc.server_id),
+    )
+    assert wait_for(client, REFINE_RESULT) == {1: 1, 2: goal.level}, state
+    updates = {}
+    for _ in range(2):
+        update = wait_for(client, UPDATE_ITEM)
+        updates[update[1], update[2]] = dict(scalar_fields(update[3]))
+    gear_update = updates[pack, gear_slot]
+    assert {field: gear_update[field] for field in (1, 2, 3, 4, 14)} == {
+        1: gear.item_id,
+        2: gear.guid,
+        3: 1,
+        4: 1,
+        14: goal.level,
+    }, state
+    material_update = updates[BACKPACK, material_slot]
+    if stone.quantity == 1:
+        expected = {1: 2**64 - 1, 2: 0, 3: 0, 4: 0}
+        del bag[material_slot]
+    else:
+        expected = {1: stone.item_id, 2: stone.guid, 3: int(stone.bound), 4: stone.quantity - 1}
+        bag[material_slot] = replace(stone, quantity=stone.quantity - 1)
+    assert {field: material_update[field] for field in expected} == expected, state
+    assert wait_for(client, MISSION_STATE) == {1: mission.mission_id, 2: 0, 3: 2}, state
+    with web.transaction() as database:
+        assert load_bag(database, role) == bag, state
+        assert load_equipment(database, role) == equipped, state
+        ranks[gear.guid] = goal.level
+        assert {
+            guid: rank
+            for item_id in rule.eligible_item_ids
+            for guid, rank in refinement_levels(database, role, item_id).items()
+        } == ranks, state
+        assert mission_store.mission_stage(database, role, mission.mission_id) == mission_store.COMPLETED, state
+    return saved, (gear.item_id, gear.guid, goal.level)
 
 
 def entry_updates(client, command):
@@ -361,6 +469,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
     case = fixture.GlobalGameTest()
     case.database = tmp_path / "starts.sqlite3"
     starter_holdings = {}
+    refined_items = {}
 
     serve = partial(serve_profile, profile, case.database, accounts, clock=clock)
 
@@ -547,6 +656,8 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
         persisted = game.role(account, role)
         check_experience(before, persisted, mission)
         assert (persisted["skill_soul"] or 0) == (before["skill_soul"] or 0) + mission.skill_soul, state
+        if mission.refine_gear is not None and mission.items:
+            items[game.bag.refinement.material_id] -= 1
         for item, amount in mission.items:
             items[item] += amount
         if mission.title_id is not None:
@@ -1210,6 +1321,10 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                 saved, deadline = complete_story_copy(client, state, mission, scene)
             elif mission.copy_scene:
                 saved, deadline = defeat_copy_targets(client, state, mission, scene)
+            elif mission.refine_gear is not None:
+                saved, refined = complete_refinement(client, state, mission, web, game, walk_area)
+                item_id, guid, rank = refined
+                refined_items[role, item_id, guid] = rank
             elif mission.speak:
                 if mission.visit_before_speech is not None:
                     saved = walk_area(client, state, scene, saved, mission.visit_before_speech, require_step=True)
@@ -1410,6 +1525,9 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                 assert mission.title_id in balance[2], state
             with web.transaction() as database:
                 assert mission_store.mission_stage(database, role, mission_id) == mission_store.TURNED_IN
+                for (refined_role, item_id, guid), rank in refined_items.items():
+                    if refined_role == role:
+                        assert refinement_levels(database, role, item_id).get(guid) == rank, state
             if mission.arrival_scene and state[2] == mission.arrival_scene:
                 arrival = game.scenes[mission.arrival_scene]
                 exit_scene = game.scenes[arrival.exit_to]

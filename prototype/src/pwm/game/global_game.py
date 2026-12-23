@@ -8178,10 +8178,15 @@ class GameHandler(BaseRequestHandler):
         """
         if self.server.bag is None or (rule := self.server.bag.refinement) is None:
             return {}
-        if not any(stack is not None and stack.item_id == rule.item_id for stack in stacks):
+        targets = {stack.item_id for stack in stacks if stack is not None and stack.item_id in rule.eligible_item_ids}
+        if not targets:
             return {}
         with nullcontext(database) if database is not None else self.server.world.transaction() as reader:
-            return lab_refinement.refinement_levels(reader, self.role_id, rule.item_id)
+            return {
+                guid: level
+                for item_id in targets
+                for guid, level in lab_refinement.refinement_levels(reader, self.role_id, item_id).items()
+            }
 
     def fate_bag_items(self, stacks, *, database=None):
         """Read presentation fields for eligible native charms in the bag.
@@ -8616,7 +8621,7 @@ class GameHandler(BaseRequestHandler):
             with self.server.world.transaction(write=True) as database:
                 if owned_role(database, self.account.id, self.role_id) is None:
                     return
-                level = lab_refinement.move_refinement(database, self.role_id, source, destination, rule)
+                _, level = lab_refinement.move_refinement(database, self.role_id, source, destination, rule)
                 slots = dict(owned_bag_stack(database, self.role_id, guid) for guid in request)
         except RuleError:
             return
@@ -14169,6 +14174,18 @@ class GlobalGameServer(ThreadingTCPServer):
         ):
             raise ValueError("BigWorld chat and progression must use the same server level")
         self.bag = parse_bag(bag)
+        self.refinement_missions = tuple(
+            mission for mission in self.missions.values() if mission.refine_gear is not None
+        )
+        refinement = self.bag.refinement if self.bag is not None else None
+        for mission in self.refinement_missions:
+            target = mission.refine_gear
+            if (
+                refinement is None
+                or not set(target.item_ids).issubset(refinement.eligible_item_ids)
+                or target.level > 1 + len(refinement.ladder)
+            ):
+                raise ValueError(f"Mission {mission.mission_id} requires a supported refinement rank and items")
         self.festivals = resolve_festivals(self.bag, world.settings.events)
         self.pneuma = global_pneuma.enabled(self.missions, self.bag)
         self.reputation = self.bag is not None and any(
@@ -14241,14 +14258,15 @@ class GlobalGameServer(ThreadingTCPServer):
         attack_base = self.bag.physical_attack_base if self.bag is not None else None
         refinement = self.bag.refinement if self.bag is not None else None
         if refinement is not None and refinement.physical_attack_bonus_by_rank:
-            weapon = self.bag.equipment.get(refinement.item_id)
-            if attack_base is None or weapon is None or weapon.slot != WEAPON_SLOT:
-                raise ValueError("Refinement physical attack requires a base range and a supported weapon")
-            if (
-                attack_base[1] + weapon.physical_attack_bonus[1] + max(refinement.physical_attack_bonus_by_rank)
-                > MAX_STAT
-            ):
-                raise ValueError("The refined physical attack range is out of bounds")
+            for item_id in refinement.eligible_item_ids:
+                weapon = self.bag.equipment.get(item_id)
+                if attack_base is None or weapon is None or weapon.slot != WEAPON_SLOT:
+                    raise ValueError("Refinement physical attack requires a base range and a supported weapon")
+                if (
+                    attack_base[1] + weapon.physical_attack_bonus[1] + max(refinement.physical_attack_bonus_by_rank)
+                    > MAX_STAT
+                ):
+                    raise ValueError("The refined physical attack range is out of bounds")
         self.has_fixed_weapon_attack = (
             attack_base is not None
             and attack_base[0] == attack_base[1]
@@ -14266,7 +14284,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 if attack_base is None or socket_equipment.slot != WEAPON_SLOT:
                     raise ValueError("Gem socket physical attack requires a base range and a supported weapon")
                 rank_bonus = 0
-                if refinement is not None and refinement.item_id == self.gem_socket.item_id:
+                if refinement is not None and self.gem_socket.item_id in refinement.eligible_item_ids:
                     rank_bonus = max(refinement.physical_attack_bonus_by_rank, default=0)
                 if attack_base[1] + socket_equipment.physical_attack_bonus[1] + rank_bonus + socket_bonus > MAX_STAT:
                     raise ValueError("The socketed physical attack range is out of bounds")
@@ -18243,7 +18261,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 refinement = self.bag.refinement
                 if (
                     refinement is not None
-                    and refinement.item_id == weapon.item_id
+                    and weapon.item_id in refinement.eligible_item_ids
                     and (bonuses := refinement.physical_attack_bonus_by_rank)
                 ):
                     ranks = lab_refinement.refinement_levels(database, role_id, weapon.item_id)
@@ -20212,7 +20230,8 @@ class GlobalGameServer(ThreadingTCPServer):
     def item_refinement(self, account, role_id, guid, *, improve=False, request=None, auto_order=None):
         """Read, improve, or automatically refine one item held by the account's role.
 
-        Persist the material cost before publishing any backpack changes.
+        Persist the material cost, rank and newly completed mission objectives
+        together before publishing any backpack or mission changes.
 
         Args:
             account: Authenticated owner of the role.
@@ -20231,6 +20250,7 @@ class GlobalGameServer(ThreadingTCPServer):
         """
         if self.bag is None or self.bag.refinement is None:
             raise RuleError("refinement_unavailable", 404)
+        completed = []
         with self.world.transaction(write=improve or auto_order is not None) as database:
             role = owned_role(database, account.id, role_id)
             if role is None:
@@ -20252,9 +20272,15 @@ class GlobalGameServer(ThreadingTCPServer):
                     improve=improve,
                     request=request,
                 )
+            if upgraded is not None:
+                pack, slot, stack, previous_level = upgraded
+                level = state["level"]
+                completed = [
+                    mission.mission_id
+                    for mission in self.refinement_missions
+                    if mission.complete_refinement_objective(database, role, stack.item_id, previous_level, level)
+                ]
         if upgraded is not None and (handler := self.active_handler(account, role_id)) is not None:
-            pack, slot, stack = upgraded
-            level = state["level"]
             with suppress(OSError) if request is None else nullcontext():
                 if request is not None:
                     handler.reply(
@@ -20271,6 +20297,8 @@ class GlobalGameServer(ThreadingTCPServer):
                         handler.sync_attributes(self.role(account.id, role_id))
                 else:
                     handler.publish_bag_slots(changes | {slot: stack}, refinement_levels={guid: level})
+                for mission_id in completed:
+                    handler.publish_completed_mission(mission_id)
         return state
 
     def transfer_item_refinement(self, account, role_id, source_guid, destination_guid, request_id):

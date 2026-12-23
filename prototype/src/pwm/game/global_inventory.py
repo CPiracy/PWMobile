@@ -116,7 +116,7 @@ class RefinementStep:
 
 @dataclass(frozen=True)
 class RefinementRule:
-    item_id: int
+    item_id: int | None
     material_id: int
     material_quantity: int
     min_level: int
@@ -126,6 +126,12 @@ class RefinementRule:
     allow_transfer: bool = False
     allow_auto: bool = False
     physical_attack_bonus_by_rank: tuple[int, ...] = ()
+    item_ids: tuple[int, ...] = ()
+
+    @property
+    def eligible_item_ids(self):
+        """Return the targets of the shared refinement rule."""
+        return self.item_ids or (self.item_id,)
 
 
 @dataclass(frozen=True)
@@ -542,14 +548,28 @@ def parse_refinement_rule(config, items):
         ValueError: The rule is malformed or its items cannot be used.
     """
     step_fields = {"material_quantity", "min_level"}
-    fields = {"item_id", "material_id"} | step_fields
+    fields = {"material_id"} | step_fields
     npc_fields = {"npc_data_id", "npc_radius"}
     optional = {"ladder", "allow_transfer", "allow_auto", "physical_attack_bonus_by_rank"}
-    if not isinstance(config, dict) or config.keys() - optional not in (fields, fields | npc_fields):
+    if not isinstance(config, dict):
         raise ValueError("Invalid backpack refinement rule")
+    target_fields = config.keys() & {"item_id", "item_ids"}
+    if target_fields not in ({"item_id"}, {"item_ids"}) or config.keys() - optional - target_fields not in (
+        fields,
+        fields | npc_fields,
+    ):
+        raise ValueError("Invalid backpack refinement rule")
+    target_ids = config.get("item_ids", [config.get("item_id")])
+    if (
+        not isinstance(target_ids, list)
+        or not target_ids
+        or not all(map(positive_item_integer, target_ids))
+        or len(set(target_ids)) != len(target_ids)
+    ):
+        raise ValueError("Refinement requires distinct positive target IDs")
     allow_transfer = config.get("allow_transfer", False)
     allow_auto = config.get("allow_auto", False)
-    base = {key: value for key, value in config.items() if key not in optional}
+    base = {key: value for key, value in config.items() if key not in optional | target_fields}
     if (
         type(allow_transfer) is not bool
         or type(allow_auto) is not bool
@@ -577,21 +597,19 @@ def parse_refinement_rule(config, items):
     ):
         raise ValueError("Refinement physical attack requires one nonnegative bonus per rank")
     rule = RefinementRule(
+        item_id=config.get("item_id"),
         **base,
+        item_ids=tuple(config.get("item_ids", ())),
         ladder=tuple(ladder),
         allow_transfer=allow_transfer,
         allow_auto=allow_auto,
         physical_attack_bonus_by_rank=tuple(attack_bonuses),
     )
-    item = items.get(rule.item_id)
-    if (
-        item is None
-        or not item.bound
-        or item.max_stack != 1
-        or rule.material_id == rule.item_id
-        or rule.material_id not in items
+    if rule.material_id not in items or any(
+        item_id == rule.material_id or (item := items.get(item_id)) is None or not item.bound or item.max_stack != 1
+        for item_id in rule.eligible_item_ids
     ):
-        raise ValueError("Refinement requires a bound single item and a different catalog material")
+        raise ValueError("Refinement requires bound single items and a different catalog material")
     return rule
 
 

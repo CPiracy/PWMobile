@@ -214,6 +214,19 @@ class MountRide(Model):
     mount_ride: RideTarget
 
 
+class RefinementTarget(Model):
+    """Identify the eligible items and rank required for a refinement objective."""
+
+    item_ids: Annotated[DistinctIds, Field(min_length=1)]
+    level: Id
+
+
+class RefineGear(Model):
+    """Objective completed by refining eligible equipment to the required rank."""
+
+    refine_gear: RefinementTarget
+
+
 class ReachLevel(Model):
     """Objective completed at an ordinary character level."""
 
@@ -252,7 +265,7 @@ class Quest(Model):
     scene_class: Id
     mission_id: MissionId
     npc: Contact | NullMarker
-    action: Copy | Loot | Reach | Wait | Speak | Immediate | Arrival | MountRide | ReachLevel | PaySilver
+    action: Copy | Loot | Reach | Wait | Speak | Immediate | Arrival | MountRide | ReachLevel | PaySilver | RefineGear
     experience: Balance | None = None
     items: list[ItemAmount] | None = None
     turn_in_npc: Destination | None = None

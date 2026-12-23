@@ -1,0 +1,225 @@
+"""Verify disjoint one-time experience budgets and admission-only projections."""
+
+from types import SimpleNamespace
+
+import pytest
+from compile_quest_access import GatePolicy
+from quest_xp_budget import (
+    admission_evidence,
+    authored_projections,
+    cohort,
+    economy_report,
+    level_costs,
+    level_for_budget,
+    objective_cohort,
+    partition_missions,
+    reward_evidence,
+    runtime_gate,
+    summarize,
+)
+
+
+def test_catalog_curve_exact_boundaries():
+    """Use the current-level cost once, retaining the remainder at the ceiling."""
+    levels = {key: {"m_Id": key, "m_ExpNeed": cost} for key, cost in enumerate((41, 105, 184, 281), 1)}
+    curve = level_costs(levels)
+    assert curve == {1: 0, 2: 41, 3: 146, 4: 330}
+    assert level_for_budget(329, curve) == {"level": 3, "remainder": 183, "catalog_ceiling": False}
+    assert level_for_budget(330, curve) == {"level": 4, "remainder": 0, "catalog_ceiling": True}
+    assert level_for_budget(611, curve) == {"level": 4, "remainder": 281, "catalog_ceiling": True}
+    del levels[2]
+    with pytest.raises(ValueError):
+        level_costs(levels)
+
+
+def test_partition_does_not_double_count_live_overlap():
+    """The active baseline and outside live scope are disjoint, with complete draft diagnostics."""
+    groups = partition_missions(
+        {1, 2, 3, 4}, {1, 5}, {"2": {"offer": {"safe": True}}, "3": {"offer": None}, "4": {"offer": {}}}
+    )
+    assert groups == {
+        "baseline_active": {1},
+        "baseline_draft": {2},
+        "baseline_other": {3, 4},
+        "live_outside_baseline": {5},
+    }
+    with pytest.raises(ValueError):
+        partition_missions({1, 2}, {1}, {"1": {"offer": None}})
+
+
+def test_authored_awards_and_raw_rewards_are_separate_metrics():
+    """An active quest's exact configured payout supersedes its plan in the union budget."""
+    plan, live = {1: 5, 2: 6, 3: 7}, {1: 12, 4: 20}
+    amounts = authored_projections(plan, live)
+    assert amounts[1] == {"planned_xp": 5, "configured_xp": 12, "author_once_xp": 12}
+    records = {
+        key: val | {"reward": {"raw_xp": raw, "fixed_candidate": fixed}}
+        for key, val, raw, fixed in (
+            (1, amounts[1], 100, True),
+            (2, amounts[2], 200, False),
+            (3, amounts[3], -1, False),
+            (4, amounts[4], None, False),
+        )
+    }
+    r = summarize(set(records), records)
+    assert r["missions"] == 4 and r["configured_xp"] == 32 and r["unconfigured_plan_xp"] == 13
+    assert r["author_once_xp"] == 45 and r["planned_reference_xp"] == 18
+    assert r["raw_positive_xp"] == 300 and r["raw_fixed_positive_candidate_xp"] == 100
+    assert r["raw_negative"] == 1 and r["raw_unverified"] == 1
+    assert r["raw_max"] == 200
+
+
+def test_role_cohort_counts_once_and_excludes_blocked_or_ineligible():
+    """Project only verified level/profession facts, preserving separate role alternatives."""
+    records = {
+        k: {
+            "admission": gate,
+            "reward": {"raw_xp": xp, "fixed_candidate": False},
+            "planned_xp": xp,
+            "configured_xp": None,
+            "author_once_xp": xp,
+        }
+        for k, gate, xp in (
+            (1, {"verified": True, "blocked": [], "access": {"min_level": 1}}, 5),
+            (2, {"verified": True, "blocked": [], "access": {"min_level": 4, "professions": [1]}}, 7),
+            (3, {"verified": True, "blocked": [], "access": {"min_level": 5}}, 13),
+            (4, {"verified": True, "blocked": ["Camp"], "access": {"min_level": 1}}, 99),
+            (5, {"verified": False, "blocked": [], "access": {"min_level": 1}}, 99),
+        )
+    }
+    projection = cohort(records.keys(), records, 4, {(1, 0), (1, 1), (2, 0)})
+    assert projection["any_model"]["missions"] == 2 and projection["any_model"]["raw_positive_xp"] == 12
+    assert projection["models"]["1:0"]["missions"] == 2
+    assert projection["models"]["1:1"]["missions"] == 2
+    assert projection["models"]["2:0"]["missions"] == 1
+    assert projection["models"]["2:0"]["raw_positive_xp"] == 5
+
+
+def test_reward_evidence_refuses_conflict_and_unsupported_fixed_fields():
+    """A raw numerical amount does not become an approved award."""
+    base = {"m_Id": 1, "m_BonusID": 10, "m_LimitID": 1, "m_NextMisID": [-1]}
+    mounted = {"BonusID": 10, "LimitID": 1}
+    bonus = {
+        "m_Id": 10,
+        "m_Exp": 100,
+        "m_Money": 10,
+        "m_SkillSoul": 0,
+        "m_ChoosedID": -1,
+        "m_GoldIssueRandomId": -1,
+        "m_ProItemID": [-1],
+        "m_ProNum": [-1],
+        "m_ItemID": [-1],
+        "m_ItemNum": [-1],
+        "m_ToolID": [-1],
+        "m_ToolNum": [-1],
+        "m_TitleID": -1,
+    }
+    record = reward_evidence(base, mounted, {}, bonus, "speak")
+    assert record["raw_xp"] == 100 and record["fixed_candidate"] is True
+    record = reward_evidence(base, mounted, {}, bonus | {"m_TitleID": 7}, "speak")
+    assert record["raw_xp"] == 100 and record["fixed_candidate"] is False
+    assert not reward_evidence(base, mounted, {}, bonus, "reach_level")["fixed_candidate"]
+    assert reward_evidence(base, mounted | {"BonusID": 11}, {}, bonus, "speak")["raw_xp"] is None
+
+
+def test_source_admission_review_preserves_local_resolution_and_conflict():
+    """The reused compiler must reproduce the exact audit before cohort inclusion."""
+    base = {"m_Id": 20, "m_LimitID": 30, "m_BonusID": 40, "m_NextMisID": [-1]}
+    mounted = {"LimitID": 30, "BonusID": 40}
+    limit = {
+        "m_Id": 30,
+        "m_LowLevel": 5,
+        "m_ProfessionID": -1,
+        "m_RaceID": -1,
+        "m_IsLoop": -1,
+        "m_PreMisIDOr": [10, 11],
+        "m_PreMisIDAnd": [-1],
+        "m_PreMisIDNot": [-1],
+    }
+    catalog = {
+        20: (False, {}, (1, 13)),
+        10: (False, {"NextMisID0": 20}, (1, 1)),
+        11: (True, {"NextMisID0": 20}, (1, 1)),
+    }
+    policy = GatePolicy(allow_server_subset=True)
+    audit = {
+        "limit_id": 30,
+        "relation": "same_parents",
+        "blocked": [],
+        "local": ["server_subset"],
+        "duplicates": [],
+        "access": {"min_level": 5, "any_of": [10]},
+    }
+    args = (20, base, mounted, limit, catalog, {0: 0}, {10, 11}, policy)
+    checked = admission_evidence(*args, audit)
+    assert checked["verified"] and checked["local"] == ["server_subset"]
+    assert not admission_evidence(*args, audit | {"access": {"min_level": 1, "any_of": [10]}})["verified"]
+
+
+def test_runtime_numeric_filter_preserves_actual_role_and_target_level():
+    """Configured admission is independent of the source and still filters by role."""
+    mission = SimpleNamespace(
+        start_professions=(1, 2), reach_level=10, access=SimpleNamespace(professions=(2, 3), min_level=4)
+    )
+    assert runtime_gate(mission)["access"] == {"min_level": 10, "professions": [2]}
+    mission.access.professions = (3,)
+    assert not runtime_gate(mission)["verified"]
+
+
+def test_full_budget_scope_keeps_four_disjoint_groups_and_model_bounds():
+    """A summary must count baseline and external live IDs in the union only once."""
+    planned, live = {1: 2, 2: 3, 3: 4}, {1: object(), 4: object()}
+    amounts = authored_projections(planned, {1: 7, 4: 11})
+    gate = {"verified": True, "blocked": [], "access": {"min_level": 1}}
+    records = {
+        key: row
+        | {
+            "goal": "speak" if key in planned else None,
+            "reward": {"raw_xp": 5, "fixed_candidate": True},
+            "admission": gate,
+            "runtime_gate": gate,
+        }
+        for key, row in amounts.items()
+    }
+    levels = {key: {"m_Id": key, "m_ExpNeed": 10} for key in range(1, 800)}
+    settings = {
+        "creation_models": {(1, 0)},
+        "combat": {"targets": [{"experience": 5}]},
+        "starting_stats": {
+            "1:0": {"max_hp": 10, "max_mp": 10, "strength": 1, "dexterity": 1, "vitality": 1, "magic": 1}
+        },
+    }
+    pending = {"2": {"offer": {"npc": 1}}, "3": {"offer": None}}
+    report = economy_report(planned, live, records, pending, levels, settings)
+    assert sum(map(len, report["membership"].values())) == 4
+    assert report["totals"]["live_total"]["configured_xp"] == 18
+    assert report["totals"]["baseline_total"]["planned_reference_xp"] == 9
+    assert report["totals"]["union_total"]["author_once_xp"] == 25
+    assert report["caps"][4]["xp_shortfalls"]["union_author"] == 5
+    assert report["caps"][4]["live_runtime_level_only"]["models"]["1:0"]["author_once_upper_level"]["level"] == 2
+    assert report["combat"] == {"targets": 1, "positive_targets": 1, "one_kill_each_xp": 5}
+
+
+def test_progression_report_requires_exact_objective_membership():
+    """A report from a different balance cannot silently alter rank or level counts."""
+    records = {1: {"goal": "cultivation_rank"}, 2: {"goal": "reach_level"}}
+    rank = {"required_role_level": 4, "author_mode": "direct_npc_rank_report"}
+    level = {"reason": None, "role_progression": {"target": 4}, "queued_offer": True}
+    report = {"rank_routes": {"1": rank}, "level_routes": {"2": level}}
+    assert objective_cohort(report, 4, {1, 2}, records) == {
+        "rank_missions": 1,
+        "rank_author_routes": 1,
+        "level_missions": 1,
+        "level_queued": 1,
+    }
+    with pytest.raises(ValueError):
+        objective_cohort(report | {"level_routes": {"1": level}}, 4, {1, 2}, records)
+
+
+def test_unreferenced_bonus_is_distinct_from_missing_source():
+    """A verified absence of a bonus is different from an unresolved positive reference."""
+    base = {"m_Id": 1, "m_BonusID": -1, "m_LimitID": 1, "m_NextMisID": [-1]}
+    row = reward_evidence(base, {"BonusID": -1, "LimitID": 1}, {}, None, "speak")
+    assert row["source_verified"] and row["reason"] == "bonus_unreferenced" and row["raw_xp"] is None
+    summary = summarize({1}, {1: {"planned_xp": 1, "configured_xp": None, "author_once_xp": 1, "reward": row}})
+    assert summary["base_sources_verified"] == 1 and summary["raw_unreferenced"] == 1 and summary["raw_unverified"] == 0

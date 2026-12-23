@@ -986,6 +986,35 @@ def bind_escort(key, rule, route, evidence, resolved, scenes, placement, actors)
     )
 
 
+def handoff_scene(previous, scenes):
+    """Resolve the scene at which a completed mission releases its successor.
+
+    Args:
+        previous: Resolved prerequisite definition.
+        scenes: Configured public and private maps.
+
+    Returns:
+        The actual report scene, confirmed arrival, or original mission scene.
+
+    Raises:
+        ValueError: A remote report cannot be reached through its private exit.
+    """
+    source = previous["scene_class"]
+    if previous.get("arrival_report"):
+        report = previous["turn_in_npc"].get("scene_class", source)
+        if report != source:
+            if (
+                source not in scenes
+                or not scenes[source].arrival_only
+                or scenes[source].exit_to != report
+                or report not in scenes
+                or not scenes[report].supports_public_return
+            ):
+                raise ValueError("Invalid public report after a private journey")
+            return report
+    return previous.get("action", {}).get("arrival_scene", source)
+
+
 def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
     """Resolve authored objectives and register their required contacts.
 
@@ -1707,10 +1736,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
                 if giverless or rule.open_at_delivery or rule.accept_at_report
                 else placement["AceptNpcSceneID"]
             )
-        if any(
-            resolved[parent].get("action", {}).get("arrival_scene", resolved[parent]["scene_class"]) != city
-            for parent in parents
-        ):
+        if any(handoff_scene(resolved[parent], scenes) != city for parent in parents):
             raise ValueError(f"Unconfigured cross-map route for mission {key}")
         if extended_walk and (
             city not in scenes

@@ -20,7 +20,7 @@ from pwm.config.quests import (
     Arrival,
     ClientAccept,
     Copy,
-    DistinctIds,
+    DistinctMissionIds,
     Immediate,
     MissionId,
     MountRide,
@@ -103,7 +103,48 @@ class FallbackReward(Model):
     title_id: Id | None = None
 
 
-class Rule(Model):
+class Dependencies(Model):
+    """Describe verified catalog routes and explicit links missing from the catalog."""
+
+    open_at_npc: bool = False
+    open_at_delivery: bool = False
+    prerequisite_id: MissionId | None = None
+    prerequisite_any_of: Annotated[DistinctMissionIds, Field(min_length=1)] | None = None
+    excluded_missions: DistinctMissionIds | None = None
+    prerequisite_alternatives: Annotated[DistinctMissionIds, Field(min_length=2)] | None = None
+    client_steps: Annotated[DistinctMissionIds, Field(min_length=1)] | None = None
+    automatic_from: Annotated[list[AutomaticLink], Field(min_length=1)] | None = None
+    branch: ProfessionBranch | None = None
+
+    @property
+    def local_parents(self):
+        """Return the local prerequisite IDs when the catalog has no incoming edge."""
+        return [self.prerequisite_id] if self.prerequisite_id is not None else self.prerequisite_any_of
+
+    @model_validator(mode="after")
+    def consistent_source(self):
+        """Keep local prerequisites separate from mounted routes and independent entrances.
+
+        Returns:
+            The checked admission declaration.
+
+        Raises:
+            ValueError: Competing declarations define how to enter the same mission.
+        """
+        if self.local_parents and (
+            (self.prerequisite_id is not None and self.prerequisite_any_of is not None)
+            or self.prerequisite_alternatives
+            or self.client_steps
+            or self.automatic_from
+            or self.branch
+            or self.open_at_npc
+            or self.open_at_delivery
+        ):
+            raise ValueError("Choose one local prerequisite without an independent or catalog route")
+        return self
+
+
+class Rule(Dependencies):
     """A checked prerequisite or independent NPC offer with one authored objective."""
 
     limit_id: Id
@@ -124,24 +165,18 @@ class Rule(Model):
         | PaySilver
     )
     client_accept: ClientAccept | None = None
-    open_at_npc: bool = False
     correct_contact_height: Literal["giver", "delivery", "both"] | None = None
-    open_at_delivery: bool = False
     move_recipient: bool = False
     report_at_area: bool = False
     client_copy: bool = False
     client_action: bool = False
-    client_steps: Annotated[DistinctIds, Field(min_length=1)] | None = None
     turn_in_on_interaction: bool = False
     turn_in_on_move: bool = False
     turn_in_on_defeat: bool = False
     arrival_report: bool = False
-    automatic_from: Annotated[list[AutomaticLink], Field(min_length=1)] | None = None
-    prerequisite_alternatives: Annotated[list[Id], Field(min_length=2)] | None = None
     mounted_target_scene: int | None = None
     entry_source: Literal["catalog", "scene"] = "catalog"
     return_point: Literal["giver", "delivery"] | None = None
-    branch: ProfessionBranch | None = None
     script_id: Id | None = None
     event_id: Id | None = None
     fallback_reward: FallbackReward | None = None
@@ -686,6 +721,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
             mission_id=key,
             **({"move_recipient": True} if rule.move_recipient else {}),
             scene_class=city,
+            **({"excluded_missions": rule.excluded_missions} if rule.excluded_missions else {}),
             **({"prerequisite_any_of": parents} if parents else {"prerequisite_id": None}),
             npc=giver,
             **({"turn_in_npc": delivery} if not mount_ride else {}),
@@ -1167,6 +1203,20 @@ def authored_predecessors(catalog, selected, existing):
         if not active or any(catalog[parent][0] and parent not in server_backed for parent in active):
             raise ValueError(f"No compatible configured OR route for mission {key}")
         incoming[key] = sorted(active)
+    for key, rule in selected.items():
+        local = rule.local_parents
+        if local:
+            if incoming[key] or rule.mission_id != key:
+                raise ValueError(f"Local prerequisites require a specific mission without catalog links: {key}")
+            if key in local or not configured.issuperset(local):
+                raise ValueError(f"Invalid or missing local prerequisite for mission {key}")
+            incoming[key] = local
+        if rule.excluded_missions and (
+            key in rule.excluded_missions
+            or set(incoming[key]).intersection(rule.excluded_missions)
+            or any(other not in configured and other not in catalog for other in rule.excluded_missions)
+        ):
+            raise ValueError(f"Invalid excluded missions for mission {key}")
     return incoming
 
 

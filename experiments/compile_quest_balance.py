@@ -10,9 +10,9 @@ from draft_mission_worklist import draft_worklist
 from pydantic import Field
 
 from pwm.config.base import Model, Name, read_json_profile, read_profile_document
-from pwm.config.mission_rules import AutomaticLink, Spawn
+from pwm.config.mission_rules import Dependencies, Spawn
 from pwm.config.profile_fields import Balance, Count, Distance, Id, IdKey
-from pwm.config.quests import DistinctMissionIds, RideTarget
+from pwm.config.quests import ClientAccept, DistinctMissionIds, Instance, RideTarget
 
 
 class Payout(Model):
@@ -38,11 +38,15 @@ class Goal(Model):
     radius: Distance | None = None
 
 
-class Offer(Model):
+class Offer(Dependencies):
     """Optional independent entry and expected event for a reviewed NPC job."""
 
-    open_at_npc: bool = False
-    open_at_delivery: bool = False
+    copy_scene: Instance | None = None
+    return_point: Literal["giver", "delivery"] | None = None
+    mounted_target_scene: int | None = None
+    entry_source: Literal["catalog", "scene"] = "catalog"
+    client_copy: bool = False
+    client_accept: ClientAccept | None = None
     move_recipient: bool = False
     report_at_area: bool = False
     turn_in_on_move: bool = False
@@ -52,14 +56,12 @@ class Offer(Model):
     target_height: int | float | None = None
     dialogue: bool = False
     mount_ride: RideTarget | None = None
-    automatic_from: list[AutomaticLink] | None = None
     arrival_scene: Id | None = None
     event_id: Id | None = None
     script_id: Id | None = None
     time_limit_seconds: Id | None = None
     reach_point: Literal["target", "delivery", "giver"] | None = None
     correct_contact_height: Literal["giver", "delivery", "both"] | None = None
-    client_steps: DistinctMissionIds | None = None
 
 
 class Completion(Model):
@@ -114,6 +116,21 @@ def offer_action(goal, offer=None):
         ValueError: The goal requires any other completion signal.
     """
     parameters = goal.model_fields_set - {"kind", "pay", "ids"}
+    if offer and offer.copy_scene:
+        if (
+            goal.kind != "clear_instance"
+            or parameters
+            or offer.dialogue
+            or offer.reach_point
+            or offer.arrival_scene
+            or offer.mount_ride
+            or offer.defeat_spawn
+            or offer.time_limit_seconds
+            or offer.target_height is not None
+            or not (offer.copy_scene.defeat_targets or offer.copy_scene.events)
+        ):
+            raise ValueError("A copy requires its own clear-instance objective and verified events or targets")
+        return {"copy_scene": offer.copy_scene.model_dump(exclude_none=True)}
     if offer and (offer.turn_in_on_defeat or offer.defeat_spawn is not None):
         spawns = offer.defeat_spawn
         if (
@@ -285,6 +302,7 @@ def compile_balance(report, document):
                 **offer.model_dump(
                     exclude_defaults=True,
                     exclude={
+                        "copy_scene",
                         "time_limit_seconds",
                         "reach_point",
                         "dialogue",

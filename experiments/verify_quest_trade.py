@@ -215,6 +215,7 @@ def verify_trade(profiles, policy_dir):
     with TemporaryDirectory(prefix="trade-cycle-") as work:
         result = run_trade_trials(cycle, cities, routes, Path(work), depart=depart, stops=stops, open_world=open_world)
     result["original_routes"] = initial["summary"]
+    result["original_route_audit"] = initial
     result["fixture"] = {
         "scene_ids": sorted(cities),
         "added_merchants": sum(len(city.npcs) - len(scenes[key].npcs) for key, city in cities.items()),
@@ -249,7 +250,11 @@ def main(argv=None):
     with args.output.open("x", encoding="utf-8") as stream:
         json.dump(result, stream, allow_nan=False, sort_keys=True, indent=2)
         stream.write("\n")
-    print(json.dumps(result["summary"] | {"blocked_roots": result["blocked_roots"]}, sort_keys=True))
+    print(
+        json.dumps(
+            result["summary"] | {"blocked_roots": result["blocked_roots"], "scope": result["scope"]}, sort_keys=True
+        )
+    )
     return int(bool(result["blocked_roots"]))
 
 

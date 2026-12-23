@@ -1,10 +1,9 @@
 """Audit the mounted geometry of a reviewed trade chain without granting rewards."""
 
-import math
 from collections import Counter
 from itertools import pairwise
 
-from acceptance_navigation import cache_route_searches, route_to
+from acceptance_navigation import cache_route_searches, dry_step, route_to
 from quest_source_spawns import compact_route
 
 from pwm.game.global_missions import MissionArea
@@ -50,30 +49,6 @@ def _contact(contact, scenes):
     return record | {"status": "verified", "actor_server_id": actor.server_id}
 
 
-def _dry_step(scene, start, end):
-    """Check actual terrain movement and exclude segments needing swimming.
-
-    Args:
-        scene: Loaded public scene without changes to its terrain or actor settings.
-        start: Last confirmed position.
-        end: Next checked position.
-    Returns:
-        Whether the segment has continuous dry walking support.
-    """
-    ground = scene.ground
-    if not scene.accepts_move(start, end) or not (
-        ground.supports_grounded_move(start, end)
-        or scene.ground_mesh is not None
-        and scene.ground_mesh.supports(ground, start, end)
-    ):
-        return False
-    samples = max(1, math.ceil(math.dist(start, end) * 2 / ground.step))
-    return all(
-        not ground.in_water(tuple(a + (b - a) * index / samples for a, b in zip(start, end, strict=True)))
-        for index in range(samples + 1)
-    )
-
-
 def _walk(scene, start, recipient):
     """Find and check a dry route from the actual previous endpoint to the next report.
 
@@ -86,16 +61,16 @@ def _walk(scene, start, recipient):
     """
     area = MissionArea(tuple(recipient.position), recipient.radius)
     try:
-        walk = route_to(scene, start, area)
+        walk = route_to(scene, start, area, dry_only=True)
         endpoint = tuple(walk[-1]) if walk else start
         if (
-            not all(_dry_step(scene, a, b) for a, b in pairwise((start, *walk)))
+            not all(dry_step(scene, a, b) for a, b in pairwise((start, *walk)))
             or not scene.reaches_objective(endpoint, area, inclusive=False)
-            or not _dry_step(scene, endpoint, area.position)
+            or not dry_step(scene, endpoint, area.position)
         ):
             return {"status": "walk_unverified"}
         short = compact_route(scene, start, walk)
-        if not all(_dry_step(scene, a, b) for a, b in pairwise((start, *short))):
+        if not all(dry_step(scene, a, b) for a, b in pairwise((start, *short))):
             short = walk
     except (ValueError, AssertionError):
         return {"status": "walk_unverified"}
@@ -150,7 +125,7 @@ def audit_trade_routes(plan, scenes):
                     start = previous if previous is not None else tuple(step.giver.position)
                     scene = scenes[step.giver.scene_id]
                     source_area = MissionArea(tuple(step.giver.position), step.giver.radius)
-                    if not scene.reaches_objective(start, source_area, inclusive=False) or not _dry_step(
+                    if not scene.reaches_objective(start, source_area, inclusive=False) or not dry_step(
                         scene, start, source_area.position
                     ):
                         row["status"] = "giver_approach_unverified"

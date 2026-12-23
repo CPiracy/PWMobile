@@ -147,6 +147,25 @@ def test_contacts_on_both_sides_of_barrier_are_not_a_walk(inputs, water):
     assert not result["steps"][1]["chain_reachable"]
 
 
+def test_trade_search_goes_around_a_submerged_floor(inputs):
+    """Keep dry walking possible when the shortest route follows a river bed.
+
+    Args:
+        inputs: Ten nearby merchant contacts in one public scene.
+    """
+    plan, scenes = world(inputs, water=True)
+    dry = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+    bed = struct.pack("<IBBHHHH", 0, 1, 1, 250, 200, 300, 250)
+    header = struct.pack("<4sI4fii", b"POLE", 2, 0.5, 10.0, 1.0, 10.0, 20, 2)
+    ground = PoleGrid(header + dry * 2 + bed + dry * 37)
+    scenes[4] = replace(scenes[4], ground=ground)
+    result = audit_trade_routes(plan, scenes)
+    first = result["steps"][0]
+    assert first["status"] == "walk_verified"
+    assert any(point[2] == 0.75 for point in first["waypoints"])
+    assert not any(ground.in_water(point) for point in first["waypoints"])
+
+
 def test_missing_destination_scene_is_reported_as_contact_failure(inputs):
     """The cross-scene requirement remains explicit with the missing actual contact."""
     plan, scenes = world(inputs, cross=True)

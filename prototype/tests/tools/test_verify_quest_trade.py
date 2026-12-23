@@ -1,6 +1,8 @@
 """Exercise authored travel stops independently of merchant and inventory data."""
 
+import json
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 import verify_quest_trade as verify
@@ -8,6 +10,7 @@ from test_compile_quest_trade_plan import inputs as inputs
 from test_quest_trade_routes import world
 from verify_quest_trade import TradeWorld
 
+from pwm.config.mission_trade_cycle import TradeCycle
 from pwm.game.global_inventory import BagItem, BagProfile
 
 
@@ -113,19 +116,52 @@ def test_projection_cannot_turn_a_restricted_map_into_a_public_city(inputs, reas
 
 
 @pytest.mark.parametrize("blocked", [[], [51]])
-def test_cli_marks_partial_runs_and_preserves_earlier_evidence(tmp_path, monkeypatch, blocked):
+def test_cli_marks_partial_runs_and_preserves_earlier_evidence(tmp_path, monkeypatch, capsys, blocked):
     """Keep an unsuccessful run visible and never overwrite an older result.
 
     Args:
         tmp_path: Isolated report directory.
         monkeypatch: Substitute a small route result for the mounted data check.
+        capsys: Observe the CLI summary.
         blocked: One refused rotation or a clean proof.
     """
     output = tmp_path / "report.json"
     args = ["--profile", "world.toml", "--policy-dir", "local", "--output", str(output)]
-    monkeypatch.setattr(verify, "verify_trade", lambda *_: {"blocked_roots": blocked, "summary": {}})
+    scope = "synthetic_trade_runtime_replay"
+    monkeypatch.setattr(verify, "verify_trade", lambda *_: {"blocked_roots": blocked, "summary": {}, "scope": scope})
     assert verify.main(args) == (1 if blocked else 0)
+    assert json.loads(capsys.readouterr().out) == {"blocked_roots": blocked, "scope": scope}
     content = output.read_bytes()
     with pytest.raises(FileExistsError):
         verify.main(args)
     assert output.read_bytes() == content
+
+
+def test_verification_retains_original_per_step_audit(tmp_path, inputs, monkeypatch):
+    """Preserve the geometry evidence from before adding the trial merchants.
+
+    Args:
+        tmp_path: Temporary policy directory.
+        inputs: Merchant route with known contacts.
+        monkeypatch: Replace local data and isolate the preflight audit.
+    """
+    plan, scenes = world(inputs)
+    cycle = TradeCycle.model_validate(plan.model_dump(include=set(TradeCycle.model_fields)))
+    city = scenes[4]
+    original = replace(city, npcs=city.npcs[1:])
+    monkeypatch.setattr(verify.ConfigFiles, "load", lambda _: SimpleNamespace(model=None))
+    monkeypatch.setattr(verify, "resolve_scenario", lambda _: {})
+    monkeypatch.setattr(
+        verify, "parse_options", lambda *a, **k: (None, SimpleNamespace(game_profession_cdn_root=tmp_path))
+    )
+    monkeypatch.setattr(verify, "game_options", lambda _: (original, {"extra_scenes": (), "bag": BagProfile(10, {})}))
+    monkeypatch.setattr(verify, "compile_trade_plan", lambda *a: plan)
+    monkeypatch.setattr(verify, "prepare_trade_merchants", lambda *a, **k: (cycle, scenes))
+    monkeypatch.setattr(verify, "read_profile_document", lambda _: {"first_server_id": 90, "public_routes": []})
+    monkeypatch.setattr(verify, "world_options", lambda _: {})
+    monkeypatch.setattr(verify, "run_trade_trials", lambda *a, **k: {"scope": "synthetic_trade_runtime_replay"})
+    result = verify.verify_trade([], tmp_path)
+    expected = verify.audit_trade_routes(plan, {4: original})
+    assert result["original_routes"] == expected["summary"]
+    assert result["original_route_audit"] == expected
+    assert result["original_route_audit"]["steps"][0]["giver"]["status"] == "npc_missing"

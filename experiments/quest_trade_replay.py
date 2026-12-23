@@ -2,10 +2,11 @@
 
 from contextlib import contextmanager
 from datetime import datetime, time, timedelta, timezone
+from itertools import pairwise
 from pathlib import Path
 from unittest.mock import Mock
 
-from acceptance_navigation import cache_route_searches, route_to
+from acceptance_navigation import cache_route_searches, dry_step, route_to
 from sqlalchemy import select, update
 
 from pwm.api.local_world import LocalWorldServer
@@ -196,9 +197,16 @@ def walk(office, handler, contact):
     area = MissionArea(tuple(contact.position), contact.radius)
     start = handler.position
     try:
-        path = route_to(scene, start, area)
+        path = route_to(scene, start, area, dry_only=True)
     except (ValueError, AssertionError) as error:
         raise TrialBlocked(f"walk_unverified:{scene.class_id}:{contact.npc_id}") from error
+    endpoint = path[-1] if path else start
+    require(
+        all(dry_step(scene, a, b) for a, b in pairwise((start, *path)))
+        and scene.reaches_objective(endpoint, area, inclusive=False)
+        and dry_step(scene, endpoint, area.position),
+        f"dry_walk_unverified:{scene.class_id}:{contact.npc_id}",
+    )
     for point in path:
         require(scene.accepts_move(handler.position, point), "movement_unverified")
         saved = office.game.save_position(
@@ -217,7 +225,7 @@ def walk(office, handler, contact):
         role["scene_class"] == scene.class_id and tuple(role[axis] for axis in "xyz") == handler.position,
         "position_mismatch",
     )
-    require(scene.reaches_objective(handler.position, area), "contact_unreached")
+    require(scene.reaches_objective(handler.position, area, inclusive=False), "contact_unreached")
     return len(path)
 
 
@@ -472,6 +480,7 @@ def trial(cycle, variant, scenes, routes, path, day, depart, stops, open_world):
                 finally:
                     summarize(office)
     except (TrialBlocked, ValueError) as error:
+        result["status"] = "blocked"
         result["reason"] = str(error)
     return result
 

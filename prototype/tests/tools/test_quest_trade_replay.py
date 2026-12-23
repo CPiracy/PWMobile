@@ -2,10 +2,13 @@
 
 import json
 import struct
+from contextlib import contextmanager
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 
 from quest_trade_replay import run_trade_trials, serve
+from test_compile_quest_trade_plan import inputs as inputs
+from test_quest_trade_routes import world
 
 from pwm.config.mission_trade_cycle import TradeCycle
 from pwm.game.global_game import Scene, SceneNpc
@@ -153,6 +156,21 @@ def test_impassable_leg_never_pays(tmp_path):
     )
 
 
+def test_swim_only_leg_never_pays(tmp_path, inputs):
+    """Reject valid swimming movement as evidence of a dry courier route.
+
+    Args:
+        tmp_path: Separate databases for each daily rotation.
+        inputs: Authored route and merchant fixture.
+    """
+    plan, scenes = world(inputs, water=True)
+    cycle = TradeCycle.model_validate(plan.model_dump(include=set(TradeCycle.model_fields)))
+    report = run_trade_trials(cycle, scenes, frozenset(), tmp_path, depart=no_depart)
+    assert report["completed_roots"] == []
+    assert report["blocked_roots"] == [31, 51, 71, 91]
+    assert report["summary"] == {"rotations": 4, "persisted_steps": 0, "verified_steps": 0}
+
+
 def test_authored_local_stops_require_real_transport_and_ack(tmp_path):
     """Verify actual transport to the approved stops bridging the synthetic gap.
 
@@ -188,6 +206,43 @@ def test_trial_refuses_existing_database(tmp_path):
         run_trade_trials(cycle, scenes, frozenset(), tmp_path, depart=no_depart)
     assert list(tmp_path.iterdir()) == [existing]
     assert existing.read_bytes() == b"earlier trial"
+
+
+def test_trial_status_never_reports_completion_after_a_close_failure(tmp_path):
+    """Retain verified payments and mark a failed finalization as blocked.
+
+    Args:
+        tmp_path: Separate databases for each daily rotation.
+    """
+    cycle, scenes = trial_inputs()
+
+    @contextmanager
+    def fail_restart_close(path, plan, cities, primary, day):
+        """Simulate a finalization error after the first rotation's restart.
+
+        Args:
+            path: Rotation database.
+            plan: Merchant cycle.
+            cities: Public city registry.
+            primary: Starting city.
+            day: Simulated UTC day.
+
+        Yields:
+            Running trade office.
+
+        Raises:
+            ValueError: The first rotation closes its restarted server.
+        """
+        with serve(path, plan, cities, primary, day) as office:
+            yield office
+        if path.name == "trade-31.sqlite3" and day == cycle.policy.epoch_utc + timedelta(days=1):
+            raise ValueError("could not finalize replay")
+
+    report = run_trade_trials(cycle, scenes, frozenset(), tmp_path, depart=no_depart, open_world=fail_restart_close)
+    assert report["completed_roots"] == [51, 71, 91]
+    assert report["blocked_roots"] == [31]
+    assert report["variants"][0]["reason"] == "could not finalize replay"
+    assert report["summary"] == {"rotations": 4, "persisted_steps": 40, "verified_steps": 40}
 
 
 def test_profile_uses_a_separate_birth_scene_only_before_the_first_leg(tmp_path):

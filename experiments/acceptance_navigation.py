@@ -2,6 +2,8 @@
 
 import heapq
 import math
+from dataclasses import replace
+from itertools import pairwise
 
 from pwm.game.navigation import wire_height
 
@@ -10,6 +12,10 @@ MAX_SEARCH_POSITIONS = 150_000
 
 def route_to(scene, start, area, *, require_step=False, pickup=False):
     """Find a bounded walking route ending at the objective.
+
+    Try the ordinary dry terrain first when both endpoints have ground support.
+    Extra water states must not exhaust the existing route search budget, and
+    any dry candidate must still satisfy the actual swim-enabled scene.
 
     Args:
         scene: Scene with its mounted terrain and obstacle checks.
@@ -31,6 +37,20 @@ def route_to(scene, start, area, *, require_step=False, pickup=False):
     if target is None:
         raise AssertionError(f"No checked pickup approach in scene {scene.class_id}: {area}")
     wire_target = tuple(map(wire_height, target))
+
+    if scene.allow_pole_swim and ground.on_surface(start) and ground.on_surface(target):
+        try:
+            dry_path = route_to(
+                replace(scene, allow_pole_swim=False), start, area, require_step=require_step, pickup=pickup
+            )
+        except AssertionError:
+            dry_path = None
+        if (
+            dry_path is not None
+            and all(scene.accepts_move(a, b) for a, b in pairwise((start, *dry_path)))
+            and contact(dry_path[-1] if dry_path else start, area, inclusive=False)
+        ):
+            return dry_path
 
     def reached(point):
         """Check a short final step at the precision received by the server."""

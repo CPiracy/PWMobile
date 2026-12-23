@@ -265,3 +265,62 @@ def test_wait_for_a_reached_mission_after_heartbeat(
             assert wait_for(client, 12550) == {1: 701, 2: 1}
             client.send(12895, integer(1, 701))
             assert wait_for(client, 12550) == {1: 701, 2: 0}
+
+
+def test_water_layers_do_not_exhaust_the_dry_search(monkeypatch):
+    """Preserve the dry route when optional water states would saturate its budget."""
+    import acceptance_navigation
+
+    cells = 20
+    cell = pack("<IBBHHHH", 0, 1, 1, 250, 200, 300, 250)
+    header = pack("<4sI4fii", b"POLE", 2, 0.5, 0.5 * cells, 0.5, 10, cells, 1)
+    scene = Scene(11, (0.25, 2.5, 0.25), ground=PoleGrid(header + cell * cells), require_ground_contact=True)
+    area = MissionArea((9.75, 2.5, 0.25), 0.05)
+    monkeypatch.setattr(acceptance_navigation, "MAX_SEARCH_POSITIONS", 20)
+    dry_route = route_to(scene, scene.spawn, area)
+    scene = replace(scene, allow_pole_swim=True)
+    wet_route = route_to(scene, scene.spawn, area)
+    assert wet_route == dry_route
+    assert scene.reaches_objective(wet_route[-1], area, inclusive=False)
+    assert all(scene.accepts_move(a, b) for a, b in zip([scene.spawn, *wet_route[:-1]], wet_route, strict=True))
+
+
+@pytest.mark.parametrize("gap", [False, True])
+def test_walk_between_dry_endpoints_can_use_water(gap):
+    """Fall back to water when the dry endpoints have no continuous dry route.
+
+    Args:
+        gap: Interrupt the only water route with an unsupported cell.
+    """
+    header = pack("<4sI4fii", b"POLE", 2, 0.5, 2.5, 0.5, 10, 5, 1)
+    shore = pack("<IBBHH", 0, 1, 0, 400, 350)
+    water = pack("<IBBHH", 0, 0, 1, 400, 100)
+    middle = pack("<IBB", 0, 0, 0) if gap else water
+    grid = PoleGrid(header + shore + water + middle + water + shore)
+    scene = Scene(11, (0.25, 4.0, 0.25), ground=grid, require_ground_contact=True, allow_pole_swim=True)
+    area = MissionArea((2.25, 4.0, 0.25), 0.05)
+    with pytest.raises(AssertionError):
+        route_to(replace(scene, allow_pole_swim=False), scene.spawn, area)
+    if gap:
+        with pytest.raises(AssertionError):
+            route_to(scene, scene.spawn, area)
+        return
+    route = route_to(scene, scene.spawn, area)
+    assert route
+    assert any(grid.in_water(point) for point in route)
+    assert all(scene.accepts_move(a, b) for a, b in zip([scene.spawn, *route[:-1]], route, strict=True))
+    assert scene.reaches_objective(route[-1], area, inclusive=False)
+
+
+def test_dry_candidate_cannot_cross_a_swim_barrier():
+    """Revalidate the candidate against solid spans in the actual enabled water layer."""
+    cell = pack("<IBBHHHH", 0, 1, 1, 300, 280, 400, 100)
+    header = pack("<4sI4fii", b"POLE", 2, 0.5, 0.5, 0.5, 10, 1, 1)
+    grid = PoleGrid(header + cell)
+    scene = Scene(11, (0.25, 2.7, 0.25), ground=grid, require_ground_contact=True)
+    area = MissionArea((0.25, 3.1, 0.25), 0.05)
+    assert route_to(scene, scene.spawn, area)
+    scene = replace(scene, allow_pole_swim=True)
+    assert not scene.accepts_move(scene.spawn, area.position)
+    with pytest.raises(AssertionError, match="No checked route"):
+        route_to(scene, scene.spawn, area)

@@ -31,6 +31,7 @@ class Progress(Base):
     copy_deadline: Mapped[int | None]
     arrival_scene: Mapped[int | None]
     arrival_origin: Mapped[str | None]
+    selected_successor: Mapped[int | None] = mapped_column(CheckConstraint("selected_successor BETWEEN 1 AND 8191"))
 
 
 class PickupReceipt(Base):
@@ -71,6 +72,8 @@ def initialize_missions(database):
         add_column(database, Progress.arrival_scene)
     if "arrival_origin" not in columns:
         add_column(database, Progress.arrival_origin)
+    if "selected_successor" not in columns:
+        add_column(database, Progress.selected_successor)
 
 
 def _key(role_id, mission_id):
@@ -115,6 +118,17 @@ def advance(database, role_id, mission_id, previous, stage):
     """Keep concurrent turn-ins from advancing the same mission twice."""
     change = update(Progress.__table__).where(_key(role_id, mission_id), Progress.stage == previous)
     return execute(database, change.values(stage=stage, copy_deadline=None)).rowcount == 1
+
+
+def selected_successor(database, role_id, mission_id):
+    """Return the committed successor of a completed branch selection."""
+    return _read(database, Progress.selected_successor, _key(role_id, mission_id))
+
+
+def choose_successor(database, role_id, mission_id, successor_id):
+    """Record the first branch selection and turn-in in one conditional transition."""
+    statement = update(Progress.__table__).where(_active(role_id, mission_id), Progress.selected_successor.is_(None))
+    return execute(database, statement.values(stage=TURNED_IN, selected_successor=successor_id)).rowcount == 1
 
 
 def record_dialogue_visit(database, role_id, mission_id, visit_key):

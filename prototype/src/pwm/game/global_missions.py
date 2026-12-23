@@ -147,6 +147,14 @@ def pickup_interaction(payload):
     return None
 
 
+def choice_interaction(payload):
+    """Decode a local explicit two-way branch selection from a target state request."""
+    request = pickup_interaction(payload)
+    if request is not None and request[1] in (0, 1) and request[2] == COMPLETED:
+        return request[0], request[1]
+    return None
+
+
 def mission_target_state(mission_id, state):
     """Encode the state of the first mission target."""
     return MissionTargetState(mission_id=mission_id, target_index=0, state=state).SerializeToString()
@@ -474,6 +482,8 @@ class MissionProfile:
     transfer_profession: int | None = None
     public_transfer: bool = False
     pickup_prerequisite: PickupPrerequisite | None = None
+    choice: tuple[int, int] | None = None
+    choice_prerequisite: int | None = None
     refine_gear: MissionRefineGear | None = None
     profession_items: dict[str, int] = field(default_factory=dict, hash=False)
 
@@ -544,8 +554,13 @@ class MissionProfile:
             Whether a required precursor is turned in and all exclusions are clear.
         """
         prerequisites = self.prerequisites
-        return self.exclusions_clear(database, role_id) and (
-            not prerequisites or any(mission_is_turned_in(database, role_id, key) for key in prerequisites)
+        return (
+            self.exclusions_clear(database, role_id)
+            and (not prerequisites or any(mission_is_turned_in(database, role_id, key) for key in prerequisites))
+            and (
+                self.choice_prerequisite is None
+                or mission_store.selected_successor(database, role_id, self.choice_prerequisite) == self.mission_id
+            )
         )
 
     def pickup_met(self, database, role_id):
@@ -923,12 +938,32 @@ def parse_missions(profile):
             prior = missions[mission.prerequisites[0]]
             if prior.turn_in_npc != mission.npc or prior.scene_class != mission.npc.scene_class:
                 raise ValueError("A public delivery must start at the preceding report NPC")
+        if mission.choice is not None:
+            for successor_id in mission.choice:
+                successor = missions.get(successor_id)
+                if (
+                    successor is None
+                    or successor.choice_prerequisite != mission.mission_id
+                    or successor.prerequisites != (mission.mission_id,)
+                    or successor.npc is not None
+                    or successor.turn_in_npc != mission.turn_in_npc
+                    or not successor.speak
+                    or successor.abandonable
+                    or successor.visit_before_speech is not None
+                    or successor.pickup_prerequisite is not None
+                ):
+                    raise ValueError("A mission choice requires two exclusive automatic speaking successors at its NPC")
+        if mission.choice_prerequisite is not None:
+            parent = missions.get(mission.choice_prerequisite)
+            if parent is None or parent.choice is None or mission.mission_id not in parent.choice:
+                raise ValueError("A selected successor requires its declaring choice mission")
         if mission.auto_accept_next is not None:
             target = missions.get(mission.auto_accept_next)
             if (
                 target is None
                 or mission.mission_id not in target.prerequisites
                 or target.client_accept is not None
+                or target.choice_prerequisite is not None
                 or target.transfers_on_accept
                 or (target.pickup_prerequisite is not None and not target.speak)
             ):
@@ -946,7 +981,9 @@ def parse_missions(profile):
             raise ValueError("A private objective requires its own arrival route")
         if mission.npc is None and not mission.start_professions and mission.client_accept is None:
             if not mission.prerequisites or any(
-                missions[prerequisite].auto_accept_next != mission.mission_id for prerequisite in mission.prerequisites
+                missions[prerequisite].auto_accept_next != mission.mission_id
+                and mission.choice_prerequisite != prerequisite
+                for prerequisite in mission.prerequisites
             ):
                 raise ValueError(f"Mission {mission.mission_id} requires an automatic predecessor for every route")
     return missions
@@ -1303,6 +1340,7 @@ def parse_mission(profile, previous_mission_id):
         "transfer_profession",
         "public_transfer",
         "pickup_prerequisite",
+        "choice_prerequisite",
         "enter_scene_on_turn_in",
     }
     if not isinstance(profile, dict) or profile.keys() - optional != {"scene_class", "mission_id", "npc", "action"}:
@@ -1411,6 +1449,7 @@ def parse_mission(profile, previous_mission_id):
     speak = False
     visit_before_speech = None
     destination_on_arrival = None
+    choice = None
     if arrival_objective:
         destination_on_arrival = action["arrival_scene"]
         if (
@@ -1561,6 +1600,24 @@ def parse_mission(profile, previous_mission_id):
             ):
                 raise ValueError("A speaking waypoint requires an automatic prerequisite and a valid area")
             visit_before_speech = parse_area(visit["position"], visit["radius"])
+    elif action.keys() == {"choose_branch"}:
+        values = action["choose_branch"]
+        if (
+            not isinstance(values, dict)
+            or values.keys() != {"left_mission_id", "right_mission_id"}
+            or any(type(value) is not int or not 1 <= value <= MAX_MISSION_ID for value in values.values())
+            or len(set(values.values())) != 2
+            or mission_id in values.values()
+            or npc is None
+            or npc != turn_in_npc
+            or npc.scene_class != scene_class
+            or npc.data_id is None
+            or auto_accept_next is not None
+            or turn_in_on_interaction
+            or "pickup_prerequisite" in profile
+        ):
+            raise ValueError("A local branch choice requires two distinct successors and one manual NPC contact")
+        choice = values["left_mission_id"], values["right_mission_id"]
     elif action.keys() == {"refine_gear"}:
         values = action["refine_gear"]
         if (
@@ -1728,6 +1785,16 @@ def parse_mission(profile, previous_mission_id):
         if not prerequisites or start_professions or client_accept is not None or (npc is None and not speak):
             raise ValueError("A pickup prerequisite requires a prior mission and a manual or speaking objective")
         pickup = parse_pickup_prerequisite(profile["pickup_prerequisite"])
+    choice_prerequisite = profile.get("choice_prerequisite")
+    if "choice_prerequisite" in profile and (
+        type(choice_prerequisite) is not int
+        or prerequisites != (choice_prerequisite,)
+        or not speak
+        or npc is not None
+        or client_accept is not None
+        or can_abandon
+    ):
+        raise ValueError("A selected successor requires one choice prerequisite and automatic delivery")
     if type(experience) is not int or not 0 <= experience <= MAX_EXPERIENCE:
         raise ValueError("Invalid mission experience award")
     if type(silver) is not int or not 0 <= silver <= MAX_BALANCE:
@@ -1783,6 +1850,8 @@ def parse_mission(profile, previous_mission_id):
         transfer_profession=transfer_profession,
         public_transfer=public_transfer,
         pickup_prerequisite=pickup,
+        choice=choice,
+        choice_prerequisite=choice_prerequisite,
         silver=silver,
         skill_soul=skill_soul,
         loot=loot,

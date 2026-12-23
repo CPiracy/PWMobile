@@ -1,0 +1,178 @@
+"""Exercise the server's explicitly opted-in local two-way mission choice."""
+
+import sqlite3
+import unittest
+
+import pytest
+import test_arrival_walk_quests as walk_fixture
+import test_global_game as fixture
+from loopback_client import position
+from protocol.fixture_fields import integer
+from test_mission_pickups import CITY, RECIPIENT, SPAWN, flat_scene
+
+from pwm.db import missions as mission_store
+from pwm.game.global_missions import ACCEPTED, COMPLETED, TURNED_IN, parse_missions
+from pwm.game.global_shop import SILVER_COIN, wallet_balance
+
+PRIOR, CHOICE, LEFT, RIGHT = 2914, 2915, 2930, 2931
+
+
+def profiles():
+    """Model a dialogue that leads to exactly one chosen speaking mission."""
+    contact = {"data_id": 603, "position": list(RECIPIENT), "radius": 0.2}
+    return [
+        {
+            "scene_class": CITY,
+            "mission_id": PRIOR,
+            "npc": {"data_id": 602, "position": list(SPAWN), "radius": 0.2},
+            "action": {"complete_on_accept": True},
+        },
+        {
+            "scene_class": CITY,
+            "mission_id": CHOICE,
+            "npc": contact,
+            "action": {"choose_branch": {"left_mission_id": LEFT, "right_mission_id": RIGHT}},
+            "silver": 11,
+        },
+        *(
+            {
+                "scene_class": CITY,
+                "mission_id": child,
+                "npc": None,
+                "turn_in_npc": contact,
+                "action": {"speak": True},
+                "prerequisite_id": CHOICE,
+                "choice_prerequisite": CHOICE,
+                "silver": 2,
+            }
+            for child in (LEFT, RIGHT)
+        ),
+    ]
+
+
+@pytest.mark.parametrize("problem", ["duplicate", "missing", "no_gate", "wrong_predecessor", "ordinary_auto"])
+def test_choice_profile_requires_two_exclusive_automatic_successors(problem):
+    """Check that the configured pair cannot silently become an ordinary route."""
+    quests = profiles()
+    if problem == "duplicate":
+        quests[1]["action"]["choose_branch"]["right_mission_id"] = LEFT
+    elif problem == "missing":
+        quests.pop()
+    elif problem == "no_gate":
+        quests[-1].pop("choice_prerequisite")
+    elif problem == "wrong_predecessor":
+        quests[-1]["choice_prerequisite"] = PRIOR
+    elif problem == "ordinary_auto":
+        quests[1]["auto_accept_next"] = RIGHT
+    with pytest.raises(ValueError):
+        parse_missions(quests)
+
+
+class MissionChoiceTest(unittest.TestCase):
+    """Verify durable exclusive choices through the local TCP mission contract."""
+
+    setUp = fixture.GlobalGameTest.setUp
+    serve = fixture.GlobalGameTest.serve
+    ticket = fixture.GlobalGameTest.ticket
+    connect = fixture.GlobalGameTest.connect
+    take_body = fixture.GlobalGameTest.take_body
+    take = fixture.GlobalGameTest.take
+    create = fixture.GlobalGameTest.create
+    read_scene = fixture.GlobalGameTest.read_scene
+    assert_mission_entry = fixture.GlobalGameTest.assert_mission_entry
+    reply = walk_fixture.ArrivalWalkTest.reply
+    barrier = walk_fixture.ArrivalWalkTest.barrier
+    assignment = walk_fixture.ArrivalWalkTest.assignment
+
+    def state(self, game, role):
+        """Read the real mission stages, immutable choice and currency."""
+        with game.world.transaction() as database:
+            return (
+                [mission_store.mission_stage(database, role, key) for key in (CHOICE, LEFT, RIGHT)],
+                mission_store.selected_successor(database, role, CHOICE),
+                wallet_balance(database, role, SILVER_COIN, game.wallet_defaults[SILVER_COIN]),
+            )
+
+    def choose(self, client, index, state=COMPLETED):
+        """Submit a local branch index and explicit target state."""
+        client.send(12040, integer(1, CHOICE) + integer(2, index) + integer(3, state))
+
+    def move(self, client, point):
+        """Save movement before asking for the next operation."""
+        client.send(13032, position(point))
+        self.barrier(client)
+
+    def test_choice_and_rewards_are_atomic_and_immutable_across_restart(self):
+        """Take different branches on distinct characters, retry and reconnect."""
+        roles = []
+        balances = []
+        with self.serve(flat_scene(), quest=profiles(), starting_stats=fixture.LAB_STARTING_STATS) as (web, game):
+            for index in range(2):
+                with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                    self.take(client, 10003)
+                    role = self.create(client, f"ChoiceRole{index}")
+                    roles.append(role)
+                    self.assignment(client, role, CITY)
+                    _, _, balance = self.state(game, role)
+                    balances.append(balance)
+                    self.choose(client, index)
+                    self.barrier(client)
+                    self.assertEqual(self.state(game, role), ([None, None, None], None, balance))
+                    client.send(11257, integer(1, PRIOR))
+                    self.reply(client, 10482)
+                    client.send(12895, integer(1, PRIOR))
+                    self.assertEqual(self.reply(client, 12550), {1: PRIOR, 2: 1})
+                    self.move(client, RECIPIENT)
+                    client.send(11257, integer(1, CHOICE))
+                    self.assert_mission_entry(self.reply(client, 10482)[1], CHOICE, ACCEPTED)
+                    client.send(12895, integer(1, CHOICE))
+                    self.assertEqual(self.reply(client, 12550), {1: CHOICE, 2: 0})
+                    self.choose(client, 2)
+                    self.barrier(client)
+                    self.choose(client, index, ACCEPTED)
+                    self.barrier(client)
+                    self.move(client, SPAWN)
+                    self.choose(client, index)
+                    self.barrier(client)
+                    self.assertEqual(self.state(game, role), ([ACCEPTED, None, None], None, balance))
+                    self.move(client, RECIPIENT)
+                    selected = (LEFT, RIGHT)[index]
+                    other = (RIGHT, LEFT)[index]
+                    with sqlite3.connect(self.database) as database:
+                        database.execute(
+                            f"CREATE TRIGGER reject_choice BEFORE INSERT ON global_missions WHEN NEW.mission_id = {selected} "
+                            "BEGIN SELECT RAISE(ABORT, 'choice rejected'); END"
+                        )
+                    self.choose(client, index)
+                    self.barrier(client)
+                    self.assertEqual(self.state(game, role), ([ACCEPTED, None, None], None, balance))
+                    with sqlite3.connect(self.database) as database:
+                        database.execute("DROP TRIGGER reject_choice")
+                    self.choose(client, index)
+                    self.assertEqual(self.reply(client, 11827), {1: CHOICE, 2: 0, 3: COMPLETED})
+                    self.assert_mission_entry(self.reply(client, 10482)[1], selected, ACCEPTED)
+                    self.assertEqual(self.reply(client, 12550), {1: CHOICE, 2: 1})
+                    stages = [TURNED_IN, None, None]
+                    stages[index + 1] = ACCEPTED
+                    self.assertEqual(self.state(game, role), (stages, selected, balance + 11))
+                    self.choose(client, 1 - index)
+                    self.barrier(client)
+                    client.send(11257, integer(1, other))
+                    self.assertEqual(self.reply(client, 10482), {2: 0})
+                    self.assertEqual(self.state(game, role), (stages, selected, balance + 11))
+
+        with self.serve(flat_scene(), quest=profiles(), starting_stats=fixture.LAB_STARTING_STATS) as (web, game):
+            for index, role in enumerate(roles):
+                with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role))
+                    self.reply(client, 12354)
+                    self.assignment(client, role, CITY)
+                    selected = (LEFT, RIGHT)[index]
+                    client.send(10254, integer(1, selected) + integer(3, 3) + integer(4, 6003))
+                    self.assertEqual(self.reply(client, 11827), {1: selected, 2: 0, 3: COMPLETED})
+                    client.send(12895, integer(1, selected))
+                    self.assertEqual(self.reply(client, 12550), {1: selected, 2: 1})
+                    stages = [TURNED_IN, None, None]
+                    stages[index + 1] = TURNED_IN
+                    self.assertEqual(self.state(game, role), (stages, selected, balances[index] + 13))

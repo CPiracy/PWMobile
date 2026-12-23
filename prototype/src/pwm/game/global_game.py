@@ -451,6 +451,7 @@ from pwm.game.global_missions import (
     MissionArea,
     MissionProfile,
     PickupAttempt,
+    choice_interaction,
     current_copy_event,
     interaction_mission_id,
     mission_is_turned_in,
@@ -10678,7 +10679,8 @@ class GameHandler(BaseRequestHandler):
         response = CommitMissionResult(mission_id=mission_id, result=1).SerializeToString()
         role, slots, balances, follow_up, advanced, title_acquired_at, grant = result
         experience_only = quest.experience and not advanced
-        sends_full_attributes = advanced or (experience_only and quest.auto_accept_next is None)
+        automatic_follow_up = quest.auto_accept_next is not None or quest.choice is not None
+        sends_full_attributes = advanced or (experience_only and not automatic_follow_up)
         if title_acquired_at is not None:
             record("game_title_awarded", role_id=role["id"], mission_id=mission_id, title_id=quest.title_id)
             self.reply(UPDATE_TITLE, title_update(quest.title_id, title_acquired_at))
@@ -10693,7 +10695,7 @@ class GameHandler(BaseRequestHandler):
         attributes = {WALLET_FIELDS[currency]: balance for currency, balance in balances.items()}
         if quest.skill_soul and not sends_full_attributes:
             attributes[SKILL_SOUL_FIELD] = role["skill_soul"]
-        if quest.auto_accept_next is None:
+        if not automatic_follow_up:
             self.reply(MISSION_COMMIT_RESULT, response)
             if experience_only:
                 self.publish_experience(role, quest.experience)
@@ -11347,6 +11349,43 @@ class GameHandler(BaseRequestHandler):
         else:
             diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
 
+    def select_mission_choice(self, quest, index):
+        """Apply one explicit local choice at the acknowledged dialogue NPC."""
+        if (
+            not self.scene_acknowledged
+            or self.role_selection_pending
+            or self.role_id is None
+            or self.scene.class_id != quest.scene_class
+            or self.practice_aircraft is not None
+            or self.airbus_ride is not None
+            or self.server.active_handler(self.account, self.role_id) is not self
+            or not self.scene.reaches_objective(self.position, quest.turn_in_npc.area)
+        ):
+            return diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
+        try:
+            result = self.server.change_mission(
+                self.account.id,
+                self.role_id,
+                quest,
+                commit=True,
+                contact_scene=self.scene,
+                choice_selection=quest.choice[index],
+                choice_position=self.position,
+            )
+        except storage_errors.Error as error:
+            record("game_mission_choice_failed", role_id=self.role_id, reason=type(error).__name__)
+            return
+        if result is None:
+            return diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
+        self.publish_completed_mission(quest.mission_id)
+        record(
+            "game_mission_turned_in",
+            role_id=self.role_id,
+            mission_id=quest.mission_id,
+            successor_id=quest.choice[index],
+        )
+        self.publish_mission_turn_in(quest, result)
+
     def complete_mission_interaction(self, payload):
         """Advance a copy event or complete an active objective at its interaction point.
 
@@ -11366,6 +11405,10 @@ class GameHandler(BaseRequestHandler):
                     self.pickup_attempt = None
                     record("game_mission_pickup_failed", role_id=self.role_id, reason=type(error).__name__)
                 return
+        if (selection := choice_interaction(payload)) is not None:
+            owner = self.server.missions.get(selection[0])
+            if owner is not None and owner.choice is not None:
+                return self.select_mission_choice(owner, selection[1])
         mission_id = interaction_mission_id(payload)
         copy_quest = self.server.copy_event_quests.get(self.scene.class_id)
         if copy_quest is not None and copy_quest.mission_id == mission_id:
@@ -14864,6 +14907,22 @@ class GlobalGameServer(ThreadingTCPServer):
                 profile.validate_exit(self.scenes[profile.exit_to])
                 self.copy_leave_positions[profile.class_id] = profile.exit_position
         for quest in self.missions.values():
+            if quest.choice is not None:
+                choice_scene = self.scenes.get(quest.scene_class)
+                contact = quest.turn_in_npc
+                if (
+                    choice_scene is None
+                    or choice_scene.arrival_only
+                    or quest.scene_class in admission_counts.keys() | copy_destinations | self.visit_maps
+                    or not choice_scene.require_ground_contact
+                    or not any(
+                        npc.data_id == contact.data_id
+                        and npc.position[::2] == contact.area.position[::2]
+                        and choice_scene.reaches_objective(npc.position, contact.area)
+                        for npc in choice_scene.npcs
+                    )
+                ):
+                    raise ValueError(f"Mission {quest.mission_id}: a local choice requires its public dialogue NPC")
             if quest.pickup_prerequisite is not None:
                 validate_pickup_scene(quest, self.scenes)
                 self.pickup_quests[quest.pickup_prerequisite.pickup_mission_id] = quest
@@ -19481,6 +19540,28 @@ class GlobalGameServer(ThreadingTCPServer):
             )
         )
 
+    def choice_contact_reached(self, database, role, quest, scene, position, successor_id):
+        """Validate saved NPC contact and the untouched branch pair before committing a choice."""
+        return (
+            successor_id in quest.choice
+            and scene is not None
+            and role["hp"] != 0
+            and role["scene_class"] == scene.class_id == quest.scene_class
+            and (
+                role["scene_instance"] == scene.instance
+                or (
+                    role["scene_instance"] is None
+                    and self.scenes.get(scene.class_id) is scene
+                    and not role_store.has_public_line(database, role["id"])
+                )
+            )
+            and tuple(role[axis] for axis in "xyz") == position
+            and self.permits_room_action(database, role, scene)
+            and scene.reaches_objective(position, quest.turn_in_npc.area)
+            and quest.prerequisite_met(database, role["id"])
+            and all(mission_stage(database, role["id"], key) is None for key in quest.choice)
+        )
+
     def change_mission(
         self,
         account_id,
@@ -19495,6 +19576,8 @@ class GlobalGameServer(ThreadingTCPServer):
         from_defeat=False,
         database=None,
         contact_scene=None,
+        choice_selection=None,
+        choice_position=None,
     ):
         """Accept a mission or commit one turn-in and its rewards.
 
@@ -19515,7 +19598,9 @@ class GlobalGameServer(ThreadingTCPServer):
             from_move: Whether a validated saved walk completes the private objective.
             from_defeat: Whether a verified final defeat completes the private objective.
             database: Optional existing write transaction for a checked movement, mount transition or defeat.
-            contact_scene: Acknowledged live scene for transfer acceptance or delivery.
+            contact_scene: Acknowledged live scene for a transfer or branch choice.
+            choice_selection: Explicit successor selected for a branch-choice mission.
+            choice_position: Live position used to recheck the selected branch contact.
 
         Returns:
             True for acceptance, a role dictionary for immediate scene entry,
@@ -19531,6 +19616,13 @@ class GlobalGameServer(ThreadingTCPServer):
             if role is None:
                 return None
             if not quest.pickup_met(database, role_id):
+                return None
+            if quest.choice is not None and commit:
+                if not self.choice_contact_reached(
+                    database, role, quest, contact_scene, choice_position, choice_selection
+                ):
+                    return None
+            elif choice_selection is not None:
                 return None
             if quest.transfers_on_accept and not self.transfer_contact_reached(
                 database, role, quest, contact_scene, commit=commit
@@ -19710,7 +19802,10 @@ class GlobalGameServer(ThreadingTCPServer):
                 or from_mount is not None
                 else COMPLETED
             )
-            if not quest.advance(database, role_id, previous_stage, TURNED_IN):
+            if choice_selection is not None:
+                if not mission_store.choose_successor(database, role_id, quest.mission_id, choice_selection):
+                    return None
+            elif not quest.advance(database, role_id, previous_stage, TURNED_IN):
                 return None
             previous_level = role["level"]
             slots = {}
@@ -19737,11 +19832,14 @@ class GlobalGameServer(ThreadingTCPServer):
                 now = int(self.world.clock())
                 if award_title(database, role_id, quest.title_id, now):
                     title_acquired_at = now
-            follow_up = self.missions.get(quest.auto_accept_next)
+            follow_up = self.missions.get(choice_selection if choice_selection is not None else quest.auto_accept_next)
             if follow_up is not None and not follow_up.exclusions_clear(database, role_id):
+                if choice_selection is not None:
+                    database.rollback()
+                    return None
                 follow_up = None
             if follow_up is not None and not follow_up.accept(database, role_id, now=self.world.clock()):
-                if mission_stage(database, role_id, follow_up.mission_id) is None:
+                if choice_selection is not None or mission_stage(database, role_id, follow_up.mission_id) is None:
                     database.rollback()
                     return None
                 follow_up = None

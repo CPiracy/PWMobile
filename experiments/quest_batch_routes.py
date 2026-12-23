@@ -170,8 +170,11 @@ class Admissions(Model):
                 raise ValueError(f"Catalog completion approval conflicts with existing mission {key}")
         if self.open_defeats is not None:
             for key, pair in self.open_defeats.mission_types.items():
+                event_id = int(key) if pair == [2, 6] or int(key) in self.open_defeats.self_event_missions else None
                 if (current := offers.get(key)) is not None and (
-                    current.open_defeat_type != pair or current.open_defeat_hp != self.open_defeats.hp
+                    current.open_defeat_type != pair
+                    or current.open_defeat_hp != self.open_defeats.hp
+                    or current.event_id != event_id
                 ):
                     raise ValueError(f"Open defeat approval conflicts with existing mission {key}")
         return self.model_copy(

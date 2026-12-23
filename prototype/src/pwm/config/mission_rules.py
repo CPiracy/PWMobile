@@ -848,6 +848,8 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             supported_types = ((5, 3),)
         open_defeat = isinstance(rule.action, LootAction) and rule.action.loot.open_defeat_type is not None
         if open_defeat:
+            pair = rule.action.loot.open_defeat_type
+            expected_event = key if pair == [2, 6] or (pair == [2, 2] and rule.event_id is not None) else None
             if (
                 rule.mission_id != key
                 or rule.open_at_npc
@@ -856,7 +858,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
                 or rule.automatic_from
                 or rule.branch
                 or rule.script_id
-                or rule.event_id != (key if rule.action.loot.open_defeat_type == [2, 6] else None)
+                or rule.event_id != expected_event
             ):
                 raise ValueError(f"Open defeat {key} requires an exact manual NPC route")
             supported_types = (tuple(rule.action.loot.open_defeat_type),)
@@ -1381,7 +1383,9 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
                 raise ValueError(f"Invalid defeat target for mission {key}")
             loot = rule.action.loot
             if open_defeat:
-                verified_open_defeat(defeat_rows, key, loot.count, loot.open_defeat_type, scenes[city])
+                verified_open_defeat(
+                    defeat_rows, key, loot.count, loot.open_defeat_type, scenes[city], event_id=rule.event_id
+                )
             scenes[city] = spawn_defeat_targets(key, scenes[city], placement, npc_id, actors[npc_id], loot)
             mission["action"] = {"loot": {"npc_data_id": npc_id, "count": loot.count, "per_defeat": loot.per_defeat}}
             if open_defeat:

@@ -86,8 +86,10 @@ goals = [
     { kind = "collect_defeat_drops", pay = "workshop", counts = [3], ids = [279, 331, 368] },
     { kind = "collect_defeat_drops", pay = "hunt", counts = [4], ids = [471, 5004, 5012, 5066] },
     { kind = "collect_defeat_drops", pay = "hunt", ids = [
-        1802, 2056, 2101, 2109, 2218, 2221, 2228, 2233, 2240, 2353, 3355, 3357, 4163, 4797, 7608, 7621
+        1802, 2056, 2101, 2218, 2221, 2228, 2233, 2240, 3355, 3357, 4163, 4797, 7608, 7621
     ] },
+    # All mounted locales display 0/1 for these two defeat-drop goals.
+    { kind = "collect_defeat_drops", pay = "hunt", counts = [1], ids = [2109, 2353] },
     { kind = "collect_defeat_drops", pay = "elite", counts = [8], ids = [1843, 7610, 7614, 7626] },
     { kind = "collect_defeat_drops", pay = "hunt", counts = [5], ids = [2225, 2963, 7708] },
     { kind = "collect_defeat_drops", pay = "hunt", counts = [6], ids = [2360, 7514, 7556, 7605, 7657, 7665] },

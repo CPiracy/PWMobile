@@ -141,7 +141,12 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
         offer_action(goal, offer)
         return offer
     open_defeat = goal.kind in ("defeat", "collect_defeat_drops")
-    collection = goal.kind == "collect_defeat_drops" and conditions.get("event_id") == int(row["EventTriggerID"])
+    combat_event = (
+        (goal.kind, pair) in (("collect_defeat_drops", (2, 6)), ("defeat", (2, 2)))
+        and conditions.get("open_defeat_type") == list(pair)
+        and conditions.get("event_id") in goal.ids
+        and conditions.get("event_id") == int(row["EventTriggerID"])
+    )
     if open_defeat and (independent or not conditions.get("open_defeat_type")):
         raise ValueError("unapproved_open_defeat" if independent else "other_mechanic")
     trigger = conditions.get("turn_in_trigger")
@@ -199,7 +204,7 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
         raise ValueError("reviewed_dialogue_condition")
     if (
         (int(row["ScriptID"]) > 0 and not (transfer or training or workshop))
-        or (int(row["EventTriggerID"]) > 0 and not (dialogue_event or workshop or collection))
+        or (int(row["EventTriggerID"]) > 0 and not (dialogue_event or workshop or combat_event))
         or any(int(row[field]) > 0 for field in ("LogicID1", "LogicID2"))
     ):
         raise ValueError("script_or_secondary_action")

@@ -206,9 +206,15 @@ def offer_action(goal, offer=None):
     if offer and offer.open_defeat_type is not None:
         spawns = offer.defeat_spawn
         collect = goal.kind == "collect_defeat_drops"
+        pair = offer.open_defeat_type
+        valid_event = (
+            offer.event_id in goal.ids
+            if pair == [2, 6]
+            else offer.event_id is None or pair == [2, 2] and offer.event_id in goal.ids
+        )
         if (
             goal.kind not in ("defeat", "collect_defeat_drops")
-            or (offer.open_defeat_type != [2, 6] if collect else offer.open_defeat_type[1] != 2)
+            or pair[1] != (6 if collect else 2)
             or parameters != {"counts"}
             or goal.counts != [len(spawns)]
             or offer.turn_in_on_defeat
@@ -216,7 +222,7 @@ def offer_action(goal, offer=None):
             or offer.open_at_npc
             or offer.open_at_delivery
             or offer.script_id
-            or (offer.event_id not in goal.ids if collect else offer.event_id is not None)
+            or not valid_event
             or offer.copy_scene
             or offer.branch
         ):

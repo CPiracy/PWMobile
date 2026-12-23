@@ -110,6 +110,8 @@ max_targets = 20
 spacing = 0.75
 radius = 4.0
 actor_base = 30000000
+# Treat a reviewed self event as the exact personal defeat counter in v0.1.
+self_event_missions = [672, 7501, 7517, 7529, 7564, 7602, 7624, 7630, 7652, 7659, 7660, 7669]
 
 [open_defeats.mission_types]
 "279" = [2, 6]
@@ -134,6 +136,28 @@ actor_base = 30000000
 "7626" = [2, 6]
 "7657" = [2, 6]
 "7665" = [2, 6]
+
+# Ordinary defeats with an explicitly reviewed self event.
+"672" = [2, 2]
+"7501" = [2, 2]
+"7517" = [2, 2]
+"7529" = [2, 2]
+"7564" = [2, 2]
+"7602" = [2, 2]
+"7624" = [2, 2]
+"7630" = [2, 2]
+"7652" = [2, 2]
+"7659" = [2, 2]
+"7660" = [2, 2]
+"7669" = [2, 2]
+
+# Ordinary defeat-drop counters without a mounted event or a tradeable reward item.
+"1843" = [5, 6]
+"2109" = [1, 6]
+"2353" = [3, 6]
+"2724" = [4, 6]
+"2963" = [4, 6]
+"7334" = [5, 6]
 
 # Require one direct primary successor and both the NPC and dialogue evidence.
 # A missing or changed edge cannot be replaced with a local prerequisite.

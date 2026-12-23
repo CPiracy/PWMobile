@@ -113,6 +113,10 @@ def fixture(root, problem=None):
     }
     if problem == "collect":
         base.update(MisType=2, LogicType=6, EventTriggerID=MISSION)
+    elif problem == "collect_without_event":
+        base.update(MisType=5, LogicType=6)
+    elif problem == "defeat_self_event":
+        base.update(MisType=2, LogicType=2, EventTriggerID=MISSION)
     elif problem == "script":
         base["ScriptID"] = 4733
     elif problem == "event":
@@ -322,22 +326,45 @@ def test_verified_defeat_drop_counts_only_its_own_event(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("problem", "kind", "pair"), [(None, "defeat", [4, 2]), ("collect", "collect_defeat_drops", [2, 6])]
+    ("problem", "kind", "pair"),
+    [
+        (None, "defeat", [4, 2]),
+        ("collect", "collect_defeat_drops", [2, 6]),
+        ("collect_without_event", "collect_defeat_drops", [5, 6]),
+        ("defeat_self_event", "defeat", [2, 2]),
+    ],
 )
 def test_loads_selected_open_defeat_rule_after_its_mounted_parent(tmp_path, problem, kind, pair):
     """Round-trip an explicit candidate into ordinary runtime mission and scene profiles."""
-    from compile_quest_balance import Goal, Offer, offer_action
+    from compile_quest_balance import Goal, offer_action
     from prepare_quest_world import open_defeat_combat_targets
 
     from pwm.config.mission_rules import Rule, load_continuations
     from pwm.game.global_missions import parse_missions
 
     scene = fixture(tmp_path, problem)
-    policy = OpenDefeatPolicy.model_validate(POLICY | {"mission_types": {str(MISSION): pair}})
+    policy = OpenDefeatPolicy.model_validate(
+        POLICY
+        | {
+            "mission_types": {str(MISSION): pair},
+            "self_event_missions": [MISSION] if problem == "defeat_self_event" else [],
+        }
+    )
     report = plan_open_defeats(defeat_catalog(tmp_path, {MISSION}), {SCENE: scene}, {MISSION: (kind, [2])}, policy)[
         MISSION
     ]
-    offer = Offer(**report["offer"], correct_contact_height="both")
+    from compile_quest_batches import infer_offer
+
+    details = defeat_catalog(tmp_path, {MISSION})
+    row = (
+        details[1][MISSION]
+        | details[2][MISSION]
+        | dict(AceptPosX="1.25", AceptPosZ="1.25", ComitPosX="1.25", ComitPosZ="1.25")
+    )
+    goal = Goal(kind=kind, pay="hunt", ids=[MISSION], counts=[2])
+    offer = infer_offer(goal, tuple(pair), row, independent=False, conditions=report["offer"])
+    assert offer.open_defeat_type == pair
+    assert offer.event_id == (MISSION if problem in ("collect", "defeat_self_event") else None)
     action = offer_action(Goal(kind=kind, pay="hunt", ids=[MISSION], counts=[2]), offer)
     rule = Rule(
         mission_id=MISSION,
@@ -371,7 +398,7 @@ def test_loads_selected_open_defeat_rule_after_its_mounted_parent(tmp_path, prob
 
     from pwm.api.local_world import LocalWorldServer
     from pwm.game.global_game import GlobalGameServer
-    from pwm.game.global_missions import COMPLETED, TURNED_IN, mission_stage
+    from pwm.game.global_missions import ACCEPTED, COMPLETED, TURNED_IN, mission_stage
 
     combat = {
         "attacks": [
@@ -379,6 +406,10 @@ def test_loads_selected_open_defeat_rule_after_its_mounted_parent(tmp_path, prob
         ],
         "targets": targets,
     }
+    assert all(
+        target["experience"] == 0 and not {"victory_drop", "victory_drop_pool", "victory_drop_pool_id"} & target.keys()
+        for target in targets
+    )
     stats = {"1:0": {"max_hp": 20, "max_mp": 10, "strength": 1, "dexterity": 1, "vitality": 1, "magic": 1}}
     with (
         LocalWorldServer(
@@ -398,11 +429,87 @@ def test_loads_selected_open_defeat_rule_after_its_mounted_parent(tmp_path, prob
         role = game.create_role("local", "MountedDefeat", {2: 0, 3: 1}, ())["id"]
         assert game.change_mission("local", role, game.missions[12], commit=True) is not None
         assert game.change_mission("local", role, game.missions[MISSION], commit=False)
-        for target in targets:
-            clock.return_value += 1_000_000_000
-            assert game.attack("local", role, game.scenes[SCENE], 42001, target["server_id"]) is not None
+        clock.return_value += 1_000_000_000
+        assert game.attack("local", role, game.scenes[SCENE], 42001, targets[0]["server_id"]) is not None
+        clock.return_value += 1_000_000_000
+        assert game.attack("local", role, game.scenes[SCENE], 42001, targets[0]["server_id"]) is None
+        with web.transaction() as database:
+            assert mission_stage(database, role, MISSION) == ACCEPTED
+        clock.return_value += 1_000_000_000
+        assert game.attack("local", role, game.scenes[SCENE], 42001, targets[1]["server_id"]) is not None
         with web.transaction() as database:
             assert mission_stage(database, role, MISSION) == COMPLETED
         assert game.change_mission("local", role, game.missions[MISSION], commit=True) is not None
         with web.transaction() as database:
             assert mission_stage(database, role, MISSION) == TURNED_IN
+        assert game.change_mission("local", role, game.missions[MISSION], commit=True) is None
+
+
+@pytest.mark.parametrize(
+    ("problem", "goal", "pair", "reviewed", "reason"),
+    [
+        ("defeat_self_event", "defeat", [2, 2], False, "script_or_secondary_action"),
+        ("defeat_self_event", "collect_defeat_drops", [2, 2], True, "type_pair"),
+        ("collect_without_event", "defeat", [5, 6], False, "type_pair"),
+        ("collect_without_event", "collect_defeat_drops", [4, 6], False, "type_pair"),
+    ],
+)
+def test_reviewed_defeat_events_and_drop_types_are_not_interchangeable(tmp_path, problem, goal, pair, reviewed, reason):
+    """Retain the exact selected objective kind, type and approved event in the plan."""
+    scene = fixture(tmp_path, problem)
+    policy = OpenDefeatPolicy.model_validate(
+        POLICY | {"mission_types": {str(MISSION): pair}, "self_event_missions": [MISSION] if reviewed else []}
+    )
+    report = plan_open_defeats(defeat_catalog(tmp_path, {MISSION}), {SCENE: scene}, {MISSION: (goal, [2])}, policy)[
+        MISSION
+    ]
+    assert report["reason"] == reason
+    assert "offer" not in report
+
+
+def test_open_defeat_event_approval_requires_selected_type():
+    """Only explicit ordinary type-two defeat policy rows may approve self events."""
+    with pytest.raises(ValueError):
+        OpenDefeatPolicy.model_validate(POLICY | {"self_event_missions": [MISSION]})
+    with pytest.raises(ValueError):
+        OpenDefeatPolicy.model_validate(POLICY | {"mission_types": {}, "self_event_missions": [MISSION]})
+
+
+@pytest.mark.parametrize(
+    ("problem", "pair", "expected_event", "invalid_event"),
+    [
+        ("defeat_self_event", [2, 2], MISSION, None),
+        ("defeat_self_event", [2, 2], MISSION, 7),
+        ("collect", [2, 6], MISSION, None),
+        ("collect_without_event", [5, 6], None, MISSION),
+    ],
+)
+def test_published_open_defeat_rechecks_exact_mounted_event(tmp_path, problem, pair, expected_event, invalid_event):
+    """Reject changed event evidence when loading an already selected mission."""
+    from pwm.config.open_defeats import verified_open_defeat
+
+    scene = fixture(tmp_path, problem)
+    catalog = defeat_catalog(tmp_path, {MISSION})
+    verified_open_defeat(catalog, MISSION, 2, pair, scene, event_id=expected_event)
+    with pytest.raises(ValueError):
+        verified_open_defeat(catalog, MISSION, 2, pair, scene, event_id=invalid_event)
+
+
+def test_published_open_defeat_policy_keeps_reviewed_event(tmp_path):
+    """Rechecking an existing offer cannot discard the explicitly approved self event."""
+    from compile_quest_balance import Offer
+    from quest_batch_routes import Admissions
+
+    scene = fixture(tmp_path, "defeat_self_event")
+    settings = POLICY | {"mission_types": {str(MISSION): [2, 2]}, "self_event_missions": [MISSION]}
+    policy = Admissions.model_validate({"open_defeats": settings})
+    report = plan_open_defeats(
+        defeat_catalog(tmp_path, {MISSION}),
+        {SCENE: scene},
+        {MISSION: ("defeat", [2])},
+        policy.open_defeats,
+    )[MISSION]
+    offer = report["offer"]
+    policy.remaining({str(MISSION): Offer(**offer)})
+    with pytest.raises(ValueError, match="Open defeat approval conflicts"):
+        policy.remaining({str(MISSION): Offer(**(offer | {"event_id": 7}))})

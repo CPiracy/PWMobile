@@ -8,6 +8,7 @@ from pydantic import AfterValidator, Field, model_validator
 from pwm.config.base import Model
 from pwm.config.mission_catalog import localized_rows, progress_counts, read_mission_links
 from pwm.config.profile_fields import Distance, Id, IdKey
+from pwm.config.quests import DistinctMissionIds
 from pwm.config.starter_missions import grounded_objective
 from pwm.game.global_inventory import positive_item_integer
 
@@ -62,7 +63,7 @@ def require_direct_defeat_type(pair):
     Raises:
         ValueError: The objective is outside the direct defeat logic.
     """
-    if pair[1] != 2 and pair != [2, 6]:
+    if pair[1] != 2 and not (pair[1] == 6 and pair[0] in (1, 2, 3, 4, 5)):
         raise ValueError("An open defeat requires direct defeat or the reviewed defeat-drop logic")
     return pair
 
@@ -79,6 +80,7 @@ class OpenDefeatPolicy(Model):
     radius: Distance
     actor_base: Id
     mission_types: dict[IdKey, OpenDefeatType]
+    self_event_missions: DistinctMissionIds = Field(default_factory=list)
 
     @model_validator(mode="after")
     def valid_actor_range(self):
@@ -94,6 +96,8 @@ class OpenDefeatPolicy(Model):
             raise ValueError("Open defeat actor range must fit below shared respawn IDs")
         if any(not 1 <= int(key) <= 8191 for key in self.mission_types):
             raise ValueError("Open defeat approval requires a valid mission ID")
+        if any(self.mission_types.get(str(key)) != [2, 2] for key in self.self_event_missions):
+            raise ValueError("A local self event requires an explicitly approved type-two defeat")
         if not 1 <= self.radius / self.spacing <= 64:
             raise ValueError("Open defeat spawn radius must contain a bounded grid")
         return self
@@ -130,7 +134,7 @@ def defeat_catalog(root, keys, *, links=None):
     return links, conditions, contacts, actors, scenes, progress_counts(root, keys)
 
 
-def inspect_defeat(catalog, key, kind, counts, approved, max_targets):
+def inspect_defeat(catalog, key, kind, counts, approved, max_targets, *, self_event=False):
     """Classify a requested defeat using exact catalog and author evidence.
 
     Args:
@@ -140,6 +144,7 @@ def inspect_defeat(catalog, key, kind, counts, approved, max_targets):
         counts: Explicit count list from the balance plan.
         approved: Expected type pair approved for this individual mission.
         max_targets: Maximum number of distinct personal actors.
+        self_event: A reviewed type-two defeat may use its own event identity.
 
     Returns:
         Report row with the first refusal reason or the numeric candidate.
@@ -164,13 +169,19 @@ def inspect_defeat(catalog, key, kind, counts, approved, max_targets):
     collect = kind == "collect_defeat_drops"
     if kind not in ("defeat", "collect_defeat_drops"):
         return info | {"reason": "other_combat_encounter"}
+    expected_event = key if pair == (2, 6) or self_event else 0
     if (
         client
         or any(numeric(base, field) > 0 for field in ("ScriptID", "LogicID1", "LogicID2"))
-        or (numeric(base, "EventTriggerID") != key if collect else numeric(base, "EventTriggerID") > 0)
+        or max(0, info["event_id"]) != expected_event
     ):
         return info | {"reason": "script_or_secondary_action"}
-    if (pair != (2, 6) if collect else pair[1] != 2) or (approved is not None and tuple(approved) != pair):
+    if (
+        pair[1] != (6 if collect else 2)
+        or (collect and pair[0] not in (1, 2, 3, 4, 5))
+        or (self_event and pair != (2, 2))
+        or (approved is not None and tuple(approved) != pair)
+    ):
         return info | {"reason": "type_pair"}
     if len(targets) != 1 or targets[0][0] != 0:
         return info | {"reason": "target_slots"}
@@ -232,7 +243,7 @@ def inspect_defeat(catalog, key, kind, counts, approved, max_targets):
     return info | {"reason": "numeric_ready"}
 
 
-def verified_open_defeat(catalog, key, count, pair, scene):
+def verified_open_defeat(catalog, key, count, pair, scene, *, event_id=None):
     """Revalidate a published explicit rule against current mounted data.
 
     Args:
@@ -241,14 +252,18 @@ def verified_open_defeat(catalog, key, count, pair, scene):
         count: Authored number of unique defeats.
         pair: Approved mounted type pair for this mission.
         scene: Loaded destination scene.
+        event_id: Explicit local approval of the mounted self event, if present.
 
     Raises:
         ValueError: The mission is no longer an ordinary supported personal defeat.
     """
-    kind = "collect_defeat_drops" if tuple(pair) == (2, 6) else "defeat"
-    evidence = inspect_defeat(catalog, key, kind, [count], pair, ACTORS_PER_MISSION)
+    kind = "collect_defeat_drops" if pair[1] == 6 else "defeat"
+    evidence = inspect_defeat(
+        catalog, key, kind, [count], pair, ACTORS_PER_MISSION, self_event=tuple(pair) == (2, 2) and event_id == key
+    )
     if (
         evidence["reason"] != "numeric_ready"
+        or (evidence["event_id"] if evidence["event_id"] > 0 else None) != event_id
         or scene.class_id != evidence["scene_class"]
         or not scene.supports_public_return
         or not scene.require_ground_contact
@@ -336,7 +351,9 @@ def plan_open_defeats(catalog, scenes, objectives, policy):
     reports = {}
     for key, (kind, counts) in sorted(objectives.items()):
         approval = policy.mission_types.get(str(key))
-        report = inspect_defeat(catalog, key, kind, counts, approval, policy.max_targets)
+        report = inspect_defeat(
+            catalog, key, kind, counts, approval, policy.max_targets, self_event=key in policy.self_event_missions
+        )
         reports[key] = report
         if report["reason"] != "numeric_ready":
             continue
@@ -356,7 +373,7 @@ def plan_open_defeats(catalog, scenes, objectives, policy):
             report["reason"] = "unreachable_target_surface"
             continue
         offer = {"defeat_spawn": spawns, "open_defeat_type": list(approval), "open_defeat_hp": policy.hp}
-        if kind == "collect_defeat_drops":
-            offer["event_id"] = key
+        if report["event_id"] > 0:
+            offer["event_id"] = report["event_id"]
         report.update(reason="ready", offer=offer)
     return reports

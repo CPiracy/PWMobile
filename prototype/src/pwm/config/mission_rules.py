@@ -16,6 +16,7 @@ from pwm.config.mission_catalog import (
     read_mission_server_rows,
     unconditional_predecessors,
 )
+from pwm.config.mission_training import training_contacts, training_route
 from pwm.config.profile_fields import Balance, Count, Distance, Id, ItemAmount
 from pwm.config.quests import (
     Arrival,
@@ -411,7 +412,9 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         for key, rule in selected.items()
         if rule.open_at_delivery or (rule.report_at_area and catalog[key][2] == (4, 5))
     }
-    triggered = automatic_ids | manual_ids
+    trials = {key: rule.client_steps for key, rule in selected.items() if rule.branch and rule.client_steps}
+    trial_steps = {step for steps in trials.values() for step in steps}
+    triggered = automatic_ids | manual_ids | trial_steps | trials.keys()
     triggers = (
         tables.details
         if tables
@@ -437,13 +440,17 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             or any(int(row[field]) > 0 for field in ("ScriptID", "EventTriggerID", "LogicID1", "LogicID2"))
         ):
             raise ValueError(f"Incompatible automatic client step for mission {key}")
-    step_ids = set(speech_steps.values())
+    step_ids = set(speech_steps.values()) | trial_steps
     if tables:
         speech_step_placements = {key: tables.details[key] for key in step_ids}
         placements = {key: tables.details[key] for key in selected}
     else:
         speech_step_placements = read_mission_contacts(root, step_ids) if step_ids else {}
         placements = read_mission_contacts(root, selected.keys())
+    for key in trials:
+        placements[key] = training_contacts(
+            key, selected[key], rows, speech_step_placements | {key: placements[key]}, triggers
+        )
     contacts = {
         int(row[prefix + "NpcDataID"])
         for row in placements.values()
@@ -510,7 +517,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             or int(row["AutoComit"]) != 0
         ):
             raise ValueError(f"Independent delivery mission {key} requires an explicit ordinary dialogue side job")
-        supported_types = SERVER_ACTION_TYPES[type(rule.action)]
+        supported_types = ((2, 13),) if key in trials else SERVER_ACTION_TYPES[type(rule.action)]
         invitation_mode = rule.client_accept is not None
         automatic = key in automatic_ids
         mount_ride = isinstance(rule.action, MountRide)
@@ -658,7 +665,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             or any(int(row[field]) > 0 for field in ("LogicID1", "LogicID2"))
             or max(0, int(row["ScriptID"])) != (rule.script_id or 0)
             or max(0, int(row["EventTriggerID"])) != (rule.event_id or 0)
-            or int(row["AutoAccept"]) != int(automatic)
+            or int(row["AutoAccept"]) != int(automatic or key in trials)
             or int(row["AutoComit"])
             != int(rule.turn_in_on_interaction or travel or mount_ride or arrival_walk or arrival_defeat)
             or (travel and (rule.turn_in_on_interaction or giverless or row["IsCanAbandon"] != "0"))
@@ -1256,8 +1263,12 @@ def authored_predecessors(catalog, selected, existing, *, active_followups=None)
     automatic_dialogue_routes = {
         key for key in routes.keys() & automatic.keys() if isinstance(selected[key].action, Speak)
     }
+    trials = routes.keys() & branches.keys()
+    for key in trials:
+        if not isinstance(selected[key].action, Copy):
+            raise ValueError(f"Only a private trial can combine profession and client steps for mission {key}")
     if (
-        routes.keys() & (branches.keys() | alternatives.keys())
+        routes.keys() & alternatives.keys()
         or (routes.keys() & (automatic.keys() | server_backed)) - automatic_dialogue_routes
     ):
         raise ValueError("Explicit client steps require a manual NPC route or automatic speaking waypoint")
@@ -1310,7 +1321,7 @@ def authored_predecessors(catalog, selected, existing, *, active_followups=None)
                 if column != "NextMisID0" or len(links) != 1:
                     raise ValueError(f"Incompatible alternative prerequisite from {previous} to mission {key}")
                 incoming[key].append(previous)
-            elif key in branches:
+            elif key in branches and key not in trials:
                 declared = branches[key].column
                 slots = {name for name, child in links.items() if child == key}
                 if (client and previous not in server_backed) or declared not in slots or not profession_column(slots):
@@ -1318,6 +1329,17 @@ def authored_predecessors(catalog, selected, existing, *, active_followups=None)
                 if column == declared:
                     incoming[key].append(previous)
     for key, steps in routes.items():
+        if key in trials:
+            parent, column, actual = training_route(catalog, key)
+            if (
+                column != branches[key].column
+                or actual != steps
+                or configured.intersection(steps)
+                or parent not in configured
+            ):
+                raise ValueError(f"Incompatible training steps for mission {key}")
+            incoming[key] = [parent]
+            continue
         parent = client_route_parent(catalog, configured, key, steps)
         if key in automatic_dialogue_routes:
             edges = automatic[key]

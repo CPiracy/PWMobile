@@ -11,8 +11,9 @@ from pydantic import Field
 
 from pwm.config.base import Model, Name
 from pwm.config.mission_catalog import localized_rows, predecessor_links, profession_column
-from pwm.config.profile_fields import Count, IdKey
-from pwm.config.quests import DistinctMissionIds
+from pwm.config.mission_training import training_route, training_script
+from pwm.config.profile_fields import Count, Id, IdKey
+from pwm.config.quests import DistinctIds, DistinctMissionIds, Instance
 
 BRANCH = re.compile(r"Next([A-Za-z]+)MisID[0-9]+")
 LOCAL_FIELDS = {
@@ -28,6 +29,13 @@ LOCAL_FIELDS = {
 }
 
 
+class Practice(Model):
+    """Provide only the local combat rules missing from a mounted training route."""
+
+    min_level: Id
+    defeat_targets: DistinctIds = Field(min_length=1)
+
+
 class Admissions(Model):
     """Supply only verified roots, missing gate data and unrecognized branch names."""
 
@@ -35,6 +43,7 @@ class Admissions(Model):
     independent: DistinctMissionIds = Field(default_factory=list)
     professions: dict[Name, Count] = Field(default_factory=dict)
     conditions: dict[IdKey, Offer] = Field(default_factory=dict)
+    practice: dict[IdKey, Practice] = Field(default_factory=dict)
 
     def remaining(self, offers):
         """Reapply approvals to a previous batch only if already active gates agree.
@@ -64,7 +73,20 @@ class Admissions(Model):
                     raise ValueError(f"Local condition conflicts with existing mission {key}")
             else:
                 conditions[key] = gate
-        return self.model_copy(update={"independent": roots, "conditions": conditions})
+        practice = {}
+        for key, gate in self.practice.items():
+            current = offers.get(key)
+            if current is None:
+                practice[key] = gate
+            elif not (
+                current.copy_scene
+                and current.client_steps
+                and current.branch
+                and current.copy_scene.min_level == gate.min_level
+                and current.copy_scene.defeat_targets == gate.defeat_targets
+            ):
+                raise ValueError(f"Local practice conflicts with existing mission {key}")
+        return self.model_copy(update={"independent": roots, "conditions": conditions, "practice": practice})
 
 
 @dataclass(frozen=True)
@@ -189,7 +211,7 @@ def resolve_routes(catalog, rows, policy, configured, *, root=None, steps=None):
     roots = set(policy.independent)
     if any(key not in rows or incoming[key] for key in roots):
         raise ValueError("Standalone approvals require unlinked, pending catalog entries")
-    if set(map(int, policy.conditions)) - rows.keys():
+    if set(map(int, policy.conditions.keys() | policy.practice.keys())) - rows.keys():
         raise ValueError("Local conditions require pending catalog entries")
     server = set(configured) | rows.keys()
     bridges = client_routes(catalog, server, rows)
@@ -209,13 +231,45 @@ def resolve_routes(catalog, rows, policy, configured, *, root=None, steps=None):
             and steps[route.parents[0]]["ScriptID"] == rows[key]["ScriptID"]
         ):
             route = replace(route, fields=route.fields | {"script_id": int(rows[key]["ScriptID"])})
-        if steps is not None and any(
+        settings = policy.conditions.get(str(key))
+        if practice := policy.practice.get(str(key)):
+            if settings or steps is None or key in roots:
+                raise ValueError(f"Practice requires an exclusive catalog route for mission {key}")
+            try:
+                parent, column, sequence = training_route(catalog, key)
+                script = training_script(steps, key, sequence)
+                profession = professions.get(column)
+                siblings = catalog[parent][1]
+                if profession is None or not all(BRANCH.fullmatch(name) for name in siblings):
+                    raise ValueError("training_profession")
+                battle = Instance(
+                    scene_class=int(rows[key]["TarNpcSceneID0"]),
+                    profession=profession,
+                    min_level=practice.min_level,
+                    defeat_targets=practice.defeat_targets,
+                    excluded_missions=sorted(set(siblings.values()) - {sequence[0]}),
+                )
+            except ValueError:
+                route = replace(route, blocked="training_condition")
+            else:
+                route = Route(
+                    "training",
+                    (parent,),
+                    {
+                        "copy_scene": battle.model_dump(exclude_defaults=True),
+                        "return_point": "delivery",
+                        "client_steps": sequence,
+                        "script_id": script,
+                        "branch": {"column": column, "profession": profession},
+                    },
+                )
+        elif steps is not None and any(
             int(steps[step].get(field, "0")) > 0
             for step in route.fields.get("client_steps", ())
             for field in ("LogicID1", "LogicID2", "ScriptID", "EventTriggerID", "AutoAccept", "AutoComit")
         ):
             route = replace(route, blocked="client_condition")
-        if settings := policy.conditions.get(str(key)):
+        if settings:
             if settings.model_fields_set - LOCAL_FIELDS:
                 raise ValueError(f"Only missing local conditions may be configured for mission {key}")
             if settings.turn_in_trigger:

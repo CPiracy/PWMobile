@@ -38,3 +38,9 @@ turn_in_trigger = 3
 [conditions.3378]
 prerequisite_id = 2909
 turn_in_trigger = 3
+
+# Local practice. The NPC invitation and all presentation steps form
+# one role-specific combat run. Only a victory can unlock the report.
+[practice.1999]
+min_level = 1
+defeat_targets = [21003231]

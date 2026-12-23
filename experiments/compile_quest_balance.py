@@ -128,8 +128,15 @@ def offer_action(goal, offer=None):
             raise ValueError("An area interaction requires one manual destination")
         return {"reach": {"point": "delivery", "radius": goal.radius, "requires_interaction": True}}
     if offer and offer.copy_scene:
+        training = (
+            goal.kind == "training_defeat"
+            and offer.script_id
+            and offer.branch
+            and offer.client_steps
+            and offer.copy_scene.defeat_targets
+        )
         if (
-            goal.kind != "clear_instance"
+            (goal.kind != "clear_instance" and not training)
             or parameters
             or offer.dialogue
             or offer.reach_point

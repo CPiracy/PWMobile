@@ -1,6 +1,9 @@
 # Additional mounted copies required by the reviewed quest playtest.
 # Layout paths are relative to this document.
-layouts = ["fishing-copy.toml", "arrival-copy.toml"]
+layouts = ["fishing-copy.toml", "arrival-copy.toml", "training-copy.toml"]
+
+# Two basic hits per practice target. The reward is issued only on report.
+practice_target_hp = 40
 
 # Include every career that actually reached the common invitation.
 # Keep the trainer's profession gate and all entry levels intact.

@@ -41,6 +41,7 @@ ACTIONS = {
     "speak": Speak,
     "inspect": Speak,
     "clear_instance": Copy,
+    "training_defeat": Copy,
     "reach": ReachAction,
     "wait": Wait,
     "pay_silver": PaySilver,
@@ -68,7 +69,8 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
         raise ValueError("other_mechanic")
     conditions = conditions or {}
     trigger = conditions.get("turn_in_trigger")
-    automatic = bool(conditions.get("automatic_from") or trigger)
+    training = goal.kind == "training_defeat"
+    automatic = bool(conditions.get("automatic_from") or trigger or training)
     interaction = bool(conditions.get("turn_in_on_interaction"))
     triggers = (str(trigger or 1),) if automatic else ("0", "1")
     if (
@@ -88,7 +90,9 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
         and row["AceptNpcSceneID"] != row["ComitNpcSceneID"]
         and row["ScriptID"] == str(conditions["script_id"])
     )
-    if (int(row["ScriptID"]) > 0 and not transfer) or any(
+    if training and (not conditions.get("script_id") or int(row["ScriptID"]) != conditions["script_id"]):
+        raise ValueError("training_condition")
+    if (int(row["ScriptID"]) > 0 and not (transfer or training)) or any(
         int(row[field]) > 0 for field in ("EventTriggerID", "LogicID1", "LogicID2")
     ):
         raise ValueError("script_or_secondary_action")
@@ -100,13 +104,13 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
     delivery = int(row["ComitNpcDataID"])
     if goal.kind == "inspect" and (not automatic or pair != (4, 3) or not inspection_at_target(row)):
         raise ValueError("unverified_inspection")
-    if "branch" in conditions and goal.kind != "clear_instance" and not transfer:
+    if "branch" in conditions and goal.kind != "clear_instance" and not (transfer or training):
         raise ValueError("profession_requires_copy")
     if interaction:
         if pair != (2, 3) or independent or automatic or giver <= 0 or delivery > 0:
             raise ValueError("unverified_area_interaction")
         offer = Offer(reach_point="delivery", correct_contact_height="giver", **conditions)
-    elif goal.kind == "clear_instance":
+    elif goal.kind == "clear_instance" or training:
         if not conditions.get("copy_scene") or independent:
             raise ValueError("missing_copy")
         offer = Offer(**conditions)
@@ -139,7 +143,7 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
             **conditions,
         )
     offer_action(goal, offer)
-    if pair not in SERVER_ACTION_TYPES[ACTIONS[goal.kind]]:
+    if pair not in (((2, 13),) if training else SERVER_ACTION_TYPES[ACTIONS[goal.kind]]):
         raise ValueError("type_pair")
     return offer
 
@@ -336,7 +340,9 @@ def assemble(baseline, document, admissions, profiles):
     draft = compile_balance(baseline, proposed)
     steps = {step for offer in candidates.values() for step in offer.get("client_steps", ())}
     if steps:
-        details.update(read_mission_contacts(root, steps))
+        step_contacts = read_mission_contacts(root, steps)
+        step_triggers = localized_rows(root, "MisBase", steps, ("AutoAcceptTrigerType",))
+        details.update({key: step_contacts[key] | step_triggers[key] for key in steps})
     actors = localized_rows(root, "NpcAttr", None, ("Level", "ForceId", "DialogRadius")) if candidates else {}
     tables = MissionTables(catalog, rows, details, actors)
     admitted, held = bind_chains(root, dependencies, goals, candidates, draft, scenes, quests.copy(), tables)

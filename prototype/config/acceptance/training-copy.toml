@@ -1,0 +1,12 @@
+# Isolated practice for the local server. The city reference and copy
+# must correspond to the mounted scene. The entry uses its sole floor.
+class_id = 323
+source_scene = 91
+spawn_height_fallback = 335.82
+move_speed = 3.6
+
+# A test opponent using the same category as the neighboring combat trial.
+[[actors]]
+server_id = 21003231
+data_id = 6292
+offset = [0.8, 0.0]

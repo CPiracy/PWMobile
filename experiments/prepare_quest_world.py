@@ -27,6 +27,7 @@ class WorldPlan(Model):
     """Choose local copy layouts, mount admission levels and shared trials."""
 
     layouts: Annotated[list[Name], Field(min_length=1)]
+    practice_target_hp: Id | None = None
     mount_min_level: dict[IdKey, Id]
     combat_targets: list[Target] = Field(default_factory=list)
     shared_copies: DistinctMissionIds = Field(default_factory=list)
@@ -280,7 +281,7 @@ def prepare_map_scenes(document, world, world_path, root, arguments, destination
 
 
 def prepare_combat_profile(base, world, rules):
-    """Add only private opponents referenced by reviewed automatic defeat rules.
+    """Bind opponents only for active private defeats and profession practice runs.
 
     Args:
         base: Resolved base attacks and targets.
@@ -310,6 +311,22 @@ def prepare_combat_profile(base, world, rules):
         for target in additions
     ):
         raise ValueError("Private combat requires a mission-gated opponent without additional awards")
+    for rule in rules:
+        if not (rule.client_steps and rule.branch and isinstance(rule.action, Copy)):
+            continue
+        if world.practice_target_hp is None:
+            raise ValueError("A class practice requires configured target health")
+        trial = rule.action.copy_scene
+        additions.extend(
+            dict(
+                scene_class=trial.scene_class,
+                server_id=target_id,
+                hp=world.practice_target_hp,
+                requires_mission=rule.mission_id,
+                experience=0,
+            )
+            for target_id in trial.defeat_targets or ()
+        )
     targets = [*base["targets"], *additions]
     if len({(target["scene_class"], target["server_id"]) for target in targets}) != len(targets):
         raise ValueError("Duplicate combat target")
@@ -413,7 +430,7 @@ def prepare_world(maps, missions, world_path, review_dir, output_dir):
     mission_document = relocate_document(missions, output_dir)
     prepare_map_scenes(map_document, world, world_path, root, arguments, output_dir)
     selected = list(read_mission_rules(rules).values())
-    if world.combat_targets or any(rule.turn_in_on_defeat for rule in selected):
+    if world.combat_targets or any(rule.turn_in_on_defeat or (rule.client_steps and rule.branch) for rule in selected):
         base = arguments.get("game_combat")
         if base is None:
             raise ValueError("Private defeats require a base combat profile")

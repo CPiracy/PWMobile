@@ -115,6 +115,50 @@ def test_one_complete_rotation_across_midnight_and_restart(tmp_path, cycle, day,
         assert not office.begin(ACCOUNT, role, next_root, 600)
 
 
+@pytest.mark.parametrize("invalid", [True, 1.0, "1", None, 0, -1])
+def test_exchange_only_accepts_exact_positive_role_ids(tmp_path, cycle, invalid):
+    """Do not resolve other scalar values to an existing role during a transaction.
+
+    Args:
+        tmp_path: Isolated world directory.
+        cycle: Tested merchant rotation.
+        invalid: Malformed role identifier.
+    """
+    with serve(tmp_path / "role.db", cycle) as office:
+        role = office.game.create_role(ACCOUNT, "Courier", {2: 0, 3: 1}, [])["id"]
+        before = status(office, role)
+        assert not office.begin(ACCOUNT, invalid, 31, 600)
+        assert status(office, role) == before
+        assert office.begin(ACCOUNT, role, 31, 600)
+        walk(office, role, 0, 1)
+        receipt = status(office, role)
+        assert not office.report(ACCOUNT, invalid, 31, 601, receipt[2].token_guid)
+        assert status(office, role) == receipt
+
+
+def test_mismatched_rotation_epoch_never_pays_an_open_step(tmp_path, cycle):
+    """Pause an open exchange after a schedule change without losing its original terms.
+
+    Args:
+        tmp_path: Isolated persistent world directory.
+        cycle: Validated daily schedule.
+    """
+    path = tmp_path / "schedule.db"
+    with serve(path, cycle) as office:
+        role = office.game.create_role(ACCOUNT, "Courier", {2: 0, 3: 1}, [])["id"]
+        assert office.begin(ACCOUNT, role, 31, 600)
+        walk(office, role, 0, 1)
+        initial = status(office, role)
+    edited = cycle.model_copy(deep=True)
+    edited.policy.epoch_utc += timedelta(days=1)
+    with serve(path, edited, 1) as office:
+        assert not office.report(ACCOUNT, role, 31, 601, initial[2].token_guid)
+        assert status(office, role) == initial
+        assert office.game.role(ACCOUNT, role)["experience"] == 0
+    with serve(path, cycle, 1) as office:
+        assert office.report(ACCOUNT, role, 31, 601, initial[2].token_guid)
+
+
 @pytest.mark.parametrize("failure", ["receipt", "grant", "payout", "overflow"])
 def test_failed_exchange_never_destroys_or_replaces_the_token(tmp_path, cycle, monkeypatch, failure):
     """Keep the original GUID, receipt, balance and progress together on failure."""

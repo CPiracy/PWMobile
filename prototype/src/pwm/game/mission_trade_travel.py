@@ -3,7 +3,6 @@
 from collections.abc import Mapping
 
 from pwm.db import errors as storage_errors
-from pwm.db import mission_periods
 from pwm.db.roles import owned_role
 from pwm.game.global_inventory import load_bag
 from pwm.game.global_missions import MissionArea
@@ -153,8 +152,7 @@ def depart(
                 point = stops[merchant_pair] if explicit else destination.spawn
                 if not safe_stop(destination, point, (giver, recipient) if same_map else (recipient,)):
                     return False
-                current = mission_periods.latest(database, role_id, office.cycle.statistics_id)
-                if current is None or (current.next_mission_id, current.token_guid) != (mission_id, token_guid):
+                if office.active_step(database, role, mission_id, token_guid) is None:
                     return False
                 if not any(
                     item.guid == token_guid and item.bound and item.quantity == 1 and item.item_id == step.debit.item_id

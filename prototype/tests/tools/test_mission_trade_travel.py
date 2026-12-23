@@ -115,6 +115,28 @@ def start_trade(office):
     return role, handler, status(office, role)
 
 
+def test_clock_rollback_keeps_the_courier_at_the_giver(tmp_path, cycle):
+    """A receipt from the future cannot authorize travel or consume an item.
+
+    Args:
+        tmp_path: Isolated test directory.
+        cycle: Validated daily rotation.
+    """
+    with serve(tmp_path / "clock.db", cycle) as office:
+        role, handler, initial = start_trade(office)
+        game = office.game
+        now = game.world.clock()
+        try:
+            game.world.clock = lambda: now - 86400
+            assert not depart(office, ACCOUNT, role, ROOT, 600, initial[2].token_guid, ROUTES)
+            assert game.role(ACCOUNT, role)["scene_class"] == SOURCE
+            assert status(office, role) == initial
+            game.world.clock = lambda: now
+            assert depart(office, ACCOUNT, role, ROOT, 600, initial[2].token_guid, ROUTES)
+        finally:
+            game.connections.remove(handler)
+
+
 def test_departure_preserves_token_and_requires_the_later_recipient_walk(tmp_path, cycle):
     """Persist an authorized city assignment without buying, reporting or awarding anything."""
     path = tmp_path / "synthetic.db"

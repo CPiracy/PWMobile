@@ -103,7 +103,7 @@ class TradeOffice:
             True after both the admission and the bound item have been saved.
         """
         step = self.steps.get(mission_id) if type(mission_id) is int else None
-        if not step or step.predecessor_mission_id is not None:
+        if type(role_id) is not int or role_id <= 0 or not step or step.predecessor_mission_id is not None:
             return False
         family = self.cycle.statistics_id
         with self.game.world.transaction(write=True) as database:
@@ -114,7 +114,10 @@ class TradeOffice:
             prior = mission_periods.latest(database, role_id, family)
             if prior and (prior.next_mission_id is not None or prior.start_day >= now.date()):
                 return False
-            offer = entry_offer(self.cycle, role_id, role["level"], now, prior)
+            try:
+                offer = entry_offer(self.cycle, role_id, role["level"], now, prior)
+            except ValueError:
+                return False
             if offer.kind != "start_candidate" or offer.root_mission_id != mission_id:
                 return False
             slots = add_items(database, role_id, self.game.bag, step.debit.item_id, 1, bound=True)
@@ -125,6 +128,31 @@ class TradeOffice:
                 database.rollback()
                 return False
             return True
+
+    def active_step(self, database, role, mission_id, token_guid):
+        """Check the original rotation and the exact step before travel or payment.
+
+        A later day may resume the old rotation. A changed schedule or a
+        receipt dated in the future must not grant passage or pay a reward.
+
+        Args:
+            database: Transaction containing the courier operation.
+            role: Stored character at the confirmed merchant contact.
+            mission_id: Requested stage of the active exchange.
+            token_guid: Issued instance expected for this stage.
+
+        Returns:
+            The matching period state or None if the schedule or item differs.
+        """
+        current = mission_periods.latest(database, role["id"], self.cycle.statistics_id)
+        if current is None or (current.next_mission_id, current.token_guid) != (mission_id, token_guid):
+            return None
+        now = datetime.fromtimestamp(self.game.world.clock(), timezone.utc)
+        try:
+            offer = entry_offer(self.cycle, role["id"], role["level"], now, current)
+        except ValueError:
+            return None
+        return current if offer.kind == "resume" else None
 
     def report(self, account_id, role_id, mission_id, actor_id, token_guid):
         """Replace one specific bound token and pay the step in a single transaction.
@@ -140,14 +168,14 @@ class TradeOffice:
             True only if the step, inventory, experience and silver all changed together.
         """
         step = self.steps.get(mission_id) if type(mission_id) is int else None
-        if not step or type(token_guid) is not int or token_guid <= 0:
+        if type(role_id) is not int or role_id <= 0 or not step or type(token_guid) is not int or token_guid <= 0:
             return False
         with self.game.world.transaction(write=True) as database:
             role = owned_role(database, account_id, role_id)
             if not self._at_contact(database, role, step.recipient, actor_id):
                 return False
-            current = mission_periods.latest(database, role_id, self.cycle.statistics_id)
-            if not current or (current.next_mission_id, current.token_guid) != (mission_id, token_guid):
+            current = self.active_step(database, role, mission_id, token_guid)
+            if current is None:
                 return False
             held = load_bag(database, role_id)
             slot = next((index for index, item in held.items() if item.guid == token_guid), None)

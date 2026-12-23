@@ -125,3 +125,135 @@ def test_tier_changes_reuse_only_identical_histories(rules):
     assert result["histories"][1]["delta"] == dict(experience=0, silver=0)
     assert result["verified_full"] is True
     assert old[12]["silver"] == 2
+
+
+def refinement_history(path, *, problem=None):
+    """Record two native rank operations on one previously issued profession weapon."""
+    rows = [dict(event="game_role_selected", role_id=5, profession=0, level=4)]
+
+    def turn_in(key):
+        """Record the native turn-in following its operation, when present."""
+        return dict(event="game_mission_turned_in", role_id=5, mission_id=key)
+
+    common = dict(
+        event="game_mission_refinement_verified",
+        role_id=5,
+        item_id=800,
+        item_guid=10001,
+        material_id=101,
+        material_quantity=1,
+        role_level=4,
+    )
+    first = dict(common, mission_id=51, previous_rank=0, level=1)
+    second = dict(common, mission_id=52, previous_rank=1, level=2)
+    rows.extend([turn_in(50), first, turn_in(51), second, turn_in(52)])
+    if problem == "missing":
+        rows.remove(second)
+    elif problem == "missing_first":
+        rows.remove(first)
+    elif problem == "late":
+        rows.remove(second)
+        rows.append(second)
+    elif problem == "duplicate":
+        rows.insert(-1, second.copy())
+    elif problem == "other_role":
+        second["role_id"] = 6
+        rows.insert(1, dict(event="game_role_selected", role_id=6, profession=0, level=4))
+    elif problem == "other_item":
+        second["item_id"] = 801
+    elif problem == "other_guid":
+        second["item_guid"] = 10002
+    elif problem == "other_material":
+        second["material_id"] = 102
+    elif problem == "other_quantity":
+        second["material_quantity"] = 2
+    elif problem == "wrong_previous_rank":
+        second["previous_rank"] = 0
+    elif problem == "wrong_rank":
+        second["level"] = 3
+    elif problem == "level_gate":
+        second["role_level"] = 3
+    elif problem == "orphan":
+        rows.pop()
+    elif problem == "extra_operation":
+        rows.append(dict(common, mission_id=50, previous_rank=0, level=1))
+    path.write_text("".join(". " + json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    return path
+
+
+def refinement_profiles():
+    """Use a two-step local ladder and an exact profession-specific reward."""
+    rules = {
+        50: {"action": {"speak": True}},
+        51: {"action": {"refine_gear": {"item_ids": [800, 801], "level": 1}}},
+        52: {"action": {"refine_gear": {"item_ids": [800, 801], "level": 2}}},
+    }
+    prizes = {
+        50: dict(experience=1, silver=0, items=[dict(item_id=101, quantity=2)], profession_items={"0": 800}),
+        51: dict(experience=3, silver=0),
+        52: dict(experience=4, silver=0),
+    }
+    refinement = dict(
+        material_id=101,
+        material_quantity=1,
+        item_ids=[800, 801],
+        min_level=1,
+        ladder=[{"material_quantity": 1, "min_level": 4}],
+    )
+    return rules, prizes, refinement
+
+
+def test_verified_refinement_ladder_uses_the_same_earned_guid_and_two_materials(tmp_path):
+    """Price a real +1 to +2 sequence only after the actual operation receipts."""
+    rules, prizes, refinement = refinement_profiles()
+    seen = observed_paths([refinement_history(tmp_path / "verified")], rules, set())
+    result = price_history(seen[0], rules, prizes, refinement)
+    assert result["items"] == {800: 1}
+    assert result["required_items"] == {}
+    assert result["experience"] == 8
+    assert [step["target_rank"] for step in result["steps"][1:]] == [1, 2]
+    assert [step["refined_guid"] for step in result["steps"][1:]] == [10001, 10001]
+    assert [step["costs"] for step in result["steps"][1:]] == [{101: 1}, {101: 1}]
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [
+        "missing",
+        "missing_first",
+        "late",
+        "duplicate",
+        "other_role",
+        "other_item",
+        "other_guid",
+        "other_material",
+        "other_quantity",
+        "wrong_previous_rank",
+        "wrong_rank",
+        "level_gate",
+        "orphan",
+        "extra_operation",
+        "unearned_material",
+        "unearned_weapon",
+    ],
+)
+def test_invalid_or_unearned_refinement_operations_are_refused(tmp_path, problem):
+    """A completion without before-turn-in operation evidence cannot justify a ladder charge."""
+    rules, prizes, refinement = refinement_profiles()
+    if problem == "unearned_material":
+        prizes[50]["items"][0]["quantity"] = 1
+    if problem == "unearned_weapon":
+        prizes[50]["profession_items"]["0"] = 801
+    log = refinement_history(tmp_path / "invalid", problem=problem)
+    with pytest.raises(ValueError):
+        paths = observed_paths([log], rules, set())
+        price_history(paths[0], rules, prizes, refinement)
+
+
+def test_refinement_receipt_cannot_be_borrowed_from_another_scenario(tmp_path):
+    """Keep the same role ID in different scenario logs independent."""
+    rules, _, _ = refinement_profiles()
+    first = refinement_history(tmp_path / "first", problem="orphan")
+    second = refinement_history(tmp_path / "second", problem="missing")
+    with pytest.raises(ValueError):
+        observed_paths([first, second], rules, set())

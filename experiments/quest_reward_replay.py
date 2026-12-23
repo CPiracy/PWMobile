@@ -7,7 +7,7 @@ from collections import Counter
 from pathlib import Path
 
 from compile_quest_balance import compile_balance
-from quest_access_replay import observations
+from quest_access_replay import REFINEMENT_EVENT, REFINEMENT_FIELDS, observations
 from quest_batch_report import read_package
 
 from pwm.config.base import read_json_profile, read_profile_document
@@ -41,12 +41,25 @@ def observed_paths(logs, rules, held):
     paths = []
     for scenario, path in enumerate(logs, 1):
         roles, history, delivered = {}, {}, set()
+        pending, refinements = {}, {}
         reused = set()
-        for role, event, row in observations(path):
+        for role, event, row in observations(path, refinements=True):
             if event in ("game_role_created", "game_role_selected") and "profession" in row:
                 if role in roles and (event == "game_role_created" or roles[role] != row["profession"]):
                     reused.add(role)
                 roles[role] = row["profession"]
+            if event == REFINEMENT_EVENT:
+                key = row["mission_id"]
+                if (
+                    role not in roles
+                    or key in held
+                    or "refine_gear" not in rules.get(key, {}).get("action", {})
+                    or (role, key) in pending
+                    or (role, key) in delivered
+                ):
+                    raise ValueError(f"Unknown, duplicate or late refinement operation {scenario}/{role}/{key}")
+                pending[role, key] = {field: row[field] for field in REFINEMENT_FIELDS}
+                continue
             if event != "game_mission_turned_in":
                 continue
             key = row["mission_id"]
@@ -71,13 +84,70 @@ def observed_paths(logs, rules, held):
                     raise ValueError(f"Conflicting choice for {key}")
             delivered.add((role, key))
             history.setdefault(role, []).append(key)
+            if proof := pending.pop((role, key), None):
+                refinements.setdefault(role, {})[key] = proof
+        if pending:
+            raise ValueError(f"Unmatched refinement operation evidence in scenario {scenario}: {sorted(pending)}")
         if reused.intersection(history):
             raise ValueError(f"Unstable character identity in scenario {scenario}")
         paths.extend(
             dict(scenario=scenario, role=role, profession=roles[role], steps=steps)
+            | ({"refinement_evidence": refinements[role]} if role in refinements else {})
             for role, steps in sorted(history.items())
         )
     return paths
+
+
+def _verified_refinement(path, key, upgrade, refinement, proof, inventory, ranked):
+    """Verify one observed increment against already issued equipment and material.
+
+    Args:
+        path: The independently observed role history.
+        key: Refine mission whose one-time reward was observed.
+        upgrade: Authored equipment item group and target rank.
+        refinement: Loaded refinement material and rank ladder.
+        proof: Numeric operation observed before this role's mission turn-in.
+        inventory: Nominal item balances before this reward and material debit.
+        ranked: Observed ranks indexed by actual equipment GUID, updated only on success.
+    Returns:
+        The verified weapon ID and the exact material quantity.
+    Raises:
+        ValueError: The operation, equipment identity, material or rank disagrees with earned history.
+    """
+    if (
+        not isinstance(proof, dict)
+        or proof.keys() != REFINEMENT_FIELDS.keys()
+        or any(type(proof[field]) is not int or proof[field] < minimum for field, minimum in REFINEMENT_FIELDS.items())
+        or proof["role_id"] != path["role"]
+        or proof["mission_id"] != key
+    ):
+        raise ValueError(f"Invalid refinement operation evidence for {key}")
+    weapon, guid, level = proof["item_id"], proof["item_guid"], proof["level"]
+    ladder = refinement.get("ladder", ())
+    if not isinstance(ladder, (list, tuple)) or level != upgrade["level"] or level > 1 + len(ladder):
+        raise ValueError(f"Refinement operation rank differs from the configured objective {key}")
+    step = refinement if level == 1 else ladder[level - 2]
+    if not isinstance(step, dict) or type(step.get("min_level", 1)) is not int:
+        raise ValueError(f"Invalid configured refinement step for {key}")
+    material, amount = proof["material_id"], proof["material_quantity"]
+    previous_item, previous_rank = ranked.get(guid, (weapon, 0))
+    if (
+        weapon not in upgrade["item_ids"]
+        or weapon not in refinement["item_ids"]
+        or inventory[weapon] <= 0
+        or (guid not in ranked and sum(item == weapon for item, _ in ranked.values()) >= inventory[weapon])
+        or previous_item != weapon
+        or previous_rank != proof["previous_rank"]
+        or level != previous_rank + 1
+        or material != refinement["material_id"]
+        or amount != 1
+        or amount != step.get("material_quantity")
+        or inventory[material] < amount
+        or proof["role_level"] < step.get("min_level", 1)
+    ):
+        raise ValueError(f"Refinement operation does not match earned equipment, rank or material for {key}")
+    ranked[guid] = (weapon, level)
+    return weapon, amount
 
 
 def price_history(path, rules, prices, refinement):
@@ -101,7 +171,14 @@ def price_history(path, rules, prices, refinement):
     inventory, required = Counter(), Counter()
     experience = silver = fees = required_silver = 0
     steps = []
-    refined = False
+    refined, ranked = False, {}
+    evidence = path.get("refinement_evidence", {})
+    if (
+        not isinstance(evidence, dict)
+        or evidence.keys() - set(path["steps"])
+        or any("refine_gear" not in rules.get(key, {}).get("action", {}) for key in evidence)
+    ):
+        raise ValueError("Unmatched refinement operation evidence in reward history")
     for key in path["steps"]:
         if key not in prices:
             raise ValueError(f"No authored price for {key}")
@@ -123,19 +200,26 @@ def price_history(path, rules, prices, refinement):
         if upgrade := action.get("refine_gear"):
             if not refinement or not set(upgrade["item_ids"]) <= set(refinement["item_ids"]):
                 raise ValueError(f"Missing refinement evidence for {key}")
-            if refined or upgrade["level"] != 1 or refinement.get("ladder"):
-                raise ValueError(f"Separate refinement operation evidence required for {key}")
-            refined = True
-            candidates = [item for item in upgrade["item_ids"] if inventory[item] > 0]
-            if not candidates and len(upgrade["item_ids"]) == 1:
-                candidates = upgrade["item_ids"]
-            if len(candidates) != 1:
-                raise ValueError(f"Ambiguous refinement equipment for {key}")
-            weapon = candidates[0]
+            if key in evidence:
+                proof = evidence[key]
+                weapon, amount = _verified_refinement(path, key, upgrade, refinement, proof, inventory, ranked)
+                entry["refined_guid"] = proof["item_guid"]
+                entry["previous_rank"] = proof["previous_rank"]
+            else:
+                if refined or upgrade["level"] != 1 or refinement.get("ladder") or evidence:
+                    raise ValueError(f"Separate refinement operation evidence required for {key}")
+                refined = True
+                candidates = [item for item in upgrade["item_ids"] if inventory[item] > 0]
+                if not candidates and len(upgrade["item_ids"]) == 1:
+                    candidates = upgrade["item_ids"]
+                if len(candidates) != 1:
+                    raise ValueError(f"Ambiguous refinement equipment for {key}")
+                weapon = candidates[0]
+                amount = refinement["material_quantity"]
+                required[weapon] = max(required[weapon], 1 - inventory[weapon])
             entry["refined_item"] = weapon
             entry["target_rank"] = upgrade["level"]
-            required[weapon] = max(required[weapon], 1 - inventory[weapon])
-            cost[refinement["material_id"]] += refinement["material_quantity"]
+            cost[refinement["material_id"]] += amount
         for item, amount in cost.items():
             inventory[item] -= amount
             required[item] = max(required[item], -inventory[item])

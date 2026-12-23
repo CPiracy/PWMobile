@@ -14,14 +14,27 @@ from pwm.db.missions import ACCEPTED, COMPLETED, TURNED_IN
 STAGES = {"game_mission_accepted": ACCEPTED, "game_mission_completed": COMPLETED, "game_mission_turned_in": TURNED_IN}
 EVENTS = STAGES.keys() | {"game_role_created", "game_role_selected", "game_level_advanced", "game_mission_abandoned"}
 RECEIPT_EVENTS = {"game_mission_pickup_completed": "pickup", "game_mission_area_confirmed": "area"}
+REFINEMENT_EVENT = "game_mission_refinement_verified"
+REFINEMENT_FIELDS = {
+    "role_id": 1,
+    "mission_id": 1,
+    "item_id": 1,
+    "item_guid": 1,
+    "previous_rank": 0,
+    "level": 1,
+    "material_id": 1,
+    "material_quantity": 1,
+    "role_level": 1,
+}
 
 
-def observations(path, *, receipts=False):
+def observations(path, *, receipts=False, refinements=False):
     """Read relevant numeric facts in server order, including lines prefixed by pytest.
 
     Args:
         path: Log for one acceptance database, including reconnects.
         receipts: Include validated pickup and area confirmations in their original order.
+        refinements: Include verified equipment rank changes before their mission turn-ins.
 
     Yields:
         Role ID, event name and validated event fields.
@@ -30,6 +43,8 @@ def observations(path, *, receipts=False):
         ValueError: A relevant record cannot serve as evidence, with file and line.
     """
     selected = EVENTS | RECEIPT_EVENTS.keys() if receipts else EVENTS
+    if refinements:
+        selected = selected | {REFINEMENT_EVENT}
     with path.open(encoding="utf-8") as source:
         for number, line in enumerate(source, 1):
             line = line.lstrip(". ")
@@ -41,7 +56,9 @@ def observations(path, *, receipts=False):
                 if name not in selected:
                     continue
                 fields = {"role_id": 1}
-                if name in RECEIPT_EVENTS:
+                if name == REFINEMENT_EVENT:
+                    fields = REFINEMENT_FIELDS
+                elif name in RECEIPT_EVENTS:
                     fields.update(mission_id=1, target_index=0)
                     if RECEIPT_EVENTS[name] == "pickup":
                         fields["object_id"] = 1

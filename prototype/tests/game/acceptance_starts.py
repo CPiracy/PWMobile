@@ -343,6 +343,7 @@ def complete_refinement(client, state, mission, web, game, walk_area):
     )
     assert target is not None, (state, mission.mission_id, "missing earned eligible gear", goal.item_ids)
     pack, gear_slot, gear = target
+    previous_rank = ranks.get(gear.guid, 0)
     material = next(((slot, stack) for slot, stack in bag.items() if stack.item_id == rule.material_id), None)
     assert material is not None, (state, mission.mission_id, "missing earned refinement material", rule.material_id)
     material_slot, stone = material
@@ -389,6 +390,23 @@ def complete_refinement(client, state, mission, web, game, walk_area):
             for guid, rank in refinement_levels(database, role, item_id).items()
         } == ranks, state
         assert mission_store.mission_stage(database, role, mission.mission_id) == mission_store.COMPLETED, state
+    print(
+        json.dumps(
+            {
+                "event": "game_mission_refinement_verified",
+                "role_id": role,
+                "mission_id": mission.mission_id,
+                "item_id": gear.item_id,
+                "item_guid": gear.guid,
+                "previous_rank": previous_rank,
+                "level": goal.level,
+                "material_id": stone.item_id,
+                "material_quantity": step.material_quantity,
+                "role_level": game.role(account, role)["level"],
+            }
+        ),
+        flush=True,
+    )
     return saved, (gear.item_id, gear.guid, goal.level)
 
 

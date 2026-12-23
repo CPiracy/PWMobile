@@ -7,3 +7,18 @@ independent = [
     2450, 2456, 2475, 2746, 2777, 2871, 2876,
     2894, 2932, 3481, 4335, 4343, 4536,
 ]
+
+# All other profession tokens match both mounted icon names. These two use
+# different names in MisBase and ProfessionConfig_Resource. The second mapping
+# is a local inference by elimination. Keep its instance gates mandatory.
+[professions]
+NextYaoRenMisID0 = 6
+NextYaoRenMisID1 = 6
+NextZhanXingShiMisID0 = 13
+
+# An unlinked destination can require one completed mission or any of a list.
+# Do not invent a predecessor for a seasonal, scripted or hidden activity.
+# [conditions.<mission_id>]
+# prerequisite_id = <previous_id>
+# prerequisite_any_of = [<alternative_id>, <other_id>]  # Instead of prerequisite_id.
+# excluded_missions = [<incompatible_id>]

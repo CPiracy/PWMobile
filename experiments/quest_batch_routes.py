@@ -1,0 +1,236 @@
+"""Derive mission dependencies from catalog links and narrowly scoped local settings."""
+
+import re
+from collections import defaultdict
+from dataclasses import dataclass, field, replace
+from graphlib import CycleError, TopologicalSorter
+
+from compile_quest_balance import Offer
+from inspect_missing_missions import client_routes
+from pydantic import Field
+
+from pwm.config.base import Model, Name
+from pwm.config.mission_catalog import localized_rows, predecessor_links
+from pwm.config.profile_fields import Count, IdKey
+from pwm.config.quests import DistinctMissionIds
+
+BRANCH = re.compile(r"Next([A-Za-z]+)MisID[0-9]+")
+LOCAL_FIELDS = {
+    "prerequisite_id",
+    "prerequisite_any_of",
+    "excluded_missions",
+    "copy_scene",
+    "entry_source",
+    "return_point",
+    "mounted_target_scene",
+    "client_accept",
+}
+
+
+class Admissions(Model):
+    """Supply only verified roots, missing gate data and unrecognized branch names."""
+
+    independent: DistinctMissionIds = Field(default_factory=list)
+    professions: dict[Name, Count] = Field(default_factory=dict)
+    conditions: dict[IdKey, Offer] = Field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Route:
+    """Describe a proposed dependency separately from its objective and terrain checks."""
+
+    source: str
+    parents: tuple[int, ...] = ()
+    fields: dict = field(default_factory=dict)
+    blocked: str | None = None
+
+
+def profession_columns(root, catalog, fallback):
+    """Match branch tokens to consistent profession identifiers across mounted languages.
+
+    Args:
+        root: Mounted resource root, if available.
+        catalog: Mission links by source.
+        fallback: Confirmed local mapping for a missing token.
+
+    Returns:
+        Exact mounted column names mapped to their profession IDs.
+
+    Raises:
+        ValueError: A mapping is ambiguous, stale or conflicts with mounted data.
+    """
+    columns = {name for _, links, _ in catalog.values() for name in links if BRANCH.fullmatch(name)}
+    if fallback.keys() - columns:
+        raise ValueError("Profession settings require mounted profession columns")
+    names = {}
+    if root and columns:
+        icons = localized_rows(
+            root, "ProfessionConfig_Resource", None, ("KnapsackIcon", "RoleIconSelect"), optional=True
+        )
+        for key, row in icons.items():
+            tokens = {text.rsplit("_", 1)[-1].casefold() for text in row.values()}
+            if len(tokens) != 1:
+                continue
+            token = tokens.pop()
+            if token and names.setdefault(token, key) != key:
+                raise ValueError("Ambiguous mounted profession name")
+    result = dict(fallback)
+    for column in columns:
+        token = BRANCH.fullmatch(column)[1].casefold()
+        if token in names and result.setdefault(column, names[token]) != names[token]:
+            raise ValueError(f"Local profession conflicts with mounted column {column}")
+    return result
+
+
+def catalog_route(key, edges, catalog, bridge, professions, row):
+    """Preserve the exact route to a server objective, including client-only segments.
+
+    Args:
+        key: Destination mission ID.
+        edges: All incoming columns by source mission.
+        catalog: Complete mission links.
+        bridge: Verified unique client segment, if any.
+        professions: Profession ID by mounted branch column.
+        row: Destination acceptance and trigger settings.
+
+    Returns:
+        Validated dependency fields or the reason the source is ambiguous.
+    """
+    parents = tuple(sorted(edges))
+    automatic = row["AutoAccept"] == "1"
+    if automatic and row["AutoAcceptTrigerType"] != "1":
+        return Route("trigger", parents, blocked="trigger")
+    if not parents:
+        return Route("root", blocked="missing_automatic_parent" if automatic else None)
+    if bridge:
+        parent = bridge["parent"]
+        fields = {"client_steps": bridge["client_steps"]}
+        if automatic:
+            if len(bridge["client_steps"]) != 1:
+                return Route("client_steps", (parent,), fields, "automatic_client_steps")
+            fields["automatic_from"] = [{"mission_id": parent, "column": "NextMisID0"}]
+        return Route("client_steps", (parent,), fields)
+    if any(catalog[parent][0] for parent in parents):
+        return Route("client_steps", parents, blocked="ambiguous_client_route")
+    columns = {name for names in edges.values() for name in names}
+    if automatic:
+        if any(len(names) != 1 for names in edges.values()) or not all(c.startswith("NextMisID") for c in columns):
+            return Route("automatic", parents, blocked="ambiguous_automatic")
+        links = [{"mission_id": parent, "column": edges[parent][0]} for parent in parents]
+        return Route("automatic", parents, {"automatic_from": links})
+    if len(columns) == 1 and BRANCH.fullmatch(column := next(iter(columns))):
+        if column not in professions:
+            return Route("profession", parents, blocked="missing_profession")
+        return Route("profession", parents, {"branch": {"column": column, "profession": professions[column]}})
+    if any(catalog[parent][1] != {"NextMisID0": key} for parent in parents):
+        return Route("conditional", parents, blocked="conditional_link")
+    if len(parents) > 1:
+        return Route("alternatives", parents, {"prerequisite_alternatives": list(parents)})
+    return Route("direct", parents)
+
+
+def resolve_routes(catalog, rows, policy, configured, *, root=None, steps=None):
+    """Add missing local constraints without overriding catalog conditions.
+
+    Args:
+        catalog: Complete mounted links including client-only steps.
+        rows: Pending server mission rows with trigger data.
+        policy: Operator approvals and missing conditions.
+        configured: Server missions already present.
+        root: Optional mounted profession data.
+        steps: Mounted numeric rows for checking intermediate client actions.
+
+    Returns:
+        One route for every pending server mission.
+
+    Raises:
+        ValueError: A local approval bypasses a dependency or names an unknown mission.
+    """
+    incoming = predecessor_links(catalog, rows)
+    roots = set(policy.independent)
+    if any(key not in rows or incoming[key] for key in roots):
+        raise ValueError("Standalone approvals require unlinked, pending catalog entries")
+    if set(map(int, policy.conditions)) - rows.keys():
+        raise ValueError("Local conditions require pending catalog entries")
+    server = set(configured) | rows.keys()
+    bridges = client_routes(catalog, server, rows)
+    professions = profession_columns(root, catalog, policy.professions)
+    routes, auto_targets = {}, defaultdict(set)
+    for key in sorted(rows):
+        route = catalog_route(key, incoming[key], catalog, bridges.get(key), professions, rows[key])
+        if steps is not None and any(
+            int(steps[step].get(field, "0")) > 0
+            for step in route.fields.get("client_steps", ())
+            for field in ("LogicID1", "LogicID2", "ScriptID", "EventTriggerID", "AutoAccept", "AutoComit")
+        ):
+            route = replace(route, blocked="client_condition")
+        if settings := policy.conditions.get(str(key)):
+            if settings.model_fields_set - LOCAL_FIELDS:
+                raise ValueError(f"Only missing local conditions may be configured for mission {key}")
+            if parents := settings.local_parents:
+                if (
+                    route.source != "root"
+                    or route.blocked
+                    or key in roots
+                    or key in parents
+                    or not server.issuperset(parents)
+                ):
+                    raise ValueError(f"Invalid or conflicting local prerequisite for mission {key}")
+                route = Route("local", tuple(parents))
+            excluded = set(settings.excluded_missions or ())
+            if key in excluded or excluded.intersection(route.parents) or excluded - catalog.keys() - configured:
+                raise ValueError(f"Invalid exclusions for mission {key}")
+            route = replace(route, fields=route.fields | settings.model_dump(exclude_defaults=True))
+        if route.source == "root" and key not in roots and not route.blocked:
+            route = replace(route, blocked="unapproved_entry")
+        for edge in route.fields.get("automatic_from", ()):
+            auto_targets[edge["mission_id"]].add(key)
+        routes[key] = route
+    for targets in auto_targets.values():
+        if len(targets) > 1:
+            for key in targets:
+                routes[key] = replace(routes[key], blocked="competing_automatic")
+    return routes
+
+
+def select_chains(routes, candidates, check, *, existing=()):
+    """Verify every live route before publishing its descendants.
+
+    Args:
+        routes: Mounted and locally supplied dependency plans.
+        candidates: IDs with supported actions.
+        check: Validate a candidate against all active handoffs or raise ValueError.
+        existing: Missions in the current world.
+
+    Returns:
+        Admitted IDs in deterministic order and the first failure for each other ID.
+    """
+    enabled = set(existing)
+    ids = set(candidates)
+    pending = TopologicalSorter({key: ids.intersection(routes[key].parents) for key in sorted(ids)})
+    try:
+        pending.prepare()
+    except CycleError:
+        pass
+    admitted, held = [], {}
+    while pending.is_active():
+        for key in sorted(pending.get_ready()):
+            pending.done(key)
+            route = routes[key]
+            if route.blocked:
+                held[key] = route.blocked
+                continue
+            parents = tuple(parent for parent in route.parents if parent in enabled)
+            if route.parents and (not parents or (route.source != "alternatives" and parents != route.parents)):
+                held[key] = "pending_parent"
+                continue
+            try:
+                check(key, parents)
+            except ValueError as error:
+                held[key] = str(error)
+                continue
+            enabled.add(key)
+            admitted.append(key)
+    for key in ids - enabled - held.keys():
+        held[key] = "cyclic_dependency"
+    return admitted, held

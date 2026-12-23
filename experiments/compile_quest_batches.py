@@ -3,8 +3,9 @@
 import argparse
 import json
 import sys
-from collections import Counter, deque
+from collections import Counter
 from contextlib import redirect_stdout
+from dataclasses import asdict
 from pathlib import Path
 
 import tomlkit
@@ -12,39 +13,41 @@ from acceptance_navigation import route_to
 from audit_quest_balance import report_missions, summarize_graph
 from compile_authored_mission_rules import export_toml
 from compile_quest_balance import BalancePlan, Offer, compile_balance, offer_action
+from quest_batch_routes import Admissions, resolve_routes, select_chains
 
-from pwm.config.base import Model, read_json_profile, read_profile_document
+from pwm.config.base import read_json_profile, read_profile_document
 from pwm.config.documents import ConfigFiles
 from pwm.config.mission_catalog import (
     localized_rows,
-    predecessor_links,
     read_mission_contacts,
     read_mission_links,
     read_mission_server_rows,
 )
 from pwm.config.mission_rules import SERVER_ACTION_TYPES, ReachAction, Rule, load_continuations, reports_at_target
-from pwm.config.quests import DistinctMissionIds, PaySilver, ReachLevel, Speak, Wait
+from pwm.config.quests import Copy, PaySilver, ReachLevel, Speak, Wait
 from pwm.config.scenario import resolve_scenario
 from pwm.config.world import game_options, parse_options
 from pwm.game.global_missions import parse_missions
 
-ACTIONS = {"speak": Speak, "reach": ReachAction, "wait": Wait, "pay_silver": PaySilver, "reach_level": ReachLevel}
+ACTIONS = {
+    "speak": Speak,
+    "clear_instance": Copy,
+    "reach": ReachAction,
+    "wait": Wait,
+    "pay_silver": PaySilver,
+    "reach_level": ReachLevel,
+}
 
 
-class Admissions(Model):
-    """Allow local standalone entry only for reviewed side-story roots."""
-
-    independent: DistinctMissionIds
-
-
-def infer_offer(goal, pair, row, *, independent):
-    """Bind one manual goal without guessing a script, trigger or missing contact.
+def infer_offer(goal, pair, row, *, independent, conditions=None):
+    """Bind one supported goal without guessing a script, trigger or missing contact.
 
     Args:
         goal: Priced author objective.
         pair: Mounted mission and logic types.
         row: Validated numeric action and contact fields.
-        independent: Whether there are no incoming catalog links.
+        independent: Whether this is a standalone entry.
+        conditions: Resolved dependencies and missing local admission data.
 
     Returns:
         Settings for the ordinary offer compiler, subject to graph and route checks.
@@ -54,7 +57,14 @@ def infer_offer(goal, pair, row, *, independent):
     """
     if goal.kind not in ACTIONS:
         raise ValueError("other_mechanic")
-    if row["AutoAccept"] != "0" or row["AutoComit"] != "0" or row["AutoAcceptTrigerType"] not in ("0", "1"):
+    conditions = conditions or {}
+    automatic = bool(conditions.get("automatic_from"))
+    triggers = ("1",) if automatic else ("0", "1")
+    if (
+        row["AutoAccept"] != str(int(automatic))
+        or row["AutoComit"] != "0"
+        or row["AutoAcceptTrigerType"] not in triggers
+    ):
         raise ValueError("trigger")
     if any(int(row[field]) > 0 for field in ("ScriptID", "EventTriggerID", "LogicID1", "LogicID2")):
         raise ValueError("script_or_secondary_action")
@@ -64,14 +74,24 @@ def infer_offer(goal, pair, row, *, independent):
         raise ValueError("special_entry")
     giver = int(row["AceptNpcDataID"])
     delivery = int(row["ComitNpcDataID"])
-    if goal.kind == "reach" and pair == (4, 5) and reports_at_target(row):
+    if "branch" in conditions and goal.kind != "clear_instance":
+        raise ValueError("profession_requires_copy")
+    if goal.kind == "clear_instance":
+        if not conditions.get("copy_scene") or independent:
+            raise ValueError("missing_copy")
+        offer = Offer(**conditions)
+    elif goal.kind == "reach" and pair == (4, 5) and reports_at_target(row):
         offer = Offer(
-            open_at_npc=independent, report_at_area=True, reach_point="target", correct_contact_height="giver"
+            open_at_npc=independent,
+            report_at_area=True,
+            reach_point="target",
+            correct_contact_height="giver",
+            **conditions,
         )
     else:
         if delivery <= 0 or int(row["ComitNpcSceneID"]) <= 0:
             raise ValueError("missing_delivery")
-        if giver <= 0 and not (independent and goal.kind == "speak" and pair == (4, 3)):
+        if giver <= 0 and not automatic and not (independent and goal.kind == "speak" and pair == (4, 3)):
             raise ValueError("missing_giver")
         if giver > 0 and row["AceptNpcSceneID"] != row["ComitNpcSceneID"]:
             raise ValueError("transfer")
@@ -85,61 +105,13 @@ def infer_offer(goal, pair, row, *, independent):
             open_at_delivery=independent and giver <= 0,
             dialogue=goal.kind == "speak",
             reach_point=point,
-            correct_contact_height="both" if giver > 0 else "delivery",
+            correct_contact_height="both" if giver > 0 and not automatic else "delivery",
+            **conditions,
         )
     offer_action(goal, offer)
     if pair not in SERVER_ACTION_TYPES[ACTIONS[goal.kind]]:
         raise ValueError("type_pair")
     return offer
-
-
-def select_chains(catalog, roots, candidates, check, *, existing=()):
-    """Walk verified linear prefixes, leaving unverified descendants disabled.
-
-    Args:
-        catalog: Complete catalog, including client and conditional branches.
-        roots: Independently reviewed entry points.
-        candidates: Mission IDs with derived actions.
-        check: Bind and walk a candidate, raising ValueError on a rejected route.
-        existing: Prior hand-ins already available in the mounted world.
-
-    Returns:
-        Admitted IDs in route order and a reason for every other candidate.
-    """
-    incoming = predecessor_links(catalog, candidates)
-    queue = deque()
-    children, held = {}, {}
-    for key in sorted(candidates):
-        parents = incoming[key]
-        if not parents:
-            if key in roots:
-                queue.append((key, None))
-            else:
-                held[key] = "unapproved_entry"
-            continue
-        parent = next(iter(parents))
-        client, links, _ = catalog[parent]
-        if len(parents) != 1 or client or links != {"NextMisID0": key}:
-            held[key] = "conditional_link"
-            continue
-        if parent in existing:
-            queue.append((key, parent))
-        else:
-            children[parent] = key
-            held[key] = "pending_parent"
-    admitted = []
-    while queue:
-        key, parent = queue.popleft()
-        try:
-            check(key, parent)
-        except ValueError as error:
-            held[key] = str(error)
-            continue
-        held.pop(key, None)
-        admitted.append(key)
-        if key in children:
-            queue.append((children[key], key))
-    return admitted, held
 
 
 def walk(scene, mission, start, kind):
@@ -157,11 +129,21 @@ def walk(scene, mission, start, kind):
     Raises:
         ValueError: No checked walking route was found within the search budget.
     """
-    visits = [(mission.npc.area, False)]
+    visits = []
+    if mission.npc:
+        visits.append((mission.npc.area, False))
+    if mission.visit_before_speech:
+        visits.append((mission.visit_before_speech, True))
+    if mission.copy_scene and mission.copy_scene.entry_area:
+        visits.append((mission.copy_scene.entry_area, False))
     if kind in ("reach", "speak"):
         visits.append((mission.action, kind == "reach"))
     visits.append((mission.turn_in_npc.area, False))
-    for area, require_step in visits:
+    for index, (area, require_step) in enumerate(visits):
+        if mission.copy_scene and index == len(visits) - 1:
+            if not mission.copy_scene.return_position:
+                raise ValueError("missing_return")
+            start = mission.copy_scene.return_position
         try:
             path = route_to(scene, start, area, require_step=require_step)
         except AssertionError as error:
@@ -171,13 +153,12 @@ def walk(scene, mission, start, kind):
     return start
 
 
-def bind_chains(root, catalog, admissions, goals, candidates, draft, scenes, quests):
+def bind_chains(root, routes, goals, candidates, draft, scenes, quests):
     """Dry-run the server loader and keep only checked, connected route prefixes.
 
     Args:
         root: Mounted numeric tables.
-        catalog: Complete mission links.
-        admissions: Standalone permissions for this playtest.
+        routes: Verified dependency candidates and blocked routes.
         goals: Objective by ID.
         candidates: Inferred offers awaiting graph and movement checks.
         draft: Compiled candidate rules and rewards.
@@ -188,39 +169,41 @@ def bind_chains(root, catalog, admissions, goals, candidates, draft, scenes, que
         Selected IDs and the rejected dependency or route for each other candidate.
     """
     rules = {row["mission_id"]: Rule.model_validate(row) for row in draft["rules"]}
+    existing = parse_missions(quests)
     endpoints = {
-        key: mission.turn_in_npc.area.position
-        for key, mission in parse_missions(quests).items()
-        if mission.turn_in_npc
-        and mission.turn_in_npc.data_id
-        and not mission.move_recipient
-        and not mission.auto_accept_next
-        and not mission.enter_scene_on_turn_in
+        key: {mission.turn_in_npc.area.position}
+        for key, mission in existing.items()
+        if mission.turn_in_npc and not mission.move_recipient and not mission.enter_scene_on_turn_in
     }
     silver = {}
 
-    def check(key, parent):
+    def check(key, parents):
         """Keep a route extension only if the real loader and planner agree.
 
         Args:
             key: Candidate mission ID.
-            parent: Optional preceding ID.
+            parents: All active predecessor IDs.
         """
+        if any(parent not in endpoints for parent in parents):
+            raise ValueError("unverified_handoff")
         trial = scenes.copy()
-        added = load_continuations(root, {key: rules[key]}, draft["fixed_rewards"], quests, trial)
-        mission = parse_missions(quests + added)[key]
-        available = silver.get(parent, 0)
+        prior = [quest.copy() for quest in quests]
+        added = load_continuations(root, {key: rules[key].model_copy(deep=True)}, draft["fixed_rewards"], prior, trial)
+        mission = parse_missions(prior + added)[key]
+        available = min((silver.get(parent, 0) for parent in parents), default=0)
         if mission.pay_silver and available < mission.pay_silver:
             raise ValueError("unverified_funds")
         if mission.reach_level and mission.reach_level > 1:
             raise ValueError("unverified_progression")
-        start = mission.npc.area.position if parent is None else endpoints[parent]
-        endpoints[key] = walk(trial[mission.scene_class], mission, start, goals[key].kind)
+        if not mission.turn_in_npc or (not parents and not mission.npc):
+            raise ValueError("unverified_handoff")
+        starts = set().union(*(endpoints[parent] for parent in parents)) if parents else {mission.npc.area.position}
+        endpoints[key] = {walk(trial[mission.scene_class], mission, start, goals[key].kind) for start in sorted(starts)}
         silver[key] = available + mission.silver - (mission.pay_silver or 0)
-        quests.extend(added)
+        quests[:] = prior + added
         scenes.update(trial)
 
-    return select_chains(catalog, admissions.independent, candidates, check, existing=endpoints)
+    return select_chains(routes, candidates, check, existing=existing)
 
 
 def blocked_routes(pending):
@@ -283,19 +266,20 @@ def assemble(baseline, document, admissions, profiles):
     if server & configured != (server - initial.keys()) | set(map(int, plan.offers)):
         raise ValueError("World must contain exactly the existing offers from the balance plan")
     pending = initial.keys() - configured
-    if any(key not in pending or initial[key]["predecessors"] for key in admissions.independent):
-        raise ValueError("Standalone approvals require unlinked, pending catalog entries")
     rows = read_mission_server_rows(root)
     triggers = localized_rows(root, "MisBase", pending, ("AutoAcceptTrigerType",)) if pending else {}
     contacts = read_mission_contacts(root, pending) if pending else {}
+    details = {key: rows[key] | triggers[key] | contacts[key] for key in pending}
+    dependencies = resolve_routes(catalog, details, admissions, configured, root=root, steps=rows)
     candidates, reasons = {}, {}
     for key in sorted(pending):
         try:
             offer = infer_offer(
                 goals[key],
                 catalog[key][2],
-                rows[key] | triggers[key] | contacts[key],
-                independent=not initial[key]["predecessors"],
+                details[key],
+                independent=dependencies[key].source == "root",
+                conditions=dependencies[key].fields,
             )
         except ValueError as error:
             reasons[key] = str(error)
@@ -303,7 +287,7 @@ def assemble(baseline, document, admissions, profiles):
             candidates[key] = offer.model_dump(exclude_defaults=True)
     proposed = document | {"offers": document["offers"] | {str(k): v for k, v in candidates.items()}}
     draft = compile_balance(baseline, proposed)
-    admitted, held = bind_chains(root, catalog, admissions, goals, candidates, draft, scenes, quests.copy())
+    admitted, held = bind_chains(root, dependencies, goals, candidates, draft, scenes, quests.copy())
     reasons.update(held)
     released = {str(key): candidates[key] for key in admitted}
     combined = document | {"offers": document["offers"] | released}
@@ -313,11 +297,18 @@ def assemble(baseline, document, admissions, profiles):
         "frontier": routes,
         "previous": len(plan.offers),
         "matched": len(candidates),
+        "dependencies": dict(Counter(route.source for route in dependencies.values()).most_common()),
+        "admitted_routes": {key: asdict(dependencies[key]) for key in admitted},
         "added": admitted,
         "remaining": len(reasons),
         "reasons": dict(Counter(reasons.values()).most_common()),
         "pending": {
-            key: {"goal": goals[key].kind, "reason": reasons[key], "offer": candidates.get(key)}
+            key: {
+                "goal": goals[key].kind,
+                "reason": reasons[key],
+                "offer": candidates.get(key),
+                "dependency": asdict(dependencies[key]),
+            }
             for key in sorted(reasons)
         },
     }
@@ -328,7 +319,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", type=Path, required=True, help="Complete original report with numeric references")
     parser.add_argument("--balance", type=Path, required=True, help="Original commented quest balance TOML")
-    parser.add_argument("--policy", type=Path, required=True, help="Standalone NPC approval TOML")
+    parser.add_argument(
+        "--policy", type=Path, required=True, help="Local approvals and missing dependency fields in TOML"
+    )
     parser.add_argument("--profile", type=Path, required=True, action="append", help="Existing world input, in order")
     parser.add_argument("--output-dir", type=Path, required=True, help="New directory for rules and audit inputs")
     args = parser.parse_args()
@@ -347,7 +340,11 @@ def main():
         (args.output_dir / "batch.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     except (OSError, ValueError) as error:
         parser.error(str(error))
-    print(json.dumps({key: value for key, value in result.items() if key not in {"pending", "frontier"}}))
+    print(
+        json.dumps(
+            {key: value for key, value in result.items() if key not in {"pending", "frontier", "admitted_routes"}}
+        )
+    )
 
 
 if __name__ == "__main__":

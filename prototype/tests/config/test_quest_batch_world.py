@@ -131,3 +131,26 @@ def test_author_cannot_open_an_event_child_as_an_independent_root(batch_world, m
     assert exc.value.code == 2
     assert "Standalone approvals" in capsys.readouterr().err
     assert not output.exists()
+
+
+@pytest.mark.parametrize("condition", ["prerequisite_id=854", "prerequisite_any_of=[854,972]"])
+def test_profile_fills_missing_route_without_opening_a_new_root(batch_world, monkeypatch, condition):
+    """Run a local positive gate and a catalog descendant through the production compiler.
+
+    Args:
+        batch_world: Isolated catalog and world profiles.
+        monkeypatch: Set the command line.
+        condition: Local completion prerequisite from the playtest operator.
+    """
+    argv, output = batch_world
+    (output.parent / "roots.toml").write_text(
+        f"[conditions.7130]\n{condition}\n[conditions.7131]\nexcluded_missions=[7132]\n"
+    )
+    monkeypatch.setattr(sys, "argv", ["compile_quest_batches", *argv])
+    compile_batches()
+    batch = json.loads((output / "batch.json").read_text())
+    assert batch["added"] == [7130, 7131]
+    rules = {rule.mission_id: rule for rule in read_mission_rules(output / "rules.toml").values()}
+    assert not rules[7130].open_at_npc
+    assert rules[7130].local_parents == ([854] if "any" not in condition else [854, 972])
+    assert rules[7131].excluded_missions == [7132]

@@ -2,7 +2,8 @@
 
 import pytest
 from compile_quest_balance import Goal, offer_action
-from compile_quest_batches import blocked_routes, infer_offer, select_chains
+from compile_quest_batches import blocked_routes, infer_offer
+from quest_batch_routes import Admissions, resolve_routes, select_chains
 
 
 @pytest.fixture
@@ -138,12 +139,16 @@ def test_chains_are_order_independent_and_stop_at_failed_edges():
         if key == 32:
             raise ValueError("unreachable contact")
 
-    selected, held = select_chains(graph, {40, 70}, set(graph) - {80, 90, 91}, check)
+    ids = set(graph) - {80, 90, 91}
+    routes = resolve_routes(graph, dict.fromkeys(ids, {"AutoAccept": "0"}), Admissions(independent=[40, 70]), {90, 91})
+    selected, held = select_chains(routes, ids, check)
     assert selected == [40, 70]
-    assert set(calls) == {(40, None), (70, None), (32, 40)}
+    assert set(calls) == {(40, ()), (70, ()), (32, (40,))}
     assert held[32] == "unreachable contact"
-    assert held[12] == held[60] == held[61] == "pending_parent"
-    assert held[71] == held[72] == held[81] == held[92] == "conditional_link"
+    assert held[12] == held[92] == "pending_parent"
+    assert held[60] == held[61] == "cyclic_dependency"
+    assert held[71] == held[72] == "conditional_link"
+    assert held[81] == "ambiguous_client_route"
     assert held[99] == "unapproved_entry"
 
 
@@ -159,7 +164,9 @@ def test_walk_discards_failed_chain_and_checks_the_actual_radius(monkeypatch):
 
     npc = SimpleNamespace(area=SimpleNamespace(position=(1.0, 0.0, 2.0), radius=3.0))
     turn_in = SimpleNamespace(area=SimpleNamespace(position=(6.0, 0.0, 4.0), radius=2.0))
-    mission = SimpleNamespace(npc=npc, turn_in_npc=turn_in, action=turn_in.area)
+    mission = SimpleNamespace(
+        npc=npc, turn_in_npc=turn_in, action=turn_in.area, visit_before_speech=None, copy_scene=None
+    )
     steps = []
 
     def blocked(scene, start, area, *, require_step=False):
@@ -196,12 +203,12 @@ def test_extension_can_start_at_an_existing_server_handoff():
     }
     source = {42, 65}
     visits = []
-    admitted, held = select_chains(
-        graph, set(), {20, 21, 66}, lambda key, parent: visits.append((key, parent)), existing=source
-    )
+    ids = {20, 21, 66}
+    routes = resolve_routes(graph, dict.fromkeys(ids, {"AutoAccept": "0"}), Admissions(), source)
+    admitted, held = select_chains(routes, ids, lambda key, parents: visits.append((key, parents)), existing=source)
     assert admitted == [20, 21]
-    assert visits == [(20, 42), (21, 20)]
-    assert held == {66: "conditional_link"}
+    assert visits == [(20, (42,)), (21, (20,))]
+    assert held == {66: "ambiguous_client_route"}
 
 
 def test_deduplicate_frontier_work_even_when_there_are_client_steps():
@@ -241,3 +248,23 @@ def test_linked_manual_search_with_no_recipient_uses_target(direct):
             infer_offer(goal, (4, 5), absent | change, independent=False)
     with pytest.raises(ValueError, match="waypoint objective"):
         infer_offer(goal.model_copy(update={"radius": None}), (4, 5), absent, independent=False)
+
+
+def test_copy_admission_is_required_even_with_a_known_profession_column(direct):
+    """Keep class restrictions and copy objectives associated with their mounted branch.
+
+    Args:
+        direct: Manual contacts in one scene.
+    """
+    branch = {"branch": {"column": "NextAlphaMisID0", "profession": 0}}
+    goal = Goal(ids=[890], kind="clear_instance", pay="local")
+    with pytest.raises(ValueError, match="missing_copy"):
+        infer_offer(goal, (2, 7), direct, independent=False, conditions=branch)
+    copy = {"scene_class": 19, "min_level": 1, "profession": 0, "excluded_missions": [101], "defeat_targets": [541]}
+    offer = infer_offer(
+        goal, (2, 7), direct, independent=False, conditions=branch | {"copy_scene": copy, "return_point": "delivery"}
+    )
+    assert offer.branch.profession == 0
+    assert offer_action(goal, offer)["copy_scene"]["defeat_targets"] == [541]
+    with pytest.raises(ValueError, match="profession_requires_copy"):
+        infer_offer(Goal(ids=[890], kind="speak", pay="local"), (4, 3), direct, independent=False, conditions=branch)

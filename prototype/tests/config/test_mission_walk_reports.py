@@ -131,7 +131,7 @@ def test_unspecified_movement_requires_an_explicit_automatic_local_approval():
     ],
 )
 def test_unspecified_approval_does_not_hide_other_numeric_shapes(field, value):
-    """The author switch cannot authorize actual flight, NPC targets, or events."""
+    """The author switch cannot authorize flight, mismatched NPC targets, or events."""
     assert public_report_walk_npcs((12, 5), unspecified_fields() | {field: value}, grounded_if_unspecified=True) is None
 
 
@@ -298,9 +298,36 @@ def test_grounded_letter_rejects_ambiguous_evidence(grounded_letters, problem):
     )
 
 
-@pytest.mark.parametrize("problem", [None, "wrong_parent_action", "unapproved", "off_surface"])
+@pytest.mark.parametrize(
+    "problem",
+    [
+        None,
+        "wrong_parent_action",
+        "unapproved",
+        "off_surface",
+        "actor_target",
+        "narrator",
+        "combat_narrator",
+        "unknown_narrator",
+        "narrator_effect",
+        "different_target",
+    ],
+)
 def test_loader_keeps_grounded_letter_walk_and_exact_report(grounded_letters, problem):
     """Auto-accept from the actual letter and preserve the original target and actor."""
+    if problem in ("actor_target", "different_target"):
+        for field, value in (("TarNpcDataID0", 52 if problem == "actor_target" else 53), ("TarPosX0", 25)):
+            change_field(grounded_letters, "MisDictionary", field, value, key=502)
+    if problem in ("narrator", "combat_narrator", "unknown_narrator", "narrator_effect"):
+        change_field(grounded_letters, "MisDialog", "SpeakerType", 0, key=50210)
+        change_field(grounded_letters, "MisDialog", "SpeakerID", 53, key=50210)
+        if problem != "unknown_narrator":
+            for path in grounded_letters.rglob("NpcAttr_JD.txt"):
+                with path.open(encoding="utf-8", newline="") as stream:
+                    rows = list(csv.DictReader(stream, delimiter="\t"))
+                write_rows(path, rows + [rows[0] | {"Id": 53, "CombatNPC": int(problem == "combat_narrator")}])
+        if problem == "narrator_effect":
+            change_field(grounded_letters, "MisDialog", "EffectID", 123, key=50210)
     floor = struct.pack("<IBBHH", 0, 1, 0, 1100 if problem == "off_surface" else 1000, 600)
     ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 30.0, 30.0, 0.0, 60, 60) + floor * 3600)
     scene = Scene(6, (10, 11 if problem == "off_surface" else 10, 10), ground=ground, require_ground_contact=True)
@@ -319,7 +346,7 @@ def test_loader_keeps_grounded_letter_walk_and_exact_report(grounded_letters, pr
         action={"reach": {"point": "target", "radius": 1, "requires_interaction": False}},
     )
     arguments = (grounded_letters, {502: rule}, {"501": {"experience": 1, "silver": 1}}, [parent], {6: scene})
-    if problem:
+    if problem not in (None, "actor_target", "narrator"):
         with pytest.raises(ValueError):
             load_continuations(*arguments)
         return
@@ -327,7 +354,7 @@ def test_loader_keeps_grounded_letter_walk_and_exact_report(grounded_letters, pr
     assert parent["auto_accept_next"] == 502 and mission["prerequisite_any_of"] == [501]
     assert mission["npc"] is None and mission["turn_in_npc"]["data_id"] == 52
     assert mission["turn_in_npc"]["position"] == [25, 10, 20]
-    assert mission["action"]["position"] == [20, 10, 20]
+    assert mission["action"]["position"] == [25 if problem == "actor_target" else 20, 10, 20]
     assert not mission.get("turn_in_on_public_move")
 
 

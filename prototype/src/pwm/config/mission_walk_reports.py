@@ -23,7 +23,7 @@ def public_report_walk_npcs(pair, row, *, grounded_if_unspecified=False):
             int(row[field]) != (-1 if grounded_if_unspecified else 0)
             for field in ("AceptIsFly", "ComitIsFly", "TarPosIsFly0")
         )
-        or (grounded_if_unspecified and (pair != (12, 5) or not automatic or row["TarNpcDataID0"] != "-1"))
+        or (grounded_if_unspecified and (pair != (12, 5) or not automatic))
     ):
         return None
     giver, target, report = [
@@ -162,6 +162,10 @@ def stationary_letter_walks(root, catalog, fields, contacts, selected):
 def verify_public_walk_reports(root, catalog, fields, *, grounded_if_unspecified=frozenset()):
     """Check every selected walk's physical NPC and dialogue evidence across locales.
 
+    A verified stationary letter may open a passive NPC narration without an
+    acceptance contact. The report still requires the exact stationary actor,
+    and all dialogue lines must remain free of effects.
+
     Args:
         root: Mounted numeric resource root.
         catalog: Validated mission graph and type pairs.
@@ -243,17 +247,45 @@ def verify_public_walk_reports(root, catalog, fields, *, grounded_if_unspecified
                 for row in rows
                 if (row["Id"] or "").isdecimal() and (row["Content"] or "").strip() not in ("", "-1", "0")
             )
+    narrators = {}
+    for key in verified & stationary:
+        lines = groups.get(int(refs[key]["AceptDesc"]), ())
+        actors = {int(line[2]) for line in lines if line[1] == 0 and line[2] > 0}
+        if len(actors) == 1:
+            narrators[key] = actors.pop()
+    narrator_fields = (
+        "NpcType",
+        "ForceId",
+        "CombatNPC",
+        "IsBoss",
+        "ScriptID",
+        "SkillstrategyIndex",
+        "DefaultSkillQueue",
+    )
+    narrator_rows = (
+        localized_rows(root, "NpcAttr", set(narrators.values()), narrator_fields, optional=True) if narrators else {}
+    )
+    passive = {
+        actor
+        for actor, row in narrator_rows.items()
+        if row["NpcType"] == "0"
+        and row["ForceId"] == "1"
+        and row["CombatNPC"] == "0"
+        and row["IsBoss"] == "0"
+        and all(int(row[field]) <= 0 for field in ("ScriptID", "SkillstrategyIndex", "DefaultSkillQueue"))
+    }
     result = set()
     for key in verified:
         npcs = contacts[key]
         giver = (0, npcs[0]) if len(npcs) == 2 else (1, -1)
         recipient = (0, npcs[-1])
+        accept_speaker = (0, narrators[key]) if narrators.get(key) in passive else giver
         lines = [groups.get(int(refs[key][column]), ()) for column in columns]
         if all(
             speaker in (actual := {tuple(line[1:]) for line in group})
             and not actual - {speaker, (1, -1)}
             or (key in stationary and index == 2 and not group and int(refs[key]["OptDesc"]) not in active_groups)
-            for index, (speaker, group) in enumerate(zip((giver, recipient, giver), lines, strict=True))
+            for index, (speaker, group) in enumerate(zip((accept_speaker, recipient, giver), lines, strict=True))
         ) and all(
             line[0] in visible
             and int(effects[line[0]]["CameraType"]) in (0, 1)

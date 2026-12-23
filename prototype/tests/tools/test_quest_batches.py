@@ -299,3 +299,33 @@ def test_automatic_inspection_requires_contact_instead_of_granting_a_reward(dire
             infer_offer(goal, (4, 3), row | change, independent=False, conditions=link)
     with pytest.raises(ValueError):
         infer_offer(goal, (4, 3), direct, independent=True)
+
+
+@pytest.mark.parametrize("profession", [0, 7])
+def test_report_transfer_preserves_branch_and_mounted_script(direct, profession):
+    """Reuse the private report script only for an exact profession handoff.
+
+    Args:
+        direct: Two ordinary NPC contacts.
+        profession: Mounted profession, including the zero identifier.
+    """
+    goal = Goal(ids=[890], kind="speak", pay="local")
+    branch = {"column": "NextHeroMisID0", "profession": profession}
+    graph = {40: (False, {branch["column"]: 890}, (2, 5)), 890: (False, {}, (2, 3))}
+    request = direct | {"ScriptID": "200", "AceptNpcSceneID": "6"}
+    policy = Admissions(professions={branch["column"]: profession}, transfer_after_report=True)
+    steps = {40: {"ScriptID": "200"}, 890: request}
+    entrance = resolve_routes(graph, {890: request}, policy, {40}, steps=steps)[890]
+    assert entrance.fields == {"branch": branch, "script_id": 200}
+    offer = infer_offer(goal, (2, 3), request, independent=False, conditions=entrance.fields)
+    assert offer_action(goal, offer) == {"speak": True}
+    assert offer.script_id == 200 and offer.branch.profession == profession
+    for change in ({"AceptNpcSceneID": "40"}, {"ScriptID": "201"}, {"EventTriggerID": "91"}, {"LogicID1": "301"}):
+        with pytest.raises(ValueError):
+            infer_offer(goal, (2, 3), request | change, independent=False, conditions=entrance.fields)
+    for gate, source in [
+        (policy, {"ScriptID": "201"}),
+        (policy.model_copy(update={"transfer_after_report": False}), steps[40]),
+    ]:
+        route = resolve_routes(graph, {890: request}, gate, {40}, steps=steps | {40: source})[890]
+        assert "script_id" not in route.fields

@@ -3,6 +3,9 @@
 # or a ground search. A row is still rejected if the loaded data or path fails.
 # Descendants require the actual preceding turn-in. Never infer new roots from
 # an absent server parent, hidden activity, season, or profession branch.
+# A profession branch may carry a private report into a public city.
+# Require the same mounted script on both sides and the actual reporting NPC.
+transfer_after_report = true
 independent = [
     2450, 2456, 2475, 2746, 2777, 2871, 2876,
     2894, 2932, 3481, 4335, 4343, 4536,

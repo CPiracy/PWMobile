@@ -31,6 +31,7 @@ LOCAL_FIELDS = {
 class Admissions(Model):
     """Supply only verified roots, missing gate data and unrecognized branch names."""
 
+    transfer_after_report: bool = False
     independent: DistinctMissionIds = Field(default_factory=list)
     professions: dict[Name, Count] = Field(default_factory=dict)
     conditions: dict[IdKey, Offer] = Field(default_factory=dict)
@@ -196,6 +197,18 @@ def resolve_routes(catalog, rows, policy, configured, *, root=None, steps=None):
     routes, auto_targets = {}, defaultdict(set)
     for key in sorted(rows):
         route = catalog_route(key, incoming[key], catalog, bridges.get(key), professions, rows[key])
+        if (
+            policy.transfer_after_report
+            and route.source == "profession"
+            and not route.blocked
+            and len(route.parents) == 1
+            and catalog[route.parents[0]][2] == (2, 5)
+            and catalog[key][2] == (2, 3)
+            and steps is not None
+            and int(rows[key]["ScriptID"]) > 0
+            and steps[route.parents[0]]["ScriptID"] == rows[key]["ScriptID"]
+        ):
+            route = replace(route, fields=route.fields | {"script_id": int(rows[key]["ScriptID"])})
         if steps is not None and any(
             int(steps[step].get(field, "0")) > 0
             for step in route.fields.get("client_steps", ())

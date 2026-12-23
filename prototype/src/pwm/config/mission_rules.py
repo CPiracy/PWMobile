@@ -169,6 +169,7 @@ class Rule(Dependencies):
         | PaySilver
     )
     client_accept: ClientAccept | None = None
+    shared_professions: bool = False
     correct_contact_height: Literal["giver", "delivery", "both"] | None = None
     move_recipient: bool = False
     report_at_area: bool = False
@@ -184,6 +185,38 @@ class Rule(Dependencies):
     script_id: Id | None = None
     event_id: Id | None = None
     fallback_reward: FallbackReward | None = None
+
+    def for_professions(self, available):
+        """Expand an explicitly shared trial to the careers on its prerequisite routes.
+
+        Args:
+            available: Profession IDs that can reach the trial's parent.
+
+        Returns:
+            A rule with the same admission at invitation and entry. Other rules
+            retain their authored admission without any changes.
+
+        Raises:
+            ValueError: A shared trial has conflicting gates or loses a configured career.
+        """
+        if not self.shared_professions:
+            return self
+        if (
+            not self.client_accept
+            or not isinstance(self.action, Copy)
+            or self.branch
+            or self.client_accept.allowed_professions != self.action.copy_scene.allowed_professions
+            or not available.issuperset(self.client_accept.allowed_professions)
+        ):
+            raise ValueError("A shared copy requires matching, reachable invitation and entry gates")
+        group = {"profession": None, "professions": sorted(available)}
+        entry = self.action.copy_scene.model_copy(update=group)
+        return self.model_copy(
+            update={
+                "client_accept": self.client_accept.model_copy(update=group),
+                "action": self.action.model_copy(update={"copy_scene": entry}),
+            }
+        )
 
     @model_validator(mode="after")
     def consistent_references(self):
@@ -456,6 +489,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         rule, row, placement = selected[key], rows[key], placements[key]
         parents = sorted(incoming[key])
         professions = set().union(*(reachable[parent] for parent in parents))
+        rule = rule.for_professions(professions)
         if isinstance(rule.action, SubmergedInteraction):
             rule = bind_underwater_copy(key, rule, placement, scenes, professions)
         side_job = catalog[key][2][0] == 4
@@ -669,6 +703,26 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
                 correct_height=rule.correct_contact_height in ("giver", "both"),
             )
         )
+        if rule.branch and isinstance(rule.action, Speak):
+            destination = int(placement["ComitNpcSceneID"])
+            if (
+                len(parents) != 1
+                or not giver
+                or rule.branch.profession not in professions
+                or catalog[key][2] != (2, 3)
+                or not scenes[city].arrival_only
+                or destination not in scenes
+                or scenes[destination].arrival_only
+                or not resolved[parents[0]].get("arrival_report")
+                or not rule.script_id
+                or rows[parents[0]]["ScriptID"] != str(rule.script_id)
+                or int(placement["TarNpcDataID0"]) <= 0
+                or int(placement["AceptNpcDataID"]) != resolved[parents[0]]["turn_in_npc"]["data_id"]
+            ):
+                raise ValueError(f"Incompatible profession exit for mission {key}")
+            giver["scene_class"] = city
+            city = destination
+            professions = {rule.branch.profession}
         target_report = rule.report_at_area and catalog[key][2] == (4, 5)
         if target_report:
             if (
@@ -837,6 +891,8 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             ):
                 raise ValueError(f"Invalid dialogue contact for mission {key}")
             mission["action"] = rule.action.model_dump(exclude_none=True)
+            if rule.branch:
+                mission["transfer_profession"] = rule.branch.profession
             if automatic_dialogue:
                 visit = automatic_dialogue_visit(
                     key, rule, placement, city, scenes, actors, resolved, parents, delivery, speech_step_placements
@@ -1178,12 +1234,10 @@ def authored_predecessors(catalog, selected, existing, *, active_followups=None)
     branches = {key: rule.branch for key, rule in selected.items() if rule.branch is not None}
     for key, branch in branches.items():
         action = selected[key].action
-        if (
-            not isinstance(action, Copy)
-            or action.copy_scene.allowed_professions != (branch.profession,)
-            or branch.column.startswith("NextMisID")
-        ):
-            raise ValueError(f"Profession branch requires matching copy admission for mission {key}")
+        transfer = isinstance(action, Speak) and selected[key].script_id is not None
+        admitted = isinstance(action, Copy) and action.copy_scene.allowed_professions == (branch.profession,)
+        if not (admitted or transfer) or branch.column.startswith("NextMisID"):
+            raise ValueError(f"Profession branch requires matching copy admission or a report exit for mission {key}")
     automatic = {key: rule.automatic_from for key, rule in selected.items() if rule.automatic_from is not None}
     alternatives = {
         key: rule.prerequisite_alternatives

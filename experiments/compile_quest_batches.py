@@ -77,7 +77,20 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
         or row["AutoAcceptTrigerType"] not in triggers
     ):
         raise ValueError("trigger")
-    if any(int(row[field]) > 0 for field in ("ScriptID", "EventTriggerID", "LogicID1", "LogicID2")):
+    transfer = bool(
+        conditions.get("branch")
+        and conditions.get("script_id")
+        and goal.kind == "speak"
+        and pair == (2, 3)
+        and not automatic
+        and not independent
+        and not interaction
+        and row["AceptNpcSceneID"] != row["ComitNpcSceneID"]
+        and row["ScriptID"] == str(conditions["script_id"])
+    )
+    if (int(row["ScriptID"]) > 0 and not transfer) or any(
+        int(row[field]) > 0 for field in ("EventTriggerID", "LogicID1", "LogicID2")
+    ):
         raise ValueError("script_or_secondary_action")
     if any(int(row[field]) for field in ("AceptIsFly", "ComitIsFly", "TarPosIsFly0")):
         raise ValueError("flight")
@@ -87,7 +100,7 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
     delivery = int(row["ComitNpcDataID"])
     if goal.kind == "inspect" and (not automatic or pair != (4, 3) or not inspection_at_target(row)):
         raise ValueError("unverified_inspection")
-    if "branch" in conditions and goal.kind != "clear_instance":
+    if "branch" in conditions and goal.kind != "clear_instance" and not transfer:
         raise ValueError("profession_requires_copy")
     if interaction:
         if pair != (2, 3) or independent or automatic or giver <= 0 or delivery > 0:
@@ -110,7 +123,7 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
             raise ValueError("missing_delivery")
         if giver <= 0 and not automatic and not (independent and goal.kind == "speak" and pair == (4, 3)):
             raise ValueError("missing_giver")
-        if giver > 0 and row["AceptNpcSceneID"] != row["ComitNpcSceneID"]:
+        if giver > 0 and row["AceptNpcSceneID"] != row["ComitNpcSceneID"] and not transfer:
             raise ValueError("transfer")
         if giver == delivery and any(float(row[f"AceptPos{axis}"]) != float(row[f"ComitPos{axis}"]) for axis in "XZ"):
             raise ValueError("moving_contact")
@@ -131,7 +144,7 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
     return offer
 
 
-def walk(scene, mission, start, kind):
+def walk(scene, mission, start, kind, *, source=None):
     """Plan a walk through the actual acceptance, objective and turn-in areas.
 
     Args:
@@ -139,6 +152,7 @@ def walk(scene, mission, start, kind):
         mission: Runtime mission with bound areas.
         start: End of the preceding route or the independent giver.
         kind: Objective to visit between acceptance and hand-in.
+        source: Private departure scene for a profession-specific exit.
 
     Returns:
         Last reachable point on this route.
@@ -147,7 +161,13 @@ def walk(scene, mission, start, kind):
         ValueError: No checked walking route was found within the search budget.
     """
     visits = []
-    if mission.npc:
+    if source is not None:
+        try:
+            route_to(source, start, mission.npc.area)
+        except AssertionError as error:
+            raise ValueError("no_departure_route") from error
+        start = scene.spawn
+    elif mission.npc:
         visits.append((mission.npc.area, False))
     if mission.visit_before_speech:
         visits.append((mission.visit_before_speech, True))
@@ -218,7 +238,12 @@ def bind_chains(root, routes, goals, candidates, draft, scenes, quests, tables):
         if not mission.turn_in_npc or (not parents and not mission.npc):
             raise ValueError("unverified_handoff")
         starts = set().union(*(endpoints[parent] for parent in parents)) if parents else {mission.npc.area.position}
-        endpoints[key] = {walk(trial[mission.scene_class], mission, start, goals[key].kind) for start in sorted(starts)}
+        source = (
+            trial[mission.npc.scene_class] if mission.npc and mission.npc.scene_class != mission.scene_class else None
+        )
+        endpoints[key] = {
+            walk(trial[mission.scene_class], mission, start, goals[key].kind, source=source) for start in sorted(starts)
+        }
         silver[key] = available + mission.silver - (mission.pay_silver or 0)
         quests[:] = prior + added
         scenes.update(trial)

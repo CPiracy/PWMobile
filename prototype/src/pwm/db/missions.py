@@ -389,6 +389,23 @@ def mission_timers(database, role_id, now, *, mission_ids=None):
     return completed, active
 
 
+def access_stages(database, role_id, mission_ids):
+    """Fetch only the stages referenced by the current admission check.
+
+    Args:
+        database: Transaction containing the character snapshot.
+        role_id: Owner of the mission history.
+        mission_ids: Positive and negative references in a validated access rule.
+
+    Returns:
+        Recorded stages by mission ID, excluding absent entries.
+    """
+    rows = select(Progress.mission_id, Progress.stage).where(
+        Progress.character_id == role_id, Progress.mission_id.in_(mission_ids)
+    )
+    return {key: stage for key, stage in execute(database, rows)}
+
+
 def snapshot(database, role_id):
     """Read ordered progress for the active mission list and completion flags."""
     rows = select(Progress.mission_id, Progress.stage, Progress.loot_count).where(Progress.character_id == role_id)

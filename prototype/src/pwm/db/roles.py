@@ -225,6 +225,17 @@ def level(database, role_id):
     return row[0] if row is not None else None
 
 
+def mission_access_role(database, role_id):
+    """Read the current stored level and profession in the admission transaction."""
+    query = (
+        select(Role.profession, func.coalesce(Stats.level, 1))
+        .outerjoin(Stats, Stats.character_id == Role.character_id)
+        .where(Role.character_id == role_id)
+    )
+    row = execute(database, query).fetchone()
+    return {"profession": row[0], "level": row[1]} if row is not None else None
+
+
 def participants(database, role_ids):
     """Read the public identity fields used on the match scoreboard."""
     query = (

@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from math import dist
 from time import time
 
+from pwm.config.mission_access import MissionAccess
 from pwm.db import missions as mission_store
 from pwm.db.errors import IntegrityError
 from pwm.db.missions import ACCEPTED, COMPLETED, TURNED_IN
@@ -13,6 +14,7 @@ from pwm.db.missions import current_copy_event as current_copy_event
 from pwm.db.missions import initialize_missions as initialize_missions
 from pwm.db.missions import mission_stage as mission_stage
 from pwm.db.missions import mission_timers as mission_timers
+from pwm.db.roles import mission_access_role
 from pwm.game.global_inventory import positive_item_integer
 from pwm.game.global_shop import MAX_BALANCE
 from pwm.protocol.catalog import command_type
@@ -604,6 +606,7 @@ class MissionProfile:
     refine_gear: MissionRefineGear | None = None
     profession_items: dict[str, int] = field(default_factory=dict, hash=False)
     read_message: bool = False
+    access: MissionAccess | None = None
 
     @property
     def transfers_on_accept(self):
@@ -687,6 +690,15 @@ class MissionProfile:
             Whether a required precursor is turned in and all exclusions are clear.
         """
         prerequisites = self.prerequisites
+        if self.access is not None:
+            role = mission_access_role(database, role_id)
+            stages = (
+                mission_store.access_stages(database, role_id, self.access.mission_ids)
+                if self.access.mission_ids
+                else {}
+            )
+            if self.access.reasons(role, stages):
+                return False
         return (
             self.exclusions_clear(database, role_id)
             and (not prerequisites or any(mission_is_turned_in(database, role_id, key) for key in prerequisites))
@@ -1060,6 +1072,17 @@ def parse_missions(profile):
             raise ValueError("Duplicate mission ID")
         if any(prerequisite not in missions for prerequisite in mission.prerequisites):
             raise ValueError("A mission prerequisite must refer to an earlier mission")
+        if access := mission.access:
+            blocked = set(mission.excluded_missions) | set(access.excluded)
+            available = missions.keys() - blocked
+            if (
+                set(access.all_of) - available
+                or access.any_of
+                and not available.intersection(access.any_of)
+                or mission.prerequisites
+                and not available.intersection(mission.prerequisites)
+            ):
+                raise ValueError(f"Mission access requires an available earlier route for {mission.mission_id}")
         order[mission.mission_id] = len(missions)
         if not has_prerequisite_route(mission, missions, order):
             raise ValueError(
@@ -1072,6 +1095,8 @@ def parse_missions(profile):
         raise ValueError("An unlocked function must have one mission prerequisite")
     transfer_branches, local_ids = set(), set()
     for mission in missions.values():
+        if mission.access is not None and (mission.start_professions or mission.choice_prerequisite is not None):
+            raise ValueError("Mission access is not supported on starting or automatic choice missions")
         if mission.pickup_prerequisite is not None:
             pickup_id = mission.pickup_prerequisite.pickup_mission_id
             if pickup_id in missions or pickup_id in local_ids:
@@ -1137,6 +1162,8 @@ def parse_missions(profile):
             raise ValueError("A read-message mission requires its automatic predecessor")
         if mission.auto_accept_next is not None:
             target = missions.get(mission.auto_accept_next)
+            if target is not None and target.access is not None:
+                raise ValueError("Mission access is not supported on an automatic follow-up")
             if (
                 target is None
                 or mission.mission_id not in target.prerequisites
@@ -1593,6 +1620,7 @@ def parse_mission(profile, previous_mission_id):
         ValueError: The profile is inconsistent or uses unsupported settings.
     """
     optional = {
+        "access",
         "experience",
         "items",
         "profession_items",
@@ -1665,6 +1693,7 @@ def parse_mission(profile, previous_mission_id):
         raise ValueError("Invalid mission scene class")
     if type(mission_id) is not int or not 1 <= mission_id <= MAX_MISSION_ID:
         raise ValueError("Invalid mission ID")
+    access = MissionAccess.parse(profile["access"], mission_id) if "access" in profile else None
     auto_accept_next = profile.get("auto_accept_next")
     if auto_accept_next is not None and (
         type(auto_accept_next) is not int or not 1 <= auto_accept_next <= MAX_MISSION_ID
@@ -2266,5 +2295,6 @@ def parse_mission(profile, previous_mission_id):
         mount_ride=mount_ride,
         refine_gear=refine_gear,
         profession_items=dict(profession_items),
+        access=access,
         read_message=read_message,
     )

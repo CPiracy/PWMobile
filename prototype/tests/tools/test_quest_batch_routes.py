@@ -175,3 +175,15 @@ def test_local_link_is_included_in_frontier_without_mutating_the_catalog():
     assert graph[2][1] == {}
     with pytest.raises(ValueError):
         summarize_graph(graph, {2, 3, 4}, {1}, local={4: [2]})
+
+
+def test_catalog_and_local_automatic_targets_cannot_race():
+    """Reject competition even if an operator supplied only one of the conditions."""
+    graph = {4: node(7), 7: node(), 8: node()}
+    rows = {key: {"AutoAccept": "1", "AutoAcceptTrigerType": str(trigger)} for key, trigger in [(7, 1), (8, 3)]}
+    policy = Admissions.model_validate({"conditions": {"8": {"turn_in_trigger": 3, "prerequisite_id": 4}}})
+    planned = resolve_routes(graph, rows, policy, {4})
+    assert {route.blocked for route in planned.values()} == {"competing_automatic"}
+    assert planned[8].parents == (4,)
+    with pytest.raises(ValueError, match="Local trigger"):
+        resolve_routes(graph | {9: node(8)}, rows, policy, {4, 9})

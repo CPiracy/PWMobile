@@ -316,3 +316,51 @@ def test_catalog_scans_do_not_grow_with_each_route(batch_world, monkeypatch):
     compile_batches()
     assert json.loads((output / "batch.json").read_text())["added"] == [7130, 7131]
     assert all(count <= 1 for count in opened.values()), opened
+
+
+@pytest.mark.parametrize("trigger", [3, 11])
+@pytest.mark.parametrize("parent", [7100, 854])
+def test_local_completion_requires_exact_trigger_and_matching_actor(batch_world, monkeypatch, capsys, trigger, parent):
+    """Offer a giverless story only after its local prerequisite is turned in.
+
+    Args:
+        batch_world: Isolated two-map quest profile.
+        monkeypatch: Supply the batch command.
+        capsys: Capture the adjusted numeric catalog.
+        trigger: Mounted trigger, including an incompatible mail event.
+        parent: Explicit prerequisite in the same or a different scene.
+    """
+    argv, output = batch_world
+    for table in output.parent.rglob("MisBase_JD.txt"):
+        header, *rows = [line.split("\t") for line in table.read_text().splitlines()]
+        row = next(item for item in rows if item[0] == "7130")
+        for field, value in (("MisType", "3"), ("AutoAccept", "1"), ("AutoAcceptTrigerType", str(trigger))):
+            row[header.index(field)] = value
+        table.write_text("\n".join("\t".join(item) for item in [header, *rows]) + "\n")
+        location = table.with_name("MisDictionary_JD.txt")
+        header, *rows = [line.split("\t") for line in location.read_text().splitlines()]
+        row = next(item for item in rows if item[0] == "7130")
+        for field in ("NpcDataID", "NpcSceneID", "PosX", "PosY", "PosZ"):
+            row[header.index("Acept" + field)] = "-1"
+            row[header.index("Tar" + field + "0")] = row[header.index("Comit" + field)]
+        location.write_text("\n".join("\t".join(item) for item in [header, *rows]) + "\n")
+    inspect([*argv[:3], str(output.parent / "base.toml"), "--references"])
+    (output.parent / "baseline.json").write_text(capsys.readouterr().out)
+    (output.parent / "roots.toml").write_text(f"[conditions.7130]\nprerequisite_id={parent}\nturn_in_trigger=3\n")
+    monkeypatch.setattr(sys, "argv", ["compile_quest_batches", *argv])
+    if trigger != 3:
+        with pytest.raises(SystemExit) as exc:
+            compile_batches()
+        assert exc.value.code == 2 and not output.exists()
+        return
+    compile_batches()
+    report = json.loads((output / "batch.json").read_text())
+    if parent == 7100:
+        assert not report["added"]
+        assert report["pending"]["7130"]["reason"] == "Unconfigured cross-map route for mission 7130"
+        assert report["pending"]["7131"]["reason"] == "pending_parent"
+        return
+    assert report["added"] == [7130, 7131], report["reasons"]
+    rules = {rule.mission_id: rule for rule in read_mission_rules(output / "rules.toml").values()}
+    assert rules[7130].prerequisite_id == parent and rules[7130].turn_in_trigger == 3
+    assert rules[7130].action.speak and not rules[7130].open_at_delivery

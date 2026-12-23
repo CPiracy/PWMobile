@@ -22,3 +22,16 @@ NextZhanXingShiMisID0 = 13
 # prerequisite_id = <previous_id>
 # prerequisite_any_of = [<alternative_id>, <other_id>]  # Instead of prerequisite_id.
 # excluded_missions = [<incompatible_id>]
+
+# Local test gates where the mounted type 3 has no condition table.
+# After a report in the same city, send the player to the next contact.
+# The report starts a conversation objective. It never completes it.
+# For this integration world, test the expedition after the guard report
+# instead of assuming that the level 80 story label is an admission rule.
+[conditions.2371]
+prerequisite_id = 316
+turn_in_trigger = 3
+
+[conditions.3378]
+prerequisite_id = 2909
+turn_in_trigger = 3

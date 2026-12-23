@@ -110,6 +110,7 @@ class Dependencies(Model):
     open_at_npc: bool = False
     open_at_delivery: bool = False
     prerequisite_id: MissionId | None = None
+    turn_in_trigger: Literal[3] | None = None
     prerequisite_any_of: Annotated[DistinctMissionIds, Field(min_length=1)] | None = None
     excluded_missions: DistinctMissionIds | None = None
     prerequisite_alternatives: Annotated[DistinctMissionIds, Field(min_length=2)] | None = None
@@ -132,6 +133,8 @@ class Dependencies(Model):
         Raises:
             ValueError: Competing declarations define how to enter the same mission.
         """
+        if self.turn_in_trigger is not None and not self.prerequisite_id:
+            raise ValueError("A local completion trigger requires one explicit prerequisite")
         if self.local_parents and (
             (self.prerequisite_id is not None and self.prerequisite_any_of is not None)
             or self.prerequisite_alternatives
@@ -192,7 +195,7 @@ class Rule(Dependencies):
         Raises:
             ValueError: Reward sources conflict or a return requires a missing giver.
         """
-        if self.return_point == "giver" and (self.client_accept or self.automatic_from):
+        if self.return_point == "giver" and (self.client_accept or self.automatic_from or self.turn_in_trigger):
             raise ValueError("A giverless mission cannot return to its giver")
         if self.bonus_id is not None and self.fallback_reward is not None:
             raise ValueError("bonus_id cannot be combined with fallback_reward")
@@ -369,7 +372,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
     selected = select_mission_rules(rows, by_limit, resolved)
     active_followups = {key: row["auto_accept_next"] for key, row in resolved.items() if row.get("auto_accept_next")}
     incoming = authored_predecessors(catalog, selected, resolved.keys(), active_followups=active_followups)
-    automatic_ids = {key for key, rule in selected.items() if rule.automatic_from is not None}
+    automatic_ids = {key for key, rule in selected.items() if rule.automatic_from or rule.turn_in_trigger}
     manual_ids = {
         key
         for key, rule in selected.items()
@@ -382,7 +385,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         else (localized_rows(root, "MisBase", triggered, ("AutoAcceptTrigerType",)) if triggered else {})
     )
     for key in automatic_ids:
-        if triggers[key]["AutoAcceptTrigerType"] != "1":
+        if triggers[key]["AutoAcceptTrigerType"] != str(selected[key].turn_in_trigger or 1):
             raise ValueError(f"Unsupported automatic trigger for mission {key}")
     speech_steps = {
         key: rule.client_steps[0]
@@ -475,9 +478,18 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             raise ValueError(f"Independent delivery mission {key} requires an explicit ordinary dialogue side job")
         supported_types = SERVER_ACTION_TYPES[type(rule.action)]
         invitation_mode = rule.client_accept is not None
-        automatic = rule.automatic_from is not None
+        automatic = key in automatic_ids
         mount_ride = isinstance(rule.action, MountRide)
-        automatic_dialogue = automatic and side_job and isinstance(rule.action, Speak)
+        if rule.turn_in_trigger and (
+            catalog[key][0]
+            or catalog[key][2] != (3, 3)
+            or not isinstance(rule.action, Speak)
+            or not inspection_at_target(placement)
+            or int(row["ScriptID"]) > 0
+            or int(row["EventTriggerID"]) > 0
+        ):
+            raise ValueError(f"Incompatible local story trigger for mission {key}")
+        automatic_dialogue = automatic and isinstance(rule.action, Speak)
         giverless = invitation_mode or automatic
         client_objective = rule.client_action or (invitation_mode and isinstance(rule.action, ReachAction))
         travel = isinstance(rule.action, Arrival)
@@ -974,6 +986,8 @@ def automatic_dialogue_visit(key, rule, placement, city, scenes, actors, resolve
                 or parent.get("turn_in_on_interaction")
             ):
                 raise ValueError(error)
+            return None
+        if inspection_at_target(placement):
             return None
         acceptance = contact(key, placement, city, "Acept", scenes, actors)
         if acceptance != previous or delivery != previous:

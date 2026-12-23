@@ -67,9 +67,10 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
     if goal.kind not in ACTIONS:
         raise ValueError("other_mechanic")
     conditions = conditions or {}
-    automatic = bool(conditions.get("automatic_from"))
+    trigger = conditions.get("turn_in_trigger")
+    automatic = bool(conditions.get("automatic_from") or trigger)
     interaction = bool(conditions.get("turn_in_on_interaction"))
-    triggers = ("1",) if automatic else ("0", "1")
+    triggers = (str(trigger or 1),) if automatic else ("0", "1")
     if (
         row["AutoAccept"] != str(int(automatic))
         or row["AutoComit"] != str(int(interaction))

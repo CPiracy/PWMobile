@@ -17,6 +17,7 @@ from pwm.config.quests import DistinctMissionIds
 BRANCH = re.compile(r"Next([A-Za-z]+)MisID[0-9]+")
 LOCAL_FIELDS = {
     "prerequisite_id",
+    "turn_in_trigger",
     "prerequisite_any_of",
     "excluded_missions",
     "copy_scene",
@@ -204,6 +205,14 @@ def resolve_routes(catalog, rows, policy, configured, *, root=None, steps=None):
         if settings := policy.conditions.get(str(key)):
             if settings.model_fields_set - LOCAL_FIELDS:
                 raise ValueError(f"Only missing local conditions may be configured for mission {key}")
+            if settings.turn_in_trigger:
+                if (
+                    incoming[key]
+                    or rows[key]["AutoAccept"] != "1"
+                    or rows[key]["AutoAcceptTrigerType"] != str(settings.turn_in_trigger)
+                ):
+                    raise ValueError(f"Local trigger conflicts with mounted route for mission {key}")
+                route = Route("root")
             if parents := settings.local_parents:
                 if (
                     route.source != "root"
@@ -220,6 +229,8 @@ def resolve_routes(catalog, rows, policy, configured, *, root=None, steps=None):
             route = replace(route, fields=route.fields | settings.model_dump(exclude_defaults=True))
         if route.source == "root" and key not in roots and not route.blocked:
             route = replace(route, blocked="unapproved_entry")
+        if route.fields.get("turn_in_trigger"):
+            auto_targets[route.fields["prerequisite_id"]].add(key)
         for edge in route.fields.get("automatic_from", ()):
             auto_targets[edge["mission_id"]].add(key)
         routes[key] = route

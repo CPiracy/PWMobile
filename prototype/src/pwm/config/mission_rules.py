@@ -182,15 +182,17 @@ class Rule(Dependencies):
     fallback_reward: FallbackReward | None = None
 
     @model_validator(mode="after")
-    def exclusive_reward_reference(self):
-        """Keep expected fixed reward references separate from inline fallbacks.
+    def consistent_references(self):
+        """Check reward references and the return point before loading contacts.
 
         Returns:
             Rule with one compatible reward selection.
 
         Raises:
-            ValueError: A positive expected bonus conflicts with an inline reward.
+            ValueError: Reward sources conflict or a return requires a missing giver.
         """
+        if self.return_point == "giver" and (self.client_accept or self.automatic_from):
+            raise ValueError("A giverless mission cannot return to its giver")
         if self.bonus_id is not None and self.fallback_reward is not None:
             raise ValueError("bonus_id cannot be combined with fallback_reward")
         return self
@@ -1211,10 +1213,13 @@ def authored_predecessors(catalog, selected, existing):
             if key in local or not configured.issuperset(local):
                 raise ValueError(f"Invalid or missing local prerequisite for mission {key}")
             incoming[key] = local
-        if rule.excluded_missions and (
-            key in rule.excluded_missions
-            or set(incoming[key]).intersection(rule.excluded_missions)
-            or any(other not in configured and other not in catalog for other in rule.excluded_missions)
+        excluded = set(rule.excluded_missions or ())
+        if isinstance(rule.action, Copy):
+            excluded.update(rule.action.copy_scene.excluded_missions)
+        if (
+            key in excluded
+            or excluded.intersection(alternatives.get(key, incoming[key]))
+            or any(other not in configured and other not in catalog for other in excluded)
         ):
             raise ValueError(f"Invalid excluded missions for mission {key}")
     return incoming

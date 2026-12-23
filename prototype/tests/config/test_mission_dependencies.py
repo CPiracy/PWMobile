@@ -103,10 +103,50 @@ copy_scene = { scene_class = 511, profession = 2, min_level = 1, excluded_missio
     }
     (compiled,) = compile_balance(report, document)["rules"]
     rule = Rule.model_validate(compiled)
-    catalog = {40: (False, {"NextYaoShouMisID0": 41}, (2, 3)), 41: (False, {}, (2, 7))}
+    catalog = {8: (False, {}, (2, 7)), 40: (False, {"NextYaoShouMisID0": 41}, (2, 3)), 41: (False, {}, (2, 7))}
     assert authored_predecessors(catalog, {41: rule}, {40}) == {41: [40]}
     assert rule.action.copy_scene.excluded_missions == [8]
+    del catalog[8]
+    with pytest.raises(ValueError, match="excluded"):
+        authored_predecessors(catalog, {41: rule}, {40})
     document["offers"]["41"]["branch"]["profession"] = 3
     with pytest.raises(ValueError, match="profession|Profession"):
         (compiled,) = compile_balance(report, document)["rules"]
         authored_predecessors(catalog, {41: Rule.model_validate(compiled)}, {40})
+
+
+def test_inactive_catalog_alternative_cannot_be_an_exclusion():
+    """Reject contradictory gates even before the second parent becomes available."""
+    catalog = {key: (False, {"NextMisID0": 32}, (4, 3)) for key in (30, 31)}
+    catalog[32] = (False, {}, (4, 3))
+    rule = Rule(
+        mission_id=32,
+        limit_id=1,
+        logic_id=2,
+        action={"speak": True},
+        prerequisite_alternatives=[30, 31],
+        excluded_missions=[31],
+    )
+    with pytest.raises(ValueError, match="excluded"):
+        authored_predecessors(catalog, {32: rule}, {30})
+
+
+def test_invitation_cannot_return_to_a_missing_giver():
+    """Validate the return selector before the loader dereferences a missing NPC."""
+    with pytest.raises(ValueError, match="giver"):
+        Rule(
+            mission_id=41,
+            limit_id=1,
+            logic_id=2,
+            action={
+                "copy_scene": {
+                    "scene_class": 511,
+                    "min_level": 1,
+                    "profession": 2,
+                    "excluded_missions": [],
+                    "defeat_targets": [99],
+                }
+            },
+            client_accept={"logic_id": 2, "min_level": 1, "profession": 2},
+            return_point="giver",
+        )

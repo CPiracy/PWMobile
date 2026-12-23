@@ -24,6 +24,7 @@ from pwm.db import (
     inventory,
     limit_shop,
     meridians,
+    mission_periods,
     mount_spirit,
     party,
     practice,
@@ -127,6 +128,7 @@ def _initialize_progress(server, database):
         or any(rule.required_mission for rule in server.practice_pills.values())
     ):
         initialize_missions(database)
+        mission_periods.initialize(database)
     if server.talismans:
         ensure_tables(database, talismans.Activation)
     initialize_artifacts(database, server.artifacts)

@@ -68,6 +68,8 @@ def route_to(scene, start, area, *, require_step=False, pickup=False):
 
     Use weighted A* to favor a feasible path within the search budget.
     Every returned step must pass the scene checks. Paths may be suboptimal.
+    Check movement against the scene even if the change in height exceeds
+    one cell, since adjacent ground layers may still provide continuous support.
     Try the ordinary dry terrain first when both endpoints have ground support.
     Extra water states must not exhaust the existing route search budget, and
     any dry candidate must still satisfy the actual swim-enabled scene.
@@ -177,7 +179,7 @@ def route_to(scene, start, area, *, require_step=False, pickup=False):
         enqueue(start, None, 0)
     for dx, dz in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)):
         for point in neighbors(origin[0] + dx, origin[1] + dz):
-            if point != start and abs(point[1] - start[1]) <= step and scene.accepts_move(start, point):
+            if point != start and scene.accepts_move(start, point):
                 enqueue(point, None, math.dist(start, point))
     while queue and len(distance) <= MAX_SEARCH_POSITIONS:
         _, negative_length, point = heapq.heappop(queue)
@@ -205,6 +207,6 @@ def route_to(scene, start, area, *, require_step=False, pickup=False):
         ix, iz = ground.cell_at(point[0], point[2])
         for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
             for candidate in neighbors(ix + dx, iz + dz):
-                if abs(candidate[1] - point[1]) <= step and scene.accepts_move(point, candidate):
+                if scene.accepts_move(point, candidate):
                     enqueue(candidate, point, length + math.dist(point, candidate))
     raise AssertionError(f"No checked route found in scene {scene.class_id}: {start} -> {area}")

@@ -192,6 +192,34 @@ def test_route_does_not_skip_a_ground_gap():
         route_to(scene, scene.spawn, area)
 
 
+@pytest.mark.parametrize("height", [325, 360])
+@pytest.mark.parametrize("lower_cells", [1, 3])
+def test_route_checks_the_actual_support_across_height_changes(height, lower_cells):
+    """Find a continuously supported slope while rejecting a larger height gap.
+
+    Args:
+        height: Height of the adjacent cells in centimeters.
+        lower_cells: Number of lower cells before the elevation changes.
+    """
+    first = pack("<IBBHH", 0, 1, 0, 250, 200)
+    upper = pack("<IBBHH", 0, 1, 0, height, height - 50)
+    header = pack("<4sI4fii", b"POLE", 2, 0.5, 3.0, 0.5, 10, 6, 1)
+    grid = PoleGrid(header + first * lower_cells + upper * (6 - lower_cells))
+    scene = Scene(11, (0.25, 2.5, 0.25), ground=grid, require_ground_contact=True)
+    area = MissionArea((2.75, height / 100, 0.25), 0.05)
+    before = ((lower_cells - 0.5) * grid.step, 2.5, 0.25)
+    adjacent = ((lower_cells + 0.5) * grid.step, wire_height(height / 100), 0.25)
+    assert abs(adjacent[1] - before[1]) > grid.step
+    assert scene.accepts_move(before, adjacent) is (height == 325)
+    if height == 360:
+        with pytest.raises(AssertionError, match="No checked route"):
+            route_to(scene, scene.spawn, area)
+    else:
+        route = route_to(scene, scene.spawn, area)
+        assert all(scene.accepts_move(a, b) for a, b in zip([scene.spawn, *route[:-1]], route, strict=True))
+        assert scene.reaches_objective(route[-1], area, inclusive=False)
+
+
 @pytest.mark.parametrize(
     "interaction, start_inside, turn_in_on_interaction, submerged",
     [

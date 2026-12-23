@@ -53,6 +53,7 @@ from pwm.config.mission_rules import (
     survey_destination,
     travels_with_reporter,
 )
+from pwm.config.mission_walk_reports import public_report_walk_npcs
 from pwm.config.open_defeats import defeat_catalog, plan_open_defeats
 from pwm.config.quests import Arrival, ChooseBranch, Copy, PaySilver, ReachLevel, RefineGear, Speak, Wait
 from pwm.config.scenario import resolve_scenario
@@ -381,6 +382,8 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
         )
     offer_action(goal, offer)
     supported = ((2, 13),) if training else SERVER_ACTION_TYPES[ACTIONS[goal.kind]]
+    if goal.kind == "reach" and not independent and public_report_walk_npcs(pair, row):
+        supported = (*supported, pair)
     if open_defeat:
         supported = (tuple(offer.open_defeat_type),)
     if reviewed_dialogue:

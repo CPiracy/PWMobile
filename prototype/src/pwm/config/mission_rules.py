@@ -40,6 +40,7 @@ from pwm.config.mission_escorts import escort_routes, load_escort_prerequisites
 from pwm.config.mission_letters import read_letter_sources
 from pwm.config.mission_pickups import PickupAction, load_pickup_prerequisites
 from pwm.config.mission_training import training_contacts, training_route
+from pwm.config.mission_walk_reports import PUBLIC_REPORT_WALK_TYPES, verify_public_walk_reports
 from pwm.config.mission_workshop import workshop_contact
 from pwm.config.open_defeats import OpenDefeatType, defeat_catalog, verified_open_defeat
 from pwm.config.profile_fields import Balance, Count, Distance, Id, ItemAmount
@@ -913,6 +914,11 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
     dialogue_ids = {key for key, rule in selected.items() if rule.dialogue_event}
     reviewed_ids = {key for key, rule in selected.items() if rule.reviewed_dialogue}
     report_only_ids = {key for key, rule in selected.items() if rule.report_only_dialogue}
+    walk_report_ids = {
+        key
+        for key, rule in selected.items()
+        if isinstance(rule.action, ReachAction) and catalog[key][2] in PUBLIC_REPORT_WALK_TYPES
+    }
     collection_steps = {key: rule.client_steps[0] for key, rule in selected.items() if rule.pickup_counts}
     departures = {key for key in collection_steps if isinstance(selected[key].action, Arrival)}
     triggered = (
@@ -924,6 +930,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         | trials.keys()
         | dialogue_ids
         | reviewed_ids
+        | walk_report_ids
         | workshops
         | workshop_steps
     )
@@ -995,6 +1002,11 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         placements[key] = workshop_contact(
             key, selected[key], catalog, rows, speech_step_placements | {key: placements[key]}, triggers
         )
+    walk_reports = verify_public_walk_reports(
+        root,
+        catalog,
+        {key: rows[key] | placements[key] | triggers[key] for key in walk_report_ids},
+    )
     event_fields = {key: rows[key] | placements[key] | triggers[key] for key in dialogue_ids}
     dialogue_shapes = {
         key for key in dialogue_ids if dialogue_event_npcs(key, catalog[key], event_fields[key]) is not None
@@ -1119,6 +1131,36 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         ):
             raise ValueError(f"Independent delivery mission {key} requires an explicit ordinary dialogue side job")
         supported_types = ((2, 13),) if key in trials else SERVER_ACTION_TYPES[type(rule.action)]
+        extended_walk = (
+            key in walk_reports
+            and parents
+            and isinstance(rule.action, ReachAction)
+            and rule.action.reach.point == "target"
+            and not rule.action.reach.requires_interaction
+            and rule.action.reach.target_kind == "area"
+            and not (
+                rule.open_at_npc
+                or rule.open_at_delivery
+                or rule.move_recipient
+                or rule.client_action
+                or rule.client_accept
+                or rule.client_copy
+                or rule.branch
+                or rule.portal_entry
+                or rule.public_transfer
+                or rule.accept_in_arrival
+                or rule.arrival_report
+                or rule.report_at_area
+                or rule.turn_in_on_defeat
+                or rule.turn_in_on_move
+                or rule.turn_in_on_public_move
+                or rule.turn_in_on_interaction
+                or rule.script_id
+                or rule.event_id
+            )
+        )
+        if extended_walk:
+            supported_types = (*supported_types, catalog[key][2])
         if rule.portal_entry:
             supported_types = ((3, 7),)
         if rule.report_only_dialogue:
@@ -1460,6 +1502,14 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             for parent in parents
         ):
             raise ValueError(f"Unconfigured cross-map route for mission {key}")
+        if extended_walk and (
+            city not in scenes
+            or not scenes[city].supports_public_return
+            or scenes[city].arrival_only
+            or not scenes[city].require_ground_contact
+            or scenes[city].ground is None
+        ):
+            raise ValueError(f"Unverified public walk report scene for mission {key}")
         flight = ("AceptIsFly", "TarPosIsFly0") if rule.portal_entry else ("AceptIsFly", "ComitIsFly", "TarPosIsFly0")
         if any(int(placement[field]) for field in flight):
             raise ValueError(f"Unsupported flying objective for mission {key}")
@@ -1886,6 +1936,12 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
                 if public_walk
                 else grounded_objective(key, city, point, ground)
             )
+            if extended_walk and (
+                ground.in_water(point)
+                or not ground.on_surface(point)
+                or not scenes[city].accepts_entry_position(point, scenes[city].ground_profile)
+            ):
+                raise ValueError(f"Unverified grounded public walk report for mission {key}")
             mission["action"] = dict(
                 position=list(point), radius=reach.radius, requires_interaction=reach.requires_interaction
             )

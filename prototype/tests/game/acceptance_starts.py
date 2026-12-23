@@ -248,6 +248,183 @@ def complete_refinement(client, state, mission, web, game, walk_area):
     return saved, (gear.item_id, gear.guid, goal.level)
 
 
+def collect_pickup_prerequisite(state, mission, web, game, clock, select_role, walk_area):
+    """Complete a client-only pickup step through distinct timed interactions.
+
+    The owning quest remains accepted if it was offered automatically, or
+    unaccepted if its giver waits for all pickups. Verify the collection
+    without creating a mission or granting a reward for the hidden step.
+    Restore an earned receipt and refuse an unfinished interaction after a
+    reconnect before continuing the collection.
+
+    Args:
+        state: Current persisted role checkpoint.
+        mission: Authored mission owning the pickup prerequisite.
+        web: Test world containing role and receipt storage.
+        game: Game listener providing its authored scenes and role.
+        clock: The existing controlled world clock.
+        select_role: Context manager reconnecting at the saved checkpoint.
+        walk_area: Checked navigation for the selected character.
+
+    Returns:
+        Updated checkpoint at the last confirmed pickup position.
+    """
+    account, role, scene_class, saved, _, _ = state
+    pickup = mission.pickup_prerequisite
+    expected_stage = mission_store.ACCEPTED if mission.npc is None else None
+    assert scene_class == pickup.scene_class, (state, pickup.pickup_mission_id)
+    scene = game.scenes[scene_class]
+    objects = [(index, obj) for index, target in enumerate(pickup.targets) for obj in target.objects[: target.count]]
+    collected = set()
+    before = game.role(account, role)
+
+    def balances(database):
+        """Read all rewards that a pickup must leave unchanged.
+
+        Args:
+            database: Transaction containing current item, wallet and title state.
+
+        Returns:
+            Character inventory, equipped items, silver and titles.
+        """
+        return (
+            load_bag(database, role),
+            load_equipment(database, role),
+            wallet_balance(database, role, SILVER_COIN, game.wallet_defaults.get(SILVER_COIN, 0)),
+            tuple(load_titles(database, role)),
+        )
+
+    with web.transaction() as database:
+        assert mission.prerequisite_met(database, role), state
+        before_balances = balances(database)
+
+    def verify_progress():
+        """Check exact durable receipts and the unchanged owning mission stage."""
+        with web.transaction() as database:
+            assert mission_store.mission_stage(database, role, pickup.pickup_mission_id) is None, state
+            assert mission_store.mission_stage(database, role, mission.mission_id) == expected_stage, state
+            assert pickup.collected(database, role) == collected, state
+            assert set(mission_store.pickup_receipts(database, role, pickup.pickup_mission_id)) == collected, state
+
+    def verify_snapshot(client):
+        """Require the visible owning quest, but no server entry for the pickup.
+
+        Args:
+            client: Acknowledged loopback connection after role selection.
+        """
+        entries = wait_for(client, 11306, repeated=True)
+        ids = [dict(scalar_fields(entry))[1] for field, entry in entries if field == 1]
+        assert pickup.pickup_mission_id not in ids, state
+        assert ids.count(mission.mission_id) == int(expected_stage is not None), state
+        verify_progress()
+
+    def request(client, index, target_state):
+        """Send an explicit pickup target state and confirm server processing.
+
+        Args:
+            client: Connected character performing the interaction.
+            index: Mounted zero-based target index, explicitly encoded even for zero.
+            target_state: Accepted for starting or completed for finishing.
+        """
+        client.send(
+            MISSION_STATE_REQUEST,
+            integer(1, pickup.pickup_mission_id) + integer(2, index) + integer(3, target_state),
+        )
+        client.send(1)
+        assert wait_for(client, 2) == {}, state
+
+    def walk_object(client, index, obj):
+        """Reach one unambiguous object for the current target.
+
+        Args:
+            client: Connected character.
+            index: Target index being collected.
+            obj: Authored object selected for this distinct collection.
+        """
+        nonlocal saved
+        saved = walk_area(client, state, scene, saved, obj.area)
+        assert [
+            candidate.object_id
+            for candidate in pickup.targets[index].objects
+            if candidate.object_id not in collected and scene.reaches_objective(saved, candidate.area)
+        ] == [obj.object_id], state
+
+    def collect(client, index, obj, *, test_early=False):
+        """Start and finish a timed collection using the server clock.
+
+        Args:
+            client: Connected character at the pickup object.
+            index: Target index being collected.
+            obj: Selected object with its authored duration.
+            test_early: Check premature completion while virtual time is still frozen.
+        """
+        request(client, index, mission_store.ACCEPTED)
+        verify_progress()
+        if test_early and not clock.soak:
+            request(client, index, mission_store.COMPLETED)
+            verify_progress()
+        clock.until(clock() + obj.seconds + 0.01)
+        request(client, index, mission_store.COMPLETED)
+        collected.add(obj.object_id)
+        verify_progress()
+
+    with select_role(state) as client:
+        verify_snapshot(client)
+        contact = mission.npc or mission.turn_in_npc
+        saved = walk_area(client, state, scene, saved, contact.area)
+        if mission.npc is not None:
+            client.send(11257, integer(1, mission.mission_id))
+            assert wait_for(client, 10482) == {2: 0}, state
+        else:
+            assert mission.speak, state
+            (actor,) = (
+                npc
+                for npc in scene.npcs
+                if npc.data_id == contact.data_id
+                and (mission.move_recipient or npc.position[::2] == contact.area.position[::2])
+            )
+            client.send(
+                MISSION_OPERATE_NPC, integer(1, mission.mission_id) + integer(3, 3) + integer(4, actor.server_id)
+            )
+            client.send(1)
+            assert wait_for(client, 2) == {}, state
+            client.send(12895, integer(1, mission.mission_id))
+            assert wait_for(client, 12550) == {1: mission.mission_id, 2: 0}, state
+        verify_progress()
+        index, obj = objects[0]
+        walk_object(client, index, obj)
+        request(client, index, mission_store.COMPLETED)
+        verify_progress()
+        collect(client, index, obj, test_early=True)
+        request(client, index, mission_store.ACCEPTED)
+        clock.until(clock() + obj.seconds + 0.01)
+        request(client, index, mission_store.COMPLETED)
+        verify_progress()
+        if len(objects) > 1:
+            index, obj = objects[1]
+            walk_object(client, index, obj)
+            request(client, index, mission_store.ACCEPTED)
+            verify_progress()
+
+    checkpoint = (*state[:3], saved, *state[4:])
+    with select_role(checkpoint) as client:
+        verify_snapshot(client)
+        clock.until(clock() + obj.seconds + 0.01)
+        request(client, index, mission_store.COMPLETED)
+        verify_progress()
+        if len(objects) > 1:
+            collect(client, index, obj)
+            for index, obj in objects[2:]:
+                walk_object(client, index, obj)
+                collect(client, index, obj)
+    with web.transaction() as database:
+        assert pickup.met(database, role), state
+        assert balances(database) == before_balances, state
+    after = game.role(account, role)
+    assert all(after[field] == before[field] for field in ("level", "experience", "skill_soul")), state
+    return (*state[:3], saved, *state[4:])
+
+
 def entry_updates(client, command):
     """Read matching entry updates under one deadline.
 
@@ -771,6 +948,12 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             if mission.prerequisites:
                 with web.transaction() as database:
                     assert mission.prerequisite_met(database, role), (state, mission.mission_id)
+                    if mission.pickup_prerequisite is not None:
+                        assert mission.pickup_met(database, role), state
+                        assert (
+                            mission_store.mission_stage(database, role, mission.pickup_prerequisite.pickup_mission_id)
+                            is None
+                        ), state
             else:
                 assert state[4] is None and mission.mission_id in independent
             if mission.npc is None and mission.client_accept is None:
@@ -1285,6 +1468,13 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             )
             waiting = mission.arrival_scene or mission.copy_scene and state[2] != mission.copy_scene.scene_class
             check_saved_mission(client, mission.mission_id, 2 if ready else 3 if waiting else 1)
+            if mission.pickup_prerequisite is not None:
+                with web.transaction() as database:
+                    assert mission.pickup_met(database, role), state
+                    assert (
+                        mission_store.mission_stage(database, role, mission.pickup_prerequisite.pickup_mission_id)
+                        is None
+                    )
             balance = holdings(role, mission)
             deadline = None
             serial = None
@@ -1474,6 +1664,12 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             saved = walk_area(client, state, scene, saved, mission.turn_in_npc.area)
             turn_in(client, mission.mission_id, key)
         check_reward(state, mission, before, balance)
+        if mission.pickup_prerequisite is not None:
+            with web.transaction() as database:
+                assert mission.pickup_met(database, role), state
+                assert (
+                    mission_store.mission_stage(database, role, mission.pickup_prerequisite.pickup_mission_id) is None
+                )
         follow_up = missions.get(mission.auto_accept_next)
         if follow_up is not None and follow_up.mount_ride is not None:
             ride = follow_up.mount_ride
@@ -1670,6 +1866,18 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                 )
             if not stage:
                 break
+            pickups = [index for index, (_, mission) in enumerate(stage) if mission.pickup_prerequisite is not None]
+            if pickups:
+                with serve() as (web, game):
+                    for index in pickups:
+                        state, mission = stage[index]
+                        state = collect_pickup_prerequisite(state, mission, web, game, clock, select_role, walk_area)
+                        stage[index] = (state, mission)
+                print(
+                    f"Client pickups {sorted({stage[index][1].pickup_prerequisite.pickup_mission_id for index in pickups})}"
+                    f" verified across {len(pickups)} roles",
+                    flush=True,
+                )
             with serve() as (web, game), ThreadPoolExecutor(12) as pool:
                 accepted = list(pool.map(accept_continuation, stage))
             stage = [(state, mission) for state, (_, mission) in zip(accepted, stage, strict=True)]

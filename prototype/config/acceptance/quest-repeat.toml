@@ -1,0 +1,129 @@
+# Reviewed repeatable families for offline evidence only. A sequence has ordered
+# catalog edges. Pools group alternatives without asserting selection or quota.
+# Activity links and the proposed one-variant Paperclip selection are local policy.
+
+[[families]]
+name = "paperclip"
+layout = "sequence"
+variants = [
+    [7001, 7002, 7003, 7004, 7005, 7006, 7007, 7008, 7009, 7010],
+    [7101, 7102, 7103, 7104, 7105, 7106, 7107, 7108, 7109, 7110],
+    [7201, 7202, 7203, 7204, 7205, 7206, 7207, 7208, 7209, 7210],
+    [7301, 7302, 7303, 7304, 7305, 7306, 7307, 7308, 7309, 7310],
+]
+mechanics = { "9:3" = ["exchange", "speak"] }
+sequence_goals = ["exchange", "exchange", "exchange", "exchange", "exchange", "exchange", "exchange", "exchange", "exchange", "speak"]
+route_source = "npc_exchange"
+period = "daily"
+period_source = "activity"
+activity = { id = 2010, min_level = 25, type_id = 26, enter_rule_id = 2, unlock_id = 26, form = 0, open_type = -1 }
+quota = 10
+quota_scope = "stages"
+quota_source = "research/ui-acceptance.md#награда-celestial-guidance-за-paperclip"
+selection = "one_variant_per_period"
+requirements = ["exchange_receipt", "npc_report", "public_transport", "family_payout", "activity_turn_in"]
+
+[[families]]
+name = "guild_quests"
+layout = "pool"
+variants = [
+    [3701, 3702, 3703, 3704, 3705, 3706, 3707, 3708, 3709, 3710],
+    [4037, 4038, 4039, 4040, 4041, 4042, 4043, 4044, 4045, 4046],
+    [4052, 4053, 4054, 4055, 4056, 4057, 4058, 4059, 4060, 4061],
+    [4067, 4068, 4069, 4070, 4071, 4072, 4073, 4074, 4075, 4076],
+    [4082, 4083, 4084, 4085, 4086, 4087, 4088, 4089, 4090, 4091],
+    [4004],
+]
+mechanics = { "7:7" = ["combat_encounter", "assist_group"], "7:5" = ["reach"], "7:10" = ["defeat"] }
+period = "daily"
+period_source = "activity"
+activity = { id = 2002, min_level = 17, type_id = 24, enter_rule_id = -1, unlock_id = 28, form = 0, open_type = -1 }
+requirements = ["guild_membership", "guild_base_admission", "quest_pool_selection", "encounter_and_group_proof", "public_transport", "npc_report", "family_payout"]
+
+[[families]]
+name = "treasure_map_hunts"
+layout = "pool"
+variants = [
+    [3502, 3504, 3505, 3506, 3507, 3508],
+    [3503, 3509, 3510, 3511, 3512, 3513],
+    [3514, 3515, 3516, 3517, 3518, 3519],
+    [3602, 3603],
+]
+mechanics = { "9:7" = ["combat_encounter"] }
+period = "daily"
+period_source = "objective_text"
+requirements = ["quest_pool_selection", "encounter_admission", "complete_encounter", "report_without_npc", "map_drop", "family_payout"]
+
+[[families]]
+name = "exorcism_encounters"
+layout = "pool"
+variants = [
+    [3000, 3001, 3015], [3004, 3005, 3014, 3016], [3006, 3007, 3017],
+    [3008, 3009], [3010, 3011, 3018], [3012, 3013],
+]
+mechanics = { "10:13" = ["combat_encounter", "survey"] }
+requirements = ["event_schedule", "encounter_admission", "encounter_or_survey_proof", "report_scene_transition", "family_payout"]
+
+[[families]]
+name = "monster_suppression"
+layout = "pool"
+variants = [[6900, 6901, 6902, 6903], [6910, 6911, 6912, 6913], [6920, 6921, 6922, 6923]]
+mechanics = { "11:2" = ["defeat"] }
+requirements = ["period_and_quota", "exact_monster_reference", "npc_admission", "server_defeat_counter", "report_without_npc", "family_payout"]
+
+[[families]]
+name = "mentor_tasks"
+layout = "pool"
+eligibility_source = "mentor_apprentice"
+variants = [
+    [5200, 5201, 5202, 5203, 5204, 5205, 5206, 5207, 5208, 5209, 5210, 5211],
+    [5220, 5221, 5222, 5223, 5224, 5225, 5226, 5227, 5228, 5229, 5230, 5231, 5232, 5233],
+    [5240, 5241, 5242], [5243, 5244, 5245], [5246, 5247, 5248],
+    [5249, 5250, 5251], [5252, 5253, 5254], [5261, 5262],
+]
+mechanics = { "17:2" = ["defeat"], "17:31" = ["dig_treasure"], "17:32" = ["gather", "fish", "cook", "alchemy"], "17:33" = ["guild_job"], "17:34" = ["finish_activity"] }
+requirements = ["mentor_relationship", "teaching_level", "task_pool_selection", "exact_copy_or_activity", "committed_action_count", "report_without_npc"]
+
+[[families]]
+name = "couple_tasks"
+layout = "pool"
+variants = [[7759, 7760, 7761, 7762, 7763, 7764, 7786, 7787, 7788], [7765, 7766, 7767, 7768, 7769, 7770]]
+mechanics = { "5:15" = ["paired_defeat"], "5:13" = ["partner_emote"] }
+period = "daily"
+period_source = "activity"
+activity = { id = 2037, min_level = 40, type_id = 342, enter_rule_id = 24, unlock_id = -1, form = 2, open_type = -1 }
+requirements = ["active_marriage", "pair_admission", "paired_defeat_or_emote", "paired_report", "family_payout"]
+
+[[families]]
+name = "homestead_tasks"
+layout = "independent"
+variants = [[5566, 5567, 5568, 5569, 5570, 5571, 5572, 5573, 5574]]
+mechanics = { "5:35" = ["produce"], "5:36" = ["collect_production"], "5:37" = ["craft_furniture"], "5:38" = ["take_harvest"], "5:39" = ["visit_house"], "5:40" = ["study_geomancy"], "5:41" = ["fortune_telling"], "5:42" = ["pray"], "5:43" = ["donate"] }
+existing_action_candidates = { craft_furniture = "home_craft_commit", visit_house = "confirmed_guest_home_entry" }
+period = "daily"
+period_source = "base_description"
+requirements = ["homestead_ownership_or_guest_right", "committed_home_action", "report_without_npc"]
+
+[[families]]
+name = "anniversary_tasks"
+layout = "pool"
+variants = [[160, 161, 164, 165, 166, 167, 168, 169, 170], [171, 172, 173, 174, 175, 176], [177, 178, 179, 180, 181, 182]]
+mechanics = { "19:3" = ["speak", "read_message"], "19:5" = ["reach"], "19:50" = ["ignite_fireworks"], "19:51" = ["watch_fireworks"] }
+period = "seasonal"
+requirements = ["season_window", "event_admission", "event_day_selection", "fireworks_and_report_proof"]
+
+[[families]]
+name = "mid_autumn_tasks"
+layout = "pool"
+variants = [[8162, 8163, 8164, 8165, 8166]]
+mechanics = { "19:3" = ["speak"] }
+period = "seasonal"
+requirements = ["season_window", "event_admission", "npc_report"]
+
+[[families]]
+name = "christmas_tasks"
+layout = "pool"
+variants = [[7736, 7737, 7757], [7739, 7745, 7751, 7756, 7758], [7792, 7793]]
+mechanics = { "8:2" = ["defeat"], "8:7" = ["combat_encounter"], "8:31" = ["dig_treasure"], "8:39" = ["visit_house"] }
+period = "seasonal"
+requirements = ["season_window", "event_admission", "quest_pool_selection", "committed_objective", "npc_report", "family_payout"]

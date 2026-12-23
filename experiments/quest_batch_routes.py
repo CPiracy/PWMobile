@@ -10,7 +10,7 @@ from inspect_missing_missions import client_routes
 from pydantic import Field
 
 from pwm.config.base import Model, Name
-from pwm.config.mission_catalog import localized_rows, predecessor_links
+from pwm.config.mission_catalog import localized_rows, predecessor_links, profession_column
 from pwm.config.profile_fields import Count, IdKey
 from pwm.config.quests import DistinctMissionIds
 
@@ -33,6 +33,36 @@ class Admissions(Model):
     independent: DistinctMissionIds = Field(default_factory=list)
     professions: dict[Name, Count] = Field(default_factory=dict)
     conditions: dict[IdKey, Offer] = Field(default_factory=dict)
+
+    def remaining(self, offers):
+        """Reapply approvals to a previous batch only if already active gates agree.
+
+        Args:
+            offers: Existing plan entries keyed by decimal ID strings.
+
+        Returns:
+            Remaining approvals and conditions for unassigned jobs.
+
+        Raises:
+            ValueError: A prior offer would silently change its admission requirements.
+        """
+        roots = []
+        for key in self.independent:
+            if current := offers.get(str(key)):
+                if not (current.open_at_npc or current.open_at_delivery):
+                    raise ValueError(f"Standalone approval conflicts with existing mission {key}")
+            else:
+                roots.append(key)
+        conditions = {}
+        for key, gate in self.conditions.items():
+            if current := offers.get(key):
+                if gate.model_fields_set - LOCAL_FIELDS or any(
+                    getattr(current, name) != getattr(gate, name) for name in gate.model_fields_set
+                ):
+                    raise ValueError(f"Local condition conflicts with existing mission {key}")
+            else:
+                conditions[key] = gate
+        return self.model_copy(update={"independent": roots, "conditions": conditions})
 
 
 @dataclass(frozen=True)
@@ -118,9 +148,11 @@ def catalog_route(key, edges, catalog, bridge, professions, row):
             return Route("automatic", parents, blocked="ambiguous_automatic")
         links = [{"mission_id": parent, "column": edges[parent][0]} for parent in parents]
         return Route("automatic", parents, {"automatic_from": links})
-    if len(columns) == 1 and BRANCH.fullmatch(column := next(iter(columns))):
-        if column not in professions:
+    if column := profession_column(columns):
+        if not professions.keys() >= columns:
             return Route("profession", parents, blocked="missing_profession")
+        if len({professions[name] for name in columns}) != 1 or any(column not in slots for slots in edges.values()):
+            return Route("profession", parents, blocked="ambiguous_profession")
         return Route("profession", parents, {"branch": {"column": column, "profession": professions[column]}})
     if any(catalog[parent][1] != {"NextMisID0": key} for parent in parents):
         return Route("conditional", parents, blocked="conditional_link")
@@ -221,7 +253,8 @@ def select_chains(routes, candidates, check, *, existing=()):
                 held[key] = route.blocked
                 continue
             parents = tuple(parent for parent in route.parents if parent in enabled)
-            if route.parents and (not parents or (route.source != "alternatives" and parents != route.parents)):
+            alternatives = "prerequisite_alternatives" in route.fields or "prerequisite_any_of" in route.fields
+            if route.parents and (not parents or (not alternatives and parents != route.parents)):
                 held[key] = "pending_parent"
                 continue
             try:

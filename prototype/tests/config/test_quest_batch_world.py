@@ -154,3 +154,38 @@ def test_profile_fills_missing_route_without_opening_a_new_root(batch_world, mon
     assert not rules[7130].open_at_npc
     assert rules[7130].local_parents == ([854] if "any" not in condition else [854, 972])
     assert rules[7131].excluded_missions == [7132]
+
+
+@pytest.mark.parametrize("entry", ["independent=[7130]", "[conditions.7130]\nprerequisite_id=854"])
+def test_repeat_batch_accepts_matching_existing_gates_only(batch_world, monkeypatch, capsys, entry):
+    """Reuse an existing overlay without duplicating rewards or ignoring a changed local condition.
+
+    Args:
+        batch_world: Isolated catalog and profile.
+        monkeypatch: Set the command line.
+        capsys: Capture the repeated report.
+        entry: Root approval or fallback prerequisite.
+    """
+    argv, output = batch_world
+    policy = output.parent / "roots.toml"
+    policy.write_text(entry + "\n")
+    monkeypatch.setattr(sys, "argv", ["compile_quest_batches", *argv])
+    compile_batches()
+    profile = output / "world.toml"
+    profile.write_text(
+        "[scenario]\nguide_delivery_limits=[71,72]\n[scenario.inputs]\n"
+        'starter_rewards=["../rewards.json","rewards.toml"]\nmission_rules=["rules.toml"]\n'
+    )
+    again = output.parent / "again"
+    argv[3] = str(profile)
+    argv[argv.index("--balance") + 1] = str(output / "balance.toml")
+    argv[-1] = str(again)
+    monkeypatch.setattr(sys, "argv", ["compile_quest_batches", *argv])
+    compile_batches()
+    assert json.loads((again / "batch.json").read_text())["added"] == []
+    for name in ("balance.toml", "rewards.toml", "rules.toml"):
+        assert (again / name).read_bytes() == (output / name).read_bytes()
+    policy.write_text("[conditions.7130]\nprerequisite_id=972\n")
+    with pytest.raises(SystemExit):
+        compile_batches()
+    assert "conflict" in capsys.readouterr().err

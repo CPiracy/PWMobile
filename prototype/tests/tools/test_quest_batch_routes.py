@@ -96,7 +96,8 @@ def test_toml_fills_only_missing_links_and_can_exclude_a_sibling():
     assert plan[2].fields == settings["2"] and plan[2].parents == (1,)
     assert plan[3].fields == settings["3"] and plan[3].parents == (2,)
     assert plan[4].fields == settings["4"] and plan[4].parents == (1, 3)
-    assert select_chains(plan, {4}, lambda *args: None, existing={1})[1] == {4: "pending_parent"}
+    assert select_chains(plan, {4}, lambda *args: None, existing={1}) == ([4], {})
+    assert select_chains(plan, {4}, lambda *args: None)[1] == {4: "pending_parent"}
     for bad in [
         {"2": {"prerequisite_id": 3}},
         {"2": {"excluded_missions": [1]}},
@@ -151,3 +152,26 @@ def test_local_cycle_and_missing_authorization_do_not_block_other_routes():
     selected, held = select_chains(plan, graph, lambda *args: None)
     assert selected == [1, 2]
     assert held == {3: "cyclic_dependency", 4: "cyclic_dependency", 5: "unapproved_entry"}
+
+
+def test_duplicate_slots_keep_profession_but_never_collapse_two_classes():
+    """Retain the real source column even when two slots point to one destination."""
+    graph = {1: node(NextHeroMisID0=2, NextHeroMisID1=2), 2: node()}
+    plan = routes(graph, professions={"NextHeroMisID0": 0, "NextHeroMisID1": 0})
+    assert plan[2].fields == {"branch": {"column": "NextHeroMisID0", "profession": 0}}
+    assert not plan[2].blocked
+    graph[1] = node(NextHeroMisID0=2, NextOtherMisID0=2)
+    assert routes(graph, professions={"NextHeroMisID0": 0, "NextOtherMisID0": 1})[2].blocked
+
+
+def test_local_link_is_included_in_frontier_without_mutating_the_catalog():
+    """Trace an unavailable local predecessor back to the real pending first step."""
+    from audit_quest_balance import summarize_graph
+
+    graph = {1: node(2), 2: node(), 3: node(4), 4: node()}
+    result = summarize_graph(graph, {2, 3, 4}, {1}, local={3: [2]})
+    assert result[4]["frontier_path"] == [4, 3, 2]
+    assert result[3]["structure"] == "pending_server_parent"
+    assert graph[2][1] == {}
+    with pytest.raises(ValueError):
+        summarize_graph(graph, {2, 3, 4}, {1}, local={4: [2]})

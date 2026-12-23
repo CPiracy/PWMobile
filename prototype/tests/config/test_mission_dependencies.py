@@ -150,3 +150,44 @@ def test_invitation_cannot_return_to_a_missing_giver():
             client_accept={"logic_id": 2, "min_level": 1, "profession": 2},
             return_point="giver",
         )
+
+
+def test_local_alternative_waits_for_one_supported_server_parent():
+    """Keep unknown IDs and exclusions invalid even when one route is already live."""
+    catalog = {key: (False, {}, (4, 3)) for key in (30, 31, 32)}
+    rule = Rule(mission_id=32, limit_id=1, logic_id=2, action={"speak": True}, prerequisite_any_of=[30, 31])
+    assert authored_predecessors(catalog, {32: rule}, {30}) == {32: [30]}
+    assert rule.prerequisite_any_of == [30, 31]
+    assert authored_predecessors(catalog, {32: rule}, {30, 31}) == {32: [30, 31]}
+    with pytest.raises(ValueError, match="prerequisite"):
+        authored_predecessors(catalog, {32: rule}, set())
+    with pytest.raises(ValueError, match="excluded"):
+        authored_predecessors(catalog, {32: rule.model_copy(update={"excluded_missions": [31]})}, {30})
+    del catalog[31]
+    with pytest.raises(ValueError, match="prerequisite"):
+        authored_predecessors(catalog, {32: rule}, {30})
+
+
+def test_duplicate_profession_slots_must_name_the_same_class_and_destination():
+    """Collapse identical slots only when the explicit profession column is present."""
+    branch = "NextAlphaMisID0"
+    rule = Rule(
+        mission_id=41,
+        limit_id=42,
+        logic_id=43,
+        branch={"column": branch, "profession": 0},
+        action={
+            "copy_scene": {
+                "scene_class": 511,
+                "profession": 0,
+                "min_level": 1,
+                "excluded_missions": [],
+                "defeat_targets": [99],
+            }
+        },
+    )
+    graph = {40: (False, {branch: 41, "NextAlphaMisID1": 41}, (2, 3)), 41: (False, {}, (2, 7))}
+    assert authored_predecessors(graph, {41: rule}, {40}) == {41: [40]}
+    for links in ({"NextAlphaMisID1": 41}, {branch: 41, "NextBetaMisID1": 41}):
+        with pytest.raises(ValueError, match="branch"):
+            authored_predecessors(graph | {40: (False, links, (2, 3))}, {41: rule}, {40})

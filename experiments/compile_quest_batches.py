@@ -280,7 +280,9 @@ def assemble(baseline, document, admissions, profiles):
     triggers = localized_rows(root, "MisBase", pending, ("AutoAcceptTrigerType",)) if pending else {}
     contacts = read_mission_contacts(root, pending) if pending else {}
     details = {key: rows[key] | triggers[key] | contacts[key] for key in pending}
-    dependencies = resolve_routes(catalog, details, admissions, configured, root=root, steps=rows)
+    dependencies = resolve_routes(
+        catalog, details, admissions.remaining(plan.offers), configured, root=root, steps=rows
+    )
     candidates, reasons = {}, {}
     for key in sorted(pending):
         try:
@@ -301,7 +303,8 @@ def assemble(baseline, document, admissions, profiles):
     reasons.update(held)
     released = {str(key): candidates[key] for key in admitted}
     combined = document | {"offers": document["offers"] | released}
-    graph = summarize_graph(catalog, set(reasons), configured | set(admitted))
+    local = {key: dependencies[key].parents for key in reasons if dependencies[key].source == "local"}
+    graph = summarize_graph(catalog, set(reasons), configured | set(admitted), local=local)
     routes = blocked_routes({"mission_id": key, **row} for key, row in graph.items())
     return combined, {
         "frontier": routes,

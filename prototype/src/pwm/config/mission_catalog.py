@@ -225,6 +225,21 @@ def predecessor_links(catalog, keys):
     return incoming
 
 
+def profession_column(columns):
+    """Select the canonical slot for one profession when several slots share a target.
+
+    Args:
+        columns: Source columns reaching the same destination.
+
+    Returns:
+        The first actual slot, or None for mixed professions or ordinary links.
+    """
+    names = {re.sub(r"[0-9]+$", "", column) for column in columns}
+    if len(names) != 1 or not re.fullmatch(r"Next[A-Za-z]+MisID", names.pop()):
+        return None
+    return min(columns)
+
+
 def unconditional_predecessors(catalog, keys, label, *, server_backed=()):
     """Select direct, unconditional server predecessors for each chosen quest.
 

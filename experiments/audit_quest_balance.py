@@ -48,20 +48,32 @@ def ancestry(key, incoming, configured):
     return successors, cycle
 
 
-def summarize_graph(catalog, missing, configured):
+def summarize_graph(catalog, missing, configured, *, local=None):
     """Classify missing server missions using the validated catalog graph.
 
     Args:
         catalog: Catalog rows with client flags, successor columns and type pairs.
         missing: Unconfigured server mission IDs.
         configured: IDs with loaded server definitions.
+        local: Verified additional predecessors for destinations without incoming links.
 
     Returns:
         Structural hypotheses with an optional nearest frontier path. Paths
         start at the requested destination and follow catalog links backwards.
         Alternative branches remain explicit and routes are not admission proof.
+
+    Raises:
+        ValueError: Local links conflict with the catalog or an unknown mission.
     """
     incoming = predecessor_links(catalog, catalog.keys())
+    for key, parents in (local or {}).items():
+        if (
+            key not in missing
+            or incoming[key]
+            or any(parent not in catalog and parent not in configured for parent in parents)
+        ):
+            raise ValueError(f"Invalid local diagnostic route for mission {key}")
+        incoming[key] = {parent: [] for parent in parents}
     routes = client_routes(catalog, configured, missing)
     rows = {}
     for key in sorted(missing):
@@ -81,7 +93,8 @@ def summarize_graph(catalog, missing, configured):
             "client_route": routes.get(key),
             "multiple_parents": len(parents) > 1,
             "parent_branches": any(
-                len(catalog[parent][1]) > 1 or columns != ["NextMisID0"] for parent, columns in parents.items()
+                columns and (len(catalog[parent][1]) > 1 or columns != ["NextMisID0"])
+                for parent, columns in parents.items()
             ),
         }
     frontier = {key for key, row in rows.items() if row["structure"] in FRONTIER_STRUCTURES}

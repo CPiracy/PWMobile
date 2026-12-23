@@ -10,6 +10,7 @@ from pydantic import Field, TypeAdapter, ValidationError, model_validator
 from pwm.config.base import Model, Name
 from pwm.config.mission_catalog import (
     localized_rows,
+    profession_column,
     read_mission_contacts,
     read_mission_links,
     read_mission_server_rows,
@@ -1215,9 +1216,12 @@ def authored_predecessors(catalog, selected, existing):
                     raise ValueError(f"Incompatible alternative prerequisite from {previous} to mission {key}")
                 incoming[key].append(previous)
             elif key in branches:
-                if (client and previous not in server_backed) or column != branches[key].column:
+                declared = branches[key].column
+                slots = {name for name, child in links.items() if child == key}
+                if (client and previous not in server_backed) or declared not in slots or not profession_column(slots):
                     raise ValueError(f"Incompatible profession branch from {previous} to mission {key}")
-                incoming[key].append(previous)
+                if column == declared:
+                    incoming[key].append(previous)
     for key, steps in routes.items():
         parent = client_route_parent(catalog, configured, key, steps)
         if key in automatic_dialogue_routes:
@@ -1243,15 +1247,20 @@ def authored_predecessors(catalog, selected, existing):
         if local:
             if incoming[key] or rule.mission_id != key:
                 raise ValueError(f"Local prerequisites require a specific mission without catalog links: {key}")
-            if key in local or not configured.issuperset(local):
+            active = [parent for parent in local if parent in configured]
+            if (
+                key in local
+                or not active
+                or any(parent not in configured and (parent not in catalog or catalog[parent][0]) for parent in local)
+            ):
                 raise ValueError(f"Invalid or missing local prerequisite for mission {key}")
-            incoming[key] = local
+            incoming[key] = active
         excluded = set(rule.excluded_missions or ())
         if isinstance(rule.action, Copy):
             excluded.update(rule.action.copy_scene.excluded_missions)
         if (
             key in excluded
-            or excluded.intersection(alternatives.get(key, incoming[key]))
+            or excluded.intersection(local or alternatives.get(key, incoming[key]))
             or any(other not in configured and other not in catalog for other in excluded)
         ):
             raise ValueError(f"Invalid excluded missions for mission {key}")

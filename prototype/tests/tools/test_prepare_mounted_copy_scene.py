@@ -241,6 +241,140 @@ def test_prepare_shared_arrival_profile(copy_tables, valid):
 
 
 @pytest.mark.parametrize(
+    "problem",
+    [
+        None,
+        "script",
+        "wrong_source",
+        "wrong_actor",
+        "missing_dialogue",
+        "competing_successor",
+        "manual_successor",
+        "off_ground",
+        "conflicting_layout",
+        "off_ground_arrival",
+        "hidden",
+        "unhide",
+        "skip_accept",
+        "auto_search",
+    ],
+)
+def test_prepare_bare_portal_arrival(copy_tables, problem):
+    """Prepare only a confirmed private arrival and refuse unrelated portal evidence.
+
+    Args:
+        copy_tables: Synthetic catalog and supported entry terrain.
+        problem: Optional conflicting mounted portal or layout field.
+    """
+    import csv
+
+    from prepare_mounted_copy_scene import copy_scene_profile
+
+    source_point = (0.25, 4 if problem == "off_ground" else 2.4, 0.25)
+    base = dict(
+        Id=42,
+        MisType=3,
+        LogicType=7,
+        IsClientMis=0,
+        LogicID1=-1,
+        LogicID2=-1,
+        ScriptID=7 if problem == "script" else -1,
+        EventTriggerID=-1,
+        AutoAccept=0,
+        AutoAcceptTrigerType=1,
+        AutoComit=1,
+        NextMisID0=43,
+        NextMisID1=-1,
+    )
+    if problem == "competing_successor":
+        base["NextMisID1"] = 44
+    child = dict(base, Id=43, LogicType=2, ScriptID=-1, AutoAccept=1, NextMisID0=-1, NextMisID1=-1)
+    if problem == "manual_successor":
+        child["AutoAccept"] = 0
+    third = dict(child, Id=44)
+    source = dict(
+        Id=42,
+        AceptNpcSceneID=17,
+        AceptNpcDataID=761,
+        AceptPosX=source_point[0],
+        AceptPosY=source_point[1],
+        AceptPosZ=source_point[2],
+        AceptIsFly=0,
+        ComitNpcSceneID=-1,
+        ComitNpcDataID=-1,
+        ComitPosX=-1,
+        ComitPosY=-1,
+        ComitPosZ=-1,
+        ComitIsFly=-1,
+        TarNpcSceneID0=17,
+        TarNpcDataID0=762 if problem == "wrong_actor" else 761,
+        TarPosX0=source_point[0],
+        TarPosY0=source_point[1],
+        TarPosZ0=source_point[2],
+        TarPosIsFly0=0,
+        UnhideNpcDataID=761 if problem == "unhide" else -1,
+        UsableItemID=-1,
+        IsAutoSearch=int(problem == "auto_search"),
+        AutoBattleAfterSearch=0,
+        IsAutoPickUp=0,
+        PrepareAutoPickupTime=0,
+        SkipAcceptUI=int(problem == "skip_accept"),
+        InUnAceptList=int(problem != "hidden"),
+    )
+    destination = dict(
+        source,
+        Id=43,
+        AceptNpcSceneID=-1,
+        AceptNpcDataID=-1,
+        AceptPosX=-1,
+        AceptPosY=-1,
+        AceptPosZ=-1,
+        TarNpcSceneID0=19,
+        TarNpcDataID0=-1,
+        TarPosX0=0.25,
+        TarPosY0=2.4,
+        TarPosZ0=0.25,
+    )
+    for table in copy_tables.rglob("SceneClass_JD.txt"):
+        entry_height = 4 if problem == "off_ground_arrival" else 2.4
+        table.write_text(
+            "Id\tType\tSourceSceneClass\tCopySceneID\tScenePolesInfo\tEntry_x\tEntry_y\tEntry_z"
+            "\tNear_SceneID\tNear_x\tNear_y\tNear_z\n"
+            "17\t1\t-1\t0\t./Scene/trial.poles\t0.25\t2.4\t0.25\t17\t0\t0\t0\n"
+            f"19\t2\t-1\t99\t./Scene/trial.poles\t0.25\t{entry_height}\t0.25\t17\t{source_point[0]}\t{source_point[1]}\t{source_point[2]}\n"
+        )
+        for name, records in (
+            ("MisBase", [base, child, third]),
+            ("MisDictionary", [source, destination, dict(destination, Id=44)]),
+        ):
+            with table.with_name(f"{name}_JD.txt").open("w", newline="") as stream:
+                writer = csv.DictWriter(stream, records[0].keys(), delimiter="\t")
+                writer.writeheader()
+                writer.writerows(records)
+        table.with_name("NpcAttr_JD.txt").write_text("Id\tLevel\tForceId\tDialogID\n761\t1\t1\t40\n")
+        columns = ["Id", *(f"MisID{i}" for i in range(1, 101))]
+        row = ["40", "-1" if problem == "missing_dialogue" else "42", *("-1" for _ in range(99))]
+        table.with_name("NpcDialog_JD.txt").write_text("\t".join(columns) + "\n" + "\t".join(row) + "\n")
+    layout = {
+        "class_id": 19,
+        "exit_to": 18 if problem == "wrong_source" else 17,
+        "move_speed": 3.6,
+        "arrival_only": True,
+        "portal_entry_mission_id": 42,
+    }
+    if problem == "conflicting_layout":
+        layout["entry_mission_id"] = 42
+    if problem:
+        with pytest.raises(ValueError):
+            copy_scene_profile(copy_tables, layout)
+        return
+    profile = copy_scene_profile(copy_tables, layout)
+    scene = parse_scene(profile)
+    assert scene.arrival_only and scene.exit_to == 17 and tuple(scene.spawn) == (0.25, 2.4, 0.25)
+    assert not scene.npcs and not scene.mission_portals
+
+
+@pytest.mark.parametrize(
     ("height", "source", "expected"),
     [(2.4, 17, 2.4), (1.8, 17, 2.5), (1.4, 17, None), (1.8, -1, None), (1.8, 18, None)],
 )

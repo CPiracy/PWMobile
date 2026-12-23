@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 from pydantic import Field, TypeAdapter, ValidationError, model_validator
 
 from pwm.config.base import Model, Name
+from pwm.config.mission_areas import load_area_prerequisites
 from pwm.config.mission_catalog import (
     linearize_prerequisites,
     localized_rows,
@@ -22,6 +23,7 @@ from pwm.config.mission_catalog import (
     unconditional_predecessors,
 )
 from pwm.config.mission_choices import mounted_choice_routes
+from pwm.config.mission_destinations import validate_portal_arrival
 from pwm.config.mission_dialogues import (
     REVIEWED_DIALOGUE_TYPES,
     additional_conversation_checks,
@@ -173,6 +175,8 @@ class Dependencies(Model):
     pickup_counts: PickupCounts | None = None
     pickup_action: PickupAction | None = None
     client_steps: Annotated[DistinctMissionIds, Field(min_length=1)] | None = None
+    portal_entry: bool = False
+    area_action: bool = False
     automatic_from: Annotated[list[AutomaticLink], Field(min_length=1)] | None = None
     choice_prerequisite: MissionId | None = None
     branch: ProfessionBranch | None = None
@@ -333,6 +337,29 @@ class Rule(Dependencies):
         Raises:
             ValueError: Reward sources conflict or a return requires a missing giver.
         """
+        if self.portal_entry:
+            allowed = {
+                "limit_id",
+                "logic_id",
+                "mission_id",
+                "bonus_id",
+                "action",
+                "portal_entry",
+                "area_action",
+                "client_steps",
+            }
+            if (
+                not isinstance(self.action, Arrival)
+                or self.action.departure_radius is not None
+                or self.area_action != bool(self.client_steps)
+                or len(self.client_steps or ()) > 1
+                or any(name not in allowed for name in self.model_dump(exclude_defaults=True))
+            ):
+                raise ValueError(
+                    "A portal requires an explicit arrival and one optional area step without special admission"
+                )
+        elif self.area_action:
+            raise ValueError("An area action requires a portal entry")
         if self.choice_prerequisite is not None and (
             not isinstance(self.action, Speak)
             or self.client_accept
@@ -623,6 +650,31 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
     selected = select_mission_rules(rows, by_limit, resolved)
     active_followups = {key: row["auto_accept_next"] for key, row in resolved.items() if row.get("auto_accept_next")}
     incoming = authored_predecessors(catalog, selected, resolved.keys(), active_followups=active_followups)
+    portals = {key: rule for key, rule in selected.items() if rule.portal_entry}
+    portal_parents = predecessor_links(catalog, set(portals)) if portals else {}
+    for key, rule in portals.items():
+        parents = incoming[key]
+        if rule.mission_id != key or len(parents) != 1:
+            raise ValueError(f"Missing active portal prerequisite for mission {key}")
+        parent = parents[0]
+        if (
+            catalog[parent][0]
+            or parent in active_followups
+            or (
+                not rule.client_steps
+                and (catalog[parent][1] != {"NextMisID0": key} or portal_parents[key] != {parent: ["NextMisID0"]})
+            )
+        ):
+            raise ValueError(f"Incompatible mounted portal predecessor for mission {key}")
+    area_prerequisites = (
+        load_area_prerequisites(
+            root,
+            {key: (incoming[key][0], rule.client_steps[0]) for key, rule in portals.items() if rule.client_steps},
+            catalog=catalog,
+        )
+        if portals
+        else {}
+    )
     open_keys = {
         key
         for key, rule in selected.items()
@@ -833,6 +885,8 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         ):
             raise ValueError(f"Independent delivery mission {key} requires an explicit ordinary dialogue side job")
         supported_types = ((2, 13),) if key in trials else SERVER_ACTION_TYPES[type(rule.action)]
+        if rule.portal_entry:
+            supported_types = ((3, 7),)
         if rule.reviewed_dialogue:
             if (
                 rule.mission_id != key
@@ -1127,7 +1181,11 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             )
             or (
                 travel
-                and (rule.turn_in_on_interaction or giverless or (not pickup_departure and row["IsCanAbandon"] != "0"))
+                and (
+                    rule.turn_in_on_interaction
+                    or giverless
+                    or (not pickup_departure and not rule.portal_entry and row["IsCanAbandon"] != "0")
+                )
             )
             or (rule.turn_in_on_interaction and not (area_interaction or (rule.client_action and rule.event_id)))
             or (key in object_targets and not rule.turn_in_on_interaction)
@@ -1157,7 +1215,8 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             for parent in parents
         ):
             raise ValueError(f"Unconfigured cross-map route for mission {key}")
-        if any(int(placement[field]) for field in ("AceptIsFly", "ComitIsFly", "TarPosIsFly0")):
+        flight = ("AceptIsFly", "TarPosIsFly0") if rule.portal_entry else ("AceptIsFly", "ComitIsFly", "TarPosIsFly0")
+        if any(int(placement[field]) for field in flight):
             raise ValueError(f"Unsupported flying objective for mission {key}")
         if arrival_continuation and (city not in scenes or not scenes[city].arrival_only):
             raise ValueError(f"Mission {key} requires a private arrival scene")
@@ -1277,9 +1336,18 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
                 raise ValueError(f"Unverified departure conversation for mission {key}")
             delivery = giver
         elif travel:
-            validate_mounted_arrival(
-                root, key, placement, scenes, city, rule.action.arrival_scene, pickup_departure=pickup_departure
-            )
+            if rule.portal_entry:
+                parent = resolved[parents[0]]
+                if parent.get("auto_accept_next") or parent.get("scene_class") != city:
+                    raise ValueError(f"Incompatible active portal prerequisite for mission {key}")
+                validate_portal_arrival(root, key, city, rule.action.arrival_scene, catalog=catalog)
+                validate_portal_scene(root, key, scenes, city, rule.action.arrival_scene)
+                if key in area_prerequisites and area_prerequisites[key]["scene_class"] != city:
+                    raise ValueError(f"Area prerequisite requires the portal source scene for mission {key}")
+            else:
+                validate_mounted_arrival(
+                    root, key, placement, scenes, city, rule.action.arrival_scene, pickup_departure=pickup_departure
+                )
             delivery = None
         elif arrival_defeat or public_walk or (arrival_walk and rule.action.reach.point == "target"):
             if int(placement["ComitNpcDataID"]) > 0 or any(float(placement[f"ComitPos{axis}"]) >= 0 for axis in "XYZ"):
@@ -1348,9 +1416,11 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             **({"prerequisite_any_of": parents} if parents else {"prerequisite_id": None}),
             npc=giver,
             **({"turn_in_npc": delivery} if not mount_ride else {}),
-            can_abandon=row["IsCanAbandon"] == "1" and not automatic and not travel,
+            can_abandon=row["IsCanAbandon"] == "1" and not automatic and (not travel or rule.portal_entry),
             **reward,
         )
+        if key in area_prerequisites:
+            mission["area_prerequisite"] = area_prerequisites[key]
         if rule.pickup_counts:
             step_id = collection_steps[key]
             step = speech_step_placements[step_id]
@@ -2282,6 +2352,49 @@ def validate_walk_source(root, key, parent, placement, rule):
     ):
         return
     raise ValueError(f"Missing private walk controller or predecessor for mission {key}")
+
+
+def validate_portal_scene(root, key, scenes, source_id, destination_id):
+    """Check that registered profiles retain the mounted portal destination and public exit.
+
+    Args:
+        root: Mounted numeric resource directory.
+        key: Portal mission ID.
+        scenes: Registered scene profiles.
+        source_id: Mounted public portal source.
+        destination_id: Selected private arrival scene.
+
+    Raises:
+        ValueError: A profile differs from the checked mounted arrival.
+    """
+    source = scenes.get(source_id)
+    destination = scenes.get(destination_id)
+    row = localized_rows(
+        root,
+        "SceneClass",
+        {destination_id},
+        ("Type", "CopySceneID", "SourceSceneClass", "Entry_x", "Entry_y", "Entry_z"),
+    )[destination_id]
+    entry = tuple(float(row[f"Entry_{axis}"]) for axis in "xyz")
+    if (
+        source is None
+        or source.arrival_only
+        or not source.supports_public_return
+        or not source.require_ground_contact
+        or destination is None
+        or not destination.arrival_only
+        or not destination.require_ground_contact
+        or destination.exit_to != source_id
+        or destination.npcs
+        or destination.mission_portals
+        or int(row["Type"]) != 2
+        or int(row["CopySceneID"]) <= 0
+        or int(row["SourceSceneClass"]) != -1
+        or tuple(destination.spawn) != entry
+        or not destination.accepts_entry_position(entry, destination.ground_profile)
+        or not source.accepts_entry_position(destination.exit_position or source.spawn, source.ground_profile)
+    ):
+        raise ValueError(f"Missing checked portal arrival scene for mission {key}")
 
 
 def validate_mounted_arrival(root, key, placement, scenes, city, destination_id, *, pickup_departure=False):

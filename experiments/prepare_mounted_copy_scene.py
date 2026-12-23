@@ -10,11 +10,15 @@ import tomlkit
 from pydantic import Field, TypeAdapter
 
 from pwm.config.base import Model, read_profile_document
-from pwm.config.mission_catalog import localized_rows, private_arrival_point, private_departure_point
+from pwm.config.mission_catalog import (
+    localized_rows,
+    private_arrival_point,
+    private_departure_point,
+)
+from pwm.config.mission_destinations import mounted_ground, validate_portal_arrival
 from pwm.config.profile_fields import Distance, Id, Point
 from pwm.config.scenes import Portal
 from pwm.game.global_game import parse_scene
-from pwm.game.navigation import PoleGrid
 
 
 class ActorOffset(Model):
@@ -54,6 +58,7 @@ class ArrivalLayout(Model):
     arrival_only: Literal[True]
     return_to_source: bool = False
     entry_mission_id: Id | None = None
+    portal_entry_mission_id: Id | None = None
     mission_portal: list[Portal] = Field(default_factory=list)
 
 
@@ -81,14 +86,17 @@ def copy_scene_profile(root, layout):
     row = localized_rows(root, "SceneClass", {layout.class_id}, columns)[layout.class_id]
     if int(row["Type"]) != 2 or int(row["CopySceneID"]) <= 0 or int(row["SourceSceneClass"]) != expected_source:
         raise ValueError(f"Scene {layout.class_id} does not describe the selected copy source")
-    directory = (root / "SubResPackage/Map").resolve(strict=True)
-    poles = (directory / Path(row["ScenePolesInfo"]).name).resolve(strict=True)
-    if not poles.is_relative_to(directory) or poles.suffix.casefold() != ".poles" or not poles.is_file():
-        raise ValueError(f"Invalid mounted terrain for scene {layout.class_id}")
-    ground = PoleGrid(poles.read_bytes())
+    poles, ground = mounted_ground(root, row, layout.class_id)
     entry = [float(row[f"Entry_{axis}"]) for axis in "xyz"]
     if is_arrival:
-        if layout.entry_mission_id is not None:
+        if layout.portal_entry_mission_id is not None:
+            if layout.return_to_source or layout.entry_mission_id is not None or layout.mission_portal:
+                raise ValueError("A portal arrival requires a bare shared private destination")
+            validate_portal_arrival(root, layout.portal_entry_mission_id, layout.exit_to, layout.class_id)
+            if not ground.on_surface(entry):
+                raise ValueError(f"Unsupported mounted portal arrival for scene {layout.class_id}")
+            ground.resolve_entry(entry)
+        elif layout.entry_mission_id is not None:
             if not layout.return_to_source:
                 raise ValueError("A survey entry requires the copy's public source")
             entry = list(

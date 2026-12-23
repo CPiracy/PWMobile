@@ -1,5 +1,6 @@
 """Bind numeric client area prerequisites to exact mounted server routes."""
 
+import csv
 import math
 from collections import defaultdict
 
@@ -33,6 +34,97 @@ _ACTION_FIELDS = (
     "IsAutoPickUp",
     "PrepareAutoPickupTime",
 )
+
+_NUMERIC_ACTION_FIELDS = {
+    "ItemDataID": -1,
+    "ItemCount": 0,
+    "IsDelAbandon": 0,
+    "TarIndex": -1,
+    "FlyState": 0,
+    "ActionIdPlayer": 142,
+    "ActionIdNpc": 142,
+    "EffectIdPlayer": -1,
+    "EffectIdNpc": -1,
+    "SoundIndex": -1,
+    "PaoNpcLastTime": 0,
+    "CameraRockId": -1,
+    "WorldDarkId": -1,
+    "ActionId": -1,
+    "EffectId": -1,
+    "EffectYPos": 0,
+    "SoundId": -1,
+}
+_ACTION_TARGET_FIELDS = ("TarSceneID", "TarPosX", "TarPosY", "TarPosZ", "TarPosRadius", "ActionTime")
+
+
+def _mounted_actions(root, logic_ids):
+    """Load supported mounted interaction definitions in every available locale.
+
+    Balloon text fields must be empty and are checked separately from numeric data.
+
+    Args:
+        root: Mounted numeric resource directory.
+        logic_ids: Logic references of the selected client steps.
+
+    Returns:
+        Numeric action rows indexed by LogicID.
+
+    Raises:
+        ValueError: A numeric row or unsupported extra presentation is inconsistent.
+    """
+    actions = localized_rows(root, "MisAction", logic_ids, (*_ACTION_TARGET_FIELDS, *_NUMERIC_ACTION_FIELDS))
+    for path in sorted((root / "UpdateResPackage/ResData").glob("*/Table/MisAction_JD.txt")):
+        with path.open(encoding="utf-8-sig", newline="") as stream:
+            reader = csv.DictReader(stream, delimiter="\t")
+            if any((reader.fieldnames or []).count(field) != 1 for field in ("Id", "PaoPlayer", "PaoNpc")):
+                raise ValueError(f"Missing mounted action presentation fields in {path}")
+            for row in reader:
+                key = row.get("Id") or ""
+                if key.isdecimal() and int(key) in logic_ids and (row["PaoPlayer"] != "" or row["PaoNpc"] != ""):
+                    raise ValueError(f"Unsupported mounted action presentation for LogicID {key}")
+    return actions
+
+
+def _action_areas(step, row, scene, points, actions):
+    """Match every numeric area objective to its explicit mounted interaction.
+
+    Args:
+        step: Client mission identifier for diagnostics.
+        row: Mounted mission logic references.
+        scene: Verified public objective scene.
+        points: Ordered, independently verified mission dictionary coordinates.
+        actions: Identical mounted interaction rows indexed by LogicID.
+
+    Returns:
+        Ordered area settings with source radius and duration.
+
+    Raises:
+        ValueError: A position, duration, interaction or side effect is unsupported.
+    """
+    result = []
+    for index, point in enumerate(points):
+        logic_id = int(row[f"LogicID{index}"])
+        error = f"Incompatible mounted area action {logic_id} for mission {step}"
+        action = actions[logic_id]
+        try:
+            scene_id = int(action["TarSceneID"])
+            position = tuple(float(action[f"TarPos{axis}"]) for axis in "XYZ")
+            radius = float(action["TarPosRadius"])
+            seconds = int(action["ActionTime"])
+            supported = all(float(action[field]) == value for field, value in _NUMERIC_ACTION_FIELDS.items())
+        except (ValueError, OverflowError):
+            raise ValueError(error) from None
+        if (
+            scene_id != scene
+            or position != point
+            or not supported
+            or not math.isfinite(radius)
+            or radius <= 0
+            or not 0 <= seconds < 2**31
+        ):
+            raise ValueError(error)
+        result.append(dict(position=list(position), radius=radius, seconds=seconds))
+    return result
 
 
 def _contact(row, prefix, suffix=""):
@@ -169,35 +261,33 @@ def load_area_prerequisites(root, routes, *, catalog=None):
 
     Each route must be a unique server-to-client-to-server chain, with exact
     public handoff contacts and one to three distinct area objectives. The
-    authored radius is retained; actual terrain and execution are separate.
+    mandatory mounted interaction determines each radius and duration. Actual
+    terrain and execution are separate.
 
     Args:
         root: Mounted numeric resource root.
-        routes: Server child ID to (server parent ID, client step ID, radius).
+        routes: Server child ID to (server parent ID, client step ID).
         catalog: Optional validated mission graph indexed by mission ID.
 
     Returns:
         The validated area prerequisite profile indexed by server child ID.
 
     Raises:
-        ValueError: A route, contact, objective or radius is incompatible.
+        ValueError: A route, contact, objective or mounted action is incompatible.
     """
     if not routes:
         return {}
     catalog = read_mission_links(root) if catalog is None else catalog
-    for child, (parent, step, radius) in routes.items():
+    for child, (parent, step) in routes.items():
         if (
             any(type(key) is not int or key <= 0 or key not in catalog for key in (parent, step, child))
             or len({child, parent, step}) != 3
-            or type(radius) not in (int, float)
-            or radius <= 0
-            or not math.isfinite(radius)
         ):
             raise ValueError(f"Invalid area prerequisite route for mission {child}")
-    steps = {step for _, step, _ in routes.values()}
-    ids = set(routes) | steps | {parent for parent, _, _ in routes.values()}
+    steps = {step for _, step in routes.values()}
+    ids = set(routes) | steps | {parent for parent, _ in routes.values()}
     incoming = predecessor_links(catalog, set(routes) | steps)
-    for child, (parent, step, _) in routes.items():
+    for child, (parent, step) in routes.items():
         if (
             catalog[parent][0]
             or catalog[child][0]
@@ -213,8 +303,15 @@ def load_area_prerequisites(root, routes, *, catalog=None):
     placements = read_mission_contacts(root, ids)
     targets = localized_rows(root, "MisDictionary", steps, (*_TARGET_FIELDS, *_ACTION_FIELDS))
     counters = progress_counts(root, steps)
+    logic_ids = {
+        int(rows[step][f"LogicID{index}"])
+        for step in steps
+        for index in range(3)
+        if int(rows[step][f"LogicID{index}"]) > 0
+    }
+    actions = _mounted_actions(root, logic_ids)
     members, result = defaultdict(set), {}
-    for child, (parent, step, radius) in routes.items():
+    for child, (parent, step) in routes.items():
         scene, points = _client_points(step, rows[step], targets[step], counters)
         handoff_scene, contacts = _route_contacts(parent, step, child, rows, placements)
         if scene != handoff_scene:
@@ -222,9 +319,7 @@ def load_area_prerequisites(root, routes, *, catalog=None):
         for key, npcs in contacts.items():
             members[key].update(npcs)
         result[child] = dict(
-            area_mission_id=step,
-            scene_class=scene,
-            areas=[dict(position=list(point), radius=radius) for point in points],
+            area_mission_id=step, scene_class=scene, areas=_action_areas(step, rows[step], scene, points, actions)
         )
     scenes = localized_rows(
         root, "SceneClass", {entry["scene_class"] for entry in result.values()}, ("Type", "CopySceneID")

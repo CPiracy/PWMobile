@@ -173,6 +173,7 @@ class Counter(Model):
     npc_data_id: Id
     count: Id
     per_defeat: Id
+    personal_targets: bool | None = None
 
 
 class Loot(Model):

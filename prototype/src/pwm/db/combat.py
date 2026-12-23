@@ -230,13 +230,50 @@ def assign_skill(database, role_id, slot, skill_id):
     change_one(database, row, "Could not save the skill bar assignment")
 
 
-def load_target_health(database, role_id, scene):
-    """Read private health at one exact scene and instance."""
+def load_target_health(database, role_id, scene, *, persistent_ids=()):
+    """Read private health, including personal open targets shared across public lines.
+
+    Args:
+        database: Transaction containing the character's damage records.
+        role_id: Owner of the personal target state.
+        scene: Current scene and instance.
+        persistent_ids: Open targets whose saved health follows this role across lines.
+
+    Returns:
+        Remaining health by actor ID.
+    """
     actor = PrivateTarget
-    rows = select(actor.server_id, actor.hp).where(
-        actor.character_id == role_id, actor.scene_class == scene.class_id, actor.scene_instance == scene.instance
+    scoped = select(actor.server_id, actor.hp).where(actor.character_id == role_id, actor.scene_class == scene.class_id)
+    rows = scoped.where(actor.scene_instance == scene.instance)
+    if not persistent_ids:
+        return dict(execute(database, rows).fetchall())
+    regular = rows.where(actor.server_id.not_in(persistent_ids))
+    persistent = scoped.where(actor.scene_instance == 0, actor.server_id.in_(persistent_ids))
+    return dict(execute(database, regular.union_all(persistent)).fetchall())
+
+
+def reset_personal_targets(database, role_id, scene_class, actor_ids):
+    """Reset only one newly accepted open quest's prior target health.
+
+    Args:
+        database: Write transaction accepting the quest.
+        role_id: Character starting the objective.
+        scene_class: Open map containing the objective.
+        actor_ids: Distinct personal actor IDs of this specific quest.
+
+    Raises:
+        IntegrityError: A prior health record could not be removed.
+    """
+    actor = PrivateTarget
+    selected = (
+        actor.character_id == role_id,
+        actor.scene_class == scene_class,
+        actor.scene_instance == 0,
+        actor.server_id.in_(actor_ids),
     )
-    return dict(execute(database, rows).fetchall())
+    execute(database, delete(actor.__table__).where(*selected))
+    if execute(database, select(actor.server_id).where(*selected).limit(1)).fetchone() is not None:
+        raise IntegrityError("Could not reset the personal objective's targets")
 
 
 def reset_private_targets(database, role_id, scene):
@@ -305,8 +342,19 @@ def reserve_cooldown(database, role_id, group, now, ready_at):
     return execute(database, statement).rowcount == 1
 
 
-def save_private_impacts(database, role_id, scene, private):
-    """Write all consecutive impacts and reject a partial batch."""
+def save_private_impacts(database, role_id, scene, private, *, persistent_ids=()):
+    """Write consecutive impacts, with open targets independent of the public line.
+
+    Args:
+        database: Transaction applying the attack.
+        role_id: Owner of the damage records.
+        scene: Current scene and instance.
+        private: Actor and health pairs for the consecutive impacts.
+        persistent_ids: Open targets whose health follows a character across lines.
+
+    Raises:
+        IntegrityError: A required health update was skipped.
+    """
     actor = PrivateTarget.__table__
     row = upsert(database, actor)
     statement = row.on_conflict_do_update(index_elements=list(actor.primary_key), set_={"hp": row.excluded.hp})
@@ -314,7 +362,7 @@ def save_private_impacts(database, role_id, scene, private):
         dict(
             character_id=role_id,
             scene_class=scene.class_id,
-            scene_instance=scene.instance,
+            scene_instance=0 if npc.server_id in persistent_ids else scene.instance,
             server_id=npc.server_id,
             hp=hp,
         )

@@ -320,6 +320,7 @@ class MissionLoot:
     npc_data_id: int
     count: int
     per_defeat: int
+    personal_targets: bool = False
 
 
 @dataclass(frozen=True)
@@ -1441,12 +1442,16 @@ def parse_mission(profile, previous_mission_id):
         mount_ride = MissionMountRide(**values)
     elif action.keys() == {"loot"}:
         values = action["loot"]
+        fields = {"npc_data_id", "count", "per_defeat"}
         if (
             not isinstance(values, dict)
-            or values.keys() != {"npc_data_id", "count", "per_defeat"}
-            or not all(map(positive_item_integer, values.values()))
+            or values.keys() - {"personal_targets"} != fields
+            or not all(positive_item_integer(values[field]) for field in fields)
+            or type(values.get("personal_targets", False)) is not bool
         ):
             raise ValueError("A mission loot objective requires positive npc_data_id, count and per_defeat")
+        if values.get("personal_targets") and (values["per_defeat"] != 1 or turn_in_on_defeat):
+            raise ValueError("An open personal defeat requires one credit per target and ordinary turn-in")
         loot = MissionLoot(**values)
     elif action.keys() == {"copy_scene"}:
         values = action["copy_scene"]

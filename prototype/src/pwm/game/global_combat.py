@@ -1133,7 +1133,19 @@ def attack_is_ready(database, role_id, effect, now):
     return not combat.cooling_down(database, role_id, group, now)
 
 
-def apply_attack(database, role_id, scene, targets, effect, now, *, shared=None, shared_now=None, practice_target=None):
+def apply_attack(
+    database,
+    role_id,
+    scene,
+    targets,
+    effect,
+    now,
+    *,
+    shared=None,
+    shared_now=None,
+    practice_target=None,
+    persistent_ids=(),
+):
     """Spend a cooldown and persist attacks as one transaction.
 
     Group hits to a shared actor before saving its generation. Private hits
@@ -1149,6 +1161,7 @@ def apply_attack(database, role_id, scene, targets, effect, now, *, shared=None,
         shared: Optional maximum health, generation, corpse lifetime and revive delay by shared actor ID.
         shared_now: Optional wall clock in milliseconds for shared respawns.
         practice_target: Target ID whose HP the match caller persists separately.
+        persistent_ids: Personal open targets whose health is independent of the public line.
 
     Returns:
         Impacts containing each actor, remaining HP and damage.
@@ -1174,7 +1187,7 @@ def apply_attack(database, role_id, scene, targets, effect, now, *, shared=None,
         targets = survivors
     shared = shared or {}
     private = [(npc, hp) for npc, hp, _ in impacts if npc.server_id not in shared and npc.server_id != practice_target]
-    combat.save_private_impacts(database, role_id, scene, private)
+    combat.save_private_impacts(database, role_id, scene, private, persistent_ids=persistent_ids)
     shared_impacts = {}
     for npc, remaining, damage in impacts:
         if npc.server_id in shared:

@@ -10724,6 +10724,10 @@ class GameHandler(BaseRequestHandler):
         if abandoned:
             if quest.move_recipient:
                 self.refresh_recipient(quest)
+            if quest.loot and quest.loot.personal_targets and self.scene.class_id == quest.scene_class:
+                for actor_id, mission_id in self.server.open_defeat_actors.get(self.scene.class_id, {}).items():
+                    if mission_id == quest.mission_id:
+                        self.reply(DELETE_OBJECT, command_type(DELETE_OBJECT)(f1=actor_id))
             record("game_mission_abandoned", role_id=self.role_id, mission_id=mission_id)
             if quest.countdown_seconds is not None:
                 self.sync_missions()
@@ -10738,7 +10742,7 @@ class GameHandler(BaseRequestHandler):
             self.refresh_recipient(quest)
         if (
             quest is not None
-            and quest.turn_in_on_defeat
+            and (quest.turn_in_on_defeat or (quest.loot and quest.loot.personal_targets))
             and self.scene_acknowledged
             and self.scene.class_id == quest.scene_class
         ):
@@ -14796,6 +14800,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.arrival_report_quests = {}
         self.copy_event_quests = {}
         self.copy_battle_missions = {}
+        self.open_defeat_actors = {}
         self.copy_leave_positions = {}
         for profile in profiles:
             if profile.exit_position is not None:
@@ -15012,6 +15017,30 @@ class GlobalGameServer(ThreadingTCPServer):
                 ):
                     raise ValueError("An active portal requires at least one remaining target")
         for quest in self.missions.values():
+            if quest.loot and quest.loot.personal_targets:
+                scene = self.scenes[quest.scene_class]
+                targets = {
+                    (scene_class, actor_id): target
+                    for (scene_class, actor_id), target in self.combat_targets.items()
+                    if target.requires_mission == quest.mission_id
+                }
+                actor_data = {actor.server_id: actor.data_id for actor in scene.npcs}
+                if (
+                    not scene.supports_public_return
+                    or len(targets) != quest.loot.count
+                    or any(
+                        scene_class != scene.class_id
+                        or actor_data.get(actor_id) != quest.loot.npc_data_id
+                        or target.shared_respawn_ms is not None
+                        or target.experience
+                        for (scene_class, actor_id), target in targets.items()
+                    )
+                ):
+                    raise ValueError(f"Mission {quest.mission_id} lacks its exact personal open targets")
+                self.open_defeat_actors.setdefault(scene.class_id, {}).update(
+                    {actor_id: quest.mission_id for _, actor_id in targets}
+                )
+                self.copy_battle_missions.setdefault(scene.class_id, set()).add(quest.mission_id)
             if quest.turn_in_on_defeat:
                 scene = self.scenes[quest.scene_class]
                 actors = [
@@ -17290,8 +17319,19 @@ class GlobalGameServer(ThreadingTCPServer):
         return attack if attack is not None and role["level"] >= attack.min_level else None
 
     def target_health(self, database, role_id, scene):
-        """Read ordinary targets and replace the score target with its match HP."""
-        health = load_target_health(database, role_id, scene)
+        """Read personal targets and substitute the score target's match HP.
+
+        Args:
+            database: Connection containing the target health.
+            role_id: Owner of the private health.
+            scene: Character's active scene and line.
+
+        Returns:
+            Remaining HP by stable actor ID.
+        """
+        health = load_target_health(
+            database, role_id, scene, persistent_ids=self.open_defeat_actors.get(scene.class_id, ())
+        )
         if admission := self.practice_scoring.get(scene.class_id):
             target = admission.battle.score_target
             health.pop(target, None)
@@ -17516,6 +17556,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 shared=shared_hits,
                 shared_now=shared_now,
                 practice_target=practice_target,
+                persistent_ids=self.open_defeat_actors.get(scene.class_id, ()),
             )
             if not impacts:
                 return None
@@ -17623,11 +17664,14 @@ class GlobalGameServer(ThreadingTCPServer):
                     continue
                 if activity is not None:
                     activeness = activity.award_defeat(database, role, activity_day, actor.data_id) or activeness
+                owner_quest = self.open_defeat_actors.get(scene.class_id, {}).get(actor.server_id)
                 for mission in self.missions.values():
                     if (
                         mission.loot is not None
                         and mission.scene_class == scene.class_id
                         and mission.loot.npc_data_id == actor.data_id
+                        and (owner_quest is None or owner_quest == mission.mission_id)
+                        and (not mission.loot.personal_targets or owner_quest == mission.mission_id)
                         and (
                             not mission.turn_in_on_defeat
                             or self.combat_targets[scene.class_id, actor.server_id].requires_mission
@@ -19548,6 +19592,7 @@ class GlobalGameServer(ThreadingTCPServer):
                         return None
                 if not quest.accept(database, role_id, now=self.world.clock()):
                     return None
+                self.reset_open_defeat_targets(database, role_id, quest)
                 if copy is not None and copy.enter_on_accept and quest.mission_id != self.cultivation_mission:
                     return self.save_copy_position(database, account_id, role, self.scenes[copy.scene_class])
                 if quest.transfers_on_accept:
@@ -19645,6 +19690,8 @@ class GlobalGameServer(ThreadingTCPServer):
                     database.rollback()
                     return None
                 follow_up = None
+            if follow_up is not None:
+                self.reset_open_defeat_targets(database, role_id, follow_up)
             if follow_up is not None and follow_up.mount_ride is not None:
                 item_id = follow_up.mount_ride.item_id
                 skin = self.bag.items[item_id].mount_skin
@@ -19670,6 +19717,23 @@ class GlobalGameServer(ThreadingTCPServer):
                     }
                 )
             return role, slots, balances, follow_up, role["level"] != previous_level, title_acquired_at, grant
+
+    def reset_open_defeat_targets(self, database, role_id, quest):
+        """Restore only the targets of an open quest newly accepted by the role.
+
+        Args:
+            database: Write transaction accepting the new quest.
+            role_id: Affected character.
+            quest: Newly accepted mission profile.
+        """
+        if quest.loot and quest.loot.personal_targets:
+            targets = self.open_defeat_actors.get(quest.scene_class, {})
+            combat_store.reset_personal_targets(
+                database,
+                role_id,
+                quest.scene_class,
+                [actor_id for actor_id, mission_id in targets.items() if mission_id == quest.mission_id],
+            )
 
     def automatic_level_rule(self, role):
         automatic = self.automatic_progression

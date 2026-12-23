@@ -16,6 +16,13 @@ practice_target_hp = 40
 # Keep the trainer's profession gate and all entry levels intact.
 shared_copies = [1975]
 
+# Local playtest decisions only. Derive the map, entrance and opponent from each mission.
+# Returning to the public giver after victory awards no extra combat experience.
+[encounters]
+hp = 40
+move_speed = 3.6
+actors = {"294" = 21001871}
+
 # Complete missing professions from the basic skill slot and its linked hits.
 # Keep authored attacks intact. Test damage and timing match the starter trials.
 # Skill 1301 and its follow-ups use a distance reference absent from this catalog.

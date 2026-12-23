@@ -1,0 +1,106 @@
+"""Build personal, single-opponent encounters from checked local author decisions."""
+
+from typing import Annotated
+
+from pydantic import Field
+from quest_copy_routes import checked_trip
+
+from pwm.config.base import Model
+from pwm.config.mission_catalog import localized_rows
+from pwm.config.mission_destinations import mounted_ground
+from pwm.config.profile_fields import Distance, Id, IdKey
+from pwm.config.starter_missions import grounded_objective
+
+
+class EncounterPlan(Model):
+    """Select private battles and local actor IDs without copying mounted coordinates."""
+
+    hp: Id
+    move_speed: Distance
+    actors: Annotated[dict[IdKey, Id], Field(min_length=1)]
+
+    def layout(self, root, key, row):
+        """Derive a grounded, two-way private route starting at the public contact.
+
+        Args:
+            root: Mounted resource root used by the world builder.
+            key: Mission that supplies the target and the local actor assignment.
+            row: Verified contact fields for this mission.
+
+        Returns:
+            A private layout for the ordinary scene builder.
+
+        Raises:
+            ValueError: The destination is unrelated or a walk cannot be verified.
+        """
+        city, scene = int(row["AceptNpcSceneID"]), int(row["TarNpcSceneID0"])
+        source = localized_rows(root, "SceneClass", {scene}, ("Type", "SourceSceneClass", "ScenePolesInfo"))[scene]
+        if city <= 0 or scene == city or int(source["Type"]) != 2 or int(source["SourceSceneClass"]) != city:
+            raise ValueError(f"Unverified encounter destination for mission {key}")
+        _, ground = mounted_ground(root, source, scene)
+        origin = tuple(float(row[f"AceptPos{axis}"]) for axis in "XYZ")
+        target = tuple(float(row[f"TarPos{axis}0"]) for axis in "XYZ")
+        entry = grounded_objective(key, scene, origin, ground)
+        status = checked_trip(key, scene, entry, target, ground)["status"]
+        if status != "round_trip":
+            raise ValueError(f"Unreachable encounter for mission {key}: {status}")
+        return dict(
+            class_id=scene,
+            source_scene=city,
+            move_speed=self.move_speed,
+            story_entry=list(entry),
+            actors=[dict(server_id=self.actors[str(key)], target_mission_id=key)],
+        )
+
+
+def encounter_fields(key, actor, pair, row, route, gate):
+    """Bind one personal target to the exact career and predecessor contract.
+
+    Args:
+        key: Mission selected in the encounter plan.
+        actor: Local actor ID used by the checked private layout.
+        pair: Mounted objective type and logic family.
+        row: Mounted triggers, actions and contacts.
+        route: Resolved prerequisite from the mission graph.
+        gate: Independently reviewed player access requirements.
+
+    Returns:
+        The ordinary copy action and its explicit return policy.
+
+    Raises:
+        ValueError: The goal has extra requirements or lacks a complete admission rule.
+    """
+    if (
+        pair != (2, 7)
+        or route.source != "direct"
+        or route.fields
+        or route.blocked
+        or len(route.parents) != 1
+        or not gate
+        or set(gate) != {"min_level", "professions", "any_of"}
+        or gate["any_of"] != list(route.parents)
+        or row["AutoAccept"] != "0"
+        or row["AutoAcceptTrigerType"] not in ("0", "1")
+        or row["AutoComit"] != "0"
+        or any(int(row[f]) > 0 for f in ("LogicID1", "LogicID2", "ScriptID", "EventTriggerID"))
+        or any(row[f] != "0" for f in ("AceptIsFly", "ComitIsFly", "TarPosIsFly0"))
+        or any(
+            int(row[f]) <= 0
+            for f in ("AceptNpcSceneID", "AceptNpcDataID", "ComitNpcDataID", "TarNpcSceneID0", "TarNpcDataID0")
+        )
+        or row["AceptNpcSceneID"] != row["ComitNpcSceneID"]
+        or row["TarNpcSceneID0"] == row["AceptNpcSceneID"]
+    ):
+        raise ValueError(f"Unverified encounter for mission {key}")
+    return dict(
+        copy_scene=dict(
+            scene_class=int(row["TarNpcSceneID0"]),
+            excluded_missions=[],
+            min_level=gate["min_level"],
+            professions=gate["professions"],
+            defeat_targets=[actor],
+        ),
+        entry_source="scene",
+        return_point="giver",
+        correct_contact_height="both",
+    )

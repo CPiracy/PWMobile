@@ -15,6 +15,7 @@ from compile_authored_mission_rules import export_toml
 from compile_quest_balance import BalancePlan, Offer, compile_balance, offer_action
 from quest_batch_routes import Admissions, forecast_dependencies, resolve_routes, select_chains
 from quest_dialogue_contacts import _read_partitioned
+from quest_encounters import encounter_fields
 from quest_level_goals import materialize_levels
 
 from pwm.config.base import read_json_profile, read_profile_document
@@ -223,6 +224,12 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
         if not independent or goal.kind != "speak" or not story_entry_npc(pair, row):
             raise ValueError("story_entry_condition")
         offer = Offer(open_at_delivery=True, dialogue=True, correct_contact_height="delivery", **conditions)
+        offer_action(goal, offer)
+        return offer
+    if goal.kind == "combat_encounter" and conditions.get("copy_scene"):
+        if independent or pair != (2, 7):
+            raise ValueError("unapproved_encounter")
+        offer = Offer(**conditions)
         offer_action(goal, offer)
         return offer
     if goal.kind not in ACTIONS:
@@ -812,7 +819,7 @@ def review_letter_walks(root, catalog, details, goals, routes, policy):
     return {key for key, approved in checks.items() if approved}
 
 
-def assemble(baseline, document, admissions, profiles, *, source_review=None):
+def assemble(baseline, document, admissions, profiles, *, source_review=None, encounters=None):
     """Infer static rules, then release the subset reached on the actual terrain.
 
     Args:
@@ -821,6 +828,7 @@ def assemble(baseline, document, admissions, profiles, *, source_review=None):
         admissions: Local policy for independent introductions.
         profiles: Complete profile list with the explicit offers already loaded.
         source_review: Optional external fingerprinted target and ground evidence.
+        encounters: Optional authored battle plan used to build the private scenes.
 
     Returns:
         Combined plan and a diagnostic keyed by every unassigned mission ID.
@@ -923,6 +931,12 @@ def assemble(baseline, document, admissions, profiles, *, source_review=None):
         try:
             route = dependencies[key]
             fields = route.fields
+            if encounters and str(key) in encounters.actors:
+                if goals[key].kind != "combat_encounter":
+                    raise ValueError("unverified_encounter_goal")
+                fields = encounter_fields(
+                    key, encounters.actors[str(key)], catalog[key][2], details[key], route, plan.access.get(str(key))
+                )
             if key in letters and key not in verified_letters:
                 raise ValueError("letter_" + letters[key]["reason"])
             if key in portals:

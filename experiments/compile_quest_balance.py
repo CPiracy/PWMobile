@@ -246,6 +246,20 @@ def offer_action(goal, offer=None):
             raise ValueError("A public movement objective requires one local area")
         return {"reach": {"point": "target", "radius": goal.radius, "requires_interaction": False}}
     if offer and offer.copy_scene:
+        if goal.kind == "combat_encounter":
+            trial = offer.copy_scene
+            if (
+                parameters
+                or offer.model_dump(exclude_defaults=True).keys()
+                != {"entry_source", "return_point", "copy_scene", "correct_contact_height"}
+                or offer.return_point != "giver"
+                or offer.correct_contact_height != "both"
+                or trial.model_dump(exclude_none=True).keys()
+                != {"scene_class", "min_level", "professions", "excluded_missions", "defeat_targets"}
+                or len(trial.defeat_targets) != 1
+            ):
+                raise ValueError("A private encounter requires one opponent and a checked public return")
+            return {"copy_scene": trial.model_dump(exclude_none=True)}
         training = (
             goal.kind == "training_defeat"
             and offer.script_id

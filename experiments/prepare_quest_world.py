@@ -12,12 +12,18 @@ import tomlkit
 from prepare_mounted_copy_scene import copy_scene_profile
 from pydantic import Field, TypeAdapter, field_validator
 from quest_attacks import AttackPlan, complete_attacks
+from quest_encounters import EncounterPlan
 
 from pwm.config.base import Model, Name, read_profile_document
 from pwm.config.combat import Combat, Target
 from pwm.config.documents import ConfigFiles
 from pwm.config.inventory import CatalogBag
-from pwm.config.mission_catalog import localized_rows, read_mission_links, read_mission_server_rows
+from pwm.config.mission_catalog import (
+    localized_rows,
+    read_mission_contacts,
+    read_mission_links,
+    read_mission_server_rows,
+)
 from pwm.config.mission_rules import LootAction, read_mission_rules, select_mission_rules
 from pwm.config.profile_fields import Distance, Id, IdKey, ItemAmount
 from pwm.config.quests import Copy, DistinctIds, DistinctMissionIds, MissionId, ProfessionItems
@@ -59,6 +65,7 @@ class WorldPlan(Model):
 
     layouts: Annotated[list[Name], Field(min_length=1)]
     practice_target_hp: Id | None = None
+    encounters: EncounterPlan | None = None
     mount_min_level: dict[IdKey, Id]
     combat_targets: list[Target] = Field(default_factory=list)
     basic_attacks: AttackPlan | None = None
@@ -394,9 +401,12 @@ def prepare_map_scenes(document, world, world_path, root, arguments, destination
         scene["mount_min_level"] = level
     if "extra_scene" not in profiles:
         profiles["extra_scene"] = tomlkit.aot()
-    for name in world.layouts:
-        layout = (world_path.parent / name).resolve()
-        profile = copy_scene_profile(root, read_profile_document(layout))
+    layouts = [read_profile_document((world_path.parent / name).resolve()) for name in world.layouts]
+    if world.encounters:
+        contacts = read_mission_contacts(root, set(map(int, world.encounters.actors)))
+        layouts.extend(world.encounters.layout(root, key, contacts[key]) for key in sorted(contacts))
+    for layout in layouts:
+        profile = copy_scene_profile(root, layout)
         profile["ground_poles"] = reference(Path(profile["ground_poles"]), destination)
         class_id = profile["class_id"]
         if class_id in existing:
@@ -468,17 +478,25 @@ def prepare_combat_profile(base, world, rules, *, open_targets=()):
         for target in additions
     ):
         raise ValueError("Private combat requires a mission-gated opponent without additional awards")
+    encounters = world.encounters
     for rule in rules:
-        if not (rule.client_steps and rule.branch and isinstance(rule.action, Copy)):
+        if encounters and str(rule.mission_id) in encounters.actors:
+            actor = encounters.actors[str(rule.mission_id)]
+            if not isinstance(rule.action, Copy) or rule.action.copy_scene.defeat_targets != [actor]:
+                raise ValueError(f"Unmatched encounter target for mission {rule.mission_id}")
+            hp = encounters.hp
+        elif rule.client_steps and rule.branch and isinstance(rule.action, Copy):
+            hp = world.practice_target_hp
+            if hp is None:
+                raise ValueError("A class practice requires configured target health")
+        else:
             continue
-        if world.practice_target_hp is None:
-            raise ValueError("A class practice requires configured target health")
         trial = rule.action.copy_scene
         additions.extend(
             dict(
                 scene_class=trial.scene_class,
                 server_id=target_id,
-                hp=world.practice_target_hp,
+                hp=hp,
                 requires_mission=rule.mission_id,
                 experience=0,
             )
@@ -591,6 +609,7 @@ def prepare_world(maps, missions, world_path, review_dir, output_dir):
     open_targets = open_defeat_combat_targets(root, selected)
     if (
         world.basic_attacks
+        or world.encounters
         or open_targets
         or world.combat_targets
         or any(rule.turn_in_on_defeat or (rule.client_steps and rule.branch) for rule in selected)

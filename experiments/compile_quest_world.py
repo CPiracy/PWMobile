@@ -16,6 +16,7 @@ from compile_quest_balance import compile_balance
 from compile_quest_batches import assemble
 from prepare_quest_world import prepare_world
 from quest_batch_routes import Admissions
+from quest_encounters import EncounterPlan
 from quest_level_goals import materialize_levels
 
 from pwm.config.base import read_json_profile, read_profile_document
@@ -151,6 +152,8 @@ def compile_world(
     source_options = (
         {"source_review": read_json_profile(source_spawn_review)} if source_spawn_review is not None else {}
     )
+    if "encounters" in (settings := read_profile_document(world)):
+        source_options["encounters"] = EncounterPlan.model_validate(settings["encounters"])
     document = tomlkit.parse(balance_path.read_text(encoding="utf-8-sig"))
     materialize_levels(document, root)
     required = set()

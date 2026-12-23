@@ -19,6 +19,22 @@ def file_id(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def receipt_profile_ids(directory):
+    """Identify the authored inputs that determine the cost of a receipt.
+
+    Args:
+        directory: Saved quest package.
+
+    Returns:
+        File digests keyed by the names of the supplied inputs.
+    """
+    return {
+        name: file_id(directory / name)
+        for name in ("balance.toml", "rules.toml", "rewards.toml", "training-bag.toml")
+        if (directory / name).exists()
+    }
+
+
 def observed_paths(logs, rules, held):
     """Separate ordered deliveries by acceptance database and character.
 
@@ -343,11 +359,7 @@ def evaluate(directory, baseline, logs, changes):
     result = price_changes(paths, rules, previous, prices, refinement)
     return result | dict(
         log_sha256=log_ids,
-        profile_sha256={
-            name: file_id(directory / name)
-            for name in ("balance.toml", "rules.toml", "rewards.toml", "training-bag.toml")
-            if (directory / name).exists()
-        },
+        profile_sha256=receipt_profile_ids(directory),
         prices=changes,
         loaded=len(covered),
         receipts=sum(len(h["steps"]) for h in paths),

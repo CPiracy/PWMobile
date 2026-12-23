@@ -101,6 +101,8 @@ class Rule(Model):
     open_at_npc: bool = False
     correct_contact_height: Literal["giver", "delivery", "both"] | None = None
     open_at_delivery: bool = False
+    move_recipient: bool = False
+    report_at_area: bool = False
     client_copy: bool = False
     client_action: bool = False
     client_steps: Annotated[DistinctIds, Field(min_length=1)] | None = None
@@ -467,12 +469,29 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
                 scenes,
                 actors,
                 allow_area=True,
+                move_recipient=rule.move_recipient,
                 correct_height=rule.correct_contact_height in ("delivery", "both"),
             )
         if rule.open_at_delivery:
             if "data_id" not in delivery:
                 raise ValueError(f"Missing delivery actor for mission {key}")
             giver = delivery
+        if rule.report_at_area and (
+            not isinstance(rule.action, ReachAction)
+            or catalog[key][2] != (2, 5)
+            or rule.action.reach.point != "target"
+            or rule.action.reach.requires_interaction
+            or not delivery
+            or "data_id" in delivery
+            or not giver
+            or int(placement["TarNpcDataID0"]) > 0
+            or delivery["position"] in ([-1, -1, -1], [0, 0, 0])
+        ):
+            raise ValueError(f"Unsupported walking report for mission {key}")
+        if rule.move_recipient and (
+            not giver or not delivery or "data_id" not in delivery or not isinstance(rule.action, (ReachAction, Speak))
+        ):
+            raise ValueError(f"Unsupported personal recipient for mission {key}")
         if rule.fallback_reward is not None:
             if int(row["BonusID"]) > 0:
                 raise ValueError(f"Fallback reward conflicts with bonus reference for mission {key}")
@@ -481,6 +500,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
             reward = fixed_reward(rewards, row, key)
         mission = dict(
             mission_id=key,
+            **({"move_recipient": True} if rule.move_recipient else {}),
             scene_class=city,
             **({"prerequisite_any_of": parents} if parents else {"prerequisite_id": None}),
             npc=giver,
@@ -584,7 +604,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
                 mission["turn_in_npc"] = dict(position=list(point), radius=reach.radius)
                 if rule.turn_in_on_interaction:
                     mission["turn_in_on_interaction"] = True
-            elif "data_id" not in delivery:
+            elif "data_id" not in delivery and not rule.report_at_area:
                 if reach.point != "delivery" or not reach.requires_interaction:
                     raise ValueError(f"Area delivery requires a local interaction for mission {key}")
                 mission["turn_in_npc"] = dict(position=list(point), radius=reach.radius)
@@ -611,7 +631,9 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
     return additions
 
 
-def contact(key, placement, city, prefix, cities, actors, *, allow_area=False, correct_height=False):
+def contact(
+    key, placement, city, prefix, cities, actors, *, allow_area=False, correct_height=False, move_recipient=False
+):
     """Bind a mounted contact on supported ground and register its actor.
 
     Args:
@@ -622,6 +644,7 @@ def contact(key, placement, city, prefix, cities, actors, *, allow_area=False, c
         cities: Registered scenes, updated if the actor is missing.
         actors: Mounted NPC level, force and dialogue radius by data ID.
         allow_area: Permit a delivery location without an NPC.
+        move_recipient: Resolve a second personal location for an existing contact.
         correct_height: Permit a stale NPC height within one map unit on a unique surface.
 
     Returns:
@@ -651,7 +674,14 @@ def contact(key, placement, city, prefix, cities, actors, *, allow_area=False, c
         return dict(position=list(position), radius=0.5)
     matches = [actor for actor in scene.npcs if actor.data_id == actor_id]
     attrs = actors[actor_id]
-    if matches:
+    if move_recipient:
+        if (
+            len(matches) != 1
+            or matches[0].position[::2] == position[::2]
+            or not scene.accepts_saved_position(position, scene.ground_profile)
+        ):
+            raise ValueError(f"Expected a single moving recipient for mission {key}")
+    elif matches:
         if (
             len(matches) != 1
             or matches[0].position[::2] != position[::2]

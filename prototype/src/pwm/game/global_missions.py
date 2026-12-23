@@ -291,6 +291,7 @@ class MissionProfile:
     prerequisite_any_of: tuple[int, ...] = ()
     excluded_missions: tuple[int, ...] = ()
     allow_npc_talk: bool = False
+    move_recipient: bool = False
     speak: bool = False
     arrival_scene: int | None = None
     mount_ride: MissionMountRide | None = None
@@ -894,6 +895,7 @@ def parse_mission(profile, previous_mission_id):
         "experience",
         "items",
         "turn_in_npc",
+        "move_recipient",
         "silver",
         "prerequisite_id",
         "prerequisite_any_of",
@@ -1146,6 +1148,24 @@ def parse_mission(profile, previous_mission_id):
         requires_interaction = action.get("requires_interaction", False)
         if type(requires_interaction) is not bool:
             raise ValueError("Mission requires_interaction must be a boolean")
+    move_recipient = profile.get("move_recipient", False)
+    if (
+        type(move_recipient) is not bool
+        or move_recipient
+        and (
+            npc is None
+            or turn_in_npc is None
+            or turn_in_npc.data_id is None
+            or npc.scene_class != scene_class
+            or turn_in_npc.scene_class != scene_class
+            or area is None
+            or copy_scene
+            or turn_in_on_interaction
+            or start_professions
+            or profile.get("client_accept")
+        )
+    ):
+        raise ValueError("A relocated contact requires a local route between two NPCs")
     allow_npc_talk = action.get("allow_npc_talk", False)
     if type(allow_npc_talk) is not bool or (
         allow_npc_talk
@@ -1214,6 +1234,7 @@ def parse_mission(profile, previous_mission_id):
         requires_interaction=requires_interaction,
         allow_npc_talk=allow_npc_talk or speak,
         speak=speak,
+        move_recipient=move_recipient,
         arrival_scene=destination_on_arrival,
         silver=silver,
         skill_soul=skill_soul,

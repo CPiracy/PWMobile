@@ -5657,6 +5657,35 @@ class GameHandler(BaseRequestHandler):
         elif message == lab_gem_socket.OPERATE_GEM and self.scene_acknowledged and self.server.native_role_socket:
             self.inlay_role_gem(payload, decoded=decoded)
 
+    def personal_contact(self, npc):
+        """Resolve a recipient from this role's persisted mission stage.
+
+        Args:
+            npc: Immutable scene actor before any personal route change.
+
+        Returns:
+            The same actor at its role-specific location, or the public actor.
+        """
+        binding = self.server.relocated_contacts.get((self.scene.class_id, npc.data_id))
+        if not binding:
+            return npc
+        quest, _ = binding
+        with self.server.world.transaction() as database:
+            moved = mission_stage(database, self.role_id, quest.mission_id) is not None
+        return replace(npc, position=quest.turn_in_npc.area.position) if moved else npc
+
+    def refresh_recipient(self, quest):
+        """Refresh one actor for the role that accepted or abandoned its route.
+
+        Args:
+            quest: Mission whose acceptance state just changed.
+        """
+        if self.scene.class_id != quest.scene_class:
+            return
+        _, actor = self.server.relocated_contacts[quest.scene_class, quest.turn_in_npc.data_id]
+        self.reply(DELETE_OBJECT, command_type(DELETE_OBJECT)(f1=actor.server_id))
+        self.reply(CREATE_NPC, npc_message(self.personal_contact(actor)))
+
     def publish_scene_npcs(self, *, npc_ids=None):
         """Publish the current scene's NPCs with their saved combat state.
 
@@ -5685,7 +5714,7 @@ class GameHandler(BaseRequestHandler):
                 continue
             target = self.server.combat_targets.get((self.scene.class_id, npc.server_id))
             if target is None:
-                self.reply(CREATE_NPC, npc_message(npc))
+                self.reply(CREATE_NPC, npc_message(self.personal_contact(npc)))
             elif (
                 target.shared_respawn_ms is None
                 and target.requires_mission not in inactive_battles
@@ -10630,6 +10659,8 @@ class GameHandler(BaseRequestHandler):
         result = MissionAbandonResult(mission_id=mission_id, result=int(abandoned))
         self.reply(MISSION_ABANDON_RESULT, result.SerializeToString())
         if abandoned:
+            if quest.move_recipient:
+                self.refresh_recipient(quest)
             record("game_mission_abandoned", role_id=self.role_id, mission_id=mission_id)
             if quest.countdown_seconds is not None:
                 self.sync_missions()
@@ -10640,6 +10671,8 @@ class GameHandler(BaseRequestHandler):
         if quest is not None:
             result.mission.CopyFrom(quest.entry(ACCEPTED, scene_class=scene_class))
         self.reply(MISSION_ACCEPT_RESULT, result.SerializeToString())
+        if quest is not None and quest.move_recipient:
+            self.refresh_recipient(quest)
         if quest is not None and (
             include_state
             or entering_copy
@@ -11042,6 +11075,8 @@ class GameHandler(BaseRequestHandler):
             diagnose_request(self.server, MISSION_OPERATE_NPC, "scene_not_ready")
             return
         actor = next((npc for npc in self.scene.npcs if npc.server_id == fields[4]), None)
+        if actor is not None:
+            actor = self.personal_contact(actor)
         contact = quest.turn_in_npc if quest.speak else quest.npc
         if (
             quest.scene_class != self.scene.class_id
@@ -14566,6 +14601,24 @@ class GlobalGameServer(ThreadingTCPServer):
         self.attacks, self.combat_targets, self.skill_bars = parse_combat(
             combat, self.scenes, self.missions, loot=world.settings.loot
         )
+        self.relocated_contacts = {}
+        for quest in self.missions.values():
+            if not quest.move_recipient:
+                continue
+            city = self.scenes[quest.scene_class]
+            recipient = quest.turn_in_npc
+            matches = [npc for npc in city.npcs if npc.data_id == recipient.data_id]
+            key = (city.class_id, recipient.data_id)
+            if (
+                len(matches) != 1
+                or key in self.relocated_contacts
+                or (city.class_id, matches[0].server_id) in self.combat_targets
+                or matches[0].recovery_silver is not None
+                or matches[0].position[::2] == recipient.area.position[::2]
+                or not city.reaches_objective(recipient.area.position, recipient.area)
+            ):
+                raise ValueError(f"Invalid relocation for mission {quest.mission_id}")
+            self.relocated_contacts[key] = (quest, matches[0])
         if any(
             bar.reset_item_id is not None and (self.bag is None or bar.reset_item_id not in self.bag.items)
             for bar in self.skill_bars.values()

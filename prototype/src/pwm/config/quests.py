@@ -255,6 +255,7 @@ class Quest(Model):
     skill_soul: Count | None = None
     unlock_function: Id | NullMarker | None = None
     unlock_function_min_level: Id | None = None
+    move_recipient: bool | None = None
     turn_in_on_interaction: bool | None = None
     enter_scene_on_turn_in: Id | None = None
 

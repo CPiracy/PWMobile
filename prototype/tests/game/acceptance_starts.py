@@ -909,7 +909,8 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                 (actor,) = (
                     npc
                     for npc in scene.npcs
-                    if npc.data_id == contact.data_id and npc.position[::2] == contact.area.position[::2]
+                    if npc.data_id == contact.data_id
+                    and (mission.move_recipient or npc.position[::2] == contact.area.position[::2])
                 )
                 client.send(
                     MISSION_OPERATE_NPC, integer(1, mission.mission_id) + integer(3, 3) + integer(4, actor.server_id)

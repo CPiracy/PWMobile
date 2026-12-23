@@ -43,6 +43,8 @@ class Offer(Model):
 
     open_at_npc: bool = False
     open_at_delivery: bool = False
+    move_recipient: bool = False
+    report_at_area: bool = False
     dialogue: bool = False
     mount_ride: RideTarget | None = None
     automatic_from: list[AutomaticLink] | None = None

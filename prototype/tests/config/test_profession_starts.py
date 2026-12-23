@@ -2857,3 +2857,44 @@ def test_mounted_arrival_preserves_distinct_source_and_private_destination(
     assert mission.scene_class == (17 if parent == 831 else 18)
     assert mission.arrival_scene == 910 and mission.turn_in_npc is None
     assert not mission.complete_on_accept and not mission.turn_in_on_interaction
+
+
+@pytest.mark.parametrize("endpoint", ["move_recipient", "report_at_area"])
+def test_walking_job_requires_explicit_recipient_or_area(world, tmp_path, endpoint):
+    """Distinguish a personal NPC move from a second local walking checkpoint.
+
+    Args:
+        world: Local test scene definitions.
+        tmp_path: Writable mounted tables.
+        endpoint: Reviewed form of the destination.
+    """
+    from pwm.game.global_missions import parse_missions
+
+    setup_guide_deliveries(world, tmp_path)
+    world.game_guide_delivery_limits = [71]
+    add_synthetic_continuation(tmp_path, 831, 7105, 901015, 902015, 5, 2.5, target_npc_id=-1)
+    for path in tmp_path.rglob("MisDictionary_JD.txt"):
+        header, *data = [line.split("\t") for line in path.read_text().splitlines()]
+        row = next(row for row in data if row[0] == "7105")
+        row[header.index("ComitNpcDataID")] = (
+            row[header.index("AceptNpcDataID")] if endpoint == "move_recipient" else "-1"
+        )
+        row[header.index("ComitPosX")] = "0.75" if float(row[header.index("AceptPosX")]) < 0.5 else "0.25"
+        path.write_text("\n".join("\t".join(row) for row in [header, *data]) + "\n")
+    rule = {
+        "limit_id": 901015,
+        "logic_id": 902015,
+        "action": {"reach": {"point": "target", "radius": 0.5, "requires_interaction": False}},
+    }
+    world.game_mission_rules = tmp_path / "report.json"
+    world.game_mission_rules.write_text(json.dumps([rule]))
+    with pytest.raises(ValueError):
+        game_options(world)
+    rule[endpoint] = True
+    world.game_mission_rules.write_text(json.dumps([rule]))
+    _, options = game_options(world)
+    quest = parse_missions(options["quest"])[7105]
+    assert quest.npc.area.position != quest.turn_in_npc.area.position
+    assert (quest.turn_in_npc.data_id is None) == (endpoint == "report_at_area")
+    assert quest.move_recipient == (endpoint == "move_recipient")
+    assert not quest.turn_in_on_interaction

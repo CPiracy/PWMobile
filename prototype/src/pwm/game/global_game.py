@@ -8586,10 +8586,15 @@ class GameHandler(BaseRequestHandler):
             or (request := lab_refinement.refine_request(payload, decoded=decoded)) is None
         ):
             return
+        mentors = {
+            quest.npc.data_id
+            for quest in self.server.refinement_missions
+            if quest.scene_class == self.scene.class_id and quest.npc and quest.npc == quest.turn_in_npc
+        }
         refiners = [
             npc
             for npc in self.scene.npcs
-            if npc.data_id == rule.npc_data_id
+            if (npc.data_id == rule.npc_data_id or npc.data_id in mentors)
             and npc.server_id != self.role_id
             and request.npc_id in (None, npc.server_id)
             and math.dist(self.position, npc.position) <= rule.npc_radius
@@ -8602,7 +8607,9 @@ class GameHandler(BaseRequestHandler):
             return
         self.refine_sequence = sequence
         with suppress(RuleError):
-            self.server.item_refinement(self.account, self.role_id, request.guid, improve=True, request=request)
+            self.server.item_refinement(
+                self.account, self.role_id, request.guid, improve=True, request=request, trainer=refiners[0].data_id
+            )
 
     def inherit_refinement(self, payload, *, decoded=None):
         """Publish both backpack ranks after an authored transfer commits.
@@ -20473,7 +20480,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     handler.sync_deliveries([letter], int(self.world.clock()))
         return state
 
-    def item_refinement(self, account, role_id, guid, *, improve=False, request=None, auto_order=None):
+    def item_refinement(self, account, role_id, guid, *, improve=False, request=None, auto_order=None, trainer=None):
         """Read, improve, or automatically refine one item held by the account's role.
 
         Persist the material cost, rank and newly completed mission objectives
@@ -20486,6 +20493,7 @@ class GlobalGameServer(ThreadingTCPServer):
             improve: Whether to apply the next authored upgrade.
             request: Optional native request identifying the pack and material stack.
             auto_order: Optional authored target rank and order key.
+            trainer: Validated nearby trainer, restricted to accepted lessons outside the main workshop.
 
         Returns:
             The item GUID, item ID and refinement level, with a receipt for an auto order.
@@ -20526,6 +20534,14 @@ class GlobalGameServer(ThreadingTCPServer):
                     for mission in self.refinement_missions
                     if mission.complete_refinement_objective(database, role, stack.item_id, previous_level, level)
                 ]
+                if (
+                    trainer is not None
+                    and trainer != self.bag.refinement.npc_data_id
+                    and not any(
+                        self.missions[key].npc and self.missions[key].npc.data_id == trainer for key in completed
+                    )
+                ):
+                    raise RuleError("refinement_lesson_required", 409)
         if upgraded is not None and (handler := self.active_handler(account, role_id)) is not None:
             with suppress(OSError) if request is None else nullcontext():
                 if request is not None:

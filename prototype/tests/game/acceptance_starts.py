@@ -204,8 +204,9 @@ def complete_refinement(client, state, mission, web, game, walk_area):
     assert material is not None, (state, mission.mission_id, "missing earned refinement material", rule.material_id)
     material_slot, stone = material
     scene = game.scenes[mission.scene_class]
-    refiners = [npc for npc in scene.npcs if npc.data_id == rule.npc_data_id]
-    assert refiners, (state, mission.mission_id, "missing refiner", scene.class_id, rule.npc_data_id)
+    trainer = mission.npc.data_id if mission.npc and mission.npc == mission.turn_in_npc else rule.npc_data_id
+    refiners = [npc for npc in scene.npcs if npc.data_id == trainer]
+    assert refiners, (state, mission.mission_id, "missing refiner", scene.class_id, trainer)
     npc = min(refiners, key=lambda actor: math.dist(saved, actor.position))
     saved = walk_area(client, state, scene, saved, MissionArea(npc.position, min(0.9, rule.npc_radius)))
     assert math.dist(saved, npc.position) <= rule.npc_radius, (state, mission.mission_id, saved)

@@ -18,13 +18,15 @@ from pwm.game.global_inventory import EquipmentRule, load_bag, parse_bag
 
 @pytest.mark.parametrize("equipped", [False, True], ids=["backpack", "equipped"])
 @pytest.mark.parametrize("material_count", [1, 2], ids=["single-stone", "stacked-stones"])
-def test_acceptance_refinement_spends_one_earned_stone(tmp_path, equipped, material_count):
+@pytest.mark.parametrize("local_lesson", [False, True], ids=["configured", "quest-trainer"])
+def test_acceptance_refinement_spends_one_earned_stone(tmp_path, equipped, material_count, local_lesson):
     """Refine the original earned item's GUID through ordinary TCP and settle the quest.
 
     Args:
         tmp_path: Isolated database directory for the two server lifetimes.
         equipped: Whether to equip the earned weapon before refinement.
         material_count: Amount of earned material before the one-rank step.
+        local_lesson: Use the quest contact where the default workshop is absent.
     """
     case = fixture.GlobalGameTest()
     case.database = tmp_path / "refine-route.sqlite3"
@@ -50,7 +52,7 @@ def test_acceptance_refinement_spends_one_earned_stone(tmp_path, equipped, mater
                 "material_id": material,
                 "material_quantity": 1,
                 "min_level": 1,
-                "npc_data_id": 602,
+                "npc_data_id": 603 if local_lesson else 602,
                 "npc_radius": 1,
             },
         }
@@ -70,7 +72,7 @@ def test_acceptance_refinement_spends_one_earned_stone(tmp_path, equipped, mater
             "mission_id": 7102,
             "prerequisite_id": 7101,
             "npc": giver,
-            "turn_in_npc": refiner,
+            "turn_in_npc": giver if local_lesson else refiner,
             "action": {"refine_gear": {"item_ids": [weapon], "level": 1}},
         },
     ]
@@ -87,6 +89,24 @@ def test_acceptance_refinement_spends_one_earned_stone(tmp_path, equipped, mater
             assert acceptance_starts.wait_for(client, 10482)[2] == 1
             client.send(12895, integer(1, 7101))
             assert acceptance_starts.wait_for(client, 12550) == {1: 7101, 2: 1}
+            if local_lesson:
+                with web.transaction() as database:
+                    rewards = {item.item_id: item.guid for item in load_bag(database, role).values()}
+                client.send(
+                    acceptance_starts.REFINE_EQUIPMENT,
+                    integer(1, acceptance_starts.BACKPACK)
+                    + integer(2, rewards[weapon])
+                    + integer(3, rewards[material])
+                    + integer(7, 6001),
+                )
+                client.send(1)
+                acceptance_starts.wait_for(client, 2)
+                with web.transaction() as database:
+                    assert refinement_levels(database, role, weapon) == {}
+                    assert {item.item_id: item.quantity for item in load_bag(database, role).values()} == {
+                        weapon: 1,
+                        material: material_count,
+                    }
             client.send(11257, integer(1, 7102))
             assert acceptance_starts.wait_for(client, 10482)[2] == 1
             client.send(12895, integer(1, 7102))

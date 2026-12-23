@@ -4,11 +4,14 @@ import argparse
 import json
 from pathlib import Path
 
+from audit_quest_balance import report_missions
 from compile_quest_batches import SKIP_ACTION_PREFIXES
 from quest_batch_report import Package, read_package
 from quest_dialogue_contacts import review_contacts
+from quest_draft_review import write_review
 from quest_level_goals import resolve_levels
 
+from pwm.config.base import read_json_profile
 from pwm.config.mission_catalog import localized_rows, read_mission_links
 from pwm.config.mission_cultivation import resolve_cultivation
 from pwm.config.mission_destinations import locate_mission_destinations
@@ -150,9 +153,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--catalog-root", type=Path, required=True)
     parser.add_argument("--package", type=Path, required=True)
+    parser.add_argument("--baseline", type=Path, help="Original numeric report for offline rule validation")
+    parser.add_argument("--review", type=Path, help="New TOML file for held rules and independent objective facts")
     args = parser.parse_args()
+    if bool(args.baseline) != bool(args.review):
+        parser.error("--baseline and --review must be supplied together")
     try:
-        result = collect_evidence(read_package(args.package), args.catalog_root)
+        package = read_package(args.package)
+        result = collect_evidence(package, args.catalog_root)
+        if args.review:
+            if args.review.resolve().is_relative_to(args.catalog_root.resolve()):
+                raise ValueError("Write mission drafts outside the mounted resource tree")
+            baseline = read_json_profile(args.baseline)
+            report_missions(args.catalog_root, read_mission_links(args.catalog_root), baseline, check_modes=False)
+            write_review(args.review, baseline, package, result)
     except (OSError, ValueError, KeyError) as error:
         parser.error(str(error))
     print(json.dumps(result, indent=2))

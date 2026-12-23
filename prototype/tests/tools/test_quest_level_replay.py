@@ -33,6 +33,7 @@ def test_replay_levels(tmp_path):
     assert first["control_parent_id"] == 100 and second["control_parent_id"] == 200
     assert first["silver"] == 31 and second["silver"] == 36
     assert [step["level"] for step in first["steps"]] == [2, 4, 799]
+    assert all(step["experience"] == 0 for line in (first, second) for step in line["steps"])
     assert all(step["early_refused"] and step["repeat_refused"] for step in first["steps"])
     assert second["steps"][0]["early_refused"] is True
     assert second["steps"][1]["early_refused"] is None
@@ -41,13 +42,14 @@ def test_replay_levels(tmp_path):
 
 
 @pytest.mark.parametrize("scenario", ["valid", "empty", "receipt_failure"])
-def test_study_cli_reports_partial_results_without_promoting_milestones(tmp_path, monkeypatch, scenario):
+def test_study_cli_reports_partial_results_without_promoting_milestones(tmp_path, monkeypatch, scenario, capsys):
     """Keep the original pending count and flag empty or failed replays.
 
     Args:
         tmp_path: Isolated report location.
         monkeypatch: Provide approved numeric evidence and an optional failed step.
         scenario: Happy path, no eligible runs, or one incomplete checkpoint.
+        capsys: Capture the scope of the CLI summary.
     """
     report = tmp_path / "levels.json"
     args = ["--package", "batch", "--root", "catalog", "--output", str(report)]
@@ -69,6 +71,7 @@ def test_study_cli_reports_partial_results_without_promoting_milestones(tmp_path
 
         monkeypatch.setattr(replay, "replay_step", fail_claim)
     assert replay.main(args) == (0 if scenario == "valid" else 1)
+    assert json.loads(capsys.readouterr().out.splitlines()[-1])["scope"] == "isolated_level_mechanics"
     saved = report.read_bytes()
     result = json.loads(saved)
     assert result["scope"] == "isolated_level_mechanics"
@@ -80,6 +83,47 @@ def test_study_cli_reports_partial_results_without_promoting_milestones(tmp_path
     with pytest.raises(FileExistsError):
         replay.main(args)
     assert report.read_bytes() == saved and list(tmp_path.iterdir()) == [report]
+
+
+@pytest.mark.parametrize(
+    "claim_succeeded,reason",
+    [(True, "claim_state_or_reward_mismatch"), (False, "duplicate_claim_changed_state")],
+)
+def test_replay_rejects_unexpected_experience_at_level_limit(tmp_path, monkeypatch, claim_succeeded, reason):
+    """Detect surplus experience even when the milestone cannot raise the level.
+
+    Args:
+        tmp_path: Isolated replay database directory.
+        monkeypatch: Replace the server method for this test only.
+        claim_succeeded: Inject the award on the first or the repeated claim.
+        reason: Failure expected at the corresponding checkpoint.
+    """
+    original = replay.GlobalGameServer.change_mission
+
+    def grant_unexpected_experience(game, account_id, role_id, quest, **kwargs):
+        """Inject an erroneous experience award after the targeted claim attempt.
+
+        Args:
+            game: Server handling the claim.
+            account_id: Quest owner's account.
+            role_id: Character claiming the reward.
+            quest: Active milestone.
+            **kwargs: Options forwarded to the real handler.
+
+        Returns:
+            The unmodified claim result.
+        """
+        result = original(game, account_id, role_id, quest, **kwargs)
+        if quest.mission_id == 81 and game.role(account_id, role_id)["level"] == 2 and bool(result) == claim_succeeded:
+            assert game.grant_experience(account_id, role_id, 1)
+        return result
+
+    monkeypatch.setattr(replay.GlobalGameServer, "change_mission", grant_unexpected_experience)
+    chain = [{"mission_id": 81, "parent": 80, "raw_level": 2, "silver": 11}]
+    result = replay_levels([chain], tmp_path)
+    assert result["verified_ids"] == []
+    assert result["chains"][0]["status"] == "blocked"
+    assert result["chains"][0]["reason"] == reason
 
 
 def test_preexisting_later_path_refuses_entire_replay(tmp_path):

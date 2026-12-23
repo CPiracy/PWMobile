@@ -151,14 +151,15 @@ def snapshot(game, role_id, mission_id):
         mission_id: Mission to inspect.
 
     Returns:
-        Tuple of level, mission stage and silver balance.
+        Tuple of level, mission stage, silver balance and residual experience.
     """
-    level = game.role(ACCOUNT, role_id)["level"]
+    role = game.role(ACCOUNT, role_id)
     with game.world.transaction() as database:
         return (
-            level,
+            role["level"],
             mission_store.mission_stage(database, role_id, mission_id),
             wallet_balance(database, role_id, SILVER_COIN, game.wallet_defaults[SILVER_COIN]),
+            role["experience"],
         )
 
 
@@ -179,28 +180,34 @@ def replay_step(game, role_id, handler, step):
     """
     mission_id, threshold = step["mission_id"], step["raw_level"]
     quest = game.missions[mission_id]
-    level, stage, silver = snapshot(game, role_id, mission_id)
+    level, stage, silver, experience = snapshot(game, role_id, mission_id)
     require(stage == mission_store.ACCEPTED, "missing_automatic_accept")
     early_refused = None
     if level < threshold:
         if threshold - level > 1:
             require(game.grant_experience(ACCOUNT, role_id, threshold - level - 1), "experience_refused")
         handler.sync_missions()
-        require(snapshot(game, role_id, mission_id) == (threshold - 1, stage, silver), "pre_threshold_state")
+        require(
+            snapshot(game, role_id, mission_id) == (threshold - 1, stage, silver, experience), "pre_threshold_state"
+        )
         require(
             game.change_mission(ACCOUNT, role_id, quest, commit=True, reading_handler=handler) is None,
             "early_claim_succeeded",
         )
-        require(snapshot(game, role_id, mission_id) == (threshold - 1, stage, silver), "early_claim_changed_state")
+        require(
+            snapshot(game, role_id, mission_id) == (threshold - 1, stage, silver, experience),
+            "early_claim_changed_state",
+        )
         early_refused = True
         require(game.grant_experience(ACCOUNT, role_id, 1), "experience_refused")
     level = max(level, threshold)
     handler.sync_missions()
     require(
-        snapshot(game, role_id, mission_id) == (level, mission_store.COMPLETED, silver), "progression_changed_reward"
+        snapshot(game, role_id, mission_id) == (level, mission_store.COMPLETED, silver, experience),
+        "progression_changed_reward",
     )
     require(game.change_mission(ACCOUNT, role_id, quest, commit=True, reading_handler=handler), "claim_refused")
-    expected = (level, mission_store.TURNED_IN, silver + step["silver"])
+    expected = (level, mission_store.TURNED_IN, silver + step["silver"], experience)
     require(snapshot(game, role_id, mission_id) == expected, "claim_state_or_reward_mismatch")
     require(
         game.change_mission(ACCOUNT, role_id, quest, commit=True, reading_handler=handler) is None,
@@ -211,6 +218,7 @@ def replay_step(game, role_id, handler, step):
         "mission_id": mission_id,
         "raw_level": threshold,
         "level": level,
+        "experience": experience,
         "silver": step["silver"],
         "early_refused": early_refused,
         "early_reason": None if early_refused else "threshold_already_attained",
@@ -247,7 +255,7 @@ def replay_chain(chain, path):
             role_id = game.create_role(ACCOUNT, "Milestone", {2: 0, 3: 1}, [])["id"]
             with attach(game, role_id) as handler:
                 before = snapshot(game, role_id, first_id)
-                require(before[0] == 1 and before[1] is None, "initial_state")
+                require(before[0] == 1 and before[1] is None and before[3] == 0, "initial_state")
                 require(
                     game.change_mission(ACCOUNT, role_id, game.missions[first_id], commit=True, reading_handler=handler)
                     is None,
@@ -256,7 +264,9 @@ def replay_chain(chain, path):
                 require(snapshot(game, role_id, first_id) == before, "premature_claim_changed_state")
                 require(game.change_mission(ACCOUNT, role_id, game.missions[parent_id], commit=False), "control_accept")
                 require(game.change_mission(ACCOUNT, role_id, game.missions[parent_id], commit=True), "control_report")
-                require(snapshot(game, role_id, first_id) == (1, mission_store.ACCEPTED, before[2]), "control_reward")
+                require(
+                    snapshot(game, role_id, first_id) == (1, mission_store.ACCEPTED, before[2], 0), "control_reward"
+                )
                 first = replay_step(game, role_id, handler, chain[0])
                 persisted = snapshot(game, role_id, first_id)
         with serve(path, chain) as game:
@@ -345,7 +355,11 @@ def main(argv=None):
     with args.output.open("x", encoding="utf-8") as file:
         json.dump(result, file, indent=2, sort_keys=True, allow_nan=False)
         file.write("\n")
-    print(json.dumps({"runs": len(runs), "verified": len(result["verified_ids"]), "blocked": missing}))
+    print(
+        json.dumps(
+            {"scope": result["scope"], "runs": len(runs), "verified": len(result["verified_ids"]), "blocked": missing}
+        )
+    )
     return int(not runs or bool(missing) or result["verified_ids"] != expected)
 
 

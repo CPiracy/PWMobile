@@ -7,6 +7,7 @@ from quest_xp_supply import verify_xp_supply, xp_profile_id
 
 from pwm.db.missions import ACCEPTED, TURNED_IN
 from pwm.game.global_game import Scene
+from pwm.game.global_inventory import BagProfile
 
 
 def settings():
@@ -97,6 +98,15 @@ def histories(primary, profile):
         {"profile_id": identity, "model": "1:0", "receipts": left, "final": [3, 0]},
         {"profile_id": identity, "model": "1:0", "receipts": right, "final": [2, 2]},
     ]
+
+
+def test_loaded_bag_rules_are_part_of_the_career_identity():
+    """Compare resolved inventory rules even when the profile contains typed keys."""
+    primary = Scene(6, (0, 0, 0))
+    profile = dict(settings(), bag=BagProfile(40, {}, auto_sell={5: {1: (1, 2)}}))
+    before = xp_profile_id(primary, profile)
+    assert before == xp_profile_id(primary, deepcopy(profile))
+    assert before != xp_profile_id(primary, dict(profile, bag=BagProfile(40, {})))
 
 
 def test_verified_supply_prefers_a_real_history_never_the_union():

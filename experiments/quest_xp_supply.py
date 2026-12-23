@@ -54,7 +54,9 @@ def xp_profile_id(primary, settings):
         }
         for scene in sorted((primary, *settings.get("extra_scenes", ())), key=lambda item: item.class_id)
     ]
-    encoded = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    encoded = json.dumps(data, default=asdict, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode(
+        "utf-8"
+    )
     return hashlib.sha256(encoded).hexdigest()
 
 

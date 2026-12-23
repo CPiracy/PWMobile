@@ -480,8 +480,13 @@ def prepare_combat_profile(base, world, rules, *, open_targets=()):
         raise ValueError("Private combat requires a mission-gated opponent without additional awards")
     encounters = world.encounters
     for rule in rules:
-        if encounters and str(rule.mission_id) in encounters.actors:
-            actor = encounters.actors[str(rule.mission_id)]
+        step = (
+            rule.client_steps[0]
+            if isinstance(rule.action, Copy) and rule.client_steps and not rule.branch
+            else rule.mission_id
+        )
+        if encounters and str(step) in encounters.actors:
+            actor = encounters.actors[str(step)]
             if not isinstance(rule.action, Copy) or rule.action.copy_scene.defeat_targets != [actor]:
                 raise ValueError(f"Unmatched encounter target for mission {rule.mission_id}")
             hp = encounters.hp

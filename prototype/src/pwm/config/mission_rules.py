@@ -38,6 +38,7 @@ from pwm.config.mission_dialogues import (
     review_report_only_dialogues,
     reviewed_dialogue_npcs,
 )
+from pwm.config.mission_encounters import report_battle_contact
 from pwm.config.mission_escorts import escort_routes, load_escort_prerequisites
 from pwm.config.mission_letters import read_letter_sources
 from pwm.config.mission_levels import read_personal_level_sources
@@ -1130,6 +1131,11 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
     }
     trials = {key: rule.client_steps for key, rule in selected.items() if rule.branch and rule.client_steps}
     trial_steps = {step for steps in trials.values() for step in steps}
+    report_battles = {
+        key: rule.client_steps[0]
+        for key, rule in selected.items()
+        if isinstance(rule.action, Copy) and rule.client_steps and not rule.branch
+    }
     workshops = {key for key, rule in selected.items() if isinstance(rule.action, RefineGear)}
     workshop_steps = {step for key in workshops for step in (selected[key].client_steps or ())}
     dialogue_ids = {key for key, rule in selected.items() if rule.dialogue_event}
@@ -1149,6 +1155,8 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         | manual_ids
         | trial_steps
         | trials.keys()
+        | report_battles.keys()
+        | set(report_battles.values())
         | dialogue_ids
         | reviewed_ids
         | report_only_ids
@@ -1200,7 +1208,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             or any(int(row[field]) > 0 for field in ("ScriptID", "EventTriggerID", "LogicID1", "LogicID2"))
         ):
             raise ValueError(f"Incompatible automatic client step for mission {key}")
-    step_ids = set(speech_steps.values()) | trial_steps | workshop_steps | set(pickups)
+    step_ids = set(speech_steps.values()) | trial_steps | workshop_steps | set(pickups) | set(report_battles.values())
     if tables:
         speech_step_placements = {key: tables.details[key] for key in step_ids}
         placements = {key: tables.details[key] for key in selected}
@@ -1216,6 +1224,30 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         )
         if any(verified_choices.get(key) != selected[key].action.choose_branch.successors for key in choice_ids):
             raise ValueError("A branch choice requires its exact mounted menu and both stationary automatic options")
+    if report_battles:
+        predecessors = read_mission_contacts(root, {incoming[key][0] for key in report_battles})
+        for key, step in report_battles.items():
+            parent = incoming[key][0]
+            rule = selected[key]
+            if (
+                len(rule.client_steps) != 1
+                or rule.automatic_from
+                or rule.entry_source != "scene"
+                or rule.return_point != "giver"
+                or rule.correct_contact_height != "both"
+                or rule.action.copy_scene.events
+                or len(rule.action.copy_scene.defeat_targets or ()) != 1
+            ):
+                raise ValueError(f"Unverified encounter report for mission {key}")
+            placements[key] = report_battle_contact(
+                catalog,
+                parent,
+                step,
+                key,
+                predecessors[parent],
+                rows[step] | speech_step_placements[step] | triggers[step],
+                rows[key] | placements[key] | triggers[key],
+            )
     for key in trials:
         placements[key] = training_contacts(
             key, selected[key], rows, speech_step_placements | {key: placements[key]}, triggers
@@ -1373,6 +1405,8 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         ):
             raise ValueError(f"Unverified local story entry for mission {key}")
         supported_types = ((2, 13),) if key in trials else SERVER_ACTION_TYPES[type(rule.action)]
+        if key in report_battles:
+            supported_types = ((2, 3),)
         extended_walk = (
             key in walk_reports
             and parents
@@ -1706,7 +1740,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             or any(int(row[field]) > 0 for field in ("LogicID1", "LogicID2"))
             or max(0, int(row["ScriptID"])) != (rule.script_id or 0)
             or max(0, int(row["EventTriggerID"])) != (rule.event_id or 0)
-            or int(row["AutoAccept"]) != int(automatic or key in trials)
+            or int(row["AutoAccept"]) != int(automatic or key in trials or key in report_battles)
             or int(row["AutoComit"])
             != int(
                 rule.turn_in_on_interaction

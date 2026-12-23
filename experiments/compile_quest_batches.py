@@ -15,7 +15,7 @@ from compile_authored_mission_rules import export_toml
 from compile_quest_balance import BalancePlan, Offer, compile_balance, offer_action
 from quest_batch_routes import Admissions, forecast_dependencies, resolve_routes, select_chains
 from quest_dialogue_contacts import _read_partitioned
-from quest_encounters import encounter_fields
+from quest_encounters import encounter_fields, report_encounter
 from quest_level_goals import materialize_levels
 
 from pwm.config.base import read_json_profile, read_profile_document
@@ -226,8 +226,8 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
         offer = Offer(open_at_delivery=True, dialogue=True, correct_contact_height="delivery", **conditions)
         offer_action(goal, offer)
         return offer
-    if goal.kind == "combat_encounter" and conditions.get("copy_scene"):
-        if independent or pair != (2, 7):
+    if conditions.get("copy_scene") and goal.kind in ("speak", "combat_encounter"):
+        if independent or pair != ((2, 3) if goal.kind == "speak" else (2, 7)):
             raise ValueError("unapproved_encounter")
         offer = Offer(**conditions)
         offer_action(goal, offer)
@@ -482,7 +482,7 @@ def walk(scene, mission, start, kind, *, source=None, defeat_targets=()):
         visits.append((mission.visit_before_speech, True))
     if mission.copy_scene and mission.copy_scene.entry_area:
         visits.append((mission.copy_scene.entry_area, False))
-    if kind in ("reach", "speak", "inspect"):
+    if kind in ("reach", "speak", "inspect") and not mission.copy_scene:
         visits.append((mission.action, kind == "reach"))
     elif kind == "survey" and mission.turn_in_on_move:
         visits.append((mission.action, True))
@@ -900,6 +900,24 @@ def assemble(baseline, document, admissions, profiles, *, source_review=None, en
         personal_levels=personal_levels.keys(),
         dialogues={key for key in pending if goals[key].kind == "speak"},
     )
+    if encounters:
+        selected_steps = {
+            key: route.fields["client_steps"][0]
+            for key, route in dependencies.items()
+            if len(route.fields.get("client_steps", ())) == 1
+            and str(route.fields["client_steps"][0]) in encounters.actors
+            and goals[key].kind == "speak"
+            and len(route.parents) == 1
+        }
+        if selected_steps:
+            ids = set(selected_steps.values()) | {dependencies[key].parents[0] for key in selected_steps}
+            sources = read_mission_contacts(root, ids)
+            settings_by_step = localized_rows(root, "MisBase", ids, ("AutoAcceptTrigerType",))
+            chain_rows = details | {k: rows[k] | sources[k] | settings_by_step[k] for k in ids}
+            for key, step in selected_steps.items():
+                dependencies[key] = report_encounter(
+                    key, encounters.actors[str(step)], catalog, chain_rows, dependencies[key], plan.access
+                )
     for key, reason in manual_report_rejections.items():
         if not dependencies[key].blocked:
             dependencies[key] = replace(dependencies[key], blocked=reason)

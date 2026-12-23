@@ -247,14 +247,18 @@ def offer_action(goal, offer=None):
             raise ValueError("A public movement objective requires one local area")
         return {"reach": {"point": "target", "radius": goal.radius, "requires_interaction": False}}
     if offer and offer.copy_scene:
-        if goal.kind == "combat_encounter":
+        if goal.kind == "combat_encounter" or goal.kind == "speak" and offer.client_steps:
             trial = offer.copy_scene
             required = {"entry_source", "return_point", "copy_scene", "correct_contact_height"}
-            if offer.turn_in_on_return:
+            if goal.kind == "speak":
+                required.add("client_steps")
+            elif offer.turn_in_on_return:
                 required.update(("turn_in_on_return", "event_id"))
             if (
                 parameters
                 or offer.model_dump(exclude_defaults=True).keys() != required
+                or goal.kind == "speak"
+                and len(offer.client_steps) != 1
                 or (offer.turn_in_on_return and offer.event_id not in goal.ids)
                 or offer.return_point != "giver"
                 or offer.correct_contact_height != "both"

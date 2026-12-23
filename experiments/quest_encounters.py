@@ -1,5 +1,6 @@
 """Build personal, single-opponent encounters from checked local author decisions."""
 
+from dataclasses import replace
 from typing import Annotated
 
 from pydantic import Field
@@ -8,6 +9,7 @@ from quest_copy_routes import checked_trip
 from pwm.config.base import Model
 from pwm.config.mission_catalog import localized_rows
 from pwm.config.mission_destinations import mounted_ground
+from pwm.config.mission_encounters import report_battle_contact
 from pwm.config.profile_fields import Distance, Id, IdKey
 from pwm.config.starter_missions import grounded_objective
 
@@ -51,6 +53,45 @@ class EncounterPlan(Model):
             story_entry=list(entry),
             actors=[dict(server_id=self.actors[str(key)], target_mission_id=key)],
         )
+
+
+def report_encounter(key, actor, catalog, rows, route, access):
+    """Replace a verified client-only battle and report with one payable assignment.
+
+    Args:
+        key: Payable server report.
+        actor: Local ID allocated to the intervening battle.
+        catalog: Current mission links.
+        rows: Contacts and actions for both steps and the predecessor.
+        route: Candidate linear route from the shared dependency resolver.
+        access: Reviewed access rules by server mission ID.
+
+    Returns:
+        A manual battle at the previous contact with the parent's class gate.
+
+    Raises:
+        ValueError: Another condition would be lost or admission is unverified.
+    """
+    steps = route.fields.get("client_steps", ())
+    if (
+        route.source != "client_steps"
+        or route.blocked != "client_condition"
+        or len(steps) != 1
+        or len(route.parents) != 1
+    ):
+        raise ValueError(f"Ambiguous encounter predecessor for mission {key}")
+    step, parent = steps[0], route.parents[0]
+    gate = access.get(str(parent))
+    if (
+        not gate
+        or not gate.get("professions")
+        or not gate.get("min_level")
+        or route.fields != {"client_steps": [step], "automatic_from": [{"mission_id": parent, "column": "NextMisID0"}]}
+    ):
+        raise ValueError(f"Missing encounter admission for mission {key}")
+    battle = report_battle_contact(catalog, parent, step, key, rows[parent], rows[step], rows[key])
+    fields = battle_fields(actor, battle, gate)
+    return replace(route, fields=fields | {"client_steps": [step]}, blocked=None)
 
 
 def encounter_fields(key, actor, pair, row, route, gate):
@@ -103,6 +144,23 @@ def encounter_fields(key, actor, pair, row, route, gate):
         or row["TarNpcSceneID0"] == row["AceptNpcSceneID"]
     ):
         raise ValueError(f"Unverified encounter for mission {key}")
+    fields = battle_fields(actor, row, gate)
+    if automatic:
+        fields.update(turn_in_on_return=True, event_id=key)
+    return fields
+
+
+def battle_fields(actor, row, gate):
+    """Build the shared private fight and checked return to the original giver.
+
+    Args:
+        actor: Authored opponent assignment.
+        row: Validated source contacts.
+        gate: Required level and career list.
+
+    Returns:
+        Standard copy fields for a single battle with a public return.
+    """
     return dict(
         copy_scene=dict(
             scene_class=int(row["TarNpcSceneID0"]),
@@ -114,5 +172,4 @@ def encounter_fields(key, actor, pair, row, route, gate):
         entry_source="scene",
         return_point="giver",
         correct_contact_height="both",
-        **({"turn_in_on_return": True, "event_id": key} if automatic else {}),
     )

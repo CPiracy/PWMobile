@@ -61,3 +61,17 @@ def test_toml_mission_documents_reject_ambiguous_sections(tmp_path, section, doc
     source.write_text(document, encoding="utf-8")
     with pytest.raises(ValueError, match="ambiguous.toml"):
         list(mission_documents(source, section=section))
+
+
+def test_world_reads_external_toml_profile_using_scenario_nulls(tmp_path):
+    """Read an external table-backed bag as TOML with the inline profile semantics.
+
+    Args:
+        tmp_path: Temporary directory for the declared external profile.
+    """
+    source = tmp_path / "training-bag.toml"
+    source.write_text('slots = 32\n[items."25"]\ninfo = { json_null = true }\n', encoding="utf-8-sig")
+    assert read_profile(source, encoding="utf-8") == {"slots": 32, "items": {"25": {"info": None}}}
+    source.write_text("slots = 32\nslots = 4\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=r"training-bag\.toml"):
+        read_profile(source, encoding="utf-8")

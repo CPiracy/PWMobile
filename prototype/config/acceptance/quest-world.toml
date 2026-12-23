@@ -50,3 +50,11 @@ experience = 0
 "38" = 1
 "91" = 1
 "11" = 1
+
+# Local integration setting. Level 4 is the cap of this small test world.
+# The stone lists level 7 in the item table. Its use in the client needs
+# a separate check. Read the trainer from the following mounted step.
+[refinement]
+grant_after = 5611
+min_level = 4
+radius = 2

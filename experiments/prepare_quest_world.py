@@ -10,27 +10,58 @@ from typing import Annotated
 
 import tomlkit
 from prepare_mounted_copy_scene import copy_scene_profile
-from pydantic import Field
+from pydantic import Field, TypeAdapter, field_validator
 
 from pwm.config.base import Model, Name, read_profile_document
 from pwm.config.combat import Combat, Target
 from pwm.config.documents import ConfigFiles
-from pwm.config.mission_catalog import read_mission_server_rows
+from pwm.config.inventory import CatalogBag
+from pwm.config.mission_catalog import localized_rows, read_mission_links, read_mission_server_rows
 from pwm.config.mission_rules import LootAction, read_mission_rules, select_mission_rules
-from pwm.config.profile_fields import Id, IdKey
-from pwm.config.quests import Copy, DistinctMissionIds
+from pwm.config.profile_fields import Distance, Id, IdKey, ItemAmount
+from pwm.config.quests import Copy, DistinctMissionIds, MissionId, ProfessionItems
 from pwm.config.scenario import argument_name, resolve_scenario
 from pwm.config.starter_missions import fixed_reward, mission_documents
+from pwm.game.global_equipment import WEAPON_SLOT
+from pwm.game.global_item_data import backpack_from_tables
+
+
+class RefinementPlan(Model):
+    """Derive a first-rank workshop from the reviewed mission's item reward."""
+
+    grant_after: MissionId
+    npc_data_id: Id | None = None
+    min_level: Id
+    radius: Distance
+
+    @field_validator("radius")
+    @classmethod
+    def integral_radius(cls, radius):
+        """Require a radius representable by the ordinary refinement rule.
+
+        Args:
+            radius: Configured distance from the workshop's NPC.
+
+        Returns:
+            The distance in whole world units.
+
+        Raises:
+            ValueError: The radius cannot be represented by a positive item integer.
+        """
+        if int(radius) != radius or not 0 < radius < 2**31:
+            raise ValueError("Refinement radius must be a positive whole number")
+        return int(radius)
 
 
 class WorldPlan(Model):
-    """Choose local copy layouts, mount admission levels and shared trials."""
+    """Choose local copies, mount admission, shared trials and an optional workshop."""
 
     layouts: Annotated[list[Name], Field(min_length=1)]
     practice_target_hp: Id | None = None
     mount_min_level: dict[IdKey, Id]
     combat_targets: list[Target] = Field(default_factory=list)
     shared_copies: DistinctMissionIds = Field(default_factory=list)
+    refinement: RefinementPlan | None = None
 
 
 def reference(path, destination):
@@ -143,16 +174,17 @@ def path_list(paths):
     return paths if isinstance(paths, list) else [paths]
 
 
-def reviewed_inputs(root, arguments, review_dir):
+def reviewed_inputs(root, arguments, review_dir, *, refinement=None):
     """Validate the compiled rule selections and fixed reward references.
 
     Args:
         root: Mounted numeric catalog root.
         arguments: Resolved base scenario inputs.
         review_dir: Existing directory produced by the quest balance compiler.
+        refinement: Optional workshop whose predecessor may have a reviewed reward.
 
     Returns:
-        The validated rule and reward file paths.
+        The validated rule and reward file paths and the workshop's reviewed reward, if present.
 
     Raises:
         ValueError: A reviewed selector or reward is missing, ambiguous or invalid.
@@ -163,7 +195,7 @@ def reviewed_inputs(root, arguments, review_dir):
     read_mission_rules([*path_list(arguments.get("game_mission_rules")), rules])
     rows = read_mission_server_rows(root)
     selected = select_mission_rules(rows, selected_rules)
-    prices = {}
+    prices, reviewed_prices = {}, {}
     for path, entries in mission_documents(
         [*path_list(arguments.get("game_starter_rewards")), rewards], section="rewards"
     ):
@@ -172,13 +204,98 @@ def reviewed_inputs(root, arguments, review_dir):
         for key, reward in entries.items():
             if not key.isdecimal() or int(key) <= 0 or str(int(key)) in prices:
                 raise ValueError(f"{path}: Invalid or duplicate bonus reference {key}")
-            prices[str(int(key))] = reward
+            canonical = str(int(key))
+            prices[canonical] = reward
+            if path == rewards:
+                reviewed_prices[canonical] = reward
     for key, rule in selected.items():
         if rule.fallback_reward is None:
             fixed_reward(prices, rows[key], key)
         elif int(rows[key]["BonusID"]) > 0:
             raise ValueError(f"Fallback reward conflicts with bonus reference for mission {key}")
-    return rules, rewards
+    training_reward = None
+    if refinement is not None and refinement.grant_after in selected:
+        bonus = str(int(rows[refinement.grant_after]["BonusID"]))
+        training_reward = reviewed_prices.get(bonus)
+    return rules, rewards, training_reward
+
+
+def prepare_training_bag(arguments, plan, reward):
+    """Extend the mounted bag selection only when the reviewed training grant is configured.
+
+    The ordinary refinement rule is shared by all eligible weapons. Keep the
+    existing selection and reject incompatible settings that would change
+    the behavior of another shop or refinement scenario.
+
+    Args:
+        arguments: Resolved base scenario inputs, including the bag and mounted item tables.
+        plan: Optional authored first-rank workshop settings.
+        reward: Reviewed predecessor reward, or None when absent from the current seed.
+
+    Returns:
+        Extended table-backed bag profile, or None if the training grant is absent.
+
+    Raises:
+        ValueError: The reward, bag or refinement requirements cannot be supported.
+    """
+    if plan is None or reward is None or "profession_items" not in reward:
+        return None
+    weapons = TypeAdapter(ProfessionItems).validate_python(reward["profession_items"])
+    materials = reward.get("items")
+    if not isinstance(materials, list) or len(materials) != 1:
+        raise ValueError("Refinement training requires exactly one material reward")
+    material = ItemAmount.model_validate(materials[0])
+    if material.quantity != 1:
+        raise ValueError("Refinement training requires one unit of its material")
+    base, tables = arguments.get("game_bag"), arguments.get("game_bag_data")
+    if base is None or tables is None:
+        raise ValueError("Refinement training requires a table-backed backpack")
+    selection = CatalogBag.model_validate(read_profile_document(base) if isinstance(base, Path) else base).model_dump(
+        exclude_none=True
+    )
+    target_ids = list(dict.fromkeys(weapons.values()))
+    trainer = plan.npc_data_id
+    if trainer is None:
+        root = arguments["game_profession_cdn_root"]
+        catalog = read_mission_links(root)
+        links = catalog[plan.grant_after][1]
+        step = links.get("NextMisID0")
+        if len(links) != 1 or step not in catalog or not catalog[step][0] or catalog[step][2] != (2, 13):
+            raise ValueError("A workshop requires one mounted training contact after the equipment grant")
+        trainer = int(localized_rows(root, "MisDictionary", {step}, ("TarNpcDataID0",))[step]["TarNpcDataID0"])
+        if trainer <= 0:
+            raise ValueError("Missing mounted training contact")
+    costs = {
+        "material_id": material.item_id,
+        "material_quantity": material.quantity,
+        "min_level": plan.min_level,
+        "npc_data_id": trainer,
+        "npc_radius": int(plan.radius),
+    }
+    existing = selection.get("refinement", {})
+    if existing:
+        if any(existing.get(key) != value for key, value in costs.items()):
+            raise ValueError("Refinement training conflicts with the base refinement rule")
+        prior_ids = existing.get("item_ids") or [existing["item_id"]]
+        target_ids = list(dict.fromkeys([*prior_ids, *target_ids]))
+    selection["refinement"] = (
+        {key: value for key, value in existing.items() if key not in {"item_id", "item_ids"}}
+        | costs
+        | {"item_ids": target_ids}
+    )
+    for item_id in (*weapons.values(), material.item_id):
+        selection["items"].setdefault(str(item_id), {"bound": True})
+    bag = backpack_from_tables(tables, selection)
+    for profession, item_id in weapons.items():
+        equipment = bag.equipment.get(item_id)
+        if (
+            equipment is None
+            or equipment.slot != WEAPON_SLOT
+            or equipment.profession not in (-1, int(profession))
+            or not equipment.min_level <= plan.min_level <= equipment.max_level
+        ):
+            raise ValueError(f"Refinement reward item {item_id} is not a weapon available to profession {profession}")
+    return selection
 
 
 def derive_shared_copy_rules(paths, mission_ids, root, destination):
@@ -401,7 +518,7 @@ def prepare_world(maps, missions, world_path, review_dir, output_dir):
     Args:
         maps: Existing map scenario document.
         missions: Existing mission scenario document.
-        world_path: World plan containing copy layouts, mount levels and shared trials.
+        world_path: Copy layouts, mount levels, shared trials and an optional training workshop.
         review_dir: Directory containing compiled reviewed rules and rewards.
         output_dir: Destination for the generated TOML documents.
 
@@ -423,7 +540,8 @@ def prepare_world(maps, missions, world_path, review_dir, output_dir):
     if output_dir.is_relative_to(root):
         raise ValueError("Write generated profiles outside the mounted resource tree")
     world = WorldPlan.model_validate(read_profile_document(world_path))
-    rules, rewards = reviewed_inputs(root, arguments, review_dir)
+    rules, rewards, training_reward = reviewed_inputs(root, arguments, review_dir, refinement=world.refinement)
+    training_bag = prepare_training_bag(arguments, world.refinement, training_reward)
     base_rules = path_list(arguments.get("game_mission_rules"))
     derivatives = derive_shared_copy_rules(base_rules, world.shared_copies, root, output_dir)
     map_document = relocate_document(maps, output_dir)
@@ -455,7 +573,21 @@ def prepare_world(maps, missions, world_path, review_dir, output_dir):
                 for source, original in zip(base_rules, previous, strict=True)
             ]
         inputs[key] = [*previous, reference(path, output_dir)]
+    if training_bag is not None:
+        bag_path = output_dir / "training-bag.toml"
+        bag_profiles = [
+            profiles
+            for document in (map_document, mission_document)
+            if "bag" in (profiles := document.get("scenario", {}).get("profiles", {}))
+        ]
+        if not bag_profiles:
+            raise ValueError("Missing backpack profile in the output documents")
+        bag_profiles[0]["bag"] = reference(bag_path, output_dir)
+        for profiles in bag_profiles[1:]:
+            del profiles["bag"]
     contents = dict(zip(destinations, (map_document.as_string(), mission_document.as_string()), strict=True))
+    if training_bag is not None:
+        contents[bag_path] = tomlkit.dumps(training_bag)
     contents.update(derivatives.values())
     write_world_outputs(contents, destinations, root, world.shared_copies)
 

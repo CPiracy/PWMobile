@@ -5,7 +5,7 @@ import ssl
 from pathlib import Path
 
 from pwm.api.local_world import read_account_file
-from pwm.config.base import read_json_profile
+from pwm.config.base import read_json_profile, read_profile_document
 from pwm.config.progress import ChatEnergy
 from pwm.protocol.global_wire import load_send_mask
 from pwm.protocol.registry import load_registry
@@ -324,17 +324,25 @@ def parse_options(argv, *, database, api_port, game_port, allow_registration, re
 
 
 def read_profile(source, *, encoding):
-    """Accept an inline profile or read an unchanged legacy JSON file.
+    """Read inline, TOML and legacy JSON profiles with consistent null handling.
 
     Args:
-        source: Resolved JSON path or an already decoded exercise.
+        source: Resolved profile path or an already decoded exercise.
         encoding: Encoding historically used for this profile.
 
     Returns:
         The decoded profile.
+
+    Raises:
+        ValueError: The profile encoding, syntax or explicit null markers are invalid.
+        OSError: An external profile cannot be read.
     """
     if not isinstance(source, Path):
         return source
+    if source.suffix.lower() == ".toml":
+        from pwm.config.scenario import decode_nulls
+
+        return decode_nulls(read_profile_document(source))
     return read_json_profile(source, encoding=encoding)
 
 

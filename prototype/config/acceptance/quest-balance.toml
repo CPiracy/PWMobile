@@ -375,6 +375,9 @@ goals = [
     # Purchase item
     { kind = "purchase_item", pay = "fee", ids = [2048, 2919, 2926, 3380] },
 
+    # The city workshop supplies a bound starter weapon and one material.
+    { kind = "reach", pay = "workshop", radius = 0.5, ids = [5611] },
+
     # Reach
     { kind = "reach", pay = "errand", radius = 0.5, ids = [
         4, 161, 202, 204, 207, 209, 211, 214, 216, 218, 221, 225, 395, 469, 504, 538, 560, 580,
@@ -387,7 +390,7 @@ goals = [
         4322, 4386, 4390, 4402, 4423, 4426, 4452, 4468, 4469, 4504, 4517, 4526, 4573, 4606, 4658, 4674,
         4675, 4681, 4688, 4689, 4695, 4702, 4710, 4713, 4719, 4728, 4737, 4752, 4768, 4778, 4802, 4806,
         4808, 4829, 4838, 4852, 4856, 4861, 4867, 4871, 4883, 4902, 4915, 4922, 4941, 4943, 4945, 4949,
-        4950, 4957, 4960, 4972, 4984, 5006, 5007, 5008, 5025, 5028, 5044, 5611, 5619, 5626,
+        4950, 4957, 4960, 4972, 4984, 5006, 5007, 5008, 5025, 5028, 5044, 5619, 5626,
         7352, 7353, 7356, 7558, 7604, 7619, 7627, 7664, 7706, 8031
     ] },
     { kind = "reach", pay = "journey", radius = 0.5, ids = [
@@ -828,6 +831,10 @@ watch_fireworks = { proof = "Remain in the viewing area until the assigned displ
 # Combat tiers use total targets and the number of simultaneous objectives.
 # Bound large counters instead of multiplying payouts per individual kill.
 [payouts]
+# Local practice equipment for the professions that reach the workshop.
+# One matching weapon and one stone, both bound. There is no separate
+# reward for the intermediate client step or for retrying the lesson.
+workshop = { experience = 3, silver = 5, items = [{ item_id = 2000, quantity = 1 }], profession_items = { "9" = 96568, "10" = 96580, "11" = 96592, "13" = 270029 } }
 brief = { experience = 1, silver = 1 }
 local = { experience = 2, silver = 3 }
 errand = { experience = 3, silver = 5 }

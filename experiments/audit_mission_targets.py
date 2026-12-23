@@ -7,6 +7,7 @@ import math
 import struct
 import sys
 from collections import Counter, defaultdict
+from hashlib import sha256
 from pathlib import Path
 
 from audit_mission_limits import compare_base, load_tables, mounted_rows, table_fields
@@ -200,6 +201,16 @@ def valid_point(point):
     )
 
 
+def reference_snapshot(value):
+    """Fingerprint numeric facts in their deterministic JSON representation."""
+    return sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+
+
+def placement_snapshot(npc, scene, positions):
+    """Fingerprint the exact source identities and coordinates, independent of geometry checks."""
+    return reference_snapshot([npc, scene, [(row["placement_id"], row["position"]) for row in positions]])
+
+
 def source_placements(rows, ids):
     """Index only direct offline SceneNpc ID associations by actor and exact scene.
 
@@ -216,7 +227,7 @@ def source_placements(rows, ids):
         point = tuple(row[f"m_Pos{axis}"] for axis in "XYZ")
         if npc in ids and scene > 0 and valid_point(point):
             result[npc][scene].append((key, point))
-    return {
+    result = {
         npc: {
             scene: {
                 "placement_ids": [key for key, _ in entries],
@@ -227,6 +238,10 @@ def source_placements(rows, ids):
         }
         for npc, scenes in result.items()
     }
+    for npc, scenes in result.items():
+        for scene, record in scenes.items():
+            record["source_snapshot_sha256"] = placement_snapshot(npc, scene, record["positions"])
+    return result
 
 
 def current_fields(root, table, keys, columns):
@@ -589,7 +604,11 @@ def checked_reference(key, base, mounted, graph):
     if key not in base or key not in mounted or key not in graph:
         return {"comparison": "missing", "mismatched_fields": []}
     differences = compare_base(base[key], mounted[key], graph[key][1])
-    return {"comparison": "mismatch" if differences else "exact", "mismatched_fields": sorted(differences)}
+    return {
+        "comparison": "mismatch" if differences else "exact",
+        "mismatched_fields": sorted(differences),
+        "snapshot_sha256": None if differences else reference_snapshot([mounted[key], graph[key][1]]),
+    }
 
 
 def mission_points(root, keys):
@@ -668,13 +687,12 @@ def indexed_evidence(root, schema, points, tables, check_ground):
         "SceneClass": comparison_columns(root, schema, "SceneClass", COMMON_SCENE),
         "CopyScene": comparison_columns(root, schema, "CopyScene", COMMON_COPY),
     }
-    actor_rows, actor_conflicts = current_fields(
-        root,
-        "NpcAttr",
-        npc_ids,
-        tuple(dict.fromkeys((*fields["NpcAttr"], *NPC_FIELDS, "AttackFlyDistance", "DialogRadius"))),
-    )
-    scene_rows, scene_conflicts = current_fields(root, "SceneClass", scene_ids, (*fields["SceneClass"], "IsBanDamage"))
+    snapshot_columns = {
+        "NpcAttr": tuple(dict.fromkeys((*fields["NpcAttr"], *NPC_FIELDS, "AttackFlyDistance", "DialogRadius"))),
+        "SceneClass": tuple(dict.fromkeys((*fields["SceneClass"], "IsBanDamage"))),
+    }
+    actor_rows, actor_conflicts = current_fields(root, "NpcAttr", npc_ids, snapshot_columns["NpcAttr"])
+    scene_rows, scene_conflicts = current_fields(root, "SceneClass", scene_ids, snapshot_columns["SceneClass"])
     actors = {
         key: actor_evidence(tables["NpcAttr"].get(key), actor_rows.get(key), fields["NpcAttr"])
         for key in sorted(npc_ids)
@@ -687,6 +705,10 @@ def indexed_evidence(root, schema, points, tables, check_ground):
         actors[key]["comparison"] = "localized_conflict"
     for key in scene_conflicts:
         scenes[key]["comparison"] = "localized_conflict"
+    for evidence, rows in ((actors, actor_rows), (scenes, scene_rows)):
+        for key, record in evidence.items():
+            if record["comparison"] == "exact":
+                record["snapshot_sha256"] = reference_snapshot(rows[key])
     templates = {
         row["attributes"]["CopySceneID"]
         for row in scenes.values()
@@ -703,6 +725,7 @@ def indexed_evidence(root, schema, points, tables, check_ground):
         ground_placements(root, placements, scenes)
     return {
         "comparison_columns": fields,
+        "snapshot_columns": snapshot_columns,
         "actors": actors,
         "scenes": scenes,
         "copies": copies,
@@ -891,6 +914,7 @@ def audit(apk, schema, root, baseline, package_dir, *, check_ground=False):
         "mode": "offline_review",
         "tables": {name: meta for name, (_, meta) in decoded.items()},
         "ground_check_requested": check_ground,
+        "base_reference_columns": sorted(next(iter(mounted.values()), {})),
         "baseline": summarize(ids, exact, records),
         "configured": summarize(package.active, exact, records),
         "pending": summarize(package.remaining, exact, records),

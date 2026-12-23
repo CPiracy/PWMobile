@@ -11,9 +11,9 @@ from pydantic import Field, model_validator
 
 from pwm.config.base import Model, Name, read_json_profile, read_profile_document
 from pwm.config.mission_access import MissionAccess
-from pwm.config.mission_rules import Dependencies, FallbackReward, Rule, Spawn
+from pwm.config.mission_rules import Dependencies, FallbackReward, Rule, SourceSpawn, Spawn
 from pwm.config.open_defeats import OpenDefeatType
-from pwm.config.profile_fields import Count, Distance, Id, IdKey
+from pwm.config.profile_fields import Count, Distance, Id, IdKey, Point
 from pwm.config.quests import ChoiceBranches, ClientAccept, DistinctMissionIds, Instance, RefinementTarget, RideTarget
 
 
@@ -51,9 +51,10 @@ class Offer(Dependencies):
     turn_in_on_public_move: bool = False
     turn_in_on_defeat: bool = False
     arrival_report: bool = False
-    defeat_spawn: list[Spawn] | None = None
+    defeat_spawn: list[Spawn | SourceSpawn] | None = None
     open_defeat_type: OpenDefeatType | None = None
     open_defeat_hp: Id | None = None
+    source_return: list[Point] | None = None
     target_height: int | float | None = None
     dialogue: bool = False
     mount_ride: RideTarget | None = None
@@ -78,6 +79,12 @@ class Offer(Dependencies):
             self.open_defeat_type is not None and not self.defeat_spawn
         ):
             raise ValueError("An open defeat requires its exact type, health and checked spawns")
+        sources = [spawn for spawn in self.defeat_spawn or () if isinstance(spawn, SourceSpawn)]
+        if sources:
+            if self.open_defeat_type is None or len(sources) != len(self.defeat_spawn) or self.source_return is None:
+                raise ValueError("Source defeat placements require a complete open defeat route")
+        elif self.source_return is not None:
+            raise ValueError("A source return path requires source defeat placements")
         return self
 
 
@@ -275,15 +282,16 @@ def offer_action(goal, offer=None):
             or offer.branch
         ):
             raise ValueError("An open defeat requires one exact manual defeat objective")
-        return {
-            "loot": {
-                "count": len(spawns),
-                "per_defeat": 1,
-                "spawn": [spawn.model_dump() for spawn in spawns],
-                "open_defeat_type": offer.open_defeat_type,
-                "open_defeat_hp": offer.open_defeat_hp,
-            }
+        loot = {
+            "count": len(spawns),
+            "per_defeat": 1,
+            "spawn": [spawn.model_dump() for spawn in spawns],
+            "open_defeat_type": offer.open_defeat_type,
+            "open_defeat_hp": offer.open_defeat_hp,
         }
+        if offer.source_return is not None:
+            loot["source_return"] = offer.source_return
+        return {"loot": loot}
     if offer and (offer.turn_in_on_defeat or offer.defeat_spawn is not None):
         spawns = offer.defeat_spawn
         if (
@@ -504,6 +512,7 @@ def compile_balance(report, document):
                         "defeat_spawn",
                         "open_defeat_type",
                         "open_defeat_hp",
+                        "source_return",
                     },
                 ),
             },

@@ -44,7 +44,7 @@ from pwm.config.mission_training import training_contacts, training_route
 from pwm.config.mission_walk_reports import PUBLIC_REPORT_WALK_TYPES, verify_public_walk_reports
 from pwm.config.mission_workshop import workshop_contact
 from pwm.config.open_defeats import OpenDefeatType, defeat_catalog, verified_open_defeat
-from pwm.config.profile_fields import Balance, Count, Distance, Id, ItemAmount
+from pwm.config.profile_fields import Balance, Count, Distance, Id, ItemAmount, Point
 from pwm.config.quests import (
     Arrival,
     ChooseBranch,
@@ -65,7 +65,8 @@ from pwm.config.quests import (
 from pwm.config.scenario import decode_nulls
 from pwm.config.starter_missions import fixed_reward, grounded_objective, mission_documents
 from pwm.events import record
-from pwm.game.global_game import SceneNpc
+from pwm.game.global_game import SceneNpc, valid_position
+from pwm.game.global_missions import MissionArea
 
 
 class Spawn(Model):
@@ -75,14 +76,35 @@ class Spawn(Model):
     offset: Annotated[list[int | float], Field(min_length=2, max_length=2)]
 
 
+class SourceSpawn(Model):
+    """One reviewed catalog placement with a checked approach from the previous point."""
+
+    server_id: Id
+    source_placement_id: Id
+    scene_class: Id
+    npc_data_id: Id
+    position: Point
+    approach: list[Point]
+
+    @model_validator(mode="after")
+    def valid_source_position(self):
+        """Reject absent or non-finite world positions before loading the scene."""
+        if not valid_position(self.position) or tuple(self.position) in ((0, 0, 0), (-1, -1, -1)):
+            raise ValueError("Invalid source defeat placement position")
+        if any(not valid_position(point) for point in self.approach):
+            raise ValueError("Invalid source defeat approach position")
+        return self
+
+
 class Defeat(Model):
     """Authored collection count and award per matching defeat."""
 
     count: Id
     per_defeat: Id
-    spawn: Annotated[list[Spawn], Field(min_length=1)]
+    spawn: Annotated[list[Spawn | SourceSpawn], Field(min_length=1)]
     open_defeat_type: OpenDefeatType | None = None
     open_defeat_hp: Id | None = None
+    source_return: list[Point] | None = None
 
     @model_validator(mode="after")
     def consistent_open_targets(self):
@@ -94,15 +116,28 @@ class Defeat(Model):
         Raises:
             ValueError: Open targets lack their mounted type, health or distinct actor identities.
         """
+        sources = [spawn for spawn in self.spawn if isinstance(spawn, SourceSpawn)]
+        if sources:
+            if (
+                len(sources) != len(self.spawn)
+                or self.open_defeat_type is None
+                or self.source_return is None
+                or len({spawn.source_placement_id for spawn in sources}) != len(sources)
+                or any(not valid_position(point) for point in self.source_return)
+            ):
+                raise ValueError("Source defeat placements require a distinct reviewed open route and return path")
+        elif self.source_return is not None:
+            raise ValueError("A source return path requires source defeat placements")
         if self.open_defeat_type is None and self.open_defeat_hp is None:
             return self
+        positions = [tuple(spawn.position if isinstance(spawn, SourceSpawn) else spawn.offset) for spawn in self.spawn]
         if (
             self.open_defeat_type is None
             or self.open_defeat_hp is None
             or self.per_defeat != 1
             or self.count != len(self.spawn)
             or len({spawn.server_id for spawn in self.spawn}) != self.count
-            or len({tuple(spawn.offset) for spawn in self.spawn}) != self.count
+            or len(set(positions)) != self.count
         ):
             raise ValueError("An open defeat requires one distinct personal actor per count")
         return self
@@ -1862,7 +1897,9 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
                 verified_open_defeat(
                     defeat_rows, key, loot.count, loot.open_defeat_type, scenes[city], event_id=rule.event_id
                 )
-            scenes[city] = spawn_defeat_targets(key, scenes[city], placement, npc_id, actors[npc_id], loot)
+            scenes[city] = spawn_defeat_targets(
+                key, scenes[city], placement, npc_id, actors[npc_id], loot, giver=giver, recipient=delivery
+            )
             mission["action"] = {"loot": {"npc_data_id": npc_id, "count": loot.count, "per_defeat": loot.per_defeat}}
             if open_defeat:
                 mission["action"]["loot"]["personal_targets"] = True
@@ -2360,7 +2397,75 @@ def contact(
     return dict(data_id=actor_id, position=list(position), radius=float(attrs["DialogRadius"]))
 
 
-def spawn_defeat_targets(key, scene, placement, npc_id, attrs, loot):
+def source_route_end(key, scene, start, path, area):
+    """Revalidate every compact walking segment and the required final contact."""
+    for point in path:
+        point = tuple(point)
+        if not scene.accepts_entry_position(point, scene.ground_profile) or not scene.accepts_move(start, point):
+            raise ValueError(f"Unreachable source defeat route segment for mission {key}")
+        start = point
+    if not scene.reaches_objective(start, area, inclusive=False):
+        raise ValueError(f"Source defeat route misses the objective for mission {key}")
+    return start
+
+
+def checked_source_defeat_positions(key, scene, placement, npc_id, loot, giver, recipient):
+    """Check real source placements and their ordered approach and return witness.
+
+    Args:
+        key: Owning mission ID used in validation messages.
+        scene: Loaded public ground and route restrictions.
+        placement: Current mounted mission target fields.
+        npc_id: Current dictionary target NPC.
+        loot: Source-only reviewed open defeat definition.
+        giver: Already bound acceptance contact.
+        recipient: Already bound delivery contact.
+
+    Returns:
+        Original grounded opponent coordinates in the reviewed route order.
+
+    Raises:
+        ValueError: A source identity, contact, position or route is inconsistent.
+    """
+    target_point = tuple(float(placement[f"TarPos{axis}0"]) for axis in "XYZ")
+    if (
+        not scene.require_ground_contact
+        or scene.ground is None
+        or not scene.supports_public_return
+        or not giver
+        or not recipient
+        or loot.source_return is None
+        or int(placement["TarNpcDataID0"]) != npc_id
+        or int(placement["TarNpcSceneID0"]) != scene.class_id
+        or not valid_position(target_point)
+        or target_point in ((0, 0, 0), (-1, -1, -1))
+        or int(placement["AceptNpcSceneID"]) != scene.class_id
+        or int(placement["ComitNpcSceneID"]) != scene.class_id
+        or giver.get("data_id") != int(placement["AceptNpcDataID"])
+        or recipient.get("data_id") != int(placement["ComitNpcDataID"])
+    ):
+        raise ValueError(f"Source defeat requires its current public target and contacts for mission {key}")
+    start = tuple(giver["position"])
+    report = MissionArea(tuple(recipient["position"]), recipient["radius"])
+    if not scene.accepts_entry_position(start, scene.ground_profile):
+        raise ValueError(f"Unsupported source defeat giver position for mission {key}")
+    positions = []
+    for spawn in loot.spawn:
+        point = tuple(spawn.position)
+        if (
+            spawn.scene_class != scene.class_id
+            or spawn.npc_data_id != npc_id
+            or not scene.ground.on_surface(point)
+            or not scene.accepts_entry_position(point, scene.ground_profile)
+        ):
+            raise ValueError(f"Invalid current source defeat placement for mission {key}")
+        start = source_route_end(key, scene, start, spawn.approach, MissionArea(point, 0.5))
+        positions.append(point)
+    source_route_end(key, scene, start, loot.source_return, report)
+    return positions
+
+
+def spawn_defeat_targets(key, scene, placement, npc_id, attrs, loot, *, giver=None, recipient=None):
     """Register enough distinct grounded private opponents for one objective.
 
     Args:
@@ -2369,7 +2474,9 @@ def spawn_defeat_targets(key, scene, placement, npc_id, attrs, loot):
         placement: Numeric fields with the mounted objective position.
         npc_id: Mounted NPC data ID of each opponent.
         attrs: NPC level and force.
-        loot: Authored defeat counter and spawn positions relative to the objective.
+        loot: Authored defeat counter and either anchored or reviewed source positions.
+        giver: Bound contact required only for source positions.
+        recipient: Bound return contact required only for source positions.
 
     Returns:
         Scene with its original actors and the authored opponents.
@@ -2381,13 +2488,22 @@ def spawn_defeat_targets(key, scene, placement, npc_id, attrs, loot):
         raise ValueError(f"Insufficient private opponents for mission {key}")
     ids = {actor.server_id for actor in scene.npcs}
     positions = {actor.position for actor in scene.npcs if actor.data_id == npc_id}
-    x, y, z = (float(placement[f"TarPos{axis}0"]) for axis in "XYZ")
-    origin = scene.ground.resolve_entry(grounded_objective(key, scene.class_id, (x, y, z), scene.ground))
+    source_positions = None
+    if isinstance(loot.spawn[0], SourceSpawn):
+        source_positions = checked_source_defeat_positions(key, scene, placement, npc_id, loot, giver, recipient)
+    else:
+        x, y, z = (float(placement[f"TarPos{axis}0"]) for axis in "XYZ")
+        origin = scene.ground.resolve_entry(grounded_objective(key, scene.class_id, (x, y, z), scene.ground))
     additions = []
-    for spawn in loot.spawn:
-        dx, dz = spawn.offset
-        position = scene.ground.resolve_entry((x + dx, origin[1], z + dz))
-        if spawn.server_id in ids or position in positions or not scene.accepts_move(origin, position):
+    for index, spawn in enumerate(loot.spawn):
+        if source_positions is not None:
+            position = source_positions[index]
+        else:
+            dx, dz = spawn.offset
+            position = scene.ground.resolve_entry((x + dx, origin[1], z + dz))
+            if not scene.accepts_move(origin, position):
+                raise ValueError(f"Duplicate or unreachable opponent for mission {key}")
+        if spawn.server_id in ids or position in positions:
             raise ValueError(f"Duplicate or unreachable opponent for mission {key}")
         ids.add(spawn.server_id)
         positions.add(position)

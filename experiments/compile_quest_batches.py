@@ -696,7 +696,7 @@ def report_only_dialogue_approvals(root, catalog, details, goals, missions, lett
     return approved
 
 
-def assemble(baseline, document, admissions, profiles):
+def assemble(baseline, document, admissions, profiles, *, source_review=None):
     """Infer static rules, then release the subset reached on the actual terrain.
 
     Args:
@@ -704,6 +704,7 @@ def assemble(baseline, document, admissions, profiles):
         document: Balance plan including the explicitly reviewed starting profile.
         admissions: Local policy for independent introductions.
         profiles: Complete profile list with the explicit offers already loaded.
+        source_review: Optional external fingerprinted target and ground evidence.
 
     Returns:
         Combined plan and a diagnostic keyed by every unassigned mission ID.
@@ -766,7 +767,16 @@ def assemble(baseline, document, admissions, profiles):
         if policy.open_defeats and goals[key].kind in ("defeat", "collect_defeat_drops", "combat_encounter")
     }
     defeat_rows = defeat_catalog(root, set(objectives), links=catalog) if objectives else None
-    open_defeats = plan_open_defeats(defeat_rows, scenes, objectives, policy.open_defeats)
+    source_planner = None
+    if objectives and source_review is not None:
+        from quest_source_spawns import source_spawn_planner
+
+        source_planner = source_spawn_planner(
+            root, source_review, defeat_rows, details, objectives, policy.open_defeats
+        )
+    open_defeats = plan_open_defeats(
+        defeat_rows, scenes, objectives, policy.open_defeats, source_planner=source_planner
+    )
     candidates, reasons = {}, {}
     for key in sorted(pending):
         if (blocked := dependencies[key].blocked) and blocked.startswith(SKIP_ACTION_PREFIXES):
@@ -895,6 +905,9 @@ def main():
         "--policy", type=Path, required=True, help="Local approvals and missing dependency fields in TOML"
     )
     parser.add_argument("--profile", type=Path, required=True, action="append", help="Existing world input, in order")
+    parser.add_argument(
+        "--source-spawn-review", type=Path, help="External fingerprinted offline target audit with ground checks"
+    )
     parser.add_argument("--output-dir", type=Path, required=True, help="New directory for rules and audit inputs")
     args = parser.parse_args()
     try:
@@ -906,8 +919,9 @@ def main():
             raise ValueError("Missing world catalog root")
         materialize_levels(document, root)
         policy = Admissions.model_validate(read_profile_document(args.policy))
+        source_review = read_json_profile(args.source_spawn_review) if args.source_spawn_review else None
         with redirect_stdout(sys.stderr):
-            combined, result = assemble(baseline, document.unwrap(), policy, args.profile)
+            combined, result = assemble(baseline, document.unwrap(), policy, args.profile, source_review=source_review)
         draft = compile_balance(baseline, combined)
         for key in result["added"]:
             document["offers"][str(key)] = combined["offers"][str(key)]

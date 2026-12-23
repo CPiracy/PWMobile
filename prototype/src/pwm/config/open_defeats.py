@@ -334,7 +334,7 @@ def candidate_spawns(key, scene, contact, npc, count, policy):
     return None
 
 
-def plan_open_defeats(catalog, scenes, objectives, policy):
+def plan_open_defeats(catalog, scenes, objectives, policy, *, source_planner=None):
     """Report each pending defeat and prepare only explicitly approved ordinary candidates.
 
     Args:
@@ -342,6 +342,7 @@ def plan_open_defeats(catalog, scenes, objectives, policy):
         scenes: Current loaded scene profiles by class ID.
         objectives: Map of mission IDs to author objective kind and explicit count list.
         policy: Explicit mission approvals and local spawn settings.
+        source_planner: Optional independently reviewed source-position fallback.
 
     Returns:
         Report rows by mission ID, with offer fields only on geometry-checked candidates.
@@ -369,10 +370,20 @@ def plan_open_defeats(catalog, scenes, objectives, policy):
             spawns = candidate_spawns(key, scene, catalog[2][key], catalog[3][report["npc_data_id"]], counts[0], policy)
         except (ValueError, OverflowError):
             spawns = None
-        if not spawns:
+        if spawns:
+            placement_offer = {"defeat_spawn": spawns}
+        elif source_planner is not None:
+            placement_offer, reason = source_planner(key, scene, report, policy)
+            if reason:
+                report["source_placement_reason"] = reason
+            if placement_offer:
+                report["placement_source"] = "audited_scene_npc"
+        else:
+            placement_offer = None
+        if not placement_offer:
             report["reason"] = "unreachable_target_surface"
             continue
-        offer = {"defeat_spawn": spawns, "open_defeat_type": list(approval), "open_defeat_hp": policy.hp}
+        offer = placement_offer | {"open_defeat_type": list(approval), "open_defeat_hp": policy.hp}
         if report["event_id"] > 0:
             offer["event_id"] = report["event_id"]
         report.update(reason="ready", offer=offer)

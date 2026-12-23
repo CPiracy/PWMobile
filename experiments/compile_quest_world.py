@@ -101,7 +101,17 @@ def publish_review(stage, output):
 @cache_catalog_reads()
 @cache_route_searches()
 def compile_world(
-    baseline_path, balance_path, policy_path, maps, missions, world, profiles, output, *, preserve_balance=None
+    baseline_path,
+    balance_path,
+    policy_path,
+    maps,
+    missions,
+    world,
+    profiles,
+    output,
+    *,
+    preserve_balance=None,
+    source_spawn_review=None,
 ):
     """Build the full review and recompute reachability until a pass adds nothing.
 
@@ -119,6 +129,7 @@ def compile_world(
         profiles: Additional scenario documents in launch order.
         output: New destination for the final review and launch documents.
         preserve_balance: Previously accepted TOML whose offer IDs must remain available.
+        source_spawn_review: External fingerprinted target audit for optional source positions.
 
     Returns:
         Initial, added and unassigned counts and total number of passes.
@@ -137,6 +148,9 @@ def compile_world(
     if output.is_relative_to(root):
         raise ValueError("Write generated reviews outside the mounted resource tree")
     baseline = read_json_profile(baseline_path)
+    source_options = (
+        {"source_review": read_json_profile(source_spawn_review)} if source_spawn_review is not None else {}
+    )
     document = tomlkit.parse(balance_path.read_text(encoding="utf-8-sig"))
     materialize_levels(document, root)
     required = set()
@@ -177,6 +191,7 @@ def compile_world(
                         previous,
                         admissions,
                         [stage / "maps.toml", stage / "lab-missions.toml", *profiles],
+                        **source_options,
                     )
                 apply_pass(document, previous, combined, result)
                 open_defeat_records.update(result.get("open_defeats", {}))
@@ -231,6 +246,9 @@ def main(argv=None):
         "--preserve-balance", type=Path, help="Require every previously accepted offer ID in the rebuilt world"
     )
     parser.add_argument("--output-dir", type=Path, required=True, help="New directory for the complete review")
+    parser.add_argument(
+        "--source-spawn-review", type=Path, help="External fingerprinted offline target audit with ground checks"
+    )
     args = parser.parse_args(argv)
     try:
         summary = compile_world(
@@ -243,6 +261,7 @@ def main(argv=None):
             args.profile,
             args.output_dir,
             preserve_balance=args.preserve_balance,
+            source_spawn_review=args.source_spawn_review,
         )
     except (OSError, ValueError) as error:
         parser.error(str(error))

@@ -105,6 +105,9 @@ def test_loader_verifies_each_mounted_rescue(journey, problem):
     """Keep admission tied to the same walk, action, copy and public actor."""
     catalog, raw = journey
     rule = report_rule(journey)
+    rule = Rule.model_validate(
+        rule.model_dump(exclude_defaults=True) | {"access": {"professions": [0, 3], "all_of": [42]}}
+    )
     row = raw | dict(
         LimitID="8",
         BonusID="48",
@@ -170,6 +173,7 @@ def test_loader_verifies_each_mounted_rescue(journey, problem):
         assert before == (parent, previous)
     else:
         (quest,) = load_continuations(*args, tables=tables)
+        assert quest["access"] == {"professions": [0, 3], "all_of": [42]}
         assert quest["action"]["position"] == [7, 2, 2]
         assert quest["area_prerequisite"] == dict(area_mission_id=43, scene_class=72, areas=[carry])
         assert quest["turn_in_npc"]["scene_class"] == 23

@@ -40,6 +40,33 @@ def plan():
     }
 
 
+def test_install_access_only_for_activated_offers(report, plan):
+    """Keep conditions independent of the action, price and active subset."""
+    plan["access"] = {"20": {"min_level": 3, "professions": [0, 2]}, "22": {"all_of": [21]}}
+    result = compile_balance(report, plan)
+    rules = {row["mission_id"]: row for row in result["rules"]}
+    assert set(rules) == {20, 21}
+    assert rules[20]["access"] == plan["access"]["20"] and "access" not in rules[21]
+    assert result["fixed_rewards"]["900"] == plan["payouts"]["basic"]
+
+
+@pytest.mark.parametrize(
+    "access",
+    [
+        {"22": {"any_of": [22]}},
+        {"23": {"all_of": [20]}},
+        {"22": {"excluded": [21, 21]}},
+        {"20": {"minimum_level": 1}},
+        {"21": {"min_level": False}},
+        {"20": {}},
+    ],
+)
+def test_reject_invalid_access_even_before_activation(report, plan, access):
+    """Validate unknown selectors, fields and unoffered conditions in the same pass."""
+    with pytest.raises(ValueError):
+        compile_balance(report, plan | {"access": access})
+
+
 @pytest.mark.parametrize(("price", "target"), [("basic", "900"), ("short", None)])
 def test_equipment_follows_the_profession_in_both_reward_paths(report, plan, price, target):
     """Preserve the fixed materials and profession choice in the emitted reward.

@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 from pydantic import Field, TypeAdapter, ValidationError, model_validator
 
 from pwm.config.base import Model, Name
+from pwm.config.mission_access import MissionAccess
 from pwm.config.mission_areas import load_area_prerequisites
 from pwm.config.mission_catalog import (
     linearize_prerequisites,
@@ -327,6 +328,7 @@ class Rule(Dependencies):
     script_id: Id | None = None
     event_id: Id | None = None
     fallback_reward: FallbackReward | None = None
+    access: dict[str, int | list[int]] | None = None
 
     def for_professions(self, available):
         """Expand an explicitly shared trial to the careers on its prerequisite routes.
@@ -370,8 +372,26 @@ class Rule(Dependencies):
         Raises:
             ValueError: Reward sources conflict or a return requires a missing giver.
         """
+        if self.access is not None and (
+            self.mission_id is None
+            or self.automatic_from
+            or self.turn_in_trigger
+            or self.choice_prerequisite
+            or not MissionAccess.parse(self.access, self.mission_id)
+        ):
+            raise ValueError("Mission access requires an explicit manual offer")
         if self.escort:
-            allowed = {"limit_id", "logic_id", "bonus_id", "mission_id", "action", "escort", "script_id", "event_id"}
+            allowed = {
+                "limit_id",
+                "logic_id",
+                "bonus_id",
+                "mission_id",
+                "action",
+                "escort",
+                "script_id",
+                "event_id",
+                "access",
+            }
             if (
                 self.model_fields_set - allowed
                 or not self.script_id
@@ -429,6 +449,7 @@ class Rule(Dependencies):
                 "portal_entry",
                 "area_action",
                 "client_steps",
+                "access",
             }
             if (
                 not isinstance(self.action, Arrival)
@@ -1980,6 +2001,9 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         resolved[key] = mission
         reachable[key] = professions
         additions.append(mission)
+    for mission in additions:
+        if access := selected[mission["mission_id"]].access:
+            mission["access"] = access
     for key, target_id in object_targets.items():
         scene = scenes[int(placements[key]["TarNpcSceneID0"])]
         if any(actor.data_id == target_id for actor in scene.npcs):

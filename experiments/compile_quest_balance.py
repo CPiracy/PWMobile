@@ -10,7 +10,8 @@ from draft_mission_worklist import draft_worklist
 from pydantic import Field, model_validator
 
 from pwm.config.base import Model, Name, read_json_profile, read_profile_document
-from pwm.config.mission_rules import Dependencies, FallbackReward, Spawn
+from pwm.config.mission_access import MissionAccess
+from pwm.config.mission_rules import Dependencies, FallbackReward, Rule, Spawn
 from pwm.config.open_defeats import OpenDefeatType
 from pwm.config.profile_fields import Count, Distance, Id, IdKey
 from pwm.config.quests import ChoiceBranches, ClientAccept, DistinctMissionIds, Instance, RefinementTarget, RideTarget
@@ -115,6 +116,7 @@ class BalancePlan(Model):
     completion: dict[Name, Completion] | None = None
     payouts: dict[Name, FallbackReward]
     cultivation_fallback: dict[IdKey, Id] = Field(default_factory=dict)
+    access: dict[IdKey, dict[str, int | list[int]]] = Field(default_factory=dict)
     goals: list[Goal]
     offers: Annotated[dict[IdKey, Offer], Field(min_length=1)]
 
@@ -460,6 +462,10 @@ def compile_balance(report, document):
             by_id[key] = goal
     if missing := by_id.keys() ^ {row["mission_id"] for row in rows}:
         raise ValueError(f"Balance coverage mismatch: {sorted(missing)}")
+    for selector, values in plan.access.items():
+        key = int(selector)
+        if key not in by_id or not MissionAccess.parse(values, key):
+            raise ValueError(f"Invalid admission for mission {key}")
     for key in plan.cultivation_fallback:
         if int(key) not in by_id or by_id[int(key)].kind != "cultivation_rank":
             raise ValueError(f"Rank assignment requires a cultivation goal for mission {key}")
@@ -505,6 +511,10 @@ def compile_balance(report, document):
         }
         assignments.append({"template": identifier, "mission_ids": [key]})
     draft = compile_plan(report, {"templates": templates, "assignments": assignments})
+    for rule in draft["rules"]:
+        if gate := plan.access.get(str(rule["mission_id"])):
+            rule["access"] = gate
+            Rule.model_validate(rule)
     draft["reserved_rewards"] = {
         str(key): price.model_dump(exclude_none=True)
         for key, price in rewards.items()

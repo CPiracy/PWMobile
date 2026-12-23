@@ -238,7 +238,7 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
         if (
             goal.kind != "reach"
             or independent
-            or set(conditions) != {"grounded_if_unspecified", "automatic_from"}
+            or conditions.keys() - {"letter_portal_id"} != {"grounded_if_unspecified", "automatic_from"}
             or not public_report_walk_npcs(pair, row, grounded_if_unspecified=True)
         ):
             raise ValueError("unverified_grounded_walk")
@@ -619,6 +619,15 @@ def bind_chains(root, routes, goals, candidates, draft, scenes, quests, tables, 
                 if mission.npc and mission.npc.scene_class != mission.scene_class
                 else None
             )
+            if portal_id := rules[member].letter_portal_id:
+                departure = trial[parsed[preceding[0]].scene_class]
+                portal = next(p for p in departure.mission_portals if p.portal_id == portal_id)
+                try:
+                    for start in starts:
+                        route_to(departure, start, portal.entrance)
+                except AssertionError as error:
+                    raise ValueError("no_letter_departure_route") from error
+                starts = {portal.destination}
             target_ids = (
                 {spawn.server_id for spawn in rules[member].action.loot.spawn}
                 if mission.loot and mission.loot.personal_targets
@@ -803,7 +812,8 @@ def review_letter_walks(root, catalog, details, goals, routes, policy):
         and route.source == "automatic"
         and not route.blocked
         and len(route.parents) == 1
-        and route.fields == {"automatic_from": [{"mission_id": route.parents[0], "column": "NextMisID0"}]}
+        and not route.fields.keys() - {"automatic_from", "letter_portal_id"}
+        and route.fields.get("automatic_from") == [{"mission_id": route.parents[0], "column": "NextMisID0"}]
         and catalog[route.parents[0]][1] == {"NextMisID0": key}
         and public_report_walk_npcs(catalog[key][2], details[key], grounded_if_unspecified=True)
     }

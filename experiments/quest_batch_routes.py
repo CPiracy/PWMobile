@@ -62,6 +62,7 @@ LOCAL_FIELDS = {
     "accept_at_report",
     "story_entry",
     "grounded_if_unspecified",
+    "letter_portal_id",
 }
 
 

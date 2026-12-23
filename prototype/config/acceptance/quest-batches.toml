@@ -147,6 +147,16 @@ prerequisite_id = 2985
 [conditions.4685]
 prerequisite_id = 2425
 
+# Test-only public travel IDs. The departure follows the issuing report and arrival uses the city spawn.
+[conditions.1907]
+letter_portal_id = 901907
+[conditions.2137]
+letter_portal_id = 902137
+[conditions.2144]
+letter_portal_id = 902144
+[conditions.2196]
+letter_portal_id = 902196
+
 # Test gates for distant invitations. Later travel needs its own route.
 [conditions.1906]
 prerequisite_id = 2730

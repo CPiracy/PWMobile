@@ -218,6 +218,7 @@ class Dependencies(Model):
     personal_level_report: bool = False
     public_transfer: bool = False
     grounded_if_unspecified: bool = False
+    letter_portal_id: Id | None = None
     prerequisite_id: MissionId | None = None
     turn_in_trigger: Literal[3, 11] | None = None
     prerequisite_any_of: Annotated[DistinctMissionIds, Field(min_length=1)] | None = None
@@ -447,7 +448,7 @@ class Rule(Dependencies):
             or self.correct_contact_height != "both"
         ):
             raise ValueError("An automatic copy return requires a dedicated self-event at the giver")
-        if self.grounded_if_unspecified and (
+        if (self.grounded_if_unspecified or self.letter_portal_id) and (
             not isinstance(self.action, ReachAction)
             or self.action.reach.point != "target"
             or self.action.reach.requires_interaction
@@ -463,11 +464,15 @@ class Rule(Dependencies):
                 "bonus_id",
                 "action",
                 "grounded_if_unspecified",
+                "letter_portal_id",
+                "correct_contact_height",
                 "automatic_from",
                 "fallback_reward",
             }
+            or self.correct_contact_height is not None
+            and not (self.letter_portal_id and self.correct_contact_height == "delivery")
         ):
-            raise ValueError("An unspecified ground walk requires one mounted automatic report route")
+            raise ValueError("An unspecified ground walk or invitation requires one mounted automatic report route")
         if self.escort:
             allowed = {
                 "limit_id",
@@ -879,6 +884,52 @@ def bind_letter(key, rule, row, parents, resolved, scenes, rewards):
         can_abandon=False,
         **fixed_reward(rewards, row, key),
     )
+
+
+def bind_letter_portal(key, portal_id, letter_id, city, resolved, scenes):
+    """Anchor a one-way public invitation to the previous report and destination spawn.
+
+    Args:
+        key: Automatically assigned walk in the receiving city.
+        portal_id: Local route ID configured by the operator.
+        letter_id: Sole confirmed predecessor of the walk.
+        city: Catalog scene of the destination contact and walk objective.
+        resolved: Earlier missions in dependency order.
+        scenes: Mutable scene registry being built for this profile.
+
+    Raises:
+        ValueError: The route cannot be anchored to two verified public surfaces.
+    """
+    letter = resolved[letter_id]
+    previous = letter.get("prerequisite_any_of") or ()
+    report = resolved.get(previous[0]) if len(previous) == 1 else None
+    source = scenes.get(letter["scene_class"])
+    destination = scenes.get(city)
+    if (
+        letter.get("action") != {"read_message": True}
+        or not report
+        or not (contact := report.get("turn_in_npc"))
+        or not contact.get("data_id")
+        or report["scene_class"] != letter["scene_class"]
+        or contact.get("scene_class", letter["scene_class"]) != letter["scene_class"]
+        or city == letter["scene_class"]
+        or any(
+            not scene or not scene.supports_public_return or not scene.require_ground_contact or not scene.ground
+            for scene in (source, destination)
+        )
+        or not source.accepts_entry_position(contact["position"], source.ground_profile)
+        or not destination.accepts_entry_position(destination.spawn, destination.ground_profile)
+    ):
+        raise ValueError(f"Unverified public invitation for mission {key}")
+    portal = dict(
+        portal_id=portal_id,
+        mission_id=key,
+        source=contact["position"],
+        radius=contact["radius"],
+        destination_scene=city,
+        destination=list(destination.spawn),
+    )
+    scenes[source.class_id] = replace(source, mission_portal=(*source.mission_portals, portal))
 
 
 def bind_personal_level(key, rule, row, parents, resolved, scenes, rewards):
@@ -1437,7 +1488,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         )
         if extended_walk:
             supported_types = (*supported_types, catalog[key][2])
-        if rule.grounded_if_unspecified and (
+        if (rule.grounded_if_unspecified or rule.letter_portal_id) and (
             not extended_walk
             or len(parents) != 1
             or rule.automatic_from[0].mission_id != parents[0]
@@ -1784,7 +1835,9 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
                 if giverless or rule.open_at_delivery or rule.accept_at_report
                 else placement["AceptNpcSceneID"]
             )
-        if any(handoff_scene(resolved[parent], scenes) != city for parent in parents):
+        if rule.letter_portal_id:
+            bind_letter_portal(key, rule.letter_portal_id, parents[0], city, resolved, scenes)
+        elif any(handoff_scene(resolved[parent], scenes) != city for parent in parents):
             raise ValueError(f"Unconfigured cross-map route for mission {key}")
         if extended_walk and (
             city not in scenes
@@ -1970,7 +2023,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
                 personal=personal,
                 correct_height=rule.correct_contact_height in ("delivery", "both"),
             )
-        if rule.grounded_if_unspecified and (
+        if (rule.grounded_if_unspecified or rule.letter_portal_id) and (
             not delivery
             or "data_id" not in delivery
             or scenes[city].ground.in_water(delivery["position"])

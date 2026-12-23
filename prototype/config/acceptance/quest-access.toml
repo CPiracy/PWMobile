@@ -1,7 +1,11 @@
 # Local v0.1 playtest. Build a review inventory for the entire quest catalog.
-# Only the previously approved manual private walks and rescues receive gates.
-# A ground route and a real server receipt remain mandatory in both families.
+# Require complete conditions on every private walk and rescue already selected.
 activate = ["private_walk", "rescue"]
+
+# Prepare matching manual handoffs across all families, including future offers.
+# Require an exact predecessor set and an explicit level one in the source.
+# This adds checks to a playable offer. It never enables an unfinished objective.
+manual_handoffs = true
 
 # Missing minimum levels use the initial level for local balancing.
 # Unsupported repeat, payment, calendar and event conditions stay on hold.

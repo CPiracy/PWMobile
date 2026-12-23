@@ -27,6 +27,7 @@ class GatePolicy(Model):
 
     level_if_unset: Id | None = None
     allow_server_subset: bool = False
+    manual_handoffs: bool = False
     activate: list[Literal["private_walk", "rescue"]] = Field(default_factory=list)
 
 
@@ -166,6 +167,7 @@ def compile_gate(key, base, row, limit, catalog, races, incoming, policy):
             access[name] = server
     record = dict(
         limit_id=limit["m_Id"],
+        manual=base.get("m_AutoAccept") == 0 and base.get("m_AutoAcceptTrigerType") in (0, 1),
         relation=parent_relation(set(incoming), declared),
         local=local,
         duplicates=duplicates,
@@ -198,10 +200,12 @@ def apply_gates(policy, families, records, current):
     """
     if set(policy.activate) - set(families.values()) or len(policy.activate) != len(set(policy.activate)):
         raise ValueError("Expected distinct nonempty admission families")
+    required = {key for key, family in families.items() if family in policy.activate}
+    selected = required.copy()
+    if policy.manual_handoffs:
+        selected.update(key for key, row in records.items() if row.get("manual") and not row.get("local"))
     result = {}
-    for key, family in sorted(families.items()):
-        if family not in policy.activate:
-            continue
+    for key in sorted(selected):
         entry = records.get(key)
         if (
             not entry
@@ -211,7 +215,9 @@ def apply_gates(policy, families, records, current):
             or entry["access"].get("all_of")
             or entry["access"]["min_level"] != 1
         ):
-            raise ValueError(f"Unverified admission for approved {family} mission {key}")
+            if key in required:
+                raise ValueError(f"Unverified admission for approved {families[key]} mission {key}")
+            continue
         values = entry["access"]
         if current.get(str(key), values) != values:
             raise ValueError(f"Refusing to overwrite local admission {key}")

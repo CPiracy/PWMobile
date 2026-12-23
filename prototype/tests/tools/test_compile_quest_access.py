@@ -97,6 +97,33 @@ def test_quarantine_different_versions_and_keep_nonvisible_predecessors(inputs):
     assert compile_gate(**inputs)["blocked"] == ["source_mismatch"]
 
 
+@pytest.mark.parametrize(
+    "mode,trigger,selected", [(0, 0, True), (0, 1, True), (1, 1, False), (0, 11, False), (0, 3, False)]
+)
+def test_select_complete_manual_handoffs_without_downgrading_existing_gates(inputs, mode, trigger, selected):
+    """Apply the family to exact full mission references regardless of objective readiness."""
+    inputs["base"].update(m_AutoAccept=mode, m_AutoAcceptTrigerType=trigger)
+    inputs["row"].update(AutoAccept=mode, AutoAcceptTrigerType=trigger)
+    inputs["limit"].update(m_LowLevel=1, m_PreMisIDAnd=[])
+    inputs["incoming"] = {11, 12}
+    rule = compile_gate(**inputs)
+    policy = GatePolicy(manual_handoffs=True)
+    gates = apply_gates(policy, {}, {20: rule}, {})
+    assert gates == ({"20": rule["access"]} if selected else {})
+    assert not apply_gates(GatePolicy(), {}, {20: rule}, {})
+    for changed in (
+        {"local": ["server_subset"]},
+        {"access": {"any_of": [11], "min_level": 2}},
+        {"access": {"min_level": 1, "any_of": [11], "all_of": [12]}},
+        {"blocked": ["client_required"]},
+        {"relation": "different_parents"},
+    ):
+        assert not apply_gates(policy, {}, {20: rule | changed}, {})
+    if selected:
+        with pytest.raises(ValueError, match="overwrite"):
+            apply_gates(policy, {}, {20: rule}, {"20": {"min_level": 18}})
+
+
 def test_apply_only_approved_complete_family_with_matching_sources(inputs):
     """Reject missing members, stale gates and implicit rewrites."""
     policy = GatePolicy(activate=["private_walk"])

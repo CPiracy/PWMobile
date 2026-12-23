@@ -669,30 +669,73 @@ supplies no inferred reward amounts or admission conditions.
 
 ### Price and release local NPC jobs
 
-Use [the commented v0.1 balance plan](acceptance/quest-balance.toml) with
-the complete report from the base world. Keep the same profile order as
-above and include any additional economy profiles. Run from `prototype`.
+The commented [balance plan](acceptance/quest-balance.toml) assigns a goal
+and payout to every gap in the original world. Its `completion` table
+describes the evidence required for each kind and the mandatory and optional
+parameters. Only `offers` install executable rules. An independent job must
+name its entry policy. A continuation must preserve its predecessor links.
+Unreleased prices stay in the two reserve files. Keep those files out of the
+server inputs.
 
-```sh
-uv run --locked python ../experiments/inspect_missing_missions.py "${profiles[@]}" --references > base.json
-uv run --locked python ../experiments/compile_quest_balance.py --report base.json --balance config/acceptance/quest-balance.toml --output-dir review-v1
-uv run --locked python ../experiments/validate_authored_overlay.py "${profiles[@]}" --review-dir review-v1
+Build from the original maps and missions each time. Use the same mounted
+catalogue and companion profiles in both inspections. The example uses Bash
+from `prototype`, with the virtual environment synchronized and activated.
+Set `BASE` to the directory containing the local base profiles, `MASK` to the
+separate character mask profile, and `CDN` to the root containing
+`UpdateResPackage`. Use absolute paths. Keep the output outside the mounted
+resources.
+
+```bash
+set -euo pipefail
+out=$(mktemp -d)
+plan=config/acceptance/quest-balance.toml
+trade=("$BASE/vendor-trade.toml" "$BASE/acceptance-extra-shops.toml" "$BASE/acceptance-stone-exchanges.toml")
+
+inspect_world() {
+    local file
+    local profiles=()
+    for file in "$@"; do profiles+=(--profile "$file"); done
+    python ../experiments/inspect_missing_missions.py "${profiles[@]}" --references
+}
+
+inspect_world "$BASE/maps.toml" "$MASK" "$BASE/lab-missions.toml" "${trade[@]}" > "$out/base.json"
+python ../experiments/compile_quest_balance.py --report "$out/base.json" \
+    --balance "$plan" --output-dir "$out/review"
+python ../experiments/prepare_quest_world.py --maps "$BASE/maps.toml" \
+    --missions "$BASE/lab-missions.toml" --world config/acceptance/quest-world.toml \
+    --review-dir "$out/review" --output-dir "$out/review"
+
+world=("$out/review/maps.toml" "$MASK" "$out/review/lab-missions.toml" "${trade[@]}")
+inspect_world "${world[@]}" > "$out/remaining.json"
+python ../experiments/audit_quest_balance.py --catalog-root "$CDN" \
+    --baseline "$out/base.json" --remaining "$out/remaining.json" \
+    --balance "$plan" > "$out/audit.json"
+export PWM_ACCEPTANCE_PROFILE=$(IFS=:; echo "${world[*]}")
+make -j3 acceptance-coverage EXTRA_SHOPS=1 REPORTS="$out"
 ```
 
-Choose a new output directory. Each missing mission must occur exactly
-once in `goals`. The compiler rejects changes in coverage and conflicting
-prices for a shared reward. Edit `payouts` to tune each band. Only entries
-in `offers` produce playable rules. A root offer requires an explicit
-`open_at_npc` and a validated contact. A continuation retains its parent.
+[Quest world settings](acceptance/quest-world.toml) select the mounted
+layouts, local training permissions and mission-bound opponents. Use the
+generated map **and** mission profiles together. Adding rules to the original
+mission profile alone omits these opponents. The test portal numbers,
+combat health and payout bands are local author choices.
 
-In a copy of the base profile, append `rules.toml` to
-`scenario.inputs.mission_rules` and `rewards.toml` to
-`scenario.inputs.starter_rewards`. Keep both reserve files out of the
-profile. Regenerate from the original base report when changing prices.
-Check the new profile with a disposable database. Independent test roles
-start at their givers, so the route checks cover the trip from acceptance
-to delivery. Travel from a starting town to each giver needs separate
-verification.
+Check `offered_but_missing` and `configured_without_offer` in the audit.
+Both lists should be empty. A graph path only identifies a sequence of
+references. Verify actual movement, transitions, reward delivery and
+reconnection in the acceptance runs. Independent roles start at their
+issuing NPC, so those runs cover travel after acceptance only.
+
+Run the full-world check separately against the generated profile.
+It refuses incomplete catalogues before opening the database. A partial
+playtest can pass its selected scenarios while this command returns 2.
+Inspect every reported cause.
+
+```bash
+args=()
+for file in "${world[@]}"; do args+=(--config "$file"); done
+pwm --database "$out/check.sqlite3" --game-port 0 "${args[@]}" --check-acceptance-profile
+```
 
 ### Draft an author worklist
 

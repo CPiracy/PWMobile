@@ -33,6 +33,7 @@ from pwm.game.global_missions import (
     parse_missions,
     register_copy_route,
     validate_arrival_scene,
+    validate_arrival_walk,
     validate_mission_rewards,
 )
 
@@ -311,6 +312,11 @@ def acceptance_gaps(
             destinations.add(mission.arrival_scene)
             try:
                 validate_arrival_scene(mission, registered)
+            except ValueError as error:
+                gaps.append(f"Mission {mission.mission_id}: {error}")
+        if mission.turn_in_on_move:
+            try:
+                validate_arrival_walk(mission, registered)
             except ValueError as error:
                 gaps.append(f"Mission {mission.mission_id}: {error}")
         if mission.enter_scene_on_turn_in is not None:

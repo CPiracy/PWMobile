@@ -745,6 +745,11 @@ return = { experience = 0, silver = 2 }
 345 = { arrival_scene = 146, script_id = 1069 }
 365 = { arrival_scene = 146, script_id = 1069 }
 
+# In the private city, reach the general before advancing to the front line.
+# The selected floor at the second point is the one reachable from the first.
+391 = { reach_point = "delivery", turn_in_on_move = true, script_id = 1069, automatic_from = [{ mission_id = 325, column = "NextMisID0" }, { mission_id = 345, column = "NextMisID0" }, { mission_id = 365, column = "NextMisID0" }] }
+392 = { reach_point = "target", target_height = 341.39, turn_in_on_move = true, script_id = 1069, event_id = 5058, automatic_from = [{ mission_id = 391, column = "NextMisID1" }] }
+
 # Training token on parent turn-in. Ownership alone does not complete a ride.
 902 = { script_id = 1076, automatic_from = [{ mission_id = 901, column = "NextMisID0" }], mount_ride = { item_id = 20136, mount_id = 14 } }
 912 = { script_id = 1076, automatic_from = [{ mission_id = 911, column = "NextMisID0" }], mount_ride = { item_id = 20136, mount_id = 14 } }

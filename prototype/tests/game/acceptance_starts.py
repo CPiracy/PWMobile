@@ -492,7 +492,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
     routes = {}
     route_lock = Lock()
 
-    def walk_area(client, state, scene, start, area, *, require_step=False):
+    def walk_area(client, state, scene, start, area, *, require_step=False, on_arrival=None):
         """Share path planning across roles in this fixed profile and verify each walk independently."""
         account, role, *_ = state
         last = start
@@ -508,9 +508,13 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                 sleep(math.dist(last, point) / (scene.move_speed or 3.6) + 0.04)
             client.send(13032, position(point))
             last = point
+            if on_arrival is not None and scene.reaches_objective(point, area, inclusive=False):
+                on_arrival()
+                on_arrival = None
             if index % 20 == 0:
                 client.send(1)
                 wait_for(client, 2)
+        assert on_arrival is None, (state, area, last)
         client.send(1)
         wait_for(client, 2)
         saved = tuple(game.role(account, role)[k] for k in "xyz")
@@ -899,6 +903,8 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                 complete_training_ride(client, state, mission)
                 check_reward(state, mission, before, balance)
                 return (account, role, mission.scene_class, saved, mission.mission_id, key), None
+            if mission.turn_in_on_move:
+                return complete_arrival_walk(client, state, mission, saved, before, balance), None
             if mission.copy_scene and mission.copy_scene.events:
                 saved, deadline = complete_story_copy(client, state, mission, scene)
             elif mission.copy_scene:
@@ -987,6 +993,57 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
         client.send(12895, integer(1, mission.mission_id))
         assert wait_for(client, 12550) == {1: mission.mission_id, 2: 0}, state
         return account, role, destination.class_id, point, mission.mission_id, key
+
+    def complete_arrival_walk(client, state, mission, saved, before, balance):
+        """Resume a private arrival stage and prove movement causes its only reward.
+
+        Args:
+            client: Acknowledged loopback connection inside the private scene.
+            state: Persisted account, role and journey checkpoint.
+            mission: Authored private walking objective.
+            saved: Current confirmed position.
+            before: Role attributes before the objective.
+            balance: Reward balances before the objective.
+
+        Returns:
+            Updated private checkpoint after the successful movement.
+        """
+        account, role, _, _, _, key = state
+        scene = game.scenes[mission.scene_class]
+        if any(missions[parent].arrival_scene is not None for parent in mission.prerequisites):
+            client.send(LEAVE_COPY_SCENE)
+            packet = wait_for(client, 10954)
+            assert packet[1] == scene.exit_to, state
+            wait_for(client, 12507)
+            client.send(10276, integer(1, 1))
+            script_heartbeat(client)
+            assert not game.transfer_role(account, role, scene.class_id), state
+            client.send(MISSION_SPECIAL_OPERATE, integer(1, mission.mission_id))
+            packet = wait_for(client, 10954)
+            assert (packet[1], packet[2], packet[5]) == (scene.class_id, role, role), state
+            saved = coordinates(packet)
+            assert math.dist(saved, scene.spawn) < 0.001, state
+            wait_for(client, 12507)
+            client.send(10276, integer(1, 1))
+            script_heartbeat(client)
+            assert game.role(account, role)["experience"] == before["experience"], state
+            assert holdings(role, mission) == balance, state
+            with web.transaction() as database:
+                assert mission_store.mission_stage(database, role, mission.mission_id) == mission_store.ACCEPTED, state
+
+        def verify_turn_in():
+            """Read the actual movement-triggered completion and reward acknowledgements."""
+            assert wait_for(client, MISSION_STATE) == {1: mission.mission_id, 2: 0, 3: 2}, state
+            assert wait_for(client, 12550) == {1: mission.mission_id, 2: 1}, state
+
+        saved = walk_area(client, state, scene, saved, mission.action, require_step=True, on_arrival=verify_turn_in)
+        check_reward(state, mission, before, balance)
+        with web.transaction() as database:
+            assert mission_store.mission_stage(database, role, mission.mission_id) == mission_store.TURNED_IN, state
+        client.send(13032, position(saved))
+        client.send(12895, integer(1, mission.mission_id))
+        assert wait_for(client, 12550) == {1: mission.mission_id, 2: 0}, state
+        return account, role, scene.class_id, saved, mission.mission_id, key
 
     def finish_continuation(client, state, mission, saved, before, balance):
         """Commit the completed objective once and compare all configured reward fields."""

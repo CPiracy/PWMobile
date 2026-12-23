@@ -2898,3 +2898,105 @@ def test_walking_job_requires_explicit_recipient_or_area(world, tmp_path, endpoi
     assert (quest.turn_in_npc.data_id is None) == (endpoint == "report_at_area")
     assert quest.move_recipient == (endpoint == "move_recipient")
     assert not quest.turn_in_on_interaction
+
+
+@pytest.mark.parametrize("height", [None, 2.5, 3.2, 5.0])
+def test_private_arrival_walk_requires_an_explicit_supported_height(world, tmp_path, height):
+    """Allow one authored layer while retaining the mounted horizontal target.
+
+    Args:
+        world: Launch options for synthetic cities.
+        tmp_path: Isolated catalog and profile files.
+        height: Candidate authored surface height or absent correction.
+    """
+    from pwm.game.global_missions import parse_missions
+
+    setup_guide_deliveries(world, tmp_path)
+    world.game_guide_delivery_limits = [71]
+    add_synthetic_continuation(tmp_path, 831, 7107, 901017, 902017, 7, 2.5, target_scene_id=910, target_npc_id=-1)
+    add_synthetic_continuation(tmp_path, 7107, 7108, 901018, 902018, 5, 3.2, target_scene_id=910, target_npc_id=-1)
+    for base in tmp_path.rglob("MisBase_JD.txt"):
+        header, *data = [line.split("\t") for line in base.read_text().splitlines()]
+        if "AutoAcceptTrigerType" not in header:
+            header.append("AutoAcceptTrigerType")
+            for row in data:
+                row.append("1")
+        for row in data:
+            if row[0] in ("7107", "7108"):
+                row[header.index("AutoComit")] = "1"
+                row[header.index("ScriptID")] = "701"
+                row[header.index("IsCanAbandon")] = "0"
+            if row[0] == "7108":
+                row[header.index("AutoAccept")] = "1"
+        base.write_text("\n".join("\t".join(row) for row in [header, *data]) + "\n")
+        placements = base.with_name("MisDictionary_JD.txt")
+        header, *data = [line.split("\t") for line in placements.read_text().splitlines()]
+        for row in data:
+            if row[0] not in ("7107", "7108"):
+                continue
+            for field, value in (
+                ("ComitNpcSceneID", 910),
+                ("ComitNpcDataID", -1),
+                *((f"ComitPos{axis}", -1) for axis in "XYZ"),
+            ):
+                row[header.index(field)] = str(value)
+            if row[0] == "7108":
+                for field, value in (
+                    ("AceptNpcSceneID", 910),
+                    ("AceptNpcDataID", -1),
+                    *((f"AceptPos{axis}", -1) for axis in "XYZ"),
+                ):
+                    row[header.index(field)] = str(value)
+        placements.write_text("\n".join("\t".join(row) for row in [header, *data]) + "\n")
+        base.with_name("SceneClass_JD.txt").write_text(
+            "Id\tType\tSourceSceneClass\tCopySceneID\tIsOriginalWorldLoad\tBlockID\tEntry_x\tEntry_y\tEntry_z\n"
+            "910\t2\t-1\t911\t1\t0\t0.25\t2.5\t0.25\n"
+        )
+    floor = struct.pack("<IBBHHHH", 0, 2, 0, 250, 200, 500, 450)
+    poles = tmp_path / "private.poles"
+    poles.write_bytes(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1, 0.5, 10, 2, 1) + floor * 2)
+    world.game_extra_scene.append(
+        {
+            "class_id": 910,
+            "spawn": [0.25, 2.5, 0.25],
+            "ground_poles": str(poles),
+            "require_ground_contact": True,
+            "exit_to": 17,
+            "arrival_only": True,
+        }
+    )
+    reach = {"point": "target", "radius": 0.2, "requires_interaction": False}
+    if height is not None:
+        reach["target_height"] = height
+    world.game_mission_rules = tmp_path / "walk-rules.json"
+    world.game_mission_rules.write_text(
+        json.dumps(
+            [
+                {
+                    "mission_id": 7107,
+                    "limit_id": 901017,
+                    "logic_id": 902017,
+                    "script_id": 701,
+                    "action": {"arrival_scene": 910},
+                },
+                {
+                    "mission_id": 7108,
+                    "limit_id": 901018,
+                    "logic_id": 902018,
+                    "script_id": 701,
+                    "automatic_from": [{"mission_id": 7107, "column": "NextMisID0"}],
+                    "turn_in_on_move": True,
+                    "action": {"reach": reach},
+                },
+            ]
+        )
+    )
+    if height != 2.5:
+        with pytest.raises(ValueError):
+            game_options(world)
+        return
+    _, options = game_options(world)
+    missions = parse_missions(options["quest"])
+    assert missions[7107].auto_accept_next == 7108
+    assert missions[7108].action.position == (0.75, 2.5, 0.25)
+    assert missions[7108].turn_in_on_move and missions[7108].turn_in_npc is None

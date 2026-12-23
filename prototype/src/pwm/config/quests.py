@@ -258,6 +258,7 @@ class Quest(Model):
     unlock_function_min_level: Id | None = None
     move_recipient: bool | None = None
     turn_in_on_interaction: bool | None = None
+    turn_in_on_move: bool | None = None
     enter_scene_on_turn_in: Id | None = None
 
     @model_validator(mode="after")

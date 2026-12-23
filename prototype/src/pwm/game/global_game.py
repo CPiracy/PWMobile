@@ -464,6 +464,7 @@ from pwm.game.global_missions import (
     register_copy_route,
     requested_mission_id,
     validate_arrival_scene,
+    validate_arrival_walk,
     validate_mission_rewards,
 )
 from pwm.game.global_mount_skins import (
@@ -1694,6 +1695,7 @@ class PracticeAdmission:
 class PositionSaveResult:
     missions: tuple[int, ...]
     maze_event: int | None = None
+    turn_ins: tuple[tuple[MissionProfile, tuple], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -10882,7 +10884,7 @@ class GameHandler(BaseRequestHandler):
             storage_errors.Error: The role state could not be read or saved.
         """
         quest = self.server.missions.get(mission_id)
-        if quest is not None and quest.arrival_scene is not None:
+        if quest is not None and (quest.arrival_scene is not None or quest.turn_in_on_move):
             self.enter_mission_arrival_scene(quest)
             return
         if (
@@ -10931,12 +10933,17 @@ class GameHandler(BaseRequestHandler):
         Args:
             quest: Validated arrival mission that identifies the source and destination.
         """
+        destination = self.server.scenes[quest.scene_class if quest.turn_in_on_move else quest.arrival_scene]
         if (
             self.role_id is None
             or not self.scene_acknowledged
             or self.role_selection_pending
-            or self.scene.class_id != quest.scene_class
-            or not self.scene.reaches_objective(self.position, quest.npc.area)
+            or (
+                self.scene.class_id != destination.exit_to
+                if quest.turn_in_on_move
+                else self.scene.class_id != quest.scene_class
+                or not self.scene.reaches_objective(self.position, quest.npc.area)
+            )
             or self.practice_aircraft is not None
             or self.airbus_ride is not None
             or self.copy_mount is not None
@@ -10945,9 +10952,7 @@ class GameHandler(BaseRequestHandler):
             return
         role = self.server.role(self.account.id, self.role_id)
         if role is not None:
-            self.enter_scene(
-                role, destination=self.server.scenes[quest.arrival_scene], copy_mission_id=quest.mission_id
-            )
+            self.enter_scene(role, destination=destination, copy_mission_id=quest.mission_id)
 
     def complete_arrival_missions(self):
         """Settle accepted journey missions following a confirmed private scene entry."""
@@ -13744,6 +13749,10 @@ class GameHandler(BaseRequestHandler):
             self.publish_scene_movement()
         for mission_id in completed.missions:
             self.publish_completed_mission(mission_id)
+        for quest, result in completed.turn_ins:
+            self.publish_completed_mission(quest.mission_id)
+            record("game_mission_turned_in", role_id=self.role_id, mission_id=quest.mission_id)
+            self.publish_mission_turn_in(quest, result)
         if completed.maze_event is not None:
             self.publish_maze_phase(completed.maze_event)
         record(
@@ -14569,6 +14578,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if issue := global_jump.landing_issue(profile.jump_landing, self.missions, self.scene_players):
                 raise ValueError(f"Scene {profile.class_id} jump landing: {issue}")
         self.arrival_quests = {}
+        self.arrival_walk_quests = {}
         self.copy_event_quests = {}
         self.copy_battle_missions = {}
         self.copy_leave_positions = {}
@@ -14580,6 +14590,9 @@ class GlobalGameServer(ThreadingTCPServer):
             if quest.arrival_scene is not None:
                 validate_arrival_scene(quest, self.scenes)
                 self.arrival_quests.setdefault(quest.arrival_scene, []).append(quest)
+            if quest.turn_in_on_move:
+                validate_arrival_walk(quest, self.scenes)
+                self.arrival_walk_quests.setdefault(quest.scene_class, []).append(quest)
             if quest.enter_scene_on_turn_in is not None:
                 destination = self.scenes.get(quest.enter_scene_on_turn_in)
                 if destination is None or not destination.accepts_turn_in_from(quest.scene_class):
@@ -17669,7 +17682,10 @@ class GlobalGameServer(ThreadingTCPServer):
             and any(
                 mission_stage(database, role["id"], quest.mission_id) in (ACCEPTED, TURNED_IN)
                 and mission_store.mission_arrival(database, role["id"], quest.mission_id) == scene.class_id
-                for quest in self.arrival_quests.get(scene.class_id, ())
+                for quest in (
+                    *self.arrival_quests.get(scene.class_id, ()),
+                    *self.arrival_walk_quests.get(scene.class_id, ()),
+                )
             )
         )
 
@@ -17690,6 +17706,14 @@ class GlobalGameServer(ThreadingTCPServer):
         if mission_id is None:
             return self.can_restore_arrival(database, role, scene)
         quest = self.missions.get(mission_id)
+        if quest is not None and quest.turn_in_on_move:
+            return (
+                quest.scene_class == scene.class_id
+                and role["scene_class"] == scene.exit_to
+                and role["hp"] != 0
+                and quest.prerequisite_met(database, role["id"])
+                and mission_stage(database, role["id"], mission_id) == ACCEPTED
+            )
         return (
             quest is not None
             and quest.arrival_scene == scene.class_id
@@ -18935,6 +18959,7 @@ class GlobalGameServer(ThreadingTCPServer):
         from_interaction=False,
         from_arrival=False,
         from_mount=None,
+        from_move=False,
         database=None,
     ):
         """Accept a mission or commit one turn-in and its rewards.
@@ -18952,7 +18977,8 @@ class GlobalGameServer(ThreadingTCPServer):
             from_interaction: Whether the interaction completes and turns in the mission together.
             from_arrival: Whether a confirmed private scene entry completes the arrival objective.
             from_mount: Newly mounted skin when completing an automatic training ride.
-            database: Optional existing write transaction for the verified mount transition.
+            from_move: Whether a validated saved walk completes the private objective.
+            database: Optional existing write transaction for a checked movement or mount transition.
 
         Returns:
             True for acceptance, a role dictionary for immediate copy entry,
@@ -18961,9 +18987,29 @@ class GlobalGameServer(ThreadingTCPServer):
         Raises:
             storage_errors.Error: A database operation in the transaction failed.
         """
+        if from_move and database is None:
+            raise ValueError("A walking mission requires the position transaction")
         with self.world.transaction(write=True) if database is None else nullcontext(database) as database:
             role = owned_role(database, account_id, role_id)
             if role is None:
+                return None
+            if from_move:
+                if (
+                    not commit
+                    or not quest.turn_in_on_move
+                    or from_arrival
+                    or from_interaction
+                    or role["scene_class"] != quest.scene_class
+                    or role["scene_instance"] != role_id
+                    or role["hp"] == 0
+                    or not quest.prerequisite_met(database, role_id)
+                    or not self.can_restore_arrival(database, role, self.scenes[quest.scene_class])
+                    or not self.scenes[quest.scene_class].reaches_objective(
+                        tuple(role[axis] for axis in "xyz"), quest.action, inclusive=False
+                    )
+                ):
+                    return None
+            elif commit and quest.turn_in_on_move:
                 return None
             if from_arrival:
                 if not commit or quest.arrival_scene is None or from_interaction:
@@ -19050,7 +19096,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 fate_before = charms.wire_items(
                     database, role_id, load_bag(database, role_id).values(), level=role["level"]
                 )
-            previous_stage = ACCEPTED if from_interaction or from_arrival or from_mount is not None else COMPLETED
+            previous_stage = (
+                ACCEPTED if from_interaction or from_arrival or from_move or from_mount is not None else COMPLETED
+            )
             if not quest.advance(database, role_id, previous_stage, TURNED_IN):
                 return None
             previous_level = role["level"]
@@ -20580,6 +20628,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 if quest.action is not None
                 and not quest.requires_interaction
                 and not quest.speak
+                and not quest.turn_in_on_move
                 and quest.scene_class == scene.class_id
                 and scene.reaches_objective(position, quest.action)
             )
@@ -20604,11 +20653,27 @@ class GlobalGameServer(ThreadingTCPServer):
             and math.dist(position, checkpoint) <= 1.0
         )
         maze_event = None
+        turn_ins = []
         with self.world.transaction(write=True) as database:
+            walking_quests = ()
             if scene.arrival_only or self.group_admission and scene.class_id in self.visit_maps:
                 role = owned_role(database, account_id, role_id)
                 if role is None or not self.permits_room_action(database, role, scene):
                     return None
+                if (
+                    scene.arrival_only
+                    and mission_progress
+                    and move_from is not None
+                    and math.dist(move_from, position) > 0
+                    and math.dist(move_from, tuple(role[axis] for axis in "xyz")) < 0.001
+                    and scene.accepts_move(move_from, position)
+                ):
+                    walking_quests = tuple(
+                        quest
+                        for quest in self.arrival_walk_quests.get(scene.class_id, ())
+                        if mission_stage(database, role_id, quest.mission_id) == ACCEPTED
+                        and scene.reaches_objective(position, quest.action, inclusive=False)
+                    )
             if check_passage:
                 phase = current_copy_event(database, role_id, copy_quest.mission_id)
                 if phase is not None and phase < len(events):
@@ -20626,4 +20691,10 @@ class GlobalGameServer(ThreadingTCPServer):
             completed = tuple(
                 quest.mission_id for quest in quests if quest.advance(database, role_id, ACCEPTED, COMPLETED)
             )
-            return PositionSaveResult(completed, maze_event)
+            for quest in walking_quests:
+                result = self.change_mission(account_id, role_id, quest, commit=True, from_move=True, database=database)
+                if result is None:
+                    database.rollback()
+                    return None
+                turn_ins.append((quest, result))
+            return PositionSaveResult(completed, maze_event, tuple(turn_ins))

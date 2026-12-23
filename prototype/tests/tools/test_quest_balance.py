@@ -246,3 +246,22 @@ def test_balance_requires_the_training_predecessor_and_ride(report, plan):
     assert rule["action"] == {"mount_ride": ride}
     assert rule["automatic_from"] == offer["automatic_from"]
     assert rule["script_id"] == 45
+
+
+def test_balance_keeps_explicit_walk_admission_and_checked_height(report, plan):
+    """Export the one gate that can advance a private walking step.
+
+    Args:
+        report: Numeric references for three sample tasks.
+        plan: Local playtest choices.
+    """
+    goal = plan["goals"][2]
+    goal.update(kind="reach", radius=0.5)
+    del goal["counts"]
+    offer = plan["offers"]["22"] = {"reach_point": "target", "target_height": 2.5, "script_id": 45}
+    with pytest.raises(ValueError, match="Unsupported"):
+        compile_balance(report, plan)
+    offer.update(turn_in_on_move=True, automatic_from=[{"mission_id": 21, "column": "NextMisID1"}])
+    rule = compile_balance(report, plan)["rules"][-1]
+    assert rule["turn_in_on_move"]
+    assert rule["action"]["reach"]["target_height"] == 2.5

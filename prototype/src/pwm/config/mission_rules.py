@@ -50,6 +50,7 @@ class Reach(Model):
     target_kind: Literal["area", "object"] = "area"
     radius: Distance
     requires_interaction: bool
+    target_height: int | float | None = None
 
 
 class ReachAction(Model):
@@ -107,6 +108,7 @@ class Rule(Model):
     client_action: bool = False
     client_steps: Annotated[DistinctIds, Field(min_length=1)] | None = None
     turn_in_on_interaction: bool = False
+    turn_in_on_move: bool = False
     automatic_from: Annotated[list[AutomaticLink], Field(min_length=1)] | None = None
     prerequisite_alternatives: Annotated[list[Id], Field(min_length=2)] | None = None
     mounted_target_scene: int | None = None
@@ -362,6 +364,9 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
         giverless = invitation_mode or automatic
         client_objective = rule.client_action or (invitation_mode and isinstance(rule.action, ReachAction))
         travel = isinstance(rule.action, Arrival)
+        arrival_walk = rule.turn_in_on_move
+        if arrival_walk:
+            supported_types = ((2, 5),)
         if client_objective:
             supported_types = ((2, 14),)
         direct_contact = int(placement["TarNpcDataID0"]) <= 0 or (
@@ -399,10 +404,26 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
                 automatic
                 and (
                     rule.branch is not None
-                    or not (isinstance(rule.action, (Immediate, MountRide)) or automatic_dialogue)
+                    or not (isinstance(rule.action, (Immediate, MountRide)) or automatic_dialogue or arrival_walk)
                 )
             )
             or (mount_ride and (not automatic or rule.turn_in_on_interaction or rule.client_action))
+            or (
+                arrival_walk
+                and (
+                    not automatic
+                    or not isinstance(rule.action, ReachAction)
+                    or rule.action.reach.requires_interaction
+                    or rule.action.reach.target_kind != "area"
+                    or rule.turn_in_on_interaction
+                    or row["IsCanAbandon"] != "0"
+                )
+            )
+            or (
+                isinstance(rule.action, ReachAction)
+                and rule.action.reach.target_height is not None
+                and (not arrival_walk or rule.action.reach.point != "target")
+            )
             or catalog[key][2] not in supported_types
             or (side_job and ((giverless and not automatic_dialogue) or int(row["ScriptID"]) > 0 or not direct_contact))
             or (
@@ -422,7 +443,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
             or max(0, int(row["ScriptID"])) != (rule.script_id or 0)
             or max(0, int(row["EventTriggerID"])) != (rule.event_id or 0)
             or int(row["AutoAccept"]) != int(automatic)
-            or int(row["AutoComit"]) != int(rule.turn_in_on_interaction or travel or mount_ride)
+            or int(row["AutoComit"]) != int(rule.turn_in_on_interaction or travel or mount_ride or arrival_walk)
             or (travel and (rule.turn_in_on_interaction or giverless or row["IsCanAbandon"] != "0"))
             or (rule.turn_in_on_interaction and not (area_interaction or (rule.client_action and rule.event_id)))
             or (key in object_targets and not rule.turn_in_on_interaction)
@@ -450,6 +471,8 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
             raise ValueError(f"Unconfigured cross-map route for mission {key}")
         if any(int(placement[field]) for field in ("AceptIsFly", "ComitIsFly", "TarPosIsFly0")):
             raise ValueError(f"Unsupported flying objective for mission {key}")
+        if arrival_walk and (city not in scenes or not scenes[city].arrival_only):
+            raise ValueError(f"Walking mission {key} requires a private arrival scene")
         giver = (
             None
             if giverless or rule.open_at_delivery
@@ -479,6 +502,10 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
             delivery = giver
         elif travel:
             validate_mounted_arrival(root, key, placement, scenes, city, rule.action.arrival_scene)
+            delivery = None
+        elif arrival_walk and rule.action.reach.point == "target":
+            if int(placement["ComitNpcDataID"]) > 0 or any(float(placement[f"ComitPos{axis}"]) >= 0 for axis in "XYZ"):
+                raise ValueError(f"Walking mission {key} has a different delivery contact")
             delivery = None
         elif rule.client_action:
             if any(int(placement[field]) > 0 for field in ("ComitNpcSceneID", "ComitNpcDataID")):
@@ -543,7 +570,14 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
         if (
             giverless
             and not automatic_dialogue
-            and any(int(placement[field]) > 0 for field in ("AceptNpcSceneID", "AceptNpcDataID"))
+            and (
+                int(placement["AceptNpcDataID"]) > 0
+                or (
+                    int(placement["AceptNpcSceneID"]) > 0
+                    and not (arrival_walk and int(placement["AceptNpcSceneID"]) == city)
+                )
+                or (arrival_walk and any(float(placement[f"AceptPos{axis}"]) >= 0 for axis in "XYZ"))
+            )
         ):
             raise ValueError(f"Giverless mission {key} has a mounted acceptance contact")
         if invitation_mode:
@@ -616,7 +650,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
             mission["action"] = rule.action.model_dump()
         else:
             reach = rule.action.reach
-            if catalog[key][2][1] == 5:
+            if catalog[key][2][1] == 5 and not arrival_walk:
                 target = [float(placement[f"TarPos{axis}0"]) for axis in "XYZ"]
                 if reach.point == "delivery":
                     if (
@@ -638,11 +672,22 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
                 if city != int(placement["TarNpcSceneID0"]):
                     raise ValueError(f"Missing local target for mission {key}")
                 point = [float(placement[f"TarPos{axis}0"]) for axis in "XYZ"]
-            point = grounded_objective(key, city, point, scenes[city].ground)
+            ground = scenes[city].ground
+            if reach.target_height is not None:
+                x, y, z = point
+                heights = {height for height in ground.surfaces_at(x, z) if abs(height - reach.target_height) <= 0.001}
+                if len(heights) != 1 or abs(y - reach.target_height) > 2 * ground.step:
+                    raise ValueError(f"Invalid authored objective height for mission {key}")
+                point = [x, heights.pop(), z]
+            point = grounded_objective(key, city, point, ground)
             mission["action"] = dict(
                 position=list(point), radius=reach.radius, requires_interaction=reach.requires_interaction
             )
-            if delivery is None:
+            if arrival_walk:
+                mission["turn_in_on_move"] = True
+                if delivery is None:
+                    del mission["turn_in_npc"]
+            elif delivery is None:
                 mission["turn_in_npc"] = dict(position=list(point), radius=reach.radius)
                 if rule.turn_in_on_interaction:
                     mission["turn_in_on_interaction"] = True

@@ -296,6 +296,7 @@ class MissionProfile:
     arrival_scene: int | None = None
     mount_ride: MissionMountRide | None = None
     visit_before_speech: MissionArea | None = None
+    turn_in_on_move: bool = False
 
     @property
     def prerequisites(self):
@@ -309,6 +310,8 @@ class MissionProfile:
 
     def entry(self, state, loot_count=0, *, scene_class=None):
         destination = self.copy_scene.scene_class if self.copy_scene is not None else self.arrival_scene
+        if self.turn_in_on_move:
+            destination = self.scene_class
         if destination is not None and state == ACCEPTED and destination != scene_class:
             state = WAIT_ENTER_COPY_SCENE
         entry = Mission(mission_id=self.mission_id, target_count=1)
@@ -645,6 +648,12 @@ def parse_missions(profile):
             for parent in mission.prerequisites
         ):
             raise ValueError("A training ride requires a predecessor in its own scene")
+        if mission.turn_in_on_move and any(
+            missions[parent].arrival_scene != mission.scene_class
+            and not (missions[parent].turn_in_on_move and missions[parent].scene_class == mission.scene_class)
+            for parent in mission.prerequisites
+        ):
+            raise ValueError("A private walking objective requires its own arrival route")
         if mission.npc is None and not mission.start_professions and mission.client_accept is None:
             if not mission.prerequisites or any(
                 missions[prerequisite].auto_accept_next != mission.mission_id for prerequisite in mission.prerequisites
@@ -684,6 +693,21 @@ def validate_arrival_scene(quest, scenes):
         or not destination.accepts_entry_position(destination.spawn, destination.ground_profile)
     ):
         raise ValueError("Mission arrival requires a checked private destination and public exit")
+
+
+def validate_arrival_walk(quest, scenes):
+    """Require a grounded objective in a private arrival scene.
+
+    Args:
+        quest: Parsed private walking objective.
+        scenes: All registered scene profiles.
+
+    Raises:
+        ValueError: The objective cannot be reached in its approved scene.
+    """
+    scene = scenes.get(quest.scene_class)
+    if scene is None or not scene.arrival_only or not scene.reaches_objective(quest.action.position, quest.action):
+        raise ValueError("A private walking mission requires an arrival-only scene with checked ground")
 
 
 def register_copy_route(quest, scenes, scripted_quests, leave_positions):
@@ -918,6 +942,7 @@ def parse_mission(profile, previous_mission_id):
         "unlock_function",
         "unlock_function_min_level",
         "turn_in_on_interaction",
+        "turn_in_on_move",
         "enter_scene_on_turn_in",
     }
     if not isinstance(profile, dict) or profile.keys() - optional != {"scene_class", "mission_id", "npc", "action"}:
@@ -987,6 +1012,9 @@ def parse_mission(profile, previous_mission_id):
         )
     )
     turn_in_on_interaction = profile.get("turn_in_on_interaction", False)
+    turn_in_on_move = profile.get("turn_in_on_move", False)
+    if type(turn_in_on_move) is not bool:
+        raise ValueError("Mission turn_in_on_move must be a boolean")
     if type(turn_in_on_interaction) is not bool:
         raise ValueError("Mission turn_in_on_interaction must be a boolean")
     arrival_scene = profile.get("enter_scene_on_turn_in")
@@ -999,7 +1027,9 @@ def parse_mission(profile, previous_mission_id):
         raise ValueError("enter_scene_on_turn_in requires an interaction and a different scene")
     if not isinstance(action, dict):
         raise ValueError("Expected a mission action object")
-    if turn_in_npc is None and not (turn_in_on_interaction or arrival_objective or action.keys() == {"mount_ride"}):
+    if turn_in_npc is None and not (
+        turn_in_on_interaction or arrival_objective or turn_in_on_move or action.keys() == {"mount_ride"}
+    ):
         raise ValueError("A mission requires a turn-in NPC")
     loot = None
     area = None
@@ -1198,6 +1228,17 @@ def parse_mission(profile, previous_mission_id):
         )
     ):
         raise ValueError("A dialogue objective requires a single matching ground contact")
+    if turn_in_on_move and (
+        area is None
+        or requires_interaction
+        or turn_in_on_interaction
+        or npc is not None
+        or (turn_in_npc is not None and turn_in_npc.scene_class != scene_class)
+        or not prerequisites
+        or can_abandon
+        or "client_accept" in profile
+    ):
+        raise ValueError("A private walking mission requires an automatic predecessor and movement objective")
     if turn_in_on_interaction and not requires_interaction:
         raise ValueError("Mission turn_in_on_interaction requires an interaction objective")
     client_accept = None
@@ -1257,6 +1298,7 @@ def parse_mission(profile, previous_mission_id):
         move_recipient=move_recipient,
         arrival_scene=destination_on_arrival,
         visit_before_speech=visit_before_speech,
+        turn_in_on_move=turn_in_on_move,
         silver=silver,
         skill_soul=skill_soul,
         loot=loot,

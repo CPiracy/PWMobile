@@ -45,6 +45,8 @@ class Offer(Model):
     open_at_delivery: bool = False
     move_recipient: bool = False
     report_at_area: bool = False
+    turn_in_on_move: bool = False
+    target_height: int | float | None = None
     dialogue: bool = False
     mount_ride: RideTarget | None = None
     automatic_from: list[AutomaticLink] | None = None
@@ -79,6 +81,15 @@ def offer_action(goal, offer=None):
         ValueError: The goal requires any other completion signal.
     """
     parameters = goal.model_fields_set - {"kind", "pay", "ids"}
+    if offer and (offer.target_height is not None or offer.turn_in_on_move):
+        if not (
+            offer.turn_in_on_move
+            and offer.automatic_from
+            and offer.reach_point in ("delivery", "target")
+            and goal.kind == "reach"
+            and offer.script_id
+        ):
+            raise ValueError(f"Unsupported private walk: {goal.kind}")
     if offer and offer.mount_ride:
         if (
             goal.kind == "ride_mount"
@@ -131,7 +142,10 @@ def offer_action(goal, offer=None):
                 return {"reach": {"point": "giver", "radius": goal.radius, "requires_interaction": True}}
             raise ValueError("Unsupported departure objective")
         if goal.kind in {"reach", "survey"} and parameters == {"radius"} and goal.radius:
-            return {"reach": {"point": offer.reach_point, "radius": goal.radius, "requires_interaction": False}}
+            action = {"point": offer.reach_point, "radius": goal.radius, "requires_interaction": False}
+            if offer.target_height is not None:
+                action["target_height"] = offer.target_height
+            return {"reach": action}
         raise ValueError(f"Unsupported waypoint objective: {goal.kind}")
     if goal.kind == "wait" and parameters == {"seconds"} and goal.seconds:
         return {"countdown_seconds": goal.seconds}
@@ -187,7 +201,14 @@ def compile_balance(report, document):
                 "action": offer_action(goal, offer),
                 **offer.model_dump(
                     exclude_defaults=True,
-                    exclude={"time_limit_seconds", "reach_point", "dialogue", "arrival_scene", "mount_ride"},
+                    exclude={
+                        "time_limit_seconds",
+                        "reach_point",
+                        "dialogue",
+                        "arrival_scene",
+                        "mount_ride",
+                        "target_height",
+                    },
                 ),
             },
             "reward": plan.payouts[goal.pay].model_dump(),

@@ -126,6 +126,27 @@ def interaction_mission_id(payload):
     return None
 
 
+def area_interaction(payload):
+    """Decode an explicit completion of one client-area target.
+
+    Args:
+        payload: Original mission state request.
+
+    Returns:
+        Client mission ID and explicit target index, or None for other requests.
+    """
+    request = varint_request(MissionTargetState, payload)
+    if (
+        request is not None
+        and 1 <= request.mission_id <= MAX_MISSION_ID
+        and request.HasField("target_index")
+        and 0 <= request.target_index < 3
+        and request.state == COMPLETED
+    ):
+        return request.mission_id, request.target_index
+    return None
+
+
 def pickup_interaction(payload):
     """Read an explicit local pickup start or completion for one target.
 
@@ -333,6 +354,62 @@ def parse_pickup_prerequisite(config):
 
 
 @dataclass(frozen=True)
+class AreaPrerequisite:
+    """Require separate actions inside nonoverlapping zones of a client quest."""
+
+    area_mission_id: int
+    scene_class: int
+    areas: tuple[MissionArea, ...]
+
+    def definition(self, parent_id, owner_id):
+        """Identify the current parent, owner, scene and complete ordered area set.
+
+        Args:
+            parent_id: Required turned-in server mission.
+            owner_id: Server mission gated by the client step.
+
+        Returns:
+            Stable identity for every receipt in the current definition.
+        """
+        points = tuple((tuple(map(float, area.position)), float(area.radius)) for area in self.areas)
+        return repr((parent_id, owner_id, self.scene_class, points))
+
+
+def parse_area_prerequisite(config):
+    """Validate one to three distinct, nonoverlapping client-area targets.
+
+    Args:
+        config: Authored client step, public scene and ordered areas.
+
+    Returns:
+        Checked area prerequisite with the original target indices.
+
+    Raises:
+        ValueError: A local step or target is malformed or ambiguous.
+    """
+    if not isinstance(config, dict) or config.keys() != {"area_mission_id", "scene_class", "areas"}:
+        raise ValueError("An area prerequisite requires a mission, scene and areas")
+    mission_id, scene_class, areas = config["area_mission_id"], config["scene_class"], config["areas"]
+    if (
+        type(mission_id) is not int
+        or not 1 <= mission_id <= MAX_MISSION_ID
+        or not positive_item_integer(scene_class)
+        or not isinstance(areas, list)
+        or not 1 <= len(areas) <= 3
+    ):
+        raise ValueError("Invalid area prerequisite mission, scene or target count")
+    result = []
+    for entry in areas:
+        if not isinstance(entry, dict) or entry.keys() != {"position", "radius"}:
+            raise ValueError("An area requires a position and radius")
+        area = parse_area(entry["position"], entry["radius"])
+        if any(dist(area.position, prior.position) <= area.radius + prior.radius for prior in result):
+            raise ValueError("Area prerequisite targets must not overlap")
+        result.append(area)
+    return AreaPrerequisite(mission_id, scene_class, tuple(result))
+
+
+@dataclass(frozen=True)
 class MissionLoot:
     npc_data_id: int
     count: int
@@ -493,6 +570,7 @@ class MissionProfile:
     transfer_profession: int | None = None
     public_transfer: bool = False
     pickup_prerequisite: PickupPrerequisite | None = None
+    area_prerequisite: AreaPrerequisite | None = None
     choice: tuple[int, int] | None = None
     choice_prerequisite: int | None = None
     refine_gear: MissionRefineGear | None = None
@@ -586,6 +664,27 @@ class MissionProfile:
         """
         return self.pickup_prerequisite is None or self.pickup_prerequisite.met(database, role_id)
 
+    def area_definition(self):
+        """Return the complete current identity of this mission's area prerequisite."""
+        return self.area_prerequisite.definition(self.prerequisites[0], self.mission_id)
+
+    def area_met(self, database, role_id):
+        """Check every distinct client-area receipt before acceptance or turn-in.
+
+        Args:
+            database: Transaction containing saved area evidence.
+            role_id: Character attempting the owning mission.
+
+        Returns:
+            Whether the configured local step has all current confirmations.
+        """
+        prerequisite = self.area_prerequisite
+        if prerequisite is None:
+            return True
+        recorded = mission_store.area_receipts(database, role_id, prerequisite.area_mission_id)
+        definition = self.area_definition()
+        return all(recorded.get(index) == definition for index in range(len(prerequisite.areas)))
+
     def accept(self, database, role_id, *, now=None):
         """Start an eligible mission and record its optional countdown.
 
@@ -597,7 +696,7 @@ class MissionProfile:
         Returns:
             True if a new mission record was created.
         """
-        if not self.prerequisite_met(database, role_id):
+        if not self.prerequisite_met(database, role_id) or not self.area_met(database, role_id):
             return False
         stage = COMPLETED if self.complete_on_accept else ACCEPTED
         deadline = None
@@ -927,13 +1026,27 @@ def parse_missions(profile):
     unlocks = [mission.unlock_function for mission in missions.values() if mission.unlock_function is not None]
     if len(unlocks) != len(set(unlocks)):
         raise ValueError("An unlocked function must have one mission prerequisite")
-    transfer_branches, pickup_ids = set(), set()
+    transfer_branches, local_ids = set(), set()
     for mission in missions.values():
         if mission.pickup_prerequisite is not None:
             pickup_id = mission.pickup_prerequisite.pickup_mission_id
-            if pickup_id in missions or pickup_id in pickup_ids:
+            if pickup_id in missions or pickup_id in local_ids:
                 raise ValueError("A pickup prerequisite must have a unique local mission ID")
-            pickup_ids.add(pickup_id)
+            local_ids.add(pickup_id)
+        if mission.area_prerequisite is not None:
+            prerequisite = mission.area_prerequisite
+            step_id = prerequisite.area_mission_id
+            parent = missions[mission.prerequisites[0]]
+            if (
+                step_id in missions
+                or step_id in local_ids
+                or parent.auto_accept_next is not None
+                or parent.choice is not None
+                or parent.turn_in_npc is None
+                or parent.turn_in_npc.scene_class != prerequisite.scene_class
+            ):
+                raise ValueError("An area prerequisite requires a unique local ID and its delivery predecessor")
+            local_ids.add(step_id)
         if mission.transfer_profession is not None:
             for parent in mission.prerequisites:
                 report = missions[parent]
@@ -976,6 +1089,7 @@ def parse_missions(profile):
                 or target.client_accept is not None
                 or target.choice_prerequisite is not None
                 or target.transfers_on_accept
+                or target.area_prerequisite is not None
                 or target.accept_in_arrival
                 or target.turn_in_on_public_move
                 or (target.pickup_prerequisite is not None and not target.speak)
@@ -1132,6 +1246,27 @@ def validate_pickup_scene(quest, scenes):
         scene.pickup_approach(obj.area) is None for target in pickup.targets for obj in target.objects
     ):
         raise ValueError("A pickup prerequisite requires reachable objects in a registered scene")
+
+
+def validate_area_scene(quest, scenes):
+    """Require a grounded public map and a supported point in each local area.
+
+    Args:
+        quest: Parsed owning mission with an area prerequisite.
+        scenes: All registered scene profiles.
+
+    Raises:
+        ValueError: A target cannot be checked on the configured public map.
+    """
+    prerequisite = quest.area_prerequisite
+    scene = scenes.get(prerequisite.scene_class)
+    if (
+        scene is None
+        or not scene.supports_public_return
+        or not scene.require_ground_contact
+        or any(not scene.reaches_objective(area.position, area) for area in prerequisite.areas)
+    ):
+        raise ValueError("An area prerequisite requires checked points on a public scene")
 
 
 def validate_transfer_scene(quest, scenes):
@@ -1406,6 +1541,7 @@ def parse_mission(profile, previous_mission_id):
         "transfer_profession",
         "public_transfer",
         "pickup_prerequisite",
+        "area_prerequisite",
         "choice_prerequisite",
         "enter_scene_on_turn_in",
     }
@@ -1903,6 +2039,26 @@ def parse_mission(profile, previous_mission_id):
         pickup = parse_pickup_prerequisite(profile["pickup_prerequisite"])
         if pickup_departure and pickup.scene_class != scene_class:
             raise ValueError("A departure requires pickup in its source scene")
+    area_prerequisite = None
+    if "area_prerequisite" in profile:
+        area_prerequisite = parse_area_prerequisite(profile["area_prerequisite"])
+        if (
+            len(prerequisites) != 1
+            or npc is None
+            or npc.data_id is None
+            or npc.scene_class != area_prerequisite.scene_class
+            or scene_class != area_prerequisite.scene_class
+            or start_professions
+            or client_accept is not None
+            or pickup is not None
+            or choice is not None
+            or copy_scene is not None
+            or public_transfer
+            or transfer_profession is not None
+            or accept_in_arrival
+            or "choice_prerequisite" in profile
+        ):
+            raise ValueError("A client area step requires one predecessor and manual local acceptance")
     choice_prerequisite = profile.get("choice_prerequisite")
     if "choice_prerequisite" in profile and (
         type(choice_prerequisite) is not int
@@ -1970,6 +2126,7 @@ def parse_mission(profile, previous_mission_id):
         transfer_profession=transfer_profession,
         public_transfer=public_transfer,
         pickup_prerequisite=pickup,
+        area_prerequisite=area_prerequisite,
         choice=choice,
         choice_prerequisite=choice_prerequisite,
         silver=silver,

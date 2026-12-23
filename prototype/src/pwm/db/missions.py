@@ -47,14 +47,29 @@ class PickupReceipt(Base):
     definition: Mapped[str]
 
 
+class AreaReceipt(Base):
+    """Persist a verified objective area without creating client mission progress."""
+
+    __tablename__ = "global_mission_area_receipts"
+
+    character_id: Mapped[int] = mapped_column(ForeignKey(Role.character_id, ondelete="CASCADE"), primary_key=True)
+    area_mission_id: Mapped[int] = mapped_column(
+        CheckConstraint("area_mission_id BETWEEN 1 AND 8191"), primary_key=True
+    )
+    target_index: Mapped[int] = mapped_column(CheckConstraint("target_index BETWEEN 0 AND 2"), primary_key=True)
+    definition: Mapped[str]
+
+
 MISSION_SCHEMA = create_table(Progress)
 PICKUP_RECEIPT_SCHEMA = create_table(PickupReceipt)
+AREA_RECEIPT_SCHEMA = create_table(AreaReceipt)
 
 
 def initialize_missions(database):
     """Upgrade prior saves without resetting progress or deadlines."""
     run_ddl(database, MISSION_SCHEMA)
     run_ddl(database, PICKUP_RECEIPT_SCHEMA)
+    run_ddl(database, AREA_RECEIPT_SCHEMA)
     columns = table_columns(database, Progress.__tablename__)
     if "loot_count" not in columns:
         add_column(database, Progress.loot_count)
@@ -199,6 +214,47 @@ def record_pickup_receipt(database, role_id, pickup_mission_id, object_id, defin
         index_elements=["character_id", "pickup_mission_id", "object_id"],
         set_={"definition": definition},
         where=PickupReceipt.definition != definition,
+    )
+    return execute(database, statement).rowcount == 1
+
+
+def area_receipts(database, role_id, area_mission_id):
+    """Read distinct area confirmations for a client's local quest step.
+
+    Args:
+        database: Transaction containing current mission evidence.
+        role_id: Character whose evidence is checked.
+        area_mission_id: Configured client prerequisite ID.
+
+    Returns:
+        Recorded target indices and their verified definitions.
+    """
+    statement = select(AreaReceipt.target_index, AreaReceipt.definition).where(
+        AreaReceipt.character_id == role_id, AreaReceipt.area_mission_id == area_mission_id
+    )
+    return dict(execute(database, statement).fetchall())
+
+
+def record_area_receipt(database, role_id, area_mission_id, target_index, definition):
+    """Record one verified area without crediting its duplicate.
+
+    Args:
+        database: Transaction validating the character's interaction.
+        role_id: Character that performed the local action.
+        area_mission_id: Configured client prerequisite ID.
+        target_index: Explicit area target slot.
+        definition: Complete current prerequisite identity.
+
+    Returns:
+        Whether a new area receipt was saved for this definition.
+    """
+    row = upsert(database, AreaReceipt).values(
+        character_id=role_id, area_mission_id=area_mission_id, target_index=target_index, definition=definition
+    )
+    statement = row.on_conflict_do_update(
+        index_elements=["character_id", "area_mission_id", "target_index"],
+        set_={"definition": definition},
+        where=AreaReceipt.definition != definition,
     )
     return execute(database, statement).rowcount == 1
 

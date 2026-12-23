@@ -451,6 +451,7 @@ from pwm.game.global_missions import (
     MissionArea,
     MissionProfile,
     PickupAttempt,
+    area_interaction,
     choice_interaction,
     current_copy_event,
     interaction_mission_id,
@@ -466,6 +467,7 @@ from pwm.game.global_missions import (
     pickup_interaction,
     register_copy_route,
     requested_mission_id,
+    validate_area_scene,
     validate_arrival_defeat,
     validate_arrival_scene,
     validate_arrival_walk,
@@ -11406,6 +11408,52 @@ class GameHandler(BaseRequestHandler):
         )
         self.publish_mission_turn_in(quest, result)
 
+    def confirm_mission_area(self, quest, target_index):
+        """Record one explicit area visit by the current role in its public map.
+
+        Args:
+            quest: Server quest owning the local area step.
+            target_index: Requested area in the ordered prerequisite.
+        """
+        prerequisite = quest.area_prerequisite
+        if (
+            not self.scene_acknowledged
+            or self.role_selection_pending
+            or self.role_id is None
+            or self.scene.class_id != prerequisite.scene_class
+            or not 0 <= target_index < len(prerequisite.areas)
+            or self.practice_aircraft is not None
+            or self.airbus_ride is not None
+            or self.copy_mount is not None
+            or self.server.active_handler(self.account, self.role_id) is not self
+        ):
+            return diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
+        scene = self.scene
+        area = prerequisite.areas[target_index]
+        with self.server.world.transaction(write=True) as database:
+            role = owned_role(database, self.account.id, self.role_id)
+            if (
+                not self.server.public_walk_contact(database, role, quest, scene, area, inclusive=False)
+                or tuple(role[axis] for axis in "xyz") != self.position
+                or not self.server.permits_room_action(database, role, scene)
+                or mission_stage(database, self.role_id, quest.mission_id) is not None
+                or self.account.game_socket is not self.request
+            ):
+                return diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
+            recorded = mission_store.record_area_receipt(
+                database, self.role_id, prerequisite.area_mission_id, target_index, quest.area_definition()
+            )
+        if recorded:
+            record(
+                "game_mission_area_confirmed",
+                role_id=self.role_id,
+                mission_id=prerequisite.area_mission_id,
+                target_index=target_index,
+            )
+            diagnose_request(self.server, MISSION_STATE_REQUEST, accepted_transition="area_confirmed")
+        else:
+            diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
+
     def complete_mission_interaction(self, payload):
         """Advance a copy event or complete an active objective at its interaction point.
 
@@ -11415,6 +11463,14 @@ class GameHandler(BaseRequestHandler):
         Args:
             payload: Protobuf state request identifying the completed objective.
         """
+        area_quests = getattr(self.server, "area_quests", {})
+        if area_quests and (visit := area_interaction(payload)) is not None:
+            if (owner := area_quests.get(visit[0])) is not None:
+                try:
+                    self.confirm_mission_area(owner, visit[1])
+                except storage_errors.Error as error:
+                    record("game_mission_area_failed", role_id=self.role_id, reason=type(error).__name__)
+                return
         pickup_quests = getattr(self.server, "pickup_quests", {})
         if pickup_quests and (local_pickup := pickup_interaction(payload)) is not None:
             pickup_id, target_index, state = local_pickup
@@ -14925,6 +14981,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if issue := global_jump.landing_issue(profile.jump_landing, self.missions, self.scene_players):
                 raise ValueError(f"Scene {profile.class_id} jump landing: {issue}")
         self.choice_quests = {}
+        self.area_quests = {}
         self.pickup_quests = {}
         self.arrival_quests = {}
         self.arrival_walk_quests = {}
@@ -14957,6 +15014,18 @@ class GlobalGameServer(ThreadingTCPServer):
                 ):
                     raise ValueError(f"Mission {quest.mission_id}: a local choice requires its public dialogue NPC")
                 self.choice_quests[quest.mission_id] = quest
+            if quest.area_prerequisite is not None:
+                validate_area_scene(quest, self.scenes)
+                prerequisite = quest.area_prerequisite
+                if (
+                    prerequisite.scene_class in admission_counts.keys() | copy_destinations | self.visit_maps
+                    or home_scene is not None
+                    and prerequisite.scene_class == home_scene.class_id
+                    or self.wedding_route is not None
+                    and self.scenes[prerequisite.scene_class] is self.wedding_route[1]
+                ):
+                    raise ValueError("An area prerequisite cannot use a restricted scene")
+                self.area_quests[prerequisite.area_mission_id] = quest
             if quest.pickup_prerequisite is not None:
                 validate_pickup_scene(quest, self.scenes)
                 self.pickup_quests[quest.pickup_prerequisite.pickup_mission_id] = quest
@@ -19702,7 +19771,7 @@ class GlobalGameServer(ThreadingTCPServer):
             role = owned_role(database, account_id, role_id)
             if role is None:
                 return None
-            if not quest.pickup_met(database, role_id):
+            if not quest.pickup_met(database, role_id) or not quest.area_met(database, role_id):
                 return None
             if quest.choice is not None and commit:
                 if not self.choice_contact_reached(

@@ -127,3 +127,15 @@ def test_returning_journey_precedes_one_way_public_delivery():
     state = ("local", 1, 41, (0.0, 0.0, 0.0), 10, "0:0")
     selected, _ = acceptance_starts.next_continuation(state, by_parent, missions, pending, considered)
     assert (selected, pending) == (journey, [public])
+
+
+def test_last_private_step_can_return_to_a_deferred_public_delivery():
+    """Stay for private tasks and use the registered exit before resuming the public branch."""
+    public = replace(profile(11, public_transfer=True, speak=True), scene_class=45)
+    private = replace(profile(12, npc=False), scene_class=146, turn_in_npc=None)
+    resume = acceptance_starts.exit_for_pending_branch
+    assert resume(146, 41, [public], [])
+    assert not resume(146, 41, [public], [private])
+    assert not resume(146, 41, [public, private], [])
+    assert not resume(146, 42, [public], [])
+    assert not resume(146, 41, [], [])

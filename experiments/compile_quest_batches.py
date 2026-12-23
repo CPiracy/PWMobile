@@ -155,6 +155,12 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
         offer_action(goal, offer)
         return offer
     if goal.kind == "survey":
+        if pair == (2, 5):
+            if independent or conditions.keys() != {"automatic_from"} or not private_walk_shape(row, automatic=True):
+                raise ValueError("unverified_private_survey")
+            offer = Offer(turn_in_on_move=True, reach_point="target", **conditions)
+            offer_action(goal, offer)
+            return offer
         if independent or pair != (2, 7) or not conditions.get("pickup_counts"):
             raise ValueError("unverified_survey")
         destination = survey_destination(row)
@@ -355,6 +361,8 @@ def walk(scene, mission, start, kind, *, source=None, defeat_targets=()):
         visits.append((mission.copy_scene.entry_area, False))
     if kind in ("reach", "speak", "inspect"):
         visits.append((mission.action, kind == "reach"))
+    elif kind == "survey" and mission.turn_in_on_move:
+        visits.append((mission.action, True))
     visits.extend((MissionArea(actor.position, 0.5), False) for actor in defeat_targets)
     if mission.turn_in_npc:
         visits.append((mission.turn_in_npc.area, False))

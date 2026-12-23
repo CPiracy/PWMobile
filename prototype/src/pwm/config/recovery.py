@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from pwm.config.mission_catalog import localized_rows
+from pwm.config.mission_catalog import localized_rows, private_arrival_point
 from pwm.events import record
 from pwm.game.navigation import wire_height, wire_interval
 
@@ -105,6 +105,9 @@ def inspect_point(scene, source, *, catalog):
 def resolve_recovery_points(root, scenes, *, report_recovery=False):
     """Prefer usable mounted coordinates to an explicitly configured fallback.
 
+    A mission may enter a private map below an isolated platform. Apply
+    the private entry projection limit before selecting its recovery point.
+
     Args:
         root: Optional mounted resource root.
         scenes: Loaded public scenes and private templates in profile order.
@@ -136,6 +139,8 @@ def resolve_recovery_points(root, scenes, *, report_recovery=False):
                     except ValueError:
                         catalog_error = "Invalid Safe coordinate"
                         continue
+                    if scene.arrival_only and fallback is not None:
+                        point = private_arrival_point(scene.ground, point, scene.class_id)
                 else:
                     point = fallback
                 report = inspect_point(scene, point, catalog=catalog)

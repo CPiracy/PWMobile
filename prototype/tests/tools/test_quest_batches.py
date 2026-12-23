@@ -478,3 +478,73 @@ def test_travel_with_reporter_requires_one_manual_intercity_talk(direct):
         changed = row | conflict
         route = resolve_routes(graph, {21: changed}, policy, {20})[21]
         assert not route.fields.get("public_transfer")
+
+
+def test_automatic_private_survey_requires_a_single_plain_followup(direct):
+    """Infer a one-point survey only from a plain automatic private walk."""
+    goal = Goal(ids=[890], kind="survey", pay="local", radius=0.5)
+    fields = direct | {
+        f"{prefix}{suffix}": "-1"
+        for prefix in ("Acept", "Comit")
+        for suffix in ("NpcDataID", "NpcSceneID", "PosX", "PosY", "PosZ")
+    }
+    fields.update(AutoAccept="1", AutoComit="1", IsCanAbandon="0", TarNpcDataID0="-1")
+    route = {"automatic_from": [{"mission_id": 889, "column": "NextMisID0"}]}
+    offer = infer_offer(goal, (2, 5), fields, independent=False, conditions=route)
+    assert offer.turn_in_on_move and not offer.accept_in_arrival and offer.automatic_from[0].mission_id == 889
+    assert offer_action(goal, offer) == {"reach": {"point": "target", "radius": 0.5, "requires_interaction": False}}
+    for edit in (
+        {"AutoAccept": "0"},
+        {"AutoComit": "0"},
+        {"AutoAcceptTrigerType": "3"},
+        {"IsCanAbandon": "1"},
+        {"EventTriggerID": "890"},
+        {"ScriptID": "77"},
+        {"LogicID1": "8"},
+        {"ComitNpcSceneID": "40"},
+        {"AceptPosX": "0"},
+        {"TarNpcDataID0": "42"},
+        {"TarNpcSceneID0": "-1"},
+        {"TarPosIsFly0": "1"},
+    ):
+        with pytest.raises(ValueError):
+            infer_offer(goal, (2, 5), fields | edit, independent=False, conditions=route)
+    for bad_route in (
+        {},
+        {"automatic_from": [{"mission_id": 889, "column": "NextMisID1"}]},
+        {"automatic_from": [{"mission_id": 889, "column": "NextMisID0"}, {"mission_id": 888, "column": "NextMisID0"}]},
+        route | {"client_steps": [888]},
+    ):
+        with pytest.raises(ValueError):
+            infer_offer(goal, (2, 5), fields, independent=False, conditions=bad_route)
+    with pytest.raises(ValueError):
+        infer_offer(goal, (2, 5), fields, independent=True, conditions=route)
+
+
+def test_private_survey_walk_checks_movement_and_records_endpoint(monkeypatch):
+    """Do not treat an automatic survey as a free reward at its predecessor."""
+    from types import SimpleNamespace
+
+    import compile_quest_batches as batch
+
+    point = batch.MissionArea((3.0, 2.0, 5.0), 0.5)
+    mission = SimpleNamespace(
+        npc=None,
+        turn_in_npc=None,
+        action=point,
+        visit_before_speech=None,
+        copy_scene=None,
+        pickup_prerequisite=None,
+        turn_in_on_move=True,
+    )
+    calls = []
+
+    def plan(scene, start, area, *, require_step=False, pickup=False):
+        """Return the survey point only after requiring an actual movement."""
+        calls.append((start, area, require_step, pickup))
+        return [point.position]
+
+    monkeypatch.setattr(batch, "route_to", plan)
+    start = (0.0, 2.0, 0.0)
+    assert batch.walk(None, mission, start, "survey") == point.position
+    assert calls == [(start, point, True, False)]

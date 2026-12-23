@@ -61,6 +61,12 @@ accept_in_arrival = true
 [conditions.204]
 accept_in_arrival = true
 
+[conditions.209]
+accept_in_arrival = true
+
+[conditions.211]
+accept_in_arrival = true
+
 [conditions.216]
 accept_in_arrival = true
 
@@ -99,11 +105,12 @@ defeat_targets = [21003231]
 # Read each target's displayed count from all mounted locales. A local
 # list of distinct counts is allowed only if the counters are absent.
 [pickups]
-# The next two manual departures require all three distinct pickups and a
+# The next three manual departures require all three distinct pickups and a
 # confirmed private arrival. A same-ID event denotes the arrival in this world.
 # Keep the journey atomic until the destination acknowledges the transfer.
 278 = "cdn"
 699 = "cdn"
+900 = "cdn"
 277 = "cdn"
 328 = "cdn"
 3268 = "cdn"
@@ -116,6 +123,13 @@ defeat_targets = [21003231]
 [pickup_actions.3297]
 action_id = 20
 object_ids = [273, 274, 275]
+
+# These objects have the same two-second action and an explicitly reviewed
+# default visual effect present from spawn. No action effect or sound is implied.
+[pickup_actions.900]
+action_id = 20
+object_ids = [95, 96, 97]
+default_effect_id = 2279
 
 # Explicitly reviewed ordinary defeats and three first defeat-drop counters.
 # Every candidate still requires a checked target, grounded contacts and an active predecessor.

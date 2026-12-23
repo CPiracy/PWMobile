@@ -452,6 +452,86 @@ def private_arrival_point(ground, entry, scene_id):
     return ground.resolve_entry((x, min(heights), z))
 
 
+def survey_destination(row):
+    """Find a private destination referenced by a pickup departure area.
+
+    Args:
+        row: Combined numeric objective, contact and trigger fields.
+
+    Returns:
+        The distinct scene ID for a single manual, grounded departure, or None.
+    """
+    destination = int(row["TarNpcSceneID0"])
+    source = int(row["AceptNpcSceneID"])
+    if (
+        source <= 0
+        or destination <= 0
+        or destination == source
+        or row["AutoAccept"] != "0"
+        or row["AutoAcceptTrigerType"] not in ("0", "1")
+        or row["AutoComit"] != "1"
+        or any(int(row[field]) > 0 for field in ("LogicID1", "LogicID2", "ScriptID"))
+        or any(int(row[field]) for field in ("AceptIsFly", "ComitIsFly", "TarPosIsFly0"))
+        or any(
+            int(row[field]) != -1 for field in ("AceptNpcDataID", "TarNpcDataID0", "ComitNpcDataID", "ComitNpcSceneID")
+        )
+        or any(float(row[f"ComitPos{axis}"]) != -1 for axis in "XYZ")
+        or any(float(row[f"AceptPos{axis}"]) != float(row[f"TarPos{axis}0"]) for axis in "XYZ")
+    ):
+        return None
+    return destination
+
+
+def private_departure_point(root, key, source, destination, ground):
+    """Use the exact mounted survey area as an explicitly selected copy entry.
+
+    The private copy must be sourced from the departure city and the
+    mounted mission must name the same position in both scenes. Require
+    a supported, unconditional floor without correcting its coordinates.
+
+    Args:
+        root: Mounted numeric resource directory.
+        key: Mission ID explicitly selected for the copy entry.
+        source: Public departure scene ID.
+        destination: Private destination scene ID.
+        ground: Destination navigation grid.
+
+    Returns:
+        Original mounted departure position in destination coordinates.
+
+    Raises:
+        ValueError: Mission, source scene, copy or entry floor is incompatible.
+    """
+    fields = (
+        "MisType",
+        "LogicType",
+        "IsClientMis",
+        "LogicID1",
+        "LogicID2",
+        "ScriptID",
+        "AutoAccept",
+        "AutoAcceptTrigerType",
+        "AutoComit",
+    )
+    mission = localized_rows(root, "MisBase", {key}, fields, canonical_integers=True)[key]
+    placement = read_mission_contacts(root, {key})[key]
+    scene = localized_rows(root, "SceneClass", {destination}, ("Type", "CopySceneID", "SourceSceneClass"))[destination]
+    if (
+        (mission["MisType"], mission["LogicType"], mission["IsClientMis"]) != ("2", "7", "0")
+        or survey_destination(mission | placement) != destination
+        or int(placement["AceptNpcSceneID"]) != source
+        or int(scene["Type"]) != 2
+        or int(scene["CopySceneID"]) <= 0
+        or int(scene["SourceSceneClass"]) != source
+    ):
+        raise ValueError(f"Incompatible survey entry for mission {key}")
+    point = tuple(float(placement[f"TarPos{axis}0"]) for axis in "XYZ")
+    if not ground.on_surface(point):
+        raise ValueError(f"Unverified mounted survey entry for mission {key}")
+    ground.resolve_entry(point)
+    return point
+
+
 def predecessor_links(catalog, keys):
     """Index all direct incoming links for the selected mission IDs.
 

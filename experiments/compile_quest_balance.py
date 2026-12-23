@@ -279,6 +279,17 @@ def offer_action(goal, offer=None):
             - {"arrival_report", "automatic_from", "reach_point", "script_id", "correct_contact_height"}
         ):
             raise ValueError("Unsupported private arrival report")
+    if offer and offer.turn_in_on_move and goal.kind == "survey":
+        if (
+            parameters != {"radius"}
+            or not goal.radius
+            or offer.reach_point != "target"
+            or len(offer.automatic_from or ()) != 1
+            or offer.automatic_from[0].column != "NextMisID0"
+            or offer.model_fields_set - {"turn_in_on_move", "automatic_from", "reach_point"}
+        ):
+            raise ValueError("An automatic private survey requires one mounted target")
+        return {"reach": {"point": "target", "radius": goal.radius, "requires_interaction": False}}
     if offer and (offer.target_height is not None or offer.turn_in_on_move):
         if not (
             offer.turn_in_on_move

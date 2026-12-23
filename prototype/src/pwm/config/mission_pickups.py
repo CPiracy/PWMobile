@@ -13,6 +13,7 @@ from pwm.config.mission_catalog import (
     read_mission_links,
     unconditional_predecessors,
 )
+from pwm.config.profile_fields import Id
 from pwm.config.quests import DistinctIds
 
 _MISSION_FIELDS = (
@@ -57,6 +58,7 @@ class PickupAction(Model):
 
     action_id: Literal[20]
     object_ids: Annotated[DistinctIds, Field(min_length=1)]
+    default_effect_id: Id | None = None
 
 
 def pickup_prerequisite(mission_id, counts, mission, placement, objects, *, action=None, automatic=False):
@@ -248,16 +250,32 @@ def load_pickup_prerequisites(root, counts, *, actions=None, predecessors=None):
         required[key] = mounted.get(key, fallback)
     rows = localized_rows(root, "PickItems", None, _OBJECT_FIELDS)
     if actions:
-        action_objects = {object_id for action in actions.values() for object_id in action.object_ids}
+        markers = {
+            object_id: action.default_effect_id for action in actions.values() for object_id in action.object_ids
+        }
         presentation = localized_rows(
-            root, "PickItems", action_objects, ("EffectId", "SoundId", "DefaultEffectId", "DelayDestoryTime")
+            root, "PickItems", markers.keys(), ("EffectId", "SoundId", "DefaultEffectId", "DelayDestoryTime")
         )
         if any(
-            any(int(row[field]) > 0 for field in ("EffectId", "SoundId", "DefaultEffectId"))
+            any(int(row[field]) > 0 for field in ("EffectId", "SoundId"))
             or not -math.inf < float(row["DelayDestoryTime"]) <= 0
             for row in presentation.values()
         ):
             raise ValueError("A local pickup action must not omit effects, sounds or delayed destruction")
+        if any(
+            (
+                int(row["DefaultEffectId"]) != markers[key]
+                if markers[key] is not None
+                else int(row["DefaultEffectId"]) > 0
+            )
+            for key, row in presentation.items()
+        ):
+            raise ValueError("A local pickup action requires its exact mounted passive effect")
+        marked = {key for key, marker in markers.items() if marker is not None}
+        if marked:
+            offsets = localized_rows(root, "PickItems", marked, ("DefaultEffectYPos",))
+            if any(float(row["DefaultEffectYPos"]) != 0 for row in offsets.values()):
+                raise ValueError("A local pickup action requires a passive effect without a vertical offset")
     objects = {key: {} for key in ids}
     for object_id, row in rows.items():
         for key in ids.intersection((int(row["MissionID"]), int(row["TriggerMisId"]))):

@@ -296,3 +296,131 @@ def test_private_arrival_refuses_ambiguous_ground_correction(copy_tables):
     }
     with pytest.raises(ValueError):
         copy_scene_profile(copy_tables, layout)
+
+
+def departure_catalog(root, *, problem=None):
+    """Provide one manual pickup departure with a matching private target point.
+
+    Args:
+        root: Synthetic copy catalog.
+        problem: Optional conflicting mounted field or layout.
+    """
+    import csv
+
+    base = dict(
+        Id=42,
+        MisType=2,
+        LogicType=7,
+        IsClientMis=0,
+        LogicID1=-1,
+        LogicID2=-1,
+        ScriptID=-1,
+        AutoAccept=0,
+        AutoAcceptTrigerType=1,
+        AutoComit=1,
+    )
+    row = dict(
+        Id=42,
+        AceptNpcSceneID=17,
+        AceptNpcDataID=-1,
+        AceptPosX=0.75,
+        AceptPosY=2.4 if problem != "off_ground" else 4.0,
+        AceptPosZ=0.25,
+        AceptIsFly=0,
+        ComitNpcSceneID=-1,
+        ComitNpcDataID=-1,
+        ComitPosX=-1,
+        ComitPosY=-1,
+        ComitPosZ=-1,
+        ComitIsFly=0,
+        TarNpcSceneID0=19,
+        TarNpcDataID0=-1,
+        TarPosX0=0.75,
+        TarPosY0=2.4 if problem != "off_ground" else 4.0,
+        TarPosZ0=0.25,
+        TarPosIsFly0=0,
+    )
+    conflicts = {
+        "different_xyz": ("TarPosX0", 0.25),
+        "different_source": ("AceptNpcSceneID", 18),
+        "different_destination": ("TarNpcSceneID0", 18),
+        "npc_target": ("TarNpcDataID0", 761),
+        "flying": ("TarPosIsFly0", 1),
+    }
+    if problem in conflicts:
+        field, value = conflicts[problem]
+        row[field] = value
+    if problem == "automatic":
+        base["AutoAccept"] = 1
+    elif problem == "scripted":
+        base["ScriptID"] = 7
+    elif problem == "wrong_type":
+        base["LogicType"] = 5
+    for table in root.rglob("SceneClass_JD.txt"):
+        table.write_text(table.read_text().replace("\t2.4\t", "\t-100\t"))
+        for name, record in (("MisBase", base), ("MisDictionary", row)):
+            with table.with_name(f"{name}_JD.txt").open("w", newline="") as stream:
+                writer = csv.DictWriter(stream, record.keys(), delimiter="\t")
+                writer.writeheader()
+                writer.writerow(record)
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [
+        None,
+        "different_xyz",
+        "different_source",
+        "different_destination",
+        "npc_target",
+        "flying",
+        "automatic",
+        "scripted",
+        "wrong_type",
+        "off_ground",
+        "shared_layout",
+    ],
+)
+def test_prepare_entry_from_exact_mounted_survey(copy_tables, problem):
+    """Allow an authored departure point without loosening the generic mounted entry.
+
+    Args:
+        copy_tables: Synthetic copy with grounded terrain.
+        problem: Optional conflicting departure data.
+    """
+    from prepare_mounted_copy_scene import copy_scene_profile
+
+    from pwm.config.mission_catalog import read_mission_contacts
+    from pwm.config.mission_rules import validate_mounted_arrival
+
+    departure_catalog(copy_tables, problem=problem)
+    layout = {
+        "class_id": 19,
+        "exit_to": 17,
+        "move_speed": 3.6,
+        "arrival_only": True,
+        "return_to_source": problem != "shared_layout",
+        "entry_mission_id": 42,
+    }
+    if problem:
+        with pytest.raises(ValueError):
+            copy_scene_profile(copy_tables, layout)
+        return
+    with pytest.raises(ValueError):
+        copy_scene_profile(copy_tables, {key: value for key, value in layout.items() if key != "entry_mission_id"})
+    profile = copy_scene_profile(copy_tables, layout)
+    scene = parse_scene(profile)
+    assert tuple(scene.spawn) == (0.75, 2.4, 0.25)
+    assert scene.safe_point_fallback == tuple(scene.spawn)
+    placement = read_mission_contacts(copy_tables, {42})[42]
+    validate_mounted_arrival(copy_tables, 42, placement, {19: scene}, 17, 19, pickup_departure=True)
+    with pytest.raises(ValueError):
+        validate_mounted_arrival(copy_tables, 42, placement, {19: scene}, 17, 19)
+    wrong = parse_scene(profile | {"spawn": [0.25, 2.4, 0.25]})
+    with pytest.raises(ValueError):
+        validate_mounted_arrival(copy_tables, 42, placement, {19: wrong}, 17, 19, pickup_departure=True)
+
+    for path in copy_tables.rglob("SceneClass_JD.txt"):
+        path.write_text(path.read_text().replace("	0.25	-100	0.25", "	0.75	2.4	0.25"))
+        path.with_name("MisBase_JD.txt").unlink()
+    validate_mounted_arrival(copy_tables, 42, placement, {19: scene}, 17, 19, pickup_departure=True)

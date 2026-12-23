@@ -13,10 +13,12 @@ from pwm.config.mission_catalog import (
     localized_rows,
     predecessor_links,
     private_arrival_point,
+    private_departure_point,
     profession_column,
     read_mission_contacts,
     read_mission_links,
     read_mission_server_rows,
+    survey_destination,
     unconditional_predecessors,
 )
 from pwm.config.mission_choices import mounted_choice_routes
@@ -914,6 +916,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         arrival_defeat = rule.turn_in_on_defeat
         arrival_report = rule.arrival_report
         arrival_continuation = arrival_walk or arrival_defeat or arrival_report
+        plain_auto_walk = arrival_walk and automatic and not rule.script_id and not rule.event_id
         if rule.accept_in_arrival:
             if (
                 not arrival_walk
@@ -931,6 +934,29 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
                 or not private_walk_shape(row | placement | triggers[key])
             ):
                 raise ValueError(f"Incompatible private walk for mission {key}")
+            validate_walk_source(root, key, resolved[parents[0]], placement, rule)
+        if plain_auto_walk:
+            if (
+                not isinstance(rule.action, ReachAction)
+                or rule.action.reach.point != "target"
+                or rule.action.reach.target_height is not None
+                or len(parents) != 1
+                or rule.mission_id != key
+                or len(rule.automatic_from or ()) != 1
+                or rule.automatic_from[0].mission_id != parents[0]
+                or rule.automatic_from[0].column != "NextMisID0"
+                or rule.client_steps
+                or rule.local_parents
+                or rule.client_accept
+                or rule.branch
+                or rule.choice_prerequisite
+                or rule.turn_in_trigger
+                or rule.pickup_counts
+                or rule.excluded_missions
+                or not resolved[parents[0]].get("turn_in_on_move")
+                or not private_walk_shape(row | placement | triggers[key], automatic=True)
+            ):
+                raise ValueError(f"Incompatible automatic private survey for mission {key}")
             validate_walk_source(root, key, resolved[parents[0]], placement, rule)
         if arrival_defeat:
             supported_types = ((2, 2),)
@@ -1118,7 +1144,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             ):
                 raise ValueError(f"Training ride {key} requires one inherited scene and no mounted contact")
             (city,) = parent_scenes
-        elif rule.accept_in_arrival:
+        elif rule.accept_in_arrival or plain_auto_walk:
             city = int(placement["TarNpcSceneID0"])
         else:
             city = int(
@@ -2195,18 +2221,23 @@ def bind_underwater_copy(key, rule, placement, scenes, professions):
     return rule.model_copy(update={"action": action, "return_point": "giver"})
 
 
-def private_walk_shape(row):
-    """Recognize a manual, contactless walk with a single grounded target.
+def private_walk_shape(row, *, automatic=False):
+    """Recognize a contactless private walk with a single grounded target.
 
     Args:
         row: Merged mounted mission, placement and trigger fields.
+        automatic: Require a plain automatic follow-up without independent scripts or events.
 
     Returns:
         Whether the objective has no competing acceptance, report or secondary action.
     """
     target = tuple(float(row[f"TarPos{axis}0"]) for axis in "XYZ")
     return (
-        row["AutoAccept"] == "0"
+        row["AutoAccept"] == str(int(automatic))
+        and (
+            not automatic
+            or (row["IsCanAbandon"] == "0" and all(int(row[field]) <= 0 for field in ("ScriptID", "EventTriggerID")))
+        )
         and row["AutoAcceptTrigerType"] == "1"
         and row["AutoComit"] == "1"
         and int(row["TarNpcSceneID0"]) > 0
@@ -2253,42 +2284,14 @@ def validate_walk_source(root, key, parent, placement, rule):
     raise ValueError(f"Missing private walk controller or predecessor for mission {key}")
 
 
-def survey_destination(row):
-    """Find a private destination referenced by a pickup departure area.
-
-    Args:
-        row: Combined numeric objective, contact and trigger fields.
-
-    Returns:
-        The distinct scene ID for a single manual, grounded departure, or None.
-    """
-    destination = int(row["TarNpcSceneID0"])
-    source = int(row["AceptNpcSceneID"])
-    if (
-        source <= 0
-        or destination <= 0
-        or destination == source
-        or row["AutoAccept"] != "0"
-        or row["AutoAcceptTrigerType"] not in ("0", "1")
-        or row["AutoComit"] != "1"
-        or any(int(row[field]) > 0 for field in ("LogicID1", "LogicID2", "ScriptID"))
-        or any(int(row[field]) for field in ("AceptIsFly", "ComitIsFly", "TarPosIsFly0"))
-        or any(
-            int(row[field]) != -1 for field in ("AceptNpcDataID", "TarNpcDataID0", "ComitNpcDataID", "ComitNpcSceneID")
-        )
-        or any(float(row[f"ComitPos{axis}"]) != -1 for axis in "XYZ")
-        or any(float(row[f"AceptPos{axis}"]) != float(row[f"TarPos{axis}0"]) for axis in "XYZ")
-    ):
-        return None
-    return destination
-
-
 def validate_mounted_arrival(root, key, placement, scenes, city, destination_id, *, pickup_departure=False):
     """Check a shared travel destination against its mounted source and scene entry.
 
     The source NPC can also appear in the delivery columns for an automatic
     turn-in. Its original location must agree with the acceptance contact.
     The destination's scene entry is authoritative for a map arrival objective.
+    An explicitly placed pickup departure may instead use its matching mounted
+    target coordinates in the destination.
 
     Args:
         root: Mounted resource directory.
@@ -2326,7 +2329,15 @@ def validate_mounted_arrival(root, key, placement, scenes, city, destination_id,
     )[destination_id]
     entry = tuple(float(row[f"Entry_{axis}"]) for axis in "xyz")
     if pickup_departure and destination and destination.ground is not None:
-        entry = private_arrival_point(destination.ground, entry, destination_id)
+        if tuple(destination.spawn) == source_position:
+            try:
+                entry = private_arrival_point(destination.ground, entry, destination_id)
+            except ValueError:
+                entry = None
+            if entry != source_position:
+                entry = private_departure_point(root, key, city, destination_id, destination.ground)
+        else:
+            entry = private_arrival_point(destination.ground, entry, destination_id)
     if (
         int(row["Type"]) != 2
         or int(row["CopySceneID"]) <= 0

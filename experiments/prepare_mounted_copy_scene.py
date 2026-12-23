@@ -10,7 +10,7 @@ import tomlkit
 from pydantic import Field, TypeAdapter
 
 from pwm.config.base import Model, read_profile_document
-from pwm.config.mission_catalog import localized_rows, private_arrival_point
+from pwm.config.mission_catalog import localized_rows, private_arrival_point, private_departure_point
 from pwm.config.profile_fields import Distance, Id, Point
 from pwm.config.scenes import Portal
 from pwm.game.global_game import parse_scene
@@ -53,6 +53,7 @@ class ArrivalLayout(Model):
     move_speed: Distance
     arrival_only: Literal[True]
     return_to_source: bool = False
+    entry_mission_id: Id | None = None
     mission_portal: list[Portal] = Field(default_factory=list)
 
 
@@ -87,7 +88,13 @@ def copy_scene_profile(root, layout):
     ground = PoleGrid(poles.read_bytes())
     entry = [float(row[f"Entry_{axis}"]) for axis in "xyz"]
     if is_arrival:
-        if layout.return_to_source:
+        if layout.entry_mission_id is not None:
+            if not layout.return_to_source:
+                raise ValueError("A survey entry requires the copy's public source")
+            entry = list(
+                private_departure_point(root, layout.entry_mission_id, layout.exit_to, layout.class_id, ground)
+            )
+        elif layout.return_to_source:
             entry = list(private_arrival_point(ground, entry, layout.class_id))
         profile = dict(
             class_id=layout.class_id,
@@ -98,6 +105,8 @@ def copy_scene_profile(root, layout):
             move_speed=layout.move_speed,
             arrival_only=True,
         )
+        if layout.entry_mission_id is not None:
+            profile["safe_point_fallback"] = entry
         if layout.mission_portal:
             profile["mission_portal"] = [portal.model_dump(exclude_none=True) for portal in layout.mission_portal]
         scene = parse_scene(profile, grids={poles: ground})

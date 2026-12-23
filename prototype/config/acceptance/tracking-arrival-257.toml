@@ -1,0 +1,8 @@
+# This local journey starts at its exact mounted departure point.
+# The shared city template's recorded entry is outside the navigation grid's supported height.
+class_id = 257
+exit_to = 38
+move_speed = 3.6
+arrival_only = true
+return_to_source = true
+entry_mission_id = 208

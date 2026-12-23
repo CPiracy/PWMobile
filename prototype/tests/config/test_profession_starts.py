@@ -3085,3 +3085,87 @@ action = {{reach = {{point = "delivery", radius = {radius}, requires_interaction
     assert quest.arrival_report and not quest.turn_in_on_move
     assert quest.turn_in_npc.data_id == 39
     assert quest.action.radius == radius
+
+
+@pytest.mark.parametrize("problem", [None, "other_parent", "contact", "abandon", "target_actor"])
+def test_plain_automatic_survey_requires_its_private_walking_parent(arrival_walk_world, tmp_path, problem):
+    """Retain the previous walk and accept only its mounted automatic survey in the same scene."""
+    from pwm.game.global_missions import parse_missions
+
+    world = arrival_walk_world
+    add_synthetic_continuation(tmp_path, 7108, 7109, 901019, 902019, 5, 2.5, target_scene_id=910, target_npc_id=-1)
+    for base in tmp_path.rglob("MisBase_JD.txt"):
+        locations = base.with_name("MisDictionary_JD.txt")
+        for path, updates in (
+            (
+                base,
+                {
+                    "ScriptID": -1,
+                    "EventTriggerID": -1,
+                    "AutoAccept": 1,
+                    "AutoComit": 1,
+                    "IsCanAbandon": int(problem == "abandon"),
+                },
+            ),
+            (
+                locations,
+                {
+                    f"{prefix}{suffix}": -1
+                    for prefix in ("Acept", "Comit")
+                    for suffix in ("NpcDataID", "NpcSceneID", "PosX", "PosY", "PosZ")
+                }
+                | {
+                    "TarNpcDataID0": 39 if problem == "target_actor" else -1,
+                    **({"ComitNpcSceneID": 910} if problem == "contact" else {}),
+                },
+            ),
+        ):
+            header, *data = [line.split("\t") for line in path.read_text().splitlines()]
+            row = next(row for row in data if row[0] == "7109")
+            for field, value in updates.items():
+                row[header.index(field)] = str(value)
+            path.write_text("\n".join("\t".join(row) for row in [header, *data]) + "\n")
+    world.game_mission_rules = tmp_path / "survey-rules.json"
+    world.game_mission_rules.write_text(
+        json.dumps(
+            [
+                {
+                    "mission_id": 7107,
+                    "limit_id": 901017,
+                    "logic_id": 902017,
+                    "script_id": 701,
+                    "action": {"arrival_scene": 910},
+                },
+                {
+                    "mission_id": 7108,
+                    "limit_id": 901018,
+                    "logic_id": 902018,
+                    "script_id": 701,
+                    "automatic_from": [{"mission_id": 7107, "column": "NextMisID0"}],
+                    "turn_in_on_move": True,
+                    "action": {
+                        "reach": {"point": "target", "radius": 0.2, "requires_interaction": False, "target_height": 2.5}
+                    },
+                },
+                {
+                    "mission_id": 7109,
+                    "limit_id": 901019,
+                    "logic_id": 902019,
+                    "turn_in_on_move": True,
+                    "automatic_from": [
+                        {"mission_id": 7107 if problem == "other_parent" else 7108, "column": "NextMisID0"}
+                    ],
+                    "action": {"reach": {"point": "target", "radius": 0.2, "requires_interaction": False}},
+                },
+            ]
+        )
+    )
+    if problem:
+        with pytest.raises(ValueError):
+            game_options(world)
+        return
+    missions = parse_missions(game_options(world)[1]["quest"])
+    assert missions[7108].auto_accept_next == 7109
+    survey = missions[7109]
+    assert survey.prerequisites == (7108,) and survey.scene_class == 910
+    assert survey.turn_in_on_move and not survey.accept_in_arrival and survey.turn_in_npc is None

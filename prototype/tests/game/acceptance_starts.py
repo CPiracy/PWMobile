@@ -105,6 +105,22 @@ def continuation_choices(choices, profession, automatic):
     return eligible, denied
 
 
+def exit_for_pending_branch(current, exit_to, pending, children):
+    """Choose a private exit only after all local continuation steps are done.
+
+    Args:
+        current: Private map where the last objective was completed.
+        exit_to: Registered public destination of the leave operation.
+        pending: Previously deferred eligible missions of this character.
+        children: Known follow-ups of the mission just delivered.
+
+    Returns:
+        Whether a pending branch requires a return through this exit.
+    """
+    sources = {mission.copy_source_scene_class for mission in (*pending, *children)}
+    return current not in sources and exit_to in sources
+
+
 def next_continuation(
     state, by_parent, missions, pending, considered, *, completed_parents=(), selected_successors=None
 ):
@@ -1714,7 +1730,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             balance: Reward balances before the objective.
 
         Returns:
-            Updated private checkpoint after the successful movement.
+            Private checkpoint or confirmed source map after an explicit exit.
         """
         account, role, _, _, _, key = state
         scene = game.scenes[mission.scene_class]
@@ -1739,7 +1755,17 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             with web.transaction() as database:
                 assert mission_store.mission_stage(database, role, mission.mission_id) == mission_store.ACCEPTED, state
 
-        return complete_walk_reward(client, state, mission, saved, before, balance)
+        finished = complete_walk_reward(client, state, mission, saved, before, balance)
+        if not exit_for_pending_branch(
+            scene.class_id, scene.exit_to, deferred[account], by_parent.get(mission.mission_id, ())
+        ):
+            return finished
+        destination = game.scenes[scene.exit_to]
+        client.send(LEAVE_COPY_SCENE)
+        position = copy_assignment(client, finished, destination, scene.exit_position or destination.spawn)
+        with web.transaction() as database:
+            assert mission_store.mission_stage(database, role, mission.mission_id) == mission_store.TURNED_IN, state
+        return account, role, destination.class_id, position, mission.mission_id, key
 
     def complete_walk_reward(client, state, mission, saved, before, balance):
         """Verify the actual movement-triggered delivery and its unique reward.

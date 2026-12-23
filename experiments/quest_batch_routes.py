@@ -437,7 +437,7 @@ def resolve_routes(catalog, rows, policy, configured, *, root=None, steps=None):
             else:
                 fields = route.fields | {"pickup_counts": counts}
                 if action := policy.pickup_actions.get(str(sequence[0])):
-                    fields["pickup_action"] = action.model_dump()
+                    fields["pickup_action"] = action.model_dump(exclude_none=True)
                 route = replace(route, fields=fields)
         elif steps is not None and any(
             int(steps[step].get(field, "0")) > 0

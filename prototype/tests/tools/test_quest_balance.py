@@ -119,6 +119,20 @@ def test_acceptance_plan_has_unique_priced_goals():
         assert reward == plan.payouts[goals[int(identifier)].pay].model_dump()
 
 
+def test_reviewed_routes_price_distance_before_contact_type():
+    """Compare measured short steps, long round trips, timed fishing and equivalent rides."""
+    path = Path(__file__).parents[2] / "config" / "acceptance" / "quest-balance.toml"
+    plan = BalancePlan.model_validate(tomllib.loads(path.read_text(encoding="utf-8")))
+    rewards = {key: plan.payouts[goal.pay] for goal in plan.goals for key in goal.ids}
+    assert rewards[902] == rewards[912] == rewards[918]
+    assert rewards[391] == rewards[392]
+    assert rewards[2449] == rewards[2890]
+    for metric in ("experience", "silver"):
+        short, medium, long, timed = (getattr(rewards[key], metric) for key in (392, 5609, 2449, 5607))
+        assert short < medium < long <= timed
+    assert rewards[5607].silver > rewards[2449].silver
+
+
 def test_reserved_prices_are_not_mixed_with_active_jobs(tmp_path, report, plan):
     """Keep disabled fixed prices and inline fallbacks separate.
 

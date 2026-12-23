@@ -103,7 +103,7 @@ def valid_slots(limit):
     return True
 
 
-def compile_gate(key, base, row, limit, catalog, races, incoming, policy):
+def compile_gate(key, base, row, limit, catalog, races, incoming, policy, *, receipt_step=None):
     """Resolve one numeric limit only after confirming the common mounted revision.
 
     Args:
@@ -115,9 +115,11 @@ def compile_gate(key, base, row, limit, catalog, races, incoming, policy):
         races: Mounted race by profession, including profession zero.
         incoming: Explicit predecessor IDs from the mounted graph.
         policy: Operator choices for unavailable values.
+        receipt_step: Independently verified client operation, only for offline review.
 
     Returns:
-        Provenance, exclusions and either a runtime-compatible gate or refusal reasons.
+        Provenance and either a runtime-compatible gate or refusal reasons, with
+        a separate receipt decomposition for explicitly requested offline review.
     """
     if (
         not base
@@ -162,6 +164,7 @@ def compile_gate(key, base, row, limit, catalog, races, incoming, policy):
             access["professions"] = allowed
         else:
             blocked.append("profession_race")
+    deferred = False
     declared = set(values.get("PreMisIDAnd", ())) | set(values.get("PreMisIDOr", ()))
     for field, name in GROUPS.items():
         raw = limit["m_" + field]
@@ -173,7 +176,9 @@ def compile_gate(key, base, row, limit, catalog, races, incoming, policy):
             continue
         server = [target for target in refs if not catalog[target][0]]
         if server != refs:
-            if name == "any_of" and server and policy.allow_server_subset:
+            if name == "any_of" and refs == [receipt_step]:
+                deferred = True
+            elif name == "any_of" and server and policy.allow_server_subset:
                 local.append("server_subset")
             else:
                 blocked.append("client_exclusion" if name == "excluded" else "client_required")
@@ -194,7 +199,13 @@ def compile_gate(key, base, row, limit, catalog, races, incoming, policy):
         except ValueError:
             record["blocked"] = ["contradiction"]
         else:
-            record.update(access=access, tests=validate_witness(gate))
+            count = validate_witness(gate)
+            if deferred:
+                record.update(receipt_access=access, receipt_tests=count)
+            else:
+                record.update(access=access, tests=count)
+    if deferred:
+        record["blocked"] = sorted(set(record["blocked"]) | {"client_required"})
     return record
 
 
@@ -261,7 +272,7 @@ def apply_gates(policy, families, records, current, *, manual_report_types=()):
     return result
 
 
-def build_records(apk, schema, root, ids, policy):
+def build_records(apk, schema, root, ids, policy, *, receipt_steps=None, graph=None):
     """Translate all independently verified references in one pass over the inputs.
 
     Args:
@@ -270,11 +281,14 @@ def build_records(apk, schema, root, ids, policy):
         root: Mounted CDN resources.
         ids: Complete authored mission selection.
         policy: Local resolutions for missing data.
+        receipt_steps: Verified client operation by child mission, for offline review only.
+        graph: Optional previously loaded mounted mission graph.
 
     Returns:
         Admission diagnostics and candidate fields indexed by mission.
     """
-    graph = read_mission_links(root)
+    graph = read_mission_links(root) if graph is None else graph
+    receipt_steps = receipt_steps or {}
     incoming = predecessor_links(graph, ids)
     mounted = mounted_rows(root, schema, ids)
     decoded = load_tables(apk, schema, ("MisBase", "MisLimit"))
@@ -299,6 +313,7 @@ def build_records(apk, schema, root, ids, policy):
             races,
             incoming.get(key, {}),
             policy,
+            receipt_step=receipt_steps.get(key),
         )
         for key in sorted(ids)
     }

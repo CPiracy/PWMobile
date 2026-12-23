@@ -94,6 +94,8 @@ def test_acceptance_plan_has_unique_priced_goals():
     assert set(plan.completion) == {goal.kind for goal in plan.goals}
     assert {goal.pay for goal in plan.goals} == plan.payouts.keys()
     goals = {key: goal for goal in plan.goals for key in goal.ids}
+    for key in (2212, 2270, 2272, 2274, 5635):
+        assert goals[key].kind == "cultivation_rank" and goals[key].radius is None
     for goal in plan.goals:
         payout = plan.payouts[goal.pay]
         if goal.kind in {"reach_level", "cultivation_rank", "next_daily_reset"}:

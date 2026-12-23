@@ -335,7 +335,7 @@ def pay_step(office, handler, variant, step, routes, depart, stops):
     }
 
 
-def trial(cycle, variant, scenes, routes, path, day, depart, stops):
+def trial(cycle, variant, scenes, routes, path, day, depart, stops, open_world):
     """Run one rotation with a real database restart after its first exchange.
 
     Args:
@@ -347,6 +347,7 @@ def trial(cycle, variant, scenes, routes, path, day, depart, stops):
         day: UTC start date selecting the variant.
         depart: Authorized travel callback.
         stops: Optional test arrival positions indexed by merchant pair.
+        open_world: Context factory opening or restarting the selected server profile.
 
     Returns:
         JSON-compatible trial report with verified legs, committed progress,
@@ -391,10 +392,19 @@ def trial(cycle, variant, scenes, routes, path, day, depart, stops):
     try:
         require(primary in scenes, "initial_scene_unconfigured")
         result["spawn"] = list(scenes[primary].spawn)
-        with serve(path, cycle, scenes, primary, day) as office:
+        with open_world(path, cycle, scenes, primary, day) as office:
             game = office.game
-            role_id = game.create_role(ACCOUNT, "Courier", {2: 0, 3: 1}, [])["id"]
+            created = game.create_role(ACCOUNT, "Courier", {2: 0, 3: 1}, [])
+            role_id = created["id"]
+            result.update(
+                created_in=created["scene_class"],
+                fixture_scene=primary,
+                world_scenes=len(game.scenes),
+                world_missions=len(game.missions),
+            )
             with game.world.transaction(write=True) as database:
+                if created["scene_class"] != primary:
+                    game.save_copy_position(database, ACCOUNT, created, game.scenes[primary])
                 require(
                     execute(
                         database,
@@ -422,7 +432,12 @@ def trial(cycle, variant, scenes, routes, path, day, depart, stops):
                     endpoint = handler.scene.class_id, handler.position
                 finally:
                     summarize(office)
-        with serve(path, cycle, scenes, primary, day + timedelta(days=1)) as office:
+        with open_world(path, cycle, scenes, primary, day + timedelta(days=1)) as office:
+            require(
+                (len(office.game.scenes), len(office.game.missions))
+                == (result["world_scenes"], result["world_missions"]),
+                "restart_profile_mismatch",
+            )
             with attach(office, role_id) as handler:
                 try:
                     require(snapshot(office, role_id) == persisted, "restart_state_mismatch")
@@ -461,7 +476,7 @@ def trial(cycle, variant, scenes, routes, path, day, depart, stops):
     return result
 
 
-def run_trade_trials(cycle, scenes, routes, directory, *, depart, stops=None):
+def run_trade_trials(cycle, scenes, routes, directory, *, depart, stops=None, open_world=serve):
     """Replay every UTC rotation on independent databases using actual game operations.
 
     Args:
@@ -471,6 +486,7 @@ def run_trade_trials(cycle, scenes, routes, directory, *, depart, stops=None):
         directory: Output directory for isolated synthetic SQLite worlds.
         depart: Authorized public transport callback.
         stops: Optional authored test stops indexed by giver and recipient NPC IDs.
+        open_world: Context factory for an isolated world with synthetic or mounted settings.
 
     Returns:
         JSON-compatible per-rotation results and committed reward and step totals.
@@ -494,6 +510,7 @@ def run_trade_trials(cycle, scenes, routes, directory, *, depart, stops=None):
                 cycle.policy.epoch_utc + timedelta(days=index),
                 depart,
                 stops or {},
+                open_world,
             )
             for index, (variant, path) in enumerate(zip(cycle.variants, paths, strict=True))
         ]

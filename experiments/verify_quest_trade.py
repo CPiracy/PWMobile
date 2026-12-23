@@ -3,20 +3,26 @@
 import argparse
 import json
 import math
+from contextlib import contextmanager
+from dataclasses import replace
+from datetime import datetime, time, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from compile_quest_trade_plan import compile_trade_plan
 from quest_trade_merchants import prepare_trade_merchants
-from quest_trade_replay import run_trade_trials
+from quest_trade_replay import ACCOUNT, run_trade_trials
 from quest_trade_routes import audit_trade_routes
 
+from pwm.api.local_world import LocalWorldServer
 from pwm.config.base import Model, read_profile_document
 from pwm.config.documents import ConfigFiles
 from pwm.config.profile_fields import Id, Pair, Point
 from pwm.config.scenario import resolve_scenario
-from pwm.config.world import game_options, parse_options
-from pwm.game.global_game import Scene
+from pwm.config.world import game_options, parse_options, world_options
+from pwm.game.global_game import GlobalGameServer
+from pwm.game.global_inventory import BagItem, BagProfile
+from pwm.game.mission_trade import TradeOffice
 from pwm.game.mission_trade_travel import depart, safe_stop
 
 
@@ -83,17 +89,14 @@ class TradeWorld(Model):
 
 
 def trade_cities(plan, scenes):
-    """Keep the geometry and actors for a stand-alone courier simulation.
-
-    A public city can also host an entrance to a separate party scenario.
-    This test exercises public paths only and loads no group or birth services.
+    """Select public courier stops without stripping other services from the cities.
 
     Args:
         plan: Validated rotations sharing the same merchant circuit.
         scenes: Mounted cities and injected test merchants.
 
     Returns:
-        Independent city definitions preserving the physical movement rules.
+        Original public city definitions keyed by map ID.
 
     Raises:
         ValueError: A city is missing, private or lacks authoritative ground.
@@ -110,19 +113,27 @@ def trade_cities(plan, scenes):
             or city.ground is None
         ):
             raise ValueError(f"Unverified public trade city {key}")
-        result[key] = Scene(
-            key,
-            tuple(city.spawn),
-            instance=city.instance,
-            move_speed=city.move_speed,
-            ground=city.ground,
-            ground_mesh=city.ground_mesh,
-            require_ground_contact=True,
-            npcs=city.npcs,
-            allow_pole_swim=city.allow_pole_swim,
-            max_slide_grade=city.max_slide_grade,
-        )
+        result[key] = city
     return result
+
+
+def trade_inventory(cycle, bag):
+    """Add the local bound tokens to a copy of the complete equipment catalog.
+
+    Args:
+        cycle: Daily rotation with reviewed item identities.
+        bag: Configured inventory before adding the trade test.
+
+    Returns:
+        A new inventory profile preserving the existing items and services.
+
+    Raises:
+        ValueError: No inventory is mounted or an item ID is already in use.
+    """
+    tokens = {leg.debit.item_id: BagItem(1, True) for leg in cycle.variants[0].steps}
+    if not isinstance(bag, BagProfile) or tokens.keys() & bag.items.keys():
+        raise ValueError("Trade tokens require a separate item range in a mounted inventory")
+    return replace(bag, items=bag.items | tokens)
 
 
 def verify_trade(profiles, policy_dir):
@@ -138,7 +149,8 @@ def verify_trade(profiles, policy_dir):
     Raises:
         ValueError: Required profile, actor or route evidence is missing or inconsistent.
     """
-    scenario = resolve_scenario(ConfigFiles.load(profiles))
+    files = ConfigFiles.load(profiles)
+    scenario = resolve_scenario(files)
     _, args = parse_options(
         [], database=":memory:", api_port=0, game_port=0, allow_registration=False, require_game=True, scenario=scenario
     )
@@ -153,8 +165,55 @@ def verify_trade(profiles, policy_dir):
     cycle, actors = prepare_trade_merchants(root, plan, scenes, first_server_id=policy.first_server_id)
     cities = trade_cities(cycle, actors)
     routes, stops = policy.resolve(cycle, cities)
+    args.accounts_file = args.tls_cert = args.tls_key = None
+    settings = world_options(args) | {"accounts": {ACCOUNT: "x" * 32}}
+    options.update(
+        extra_scenes=tuple(actors[city.class_id] for city in options["extra_scenes"]),
+        bag=trade_inventory(cycle, options["bag"]),
+        send_mask=b"synthetic-trade",
+    )
+
+    def start_game(web, *, startup_database):
+        """Construct the normal game listener with the merchant overlay.
+
+        Args:
+            web: Disposable world using the mounted service configuration.
+            startup_database: Existing startup transaction.
+
+        Returns:
+            Unpublished, local game server.
+        """
+        return GlobalGameServer(web, 0, actors[primary.class_id], startup_database=startup_database, **options)
+
+    @contextmanager
+    def open_world(path, schedule, registry, source, day):
+        """Reopen all services in isolation without importing operator accounts.
+
+        Args:
+            path: Fresh or restarting database for one daily variant.
+            schedule: Checked exchange cycle.
+            registry: Public cities serving the circuit.
+            source: First merchant's city.
+            day: Simulated UTC day.
+
+        Yields:
+            Trade office for the configured game server.
+
+        Raises:
+            ValueError: The starting city differs from the checked registry.
+        """
+        clock = datetime.combine(day, time(), tzinfo=timezone.utc).timestamp()
+        with (
+            LocalWorldServer(path, port=0, settings=files.model, start_game=start_game, **settings) as web,
+            web.game as game,
+        ):
+            if game.scenes.get(source) is not registry[source]:
+                raise ValueError("Trade source is not the verified city")
+            web.clock = lambda: clock
+            yield TradeOffice(game, schedule)
+
     with TemporaryDirectory(prefix="trade-cycle-") as work:
-        result = run_trade_trials(cycle, cities, routes, Path(work), depart=depart, stops=stops)
+        result = run_trade_trials(cycle, cities, routes, Path(work), depart=depart, stops=stops, open_world=open_world)
     result["original_routes"] = initial["summary"]
     result["fixture"] = {
         "scene_ids": sorted(cities),

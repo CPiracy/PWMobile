@@ -8,6 +8,8 @@ from test_compile_quest_trade_plan import inputs as inputs
 from test_quest_trade_routes import world
 from verify_quest_trade import TradeWorld
 
+from pwm.game.global_inventory import BagItem, BagProfile
+
 
 def test_only_confirmed_paired_cities_and_stops(inputs):
     """Match an explicitly enabled pair without implying a reverse connection.
@@ -57,8 +59,8 @@ def test_unusable_travel_rules_rejected(inputs, error):
         TradeWorld.model_validate(config).resolve(plan, scenes)
 
 
-def test_isolated_route_keeps_physical_world_and_excludes_unrelated_services(inputs):
-    """Keep actual movement limits and contacts without mounting unrelated encounters.
+def test_isolated_route_keeps_gameplay_services_on_the_original_maps(inputs):
+    """Keep actual movement limits, contacts and services on every trade city.
 
     Args:
         inputs: Synthetic merchant schedule and local token policy.
@@ -71,8 +73,24 @@ def test_isolated_route_keeps_physical_world_and_excludes_unrelated_services(inp
     assert result[4].ground is city.ground
     assert result[4].npcs == city.npcs and result[4].spawn == city.spawn
     assert result[4].move_speed == 3.0 and result[4].max_slide_grade == 0.4
-    assert result[4].require_ground_contact and not result[4].start_professions
+    assert result[4] is city and result[4].require_ground_contact
     assert scenes[4].start_professions == (1,)
+
+
+def test_mount_trade_tokens_without_replacing_configured_inventory(inputs):
+    """Preserve the previous items and reject a conflicting token declaration.
+
+    Args:
+        inputs: Synthetic merchant schedule and local token policy.
+    """
+    plan, _ = world(inputs)
+    original = BagProfile(10, {101: BagItem(5, True)})
+    mounted = verify.trade_inventory(plan, original)
+    assert mounted.slots == original.slots and mounted.items[101] == original.items[101]
+    tokens = {leg.debit.item_id for leg in plan.variants[0].steps}
+    assert set(mounted.items) == {101} | tokens and set(original.items) == {101}
+    with pytest.raises(ValueError, match="token"):
+        verify.trade_inventory(plan, mounted)
 
 
 @pytest.mark.parametrize("reason", ["missing", "private", "unchecked"])

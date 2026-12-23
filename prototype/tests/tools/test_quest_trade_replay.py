@@ -2,9 +2,10 @@
 
 import json
 import struct
+from dataclasses import replace
 from datetime import date
 
-from quest_trade_replay import run_trade_trials
+from quest_trade_replay import run_trade_trials, serve
 
 from pwm.config.mission_trade_cycle import TradeCycle
 from pwm.game.global_game import Scene, SceneNpc
@@ -187,3 +188,35 @@ def test_trial_refuses_existing_database(tmp_path):
         run_trade_trials(cycle, scenes, frozenset(), tmp_path, depart=no_depart)
     assert list(tmp_path.iterdir()) == [existing]
     assert existing.read_bytes() == b"earlier trial"
+
+
+def test_profile_uses_a_separate_birth_scene_only_before_the_first_leg(tmp_path):
+    """Move the level fixture to the source once and resume at the earned endpoint.
+
+    Args:
+        tmp_path: Isolated directory for the four synthetic SQLite worlds.
+    """
+    cycle, scenes = trial_inputs()
+    scenes[11] = replace(scenes[4], class_id=11, npcs=())
+
+    def alternate_birth(path, plan, cities, primary, day):
+        """Create a fresh world where the courier was born in another city.
+
+        Args:
+            path: Per-rotation database.
+            plan: Validated exchange schedule.
+            cities: Both available cities.
+            primary: Expected travel start.
+            day: Current trial day.
+
+        Returns:
+            Isolated server context for the same database.
+        """
+        assert primary == 4
+        return serve(path, plan, cities, 11, day)
+
+    report = run_trade_trials(cycle, scenes, frozenset(), tmp_path, depart=no_depart, open_world=alternate_birth)
+    assert report["completed_roots"] == [31, 51, 71, 91]
+    for row in report["variants"]:
+        assert row["created_in"] == 11 and row["fixture_scene"] == 4 and row["restarted"]
+        assert row["steps"][1]["start"] == row["steps"][0]["endpoint"]

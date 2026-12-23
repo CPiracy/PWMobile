@@ -848,6 +848,27 @@ def check_reach_after_walk(client, mission, web, role):
         assert mission_store.mission_stage(database, role, mission.mission_id) == expected
 
 
+def finish_public_report(client, state, mission, scene, saved, walk_area, turn_in):
+    """Walk to an ordinary quest contact and submit its report once.
+
+    Args:
+        client: Connected character submitting the report.
+        state: Saved role checkpoint.
+        mission: Completed mission awaiting a report.
+        scene: Public mission scene.
+        saved: Current confirmed position.
+        walk_area: Callback that moves the role to a report area.
+        turn_in: Callback requiring a successful commit and a refused duplicate.
+
+    Returns:
+        Confirmed position after reporting.
+    """
+    if not (mission.read_message or mission.personal_level_report):
+        saved = walk_area(client, state, scene, saved, mission.turn_in_npc.area)
+    turn_in(client, mission.mission_id, state[5])
+    return saved
+
+
 def enter_cross_map_portal(client, state, mission, web, game, walk_area, copy_assignment, holdings, before, balance):
     """Walk to a public portal, confirm its map assignment, and preserve the active mission.
 
@@ -2144,9 +2165,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             client.send(12895, integer(1, mission.mission_id))
             assert wait_for(client, 12550) == {1: mission.mission_id, 2: 0}, state
         else:
-            if not mission.read_message:
-                saved = walk_area(client, state, scene, saved, mission.turn_in_npc.area)
-            turn_in(client, mission.mission_id, key)
+            saved = finish_public_report(client, state, mission, scene, saved, walk_area, turn_in)
         check_reward(state, mission, before, balance)
         if mission.pickup_prerequisite is not None:
             with web.transaction() as database:
@@ -2162,7 +2181,14 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                 owned = [skin for skin in load_mount_skins(database, role) if skin.fashion_id == fashion]
                 tokens = [stack for stack in load_bag(database, role).values() if stack.item_id == ride.item_id]
                 assert owned or sum(stack.quantity for stack in tokens) == 1, state
-        return account, role, mission.scene_class, saved, mission.mission_id, key
+        return (
+            account,
+            role,
+            state[2] if mission.personal_level_report else mission.scene_class,
+            saved,
+            mission.mission_id,
+            key,
+        )
 
     def finish_pending_victory(pending):
         """Restore the expired result from storage and deliver its still unclaimed reward."""
@@ -2193,7 +2219,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                 client.send(MOUNT_UNMOUNT, integer(1, mount))
                 wait_for_ride(client, role, 2**64 - 1)
             for _ in range(3):
-                if mission.requires_interaction or mission.read_message:
+                if mission.requires_interaction or mission.read_message or mission.personal_level_report:
                     client.send(MISSION_STATE_REQUEST, mission_target_state(mission_id, 2))
                 client.send(12895, integer(1, mission_id))
             for _ in range(3):

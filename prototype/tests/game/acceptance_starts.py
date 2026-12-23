@@ -69,9 +69,7 @@ def leaves_source_scene(mission):
         Whether completing the mission leaves its source scene.
     """
     return (
-        mission.arrival_scene is not None
-        or mission.transfer_profession is not None
-        or mission.enter_scene_on_turn_in is not None
+        mission.arrival_scene is not None or mission.transfers_on_accept or mission.enter_scene_on_turn_in is not None
     )
 
 
@@ -142,7 +140,7 @@ def next_continuation(state, by_parent, missions, pending, considered, *, comple
         return None, denied
     available = [index for index, mission in enumerate(pending) if mission.copy_source_scene_class == state[2]]
     assert available, (state, "pending branches unavailable in current scene", pending)
-    index = min(available, key=lambda offset: leaves_source_scene(pending[offset]))
+    index = min(available, key=lambda offset: (leaves_source_scene(pending[offset]), pending[offset].public_transfer))
     return pending.pop(index), denied
 
 
@@ -814,8 +812,9 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                     destination = game.scenes[mission.copy_scene.scene_class]
                     saved = copy_assignment(client, state, destination, destination.spawn, opening=mission.copy_scene)
                     assigned = destination.class_id
-                elif mission.transfer_profession is not None:
-                    assert before["profession"] == mission.transfer_profession, (state, mission.mission_id)
+                elif mission.transfers_on_accept:
+                    if mission.transfer_profession is not None:
+                        assert before["profession"] == mission.transfer_profession, (state, mission.mission_id)
                     assert wait_for(client, MISSION_STATE) == {1: mission.mission_id, 2: 0, 3: 1}, state
                     destination = game.scenes[mission.scene_class]
                     assert not destination.arrival_only, state

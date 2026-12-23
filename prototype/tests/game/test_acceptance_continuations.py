@@ -114,3 +114,16 @@ def test_queue_finishes_local_automatic_mission_before_arrival_scene():
     state = (*state[:4], 12, state[5])
     chosen, _ = acceptance_starts.next_continuation(state, by_parent, missions, pending, considered)
     assert (chosen.mission_id, pending) == (13, [])
+
+
+def test_returning_journey_precedes_one_way_public_delivery():
+    """Defer a permanent departure until the private journey returns to the city."""
+    first = profile(10)
+    public = replace(profile(11, public_transfer=True, speak=True), scene_class=45)
+    journey = profile(12, arrival_scene=146)
+    missions = {item.mission_id: item for item in (first, public, journey)}
+    by_parent = {10: [public, journey]}
+    pending, considered = [], set()
+    state = ("local", 1, 41, (0.0, 0.0, 0.0), 10, "0:0")
+    selected, _ = acceptance_starts.next_continuation(state, by_parent, missions, pending, considered)
+    assert (selected, pending) == (journey, [public])

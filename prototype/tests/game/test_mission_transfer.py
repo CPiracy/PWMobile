@@ -141,6 +141,54 @@ def test_profile_requires_registered_contacts(problem):
         validate_transfer_scene(mission, {scene.class_id: scene for scene in (source, private, city)})
 
 
+def public_delivery():
+    """Offer a non-career delivery from the last public contact."""
+    prior = profile()[0]
+    return [
+        prior,
+        {
+            "mission_id": FIRST_BRANCH,
+            "prerequisite_id": PRIOR,
+            "scene_class": CITY,
+            "npc": prior["npc"] | {"scene_class": SOURCE},
+            "turn_in_npc": DELIVERY,
+            "public_transfer": True,
+            "can_abandon": True,
+            "action": {"speak": True},
+            "silver": 11,
+        },
+    ]
+
+
+@pytest.mark.parametrize("problem", ("not_boolean", "local", "automatic", "private", "unrelated", "profession"))
+def test_public_delivery_is_not_a_generic_teleport(problem):
+    """Reject an invalid transition before loading any characters.
+
+    Args:
+        problem: Condition violating a manual public-to-public delivery.
+    """
+    prior, delivery = public_delivery()
+    if problem == "not_boolean":
+        delivery["public_transfer"] = 1
+    elif problem == "local":
+        delivery["npc"]["scene_class"] = CITY
+    elif problem == "automatic":
+        prior["auto_accept_next"] = FIRST_BRANCH
+    elif problem == "unrelated":
+        delivery["npc"]["data_id"] = 606
+    elif problem == "profession":
+        delivery["transfer_profession"] = 0
+    else:
+        source, private, city = scenes()
+        quest = parse_missions([prior, delivery])[FIRST_BRANCH]
+        source = replace(source, arrival_only=True, exit_to=CITY)
+        with pytest.raises(ValueError):
+            validate_transfer_scene(quest, {SOURCE: source, PRIVATE: private, CITY: city})
+        return
+    with pytest.raises(ValueError):
+        parse_missions([prior, delivery])
+
+
 class MissionTransferTest(unittest.TestCase):
     """Check that acceptance and delivery require the correct role, map and contact."""
 
@@ -270,6 +318,42 @@ class MissionTransferTest(unittest.TestCase):
                 self.assertEqual(self.stage(game, role, FIRST_BRANCH), TURNED_IN)
                 client.send(12895, integer(1, FIRST_BRANCH))
                 self.assertEqual(self.reply(client, 12550), {1: FIRST_BRANCH, 2: 0})
+
+    def test_public_delivery_needs_a_prior_report_and_two_real_contacts(self):
+        """Move once, persist the destination and require the second conversation after a restart."""
+        source, _, city = scenes()
+        source = replace(source, npcs=(SceneNpc(6002, 602, SPAWN, 1, 0),))
+        options = {"extra_scenes": (city,), "quest": public_delivery()}
+        with self.serve(source, **options) as (web, game):
+            with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                role = self.create(client, "CityDelivery")
+                self.assignment(client, role, SOURCE)
+                client.send(11257, integer(1, FIRST_BRANCH))
+                self.assertEqual(self.reply(client, 10482), {2: 0})
+                client.send(11257, integer(1, PRIOR))
+                self.reply(client, 10482)
+                client.send(12895, integer(1, PRIOR))
+                self.assertEqual(self.reply(client, 12550), {1: PRIOR, 2: 1})
+                client.send(11257, integer(1, FIRST_BRANCH))
+                self.assert_mission_entry(self.reply(client, 10482)[1], FIRST_BRANCH, ACCEPTED)
+                self.assignment(client, role, CITY)
+                self.assertEqual(self.stage(game, role, FIRST_BRANCH), ACCEPTED)
+        with self.serve(source, **options) as (web, game):
+            with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.reply(client, 12354)
+                self.assignment(client, role, CITY)
+                client.send(12895, integer(1, FIRST_BRANCH))
+                self.assertEqual(self.reply(client, 12550), {1: FIRST_BRANCH, 2: 0})
+                client.send(13032, position(RECIPIENT))
+                self.barrier(client)
+                client.send(10254, integer(1, FIRST_BRANCH) + integer(3, 3) + integer(4, 6004))
+                self.assertEqual(self.reply(client, 11827), {1: FIRST_BRANCH, 2: 0, 3: COMPLETED})
+                client.send(12895, integer(1, FIRST_BRANCH))
+                self.assertEqual(self.reply(client, 12550), {1: FIRST_BRANCH, 2: 1})
+                self.assertEqual(self.stage(game, role, FIRST_BRANCH), TURNED_IN)
 
     def test_arrival_acknowledgement_precedes_destination_speech(self):
         """Require scene acknowledgement even when arriving directly beside the recipient."""

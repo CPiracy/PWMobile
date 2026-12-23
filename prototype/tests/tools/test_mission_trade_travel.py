@@ -14,13 +14,14 @@ from test_mission_trade import ACCOUNT, STATS, status
 
 from pwm.api.local_world import LocalWorldServer
 from pwm.config.mission_trade_cycle import TradeCycle
+from pwm.db import party
 from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
 from pwm.game.global_inventory import BagItem, BagProfile, add_items, consume_item_stack
 from pwm.game.mission_trade import TradeOffice
 from pwm.game.mission_trade_travel import depart
 from pwm.game.navigation import PoleGrid
 
-SOURCE, DESTINATION = 4, 5
+SOURCE, DESTINATION = 6, 7
 ROUTES = frozenset({(SOURCE, DESTINATION), (DESTINATION, SOURCE)})
 POINTS = [(i + 1.25, 2.5 if i % 2 == 0 else 4.0, 0.25) for i in range(10)]
 SPAWNS = {SOURCE: (0.25, 2.5, 0.25), DESTINATION: (0.25, 4.0, 0.25)}
@@ -42,7 +43,7 @@ def cycle(inputs):
 
 
 @contextmanager
-def serve(path, cycle, *, recipient_spawn=False, source_lines=0, wet_destination=False):
+def serve(path, cycle, *, recipient_spawn=False, source_lines=0, wet_destination=False, ready_check=False):
     """Open or restart an isolated trade world with two grounded public cities.
 
     Args:
@@ -51,6 +52,7 @@ def serve(path, cycle, *, recipient_spawn=False, source_lines=0, wet_destination
         recipient_spawn: Whether the destination spawn overlaps the first recipient.
         source_lines: Number of additional public lines in the source city.
         wet_destination: Whether one otherwise usable arrival cell is water.
+        ready_check: Enable the optional group gateway in the public source city.
 
     Yields:
         Active trade office with a real persisted inventory.
@@ -73,6 +75,7 @@ def serve(path, cycle, *, recipient_spawn=False, source_lines=0, wet_destination
             require_ground_contact=True,
             allow_pole_swim=wet_destination and scene_id == DESTINATION,
             extra_lines=source_lines if scene_id == SOURCE else 0,
+            phoenix_readiness=ready_check and scene_id == SOURCE,
             npcs=tuple(
                 SceneNpc(600 + step.giver.npc_id - 500, step.giver.npc_id, tuple(step.giver.position), 1, 1)
                 for step in cycle.variants[0].steps
@@ -88,7 +91,8 @@ def serve(path, cycle, *, recipient_spawn=False, source_lines=0, wet_destination
             server,
             port=0,
             scene=scenes[0],
-            extra_scenes=(scenes[1],),
+            extra_scenes=(scenes[1], Scene(43, (0.25, 2.5, 0.25), exit_to=SOURCE)) if ready_check else (scenes[1],),
+            scene_players=ready_check,
             send_mask=b"local",
             bag=bag,
             starting_stats=STATS,
@@ -113,6 +117,38 @@ def start_trade(office):
     walk(game, handler, POINTS[0])
     assert office.begin(ACCOUNT, role, ROOT, 600)
     return role, handler, status(office, role)
+
+
+def test_solo_courier_can_leave_and_reenter_a_public_party_gateway(tmp_path, cycle):
+    """Keep the group entrance independent of solo transport across the city.
+
+    Args:
+        tmp_path: Isolated world database directory.
+        cycle: Two-city merchant rotation.
+    """
+    with serve(tmp_path / "gateway.db", cycle, ready_check=True) as office:
+        role, handler, initial = start_trade(office)
+        game = office.game
+        token = initial[2].token_guid
+        try:
+            assert game.phoenix_readiness and handler.scene.phoenix_readiness
+            with game.world.transaction(write=True) as database:
+                team = party.create(database, role, 43)
+                party.join(database, role, team, 1)
+            assert not depart(office, ACCOUNT, role, ROOT, 600, token, ROUTES)
+            assert status(office, role) == initial and handler.scene.class_id == SOURCE
+            with game.world.transaction(write=True) as database:
+                party.disband(database, team)
+            assert depart(office, ACCOUNT, role, ROOT, 600, token, ROUTES)
+            assert handler.scene.class_id == DESTINATION and status(office, role) == initial
+            handler.scene_acknowledged = True
+            walk(game, handler, POINTS[1])
+            assert office.report(ACCOUNT, role, ROOT, 601, token)
+            paid = status(office, role)
+            assert depart(office, ACCOUNT, role, ROOT + 1, 601, paid[2].token_guid, ROUTES)
+            assert handler.scene.class_id == SOURCE and status(office, role) == paid
+        finally:
+            game.connections.remove(handler)
 
 
 def test_clock_rollback_keeps_the_courier_at_the_giver(tmp_path, cycle):

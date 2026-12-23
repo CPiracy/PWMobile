@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 
 from pwm.db import errors as storage_errors
+from pwm.db import party
 from pwm.db.roles import owned_role
 from pwm.game.global_inventory import load_bag
 from pwm.game.global_missions import MissionArea
@@ -25,7 +26,6 @@ def _public_scene(game, scene):
         and scene.supports_public_return
         and scene.require_ground_contact
         and not scene.arrival_only
-        and not scene.phoenix_readiness
         and scene.class_id not in game.restricted_recovery_maps
         and (game.wedding_route is None or scene is not game.wedding_route[1])
     )
@@ -139,6 +139,8 @@ def depart(
             with game.world.transaction(write=True) as database:
                 role = owned_role(database, account_id, role_id)
                 if not office._at_contact(database, role, giver, actor_id):
+                    return False
+                if (source.phoenix_readiness or destination.phoenix_readiness) and party.party_for(database, role_id):
                     return False
                 line = game.saved_public_scene(database, role)
                 if (

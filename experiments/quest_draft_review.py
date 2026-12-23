@@ -40,6 +40,15 @@ def objective_facts(objective):
     return None
 
 
+def trade_facts(record):
+    """Return reviewed series facts in TOML form without assigning prices or choices."""
+    if not record or record.get("reason") is not None or not record.get("steps"):
+        return None
+    values = {key: value for key, value in record.items() if value is not None and key != "steps"}
+    values["steps"] = [{key: value for key, value in step.items() if value is not None} for step in record["steps"]]
+    return values
+
+
 def write_review(path, baseline, package: Package, evidence):
     """Recompile held offers and export their rules outside the game profile.
 
@@ -63,7 +72,9 @@ def write_review(path, baseline, package: Package, evidence):
     ):
         raise ValueError("Quest review requires matching pending and post-load sets")
     offers = {}
-    sections = {name: {} for name in ("drafts", "levels", "ranks", "speakers", "destinations", "letters", "areas")}
+    sections = {
+        name: {} for name in ("drafts", "levels", "ranks", "speakers", "destinations", "letters", "areas", "trades")
+    }
     for key in sorted(package.remaining):
         record, pending = evidence[key], package.pending[key]
         objective = record["objective"]
@@ -74,6 +85,8 @@ def write_review(path, baseline, package: Package, evidence):
             or objective["offer"] != pending["offer"]
         ):
             raise ValueError(f"Inconsistent review evidence for mission {key}")
+        if trade := trade_facts(objective.get("trade")):
+            sections["trades"][str(trade["root_mission_id"])] = trade
         if pending["offer"] is not None:
             offers[str(key)] = pending["offer"]
         if fact := objective_facts(objective):
@@ -113,6 +126,9 @@ def write_review(path, baseline, package: Package, evidence):
     document = tomlkit.document()
     document.add(tomlkit.comment("Offline review only. Pending rules have no runtime admission or earned reward."))
     document.add(tomlkit.comment("Other sections are independent facts and can overlap drafts. See the JSON checks."))
+    document.add(
+        tomlkit.comment("Trades are contact-chain evidence only: price, variant, runtime and route remain unresolved.")
+    )
     document["mode"] = "review_only"
     for name, items in sections.items():
         if items:

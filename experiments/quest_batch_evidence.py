@@ -17,6 +17,31 @@ from pwm.config.mission_catalog import localized_rows, read_mission_links
 from pwm.config.mission_cultivation import resolve_cultivation
 from pwm.config.mission_destinations import locate_mission_destinations
 from pwm.config.mission_letters import read_letter_sources
+from pwm.config.mission_trades import read_trade_sources
+
+
+def trade_evidence(series, pending):
+    """Index complete reviewed trade variants by pending step without approving admission."""
+    result = {}
+    for root, record in sorted(series.items()):
+        if record["reason"] is not None:
+            if root in pending:
+                result[root] = {"root_mission_id": root, "reason": record["reason"]}
+            continue
+        steps = [step["mission_id"] for step in record["steps"]]
+        held = [key for key in steps if key in pending]
+        if not held:
+            continue
+        for key in held:
+            result[key] = {"root_mission_id": root}
+        result[held[0]].update(
+            record
+            | {
+                "pending_steps": held,
+                "blockers": ["variant_selection", "source_price", "runtime_exchange", "route_availability"],
+            }
+        )
+    return result
 
 
 def collect_evidence(package: Package, root):
@@ -49,6 +74,9 @@ def collect_evidence(package: Package, root):
     actions = review_actions(root, action_keys, catalog=catalog)
     letters = read_letter_sources(
         root, {key for key in ids if package.goals[key].kind == "read_message"}, catalog=catalog
+    )
+    trades = trade_evidence(
+        read_trade_sources(root, {key for key in ids if package.goals[key].kind == "exchange"}, catalog=catalog), ids
     )
     references = localized_rows(
         root,
@@ -142,6 +170,8 @@ def collect_evidence(package: Package, root):
             objective["level"] = levels[key]
         if key in letters:
             objective["letter"] = letters[key]
+        if key in trades:
+            objective["trade"] = trades[key]
         if key in ranks:
             objective["cultivation"] = ranks[key]
         binding_rejected = (

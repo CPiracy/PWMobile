@@ -1,0 +1,34 @@
+# Local exchange trial only. No live transport or activity is enabled here.
+# Allocate one ID per new merchant in route order, retaining existing public actors.
+first_server_id = 24000000
+
+# Directed public journeys. Each departure requires the issuing merchant and
+# the bound token of the exact open stage. Default arrivals use the city spawn.
+public_routes = [[6, 91], [91, 11], [11, 93], [93, 38], [38, 592], [592, 93], [93, 6]]
+
+# Local stops for disconnected elevations and a water crossing without swimming.
+# Land outside the contacts and walk the remaining distance to earn the exchange.
+[[stop]]
+giver = 3400
+recipient = 11200
+position = [391.75, 354.44, 118.75]
+
+[[stop]]
+giver = 11200
+recipient = 9014
+position = [312.75, 341.22, 202.25]
+
+[[stop]]
+giver = 5671
+recipient = 22509
+position = [171.75, 299.57, 243.25]
+
+[[stop]]
+giver = 22509
+recipient = 5427
+position = [58.75, 387.41, 162.25]
+
+[[stop]]
+giver = 5427
+recipient = 5426
+position = [211.25, 274.15, 314.25]

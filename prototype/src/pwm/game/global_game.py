@@ -3154,6 +3154,25 @@ def diagnose_request(server, message, reason=None, *, accepted_transition=None, 
         )
 
 
+def session_error_details(error, phase, command=None):
+    """Classify a session failure without recording exception text or SQL.
+
+    Args:
+        error: Exception that ended the session.
+        phase: Server operation active at the point of failure.
+        command: Numeric native request ID, when dispatching a request.
+
+    Returns:
+        Stable diagnostic fields containing the exception type and SQLite category.
+    """
+    fields = {"reason": type(error).__name__}
+    if isinstance(error, storage_errors.OperationalError):
+        fields.update(phase=phase, sqlite_errorname=getattr(error, "sqlite_errorname", None))
+        if command is not None:
+            fields["command"] = command
+    return fields
+
+
 class GameHandler(BaseRequestHandler):
     def handle(self):
         """Serve the game session and refresh party presence when it closes.
@@ -3163,6 +3182,8 @@ class GameHandler(BaseRequestHandler):
         """
         self.account = None
         self.role_id = None
+        self.session_phase = "login"
+        self.session_command = None
         self.unavailable_commands = set()
         self.scene_acknowledged = False
         self.restore_birth_intro_flag = False
@@ -3264,7 +3285,7 @@ class GameHandler(BaseRequestHandler):
                         self.server.connections.add(self)
                     self.serve_session(stream)
         except (IndexError, ValueError, OSError, struct.error, storage_errors.Error) as error:
-            record("game_session_closed", reason=type(error).__name__)
+            record("game_session_closed", **session_error_details(error, self.session_phase, self.session_command))
         finally:
             self.star_shift_draft = None
             if self.account is not None:
@@ -3745,6 +3766,8 @@ class GameHandler(BaseRequestHandler):
                             on_sent()
                     if echo is not None:
                         sender.write_reply(*frame, expected_player=sender_player)
+        except storage_errors.OperationalError as error:
+            record("game_session_closed", **session_error_details(error, "scene_updates"))
         except (OSError, storage_errors.Error):
             pass
         finally:
@@ -4236,6 +4259,8 @@ class GameHandler(BaseRequestHandler):
     def serve_session(self, stream):
         while frame := read_frame(stream, include_sequence=True):
             message, body, sequence = frame
+            self.session_phase = "dispatch"
+            self.session_command = message
             with self.account.lock:
                 if self.account.game_socket is not self.request or not self.server.session_valid(
                     self.account, self.token
@@ -13099,6 +13124,8 @@ class GameHandler(BaseRequestHandler):
             )
         ):
             position_to_save = position
+        previous_phase = self.session_phase
+        self.session_phase = "persist_scene_entry"
         try:
             scene_entry = self.server.persist_scene_entry(
                 self.account.id,
@@ -13119,13 +13146,15 @@ class GameHandler(BaseRequestHandler):
                 arrival_mission_id=copy_mission_id if scene.arrival_only else None,
             )
         except storage_errors.Error as error:
+            if not explicit_leave and airbus_ride is None:
+                raise
+            self.session_phase = previous_phase
             if explicit_leave:
                 record("game_copy_leave_write_rejected", role_id=self.role_id, reason=type(error).__name__)
                 return
-            if airbus_ride is None:
-                raise
             record("game_airbus_transfer_write_rejected", role_id=self.role_id, reason=type(error).__name__)
             return
+        self.session_phase = previous_phase
         if scene_entry is PRACTICE_ADMISSION_DENIED:
             return
         selected_mount_skin, leaving_cuju_round_id = scene_entry
@@ -16463,7 +16492,11 @@ class GlobalGameServer(ThreadingTCPServer):
                 try:
                     handler.periodic_update()
                 except storage_errors.Error as error:
-                    record("game_session_closed", reason=type(error).__name__, role_id=handler.role_id)
+                    record(
+                        "game_session_closed",
+                        role_id=handler.role_id,
+                        **session_error_details(error, "periodic_update"),
+                    )
                     handler.stop_scene_updates()
                 except OSError:
                     pass

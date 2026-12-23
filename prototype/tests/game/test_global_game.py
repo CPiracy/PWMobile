@@ -21564,7 +21564,18 @@ class GlobalGameTest(LoopbackCase):
                 relevant, [call("game_role_initial_scene_storage_busy", role_id=role, reason="OperationalError")]
             )
             closed = [entry for entry in events.call_args_list if entry.args[0] == "game_session_closed"]
-            self.assertEqual(closed, [call("game_session_closed", reason="OperationalError")])
+            self.assertEqual(
+                closed,
+                [
+                    call(
+                        "game_session_closed",
+                        reason="OperationalError",
+                        phase="persist_scene_entry",
+                        sqlite_errorname="SQLITE_BUSY",
+                        command=10004,
+                    )
+                ],
+            )
             self.assertEqual([row["id"] for row in game.roles("local")], [role])
             self.assertEqual(writer.execute("SELECT COUNT(*) FROM characters").fetchone()[0], 1)
             self.assertEqual(writer.execute("SELECT COUNT(*) FROM global_roles").fetchone()[0], 1)
@@ -21581,8 +21592,10 @@ class GlobalGameTest(LoopbackCase):
 
     def test_role_initial_scene_does_not_label_other_storage_errors_as_busy(self):
         """Preserve the usual disconnect after a non-contention storage failure."""
-        error = sqlite3.OperationalError("synthetic I/O failure")
+        secret_details = "synthetic private name, token and SQL statement"
+        error = sqlite3.OperationalError(secret_details)
         error.sqlite_errorcode = sqlite3.SQLITE_IOERR
+        error.sqlite_errorname = "SQLITE_IOERR"
         with self.serve() as (web, game), self.connect(game, self.ticket(web, TEST_KEY)[1]) as client:
             self.take(client, 10003)
             with (
@@ -21595,8 +21608,64 @@ class GlobalGameTest(LoopbackCase):
             persist.assert_called_once()
             self.assertFalse(any("storage_busy" in entry.args[0] for entry in events.call_args_list))
             closed = [entry for entry in events.call_args_list if entry.args[0] == "game_session_closed"]
-            self.assertEqual(closed, [call("game_session_closed", reason="OperationalError")])
+            self.assertEqual(
+                closed,
+                [
+                    call(
+                        "game_session_closed",
+                        reason="OperationalError",
+                        phase="persist_scene_entry",
+                        sqlite_errorname="SQLITE_IOERR",
+                        command=10004,
+                    )
+                ],
+            )
+            self.assertNotIn(secret_details, repr(events.mock_calls))
             self.assertEqual(len(game.roles("local")), 1)
+
+    def test_role_selection_reports_a_local_writer_lock_before_scene_assignment(self):
+        """Keep the original refusal and classify the failed scene persistence without data disclosure."""
+        from sqlalchemy import update
+
+        from pwm.db.roles import Role
+
+        scene = Scene(11, (1.25, 2.5, 3.75), extra_lines=1)
+
+        def start_game(world, *, startup_database):
+            """Start the pooled listener used by the full acceptance profile."""
+            return GlobalGameServer(world, 0, scene, send_mask=SERVER_MASK, startup_database=startup_database)
+
+        with (
+            LocalWorldServer(self.database, port=0, accounts=ACCOUNTS, start_game=start_game) as web,
+            web.game as game,
+            running_listeners(web, game),
+        ):
+            self.assertIsNotNone(web.account_store.write_lock)
+            role = game.create_role("local", "Reloaded", {2: 0, 3: 1}, ())["id"]
+            with web.transaction(write=True) as database:
+                database.execute(update(Role).where(Role.character_id == role).values(scene_instance=None))
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                event.listen(web.account_store.engine, "checkout", short_busy_timeout)
+                with web.transaction(write=True), patch("pwm.game.global_game.record") as events:
+                    client.send(11271, integer(1, role))
+                    self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                    self.assertIsNone(client.receive_before_disconnect())
+                closed = [entry for entry in events.call_args_list if entry.args[0] == "game_session_closed"]
+                self.assertEqual(
+                    closed,
+                    [
+                        call(
+                            "game_session_closed",
+                            reason="OperationalError",
+                            phase="persist_scene_entry",
+                            sqlite_errorname="SQLITE_BUSY",
+                            command=11271,
+                        )
+                    ],
+                )
+                self.assertIsNone(game.role("local", role)["scene_instance"])
 
     def test_role_name_errors_allow_correction_and_preserve_the_roster_after_restart(self):
         """Distinguish invalid names from normalized duplicates before entering the scene."""

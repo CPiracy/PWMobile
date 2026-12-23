@@ -4,6 +4,7 @@
 import argparse
 import os
 from collections.abc import Mapping
+from contextlib import suppress
 from pathlib import Path
 from typing import Annotated
 
@@ -17,16 +18,18 @@ from pwm.config.documents import ConfigFiles
 from pwm.config.mission_catalog import read_mission_server_rows
 from pwm.config.mission_rules import LootAction, read_mission_rules, select_mission_rules
 from pwm.config.profile_fields import Id, IdKey
+from pwm.config.quests import Copy, DistinctMissionIds
 from pwm.config.scenario import argument_name, resolve_scenario
 from pwm.config.starter_missions import fixed_reward, mission_documents
 
 
 class WorldPlan(Model):
-    """Choose local copy layouts and explicit mount admission levels."""
+    """Choose local copy layouts, mount admission levels and shared trials."""
 
     layouts: Annotated[list[Name], Field(min_length=1)]
     mount_min_level: dict[IdKey, Id]
     combat_targets: list[Target] = Field(default_factory=list)
+    shared_copies: DistinctMissionIds = Field(default_factory=list)
 
 
 def reference(path, destination):
@@ -177,6 +180,59 @@ def reviewed_inputs(root, arguments, review_dir):
     return rules, rewards
 
 
+def derive_shared_copy_rules(paths, mission_ids, root, destination):
+    """Derive only the base rule documents containing a selected shared trial.
+
+    The authored invitation and entrance gates must agree. Keep the existing
+    settings in these documents, leaving profession expansion to the rule
+    compiler after it has resolved the complete prerequisite graph.
+
+    Args:
+        paths: Ordered rule file references in the base launch scenario.
+        mission_ids: Mounted mission IDs chosen for common admission.
+        root: Mounted numeric quest catalog root.
+        destination: Directory owning generated profiles.
+
+    Returns:
+        Mapping of each replaced input to its generated path and TOML content.
+
+    Raises:
+        ValueError: A requested mission lacks one unambiguous shared copy rule.
+    """
+    if not mission_ids:
+        return {}
+    if not paths:
+        raise ValueError("Shared copies require base mission rules")
+    selected = select_mission_rules(read_mission_server_rows(root), read_mission_rules(paths))
+    selectors = set()
+    for mission_id in mission_ids:
+        rule = selected.get(mission_id)
+        if (
+            rule is None
+            or rule.client_accept is None
+            or not isinstance(rule.action, Copy)
+            or rule.branch is not None
+            or rule.client_accept.allowed_professions != rule.action.copy_scene.allowed_professions
+        ):
+            raise ValueError(f"Shared copy {mission_id} requires matching unbranched invitation and entry gates")
+        selectors.add(rule.limit_id if rule.mission_id is None else (rule.limit_id, rule.mission_id))
+    derivatives = {}
+    for index, path in enumerate(paths, start=1):
+        rules = read_mission_rules(path)
+        matches = selectors.intersection(rules)
+        if not matches:
+            continue
+        entries = []
+        for selector, rule in rules.items():
+            values = rule.model_dump(exclude_unset=True, exclude_none=True)
+            if selector in matches:
+                values["shared_professions"] = True
+            entries.append(values)
+        generated = destination / f"shared-copy-rules-{index}.toml"
+        derivatives[path] = generated, tomlkit.dumps({"rules": entries})
+    return derivatives
+
+
 def prepare_map_scenes(document, world, world_path, root, arguments, destination):
     """Apply mount admission and generate the requested mounted copy profiles.
 
@@ -273,19 +329,68 @@ def encode_nulls(value):
     return value
 
 
+def write_world_outputs(contents, launch_paths, root, shared_copies):
+    """Create exclusive outputs and validate their launch settings before retaining them.
+
+    Args:
+        contents: Generated file contents keyed by destination.
+        launch_paths: The map and mission launch documents.
+        root: Mounted quest catalog used to verify shared selectors.
+        shared_copies: Mission IDs requiring shared admission in the result.
+
+    Raises:
+        OSError: An output cannot be created without replacing an existing file.
+        ValueError: An output is already present, or the generated scenario or rules are invalid.
+    """
+    if any(path.exists() or path.is_symlink() for path in contents):
+        raise ValueError("All generated profile paths must be new")
+    missing = []
+    directory = launch_paths[0].parent
+    while not directory.exists():
+        missing.append(directory)
+        directory = directory.parent
+    created, created_directories = [], []
+    try:
+        for directory in reversed(missing):
+            directory.mkdir()
+            created_directories.append(directory)
+        for path, content in contents.items():
+            with path.open("x", encoding="utf-8") as file:
+                created.append(path)
+                file.write(content)
+        arguments = resolve_scenario(ConfigFiles.load(launch_paths))
+        if shared_copies:
+            selected = select_mission_rules(
+                read_mission_server_rows(root), read_mission_rules(path_list(arguments.get("game_mission_rules")))
+            )
+            if any(
+                mission_id not in selected or not selected[mission_id].shared_professions
+                for mission_id in shared_copies
+            ):
+                raise ValueError("Generated rule selection lost a shared copy")
+    except BaseException:
+        for path in reversed(created):
+            with suppress(FileNotFoundError):
+                path.unlink()
+        for directory in reversed(created_directories):
+            with suppress(OSError):
+                directory.rmdir()
+        raise
+
+
 def prepare_world(maps, missions, world_path, review_dir, output_dir):
-    """Assemble two new launch documents while retaining every original input.
+    """Assemble launch documents and optional shared trial rules from original inputs.
 
     Args:
         maps: Existing map scenario document.
         missions: Existing mission scenario document.
-        world_path: World plan containing copy layouts and mount levels.
+        world_path: World plan containing copy layouts, mount levels and shared trials.
         review_dir: Directory containing compiled reviewed rules and rewards.
-        output_dir: Destination for the two generated TOML documents.
+        output_dir: Destination for the generated TOML documents.
 
     Raises:
         ValueError: An input, reviewed reference or requested scene is invalid.
-        OSError: Either output cannot be created without replacing an existing file.
+        OSError: An output cannot be created without replacing an existing file.
     """
     maps, missions, world_path, review_dir, output_dir = (
         path.resolve() for path in (maps, missions, world_path, review_dir, output_dir)
@@ -293,7 +398,8 @@ def prepare_world(maps, missions, world_path, review_dir, output_dir):
     destinations = [output_dir / "maps.toml", output_dir / "lab-missions.toml"]
     if any(path.exists() or path.is_symlink() for path in destinations):
         raise ValueError("Both generated profile paths must be new")
-    arguments = resolve_scenario(ConfigFiles.load([maps, missions]))
+    source_files = ConfigFiles.load([maps, missions])
+    arguments = resolve_scenario(source_files)
     root = arguments.get("game_profession_cdn_root")
     if root is None:
         raise ValueError("Map scenario requires a mounted profession CDN root")
@@ -301,6 +407,8 @@ def prepare_world(maps, missions, world_path, review_dir, output_dir):
         raise ValueError("Write generated profiles outside the mounted resource tree")
     world = WorldPlan.model_validate(read_profile_document(world_path))
     rules, rewards = reviewed_inputs(root, arguments, review_dir)
+    base_rules = path_list(arguments.get("game_mission_rules"))
+    derivatives = derive_shared_copy_rules(base_rules, world.shared_copies, root, output_dir)
     map_document = relocate_document(maps, output_dir)
     mission_document = relocate_document(missions, output_dir)
     prepare_map_scenes(map_document, world, world_path, root, arguments, output_dir)
@@ -318,28 +426,25 @@ def prepare_world(maps, missions, world_path, review_dir, output_dir):
                 break
         else:
             raise ValueError("Missing combat profile in the output documents")
-    scenario = mission_document.setdefault("scenario", tomlkit.table())
-    inputs = scenario.setdefault("inputs", tomlkit.table())
     for key, path in (("mission_rules", rules), ("starter_rewards", rewards)):
+        owner = source_files.owners.get(("scenario", "inputs", key))
+        document = map_document if owner == maps else mission_document
+        inputs = document.setdefault("scenario", tomlkit.table()).setdefault("inputs", tomlkit.table())
         previous = inputs.get(key, [])
-        inputs[key] = [*([previous] if isinstance(previous, str) else previous), reference(path, output_dir)]
-    contents = [map_document.as_string(), mission_document.as_string()]
-    output_dir.mkdir(parents=True, exist_ok=True)
-    created = []
-    try:
-        for path, content in zip(destinations, contents, strict=True):
-            with path.open("x", encoding="utf-8") as file:
-                created.append(path)
-                file.write(content)
-        resolve_scenario(ConfigFiles.load(destinations))
-    except (OSError, ValueError):
-        for path in created:
-            path.unlink()
-        raise
+        previous = [previous] if isinstance(previous, str) else list(previous)
+        if key == "mission_rules" and derivatives:
+            previous = [
+                reference(derivatives[source][0], output_dir) if source in derivatives else original
+                for source, original in zip(base_rules, previous, strict=True)
+            ]
+        inputs[key] = [*previous, reference(path, output_dir)]
+    contents = dict(zip(destinations, (map_document.as_string(), mission_document.as_string()), strict=True))
+    contents.update(derivatives.values())
+    write_world_outputs(contents, destinations, root, world.shared_copies)
 
 
 def main(argv=None):
-    """Create the two launch profiles using local mounted content and a reviewed draft.
+    """Create launch profiles and optional shared trial rules from reviewed inputs.
 
     Args:
         argv: Optional command-line arguments.
@@ -349,7 +454,9 @@ def main(argv=None):
     parser.add_argument("--missions", type=Path, required=True, help="Base mission TOML document")
     parser.add_argument("--world", type=Path, required=True, help="Authored quest world layout TOML")
     parser.add_argument("--review-dir", type=Path, required=True, help="Directory with compiled rules and rewards TOML")
-    parser.add_argument("--output-dir", type=Path, required=True, help="Destination for generated launch documents")
+    parser.add_argument(
+        "--output-dir", type=Path, required=True, help="Destination for generated launch documents and rules"
+    )
     args = parser.parse_args(argv)
     try:
         prepare_world(args.maps, args.missions, args.world, args.review_dir, args.output_dir)

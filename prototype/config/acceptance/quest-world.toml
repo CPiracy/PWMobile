@@ -2,6 +2,10 @@
 # Layout paths are relative to this document.
 layouts = ["fishing-copy.toml", "arrival-copy.toml"]
 
+# Include every career that actually reached the common invitation.
+# Keep the trainer's profession gate and all entry levels intact.
+shared_copies = [1975]
+
 # Local encounter health. The mission grants the payout once, each defeat pays zero.
 [[combat_targets]]
 scene_class = 146

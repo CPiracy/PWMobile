@@ -904,6 +904,8 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             elif mission.copy_scene:
                 saved, deadline = defeat_copy_targets(client, state, mission, scene)
             elif mission.speak:
+                if mission.visit_before_speech is not None:
+                    saved = walk_area(client, state, scene, saved, mission.visit_before_speech, require_step=True)
                 contact = mission.turn_in_npc
                 saved = walk_area(client, state, scene, saved, contact.area)
                 (actor,) = (

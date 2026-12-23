@@ -57,3 +57,21 @@ def test_timed_copy(database):
     assert missions.result_until(database, 1, 916) is None
     with pytest.raises(sqlite3.IntegrityError):
         missions.finish_result(database, 1, 916)
+
+
+def test_dialogue_visit_records_only_active_matching_waypoints(database):
+    """Isolate visit evidence and reject stale identities and post-completion writes."""
+    key = "(11, (1.0, 2.0, 3.0), 0.5)"
+    other = "(11, (2.0, 2.0, 3.0), 0.5)"
+    missions.record_dialogue_visit(database, 1, 916, key)
+    assert not missions.dialogue_visit_met(database, 1, 916, key)
+    for role in (1, 2):
+        assert missions.accept(database, role, 916, missions.ACCEPTED, None)
+    missions.record_dialogue_visit(database, 1, 916, key)
+    assert missions.dialogue_visit_met(database, 1, 916, key)
+    assert not missions.dialogue_visit_met(database, 2, 916, key)
+    assert not missions.dialogue_visit_met(database, 1, 916, other)
+    assert missions.advance(database, 1, 916, missions.ACCEPTED, missions.COMPLETED)
+    missions.record_dialogue_visit(database, 1, 916, other)
+    assert missions.dialogue_visit_met(database, 1, 916, key)
+    assert not missions.dialogue_visit_met(database, 1, 916, other)

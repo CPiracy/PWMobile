@@ -14,8 +14,8 @@ from pwm.db.accounts import Accounts
             missions.initialize_missions,
             "CREATE TABLE global_missions (character_id, mission_id, stage, PRIMARY KEY(character_id, mission_id))",
             "INSERT INTO global_missions VALUES(3,916,1)",
-            "SELECT character_id, mission_id, stage, loot_count, copy_event, copy_deadline FROM global_missions",
-            (3, 916, 1, 0, 0, None),
+            "SELECT character_id, mission_id, stage, loot_count, copy_event, copy_deadline, dialogue_visit FROM global_missions",
+            (3, 916, 1, 0, 0, None, None),
         ),
         (
             ground_items.initialize_ground_drops,

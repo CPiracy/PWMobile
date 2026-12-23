@@ -275,6 +275,24 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
     delivery_triggers = (
         localized_rows(root, "MisBase", delivery_roots, ("AutoAcceptTrigerType",)) if delivery_roots else {}
     )
+    speech_steps = {
+        key: rule.client_steps[0]
+        for key, rule in selected.items()
+        if isinstance(rule.action, Speak)
+        and rule.automatic_from is not None
+        and rule.client_steps is not None
+        and len(rule.client_steps) == 1
+    }
+    for key, step in speech_steps.items():
+        row = rows[step]
+        if (
+            catalog[step][2] != (4, 14)
+            or int(row["AutoAccept"]) != 0
+            or int(row["AutoComit"]) != 0
+            or any(int(row[field]) > 0 for field in ("ScriptID", "EventTriggerID", "LogicID1", "LogicID2"))
+        ):
+            raise ValueError(f"Incompatible automatic client step for mission {key}")
+    speech_step_placements = read_mission_contacts(root, set(speech_steps.values())) if speech_steps else {}
     placements = read_mission_contacts(root, selected.keys())
     contacts = {
         int(row[prefix + "NpcDataID"])
@@ -282,6 +300,9 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
         for prefix in ("Acept", "Comit")
         if int(row[prefix + "NpcDataID"]) > 0
     }
+    contacts.update(
+        int(row["AceptNpcDataID"]) for row in speech_step_placements.values() if int(row["AceptNpcDataID"]) > 0
+    )
     contacts.update(
         int(placements[key]["TarNpcDataID0"])
         for key, rule in selected.items()
@@ -337,6 +358,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
         invitation_mode = rule.client_accept is not None
         automatic = rule.automatic_from is not None
         mount_ride = isinstance(rule.action, MountRide)
+        automatic_dialogue = automatic and side_job and isinstance(rule.action, Speak)
         giverless = invitation_mode or automatic
         client_objective = rule.client_action or (invitation_mode and isinstance(rule.action, ReachAction))
         travel = isinstance(rule.action, Arrival)
@@ -373,10 +395,20 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
                     or not rule.action.reach.requires_interaction
                 )
             )
-            or (automatic and (rule.branch is not None or not isinstance(rule.action, (Immediate, MountRide))))
+            or (
+                automatic
+                and (
+                    rule.branch is not None
+                    or not (isinstance(rule.action, (Immediate, MountRide)) or automatic_dialogue)
+                )
+            )
             or (mount_ride and (not automatic or rule.turn_in_on_interaction or rule.client_action))
             or catalog[key][2] not in supported_types
-            or (side_job and (giverless or int(row["ScriptID"]) > 0 or not direct_contact))
+            or (side_job and ((giverless and not automatic_dialogue) or int(row["ScriptID"]) > 0 or not direct_contact))
+            or (
+                isinstance(rule.action, Speak)
+                and (rule.action.visit_before_speech is not None or int(row["EventTriggerID"]) > 0)
+            )
             or (
                 not isinstance(rule.action, Copy)
                 and (
@@ -508,7 +540,11 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
             can_abandon=row["IsCanAbandon"] == "1" and not automatic,
             **reward,
         )
-        if giverless and any(int(placement[field]) > 0 for field in ("AceptNpcSceneID", "AceptNpcDataID")):
+        if (
+            giverless
+            and not automatic_dialogue
+            and any(int(placement[field]) > 0 for field in ("AceptNpcSceneID", "AceptNpcDataID"))
+        ):
             raise ValueError(f"Giverless mission {key} has a mounted acceptance contact")
         if invitation_mode:
             invitation = rule.client_accept
@@ -562,7 +598,13 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
                 )
             ):
                 raise ValueError(f"Invalid dialogue contact for mission {key}")
-            mission["action"] = rule.action.model_dump()
+            mission["action"] = rule.action.model_dump(exclude_none=True)
+            if automatic_dialogue:
+                visit = automatic_dialogue_visit(
+                    key, rule, placement, city, scenes, actors, resolved, parents, delivery, speech_step_placements
+                )
+                if visit is not None:
+                    mission["action"]["visit_before_speech"] = visit
         elif travel:
             del mission["turn_in_npc"]
             mission["action"] = rule.action.model_dump()
@@ -629,6 +671,65 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
         if any(actor.data_id == target_id for actor in scene.npcs):
             raise ValueError(f"Client object is already registered as a scene NPC for mission {key}")
     return additions
+
+
+def automatic_dialogue_visit(key, rule, placement, city, scenes, actors, resolved, parents, delivery, steps):
+    """Validate an automatic speaking route and its optional client-only waypoint.
+
+    Args:
+        key: New dialogue mission identifier.
+        rule: Authored automatic predecessor and optional client step.
+        placement: Numeric placement of the speaking mission.
+        city: Registered city shared by the route.
+        scenes: Mounted scenes used to validate and register contacts.
+        actors: Numeric identities and dialogue radii of mounted NPCs.
+        resolved: Already configured server missions.
+        parents: Validated automatic predecessors.
+        delivery: Mounted speaking contact.
+        steps: Placements of declared client-only steps, keyed by their ID.
+
+    Returns:
+        The mandatory waypoint for a client step, or None for a stationary
+        automatic dialogue following the same NPC.
+
+    Raises:
+        ValueError: A contact, link, or waypoint is ambiguous or inconsistent.
+    """
+    error = f"Incompatible automatic dialogue route for mission {key}"
+    if len(parents) != 1 or rule.mission_id is None:
+        raise ValueError(error)
+    parent = resolved[parents[0]]
+    previous = parent.get("turn_in_npc", parent.get("npc"))
+    if previous is None:
+        raise ValueError(error)
+    if rule.client_steps is None:
+        acceptance = contact(key, placement, city, "Acept", scenes, actors)
+        if acceptance != previous or delivery != previous:
+            raise ValueError(error)
+        return None
+
+    if len(rule.client_steps) != 1:
+        raise ValueError(error)
+    step_id = rule.client_steps[0]
+    step = steps[step_id]
+    if (
+        int(placement["AceptNpcDataID"]) > 0
+        or int(step["ComitNpcDataID"]) > 0
+        or int(step["ComitNpcSceneID"]) != city
+        or int(step["TarNpcSceneID0"]) != city
+        or int(step["TarNpcDataID0"]) > 0
+        or any(int(step[field]) for field in ("AceptIsFly", "ComitIsFly", "TarPosIsFly0"))
+        or any(
+            float(step[f"ComitPos{axis}"]) != float(placement[f"AceptPos{axis}"])
+            or float(step[f"TarPos{axis}0"]) != float(placement[f"AceptPos{axis}"])
+            for axis in "XYZ"
+        )
+    ):
+        raise ValueError(error)
+    acceptance = contact(step_id, step, city, "Acept", scenes, actors)
+    if acceptance != previous or delivery != previous:
+        raise ValueError(error)
+    return contact(key, placement, city, "Acept", scenes, actors, allow_area=True)
 
 
 def contact(
@@ -811,8 +912,14 @@ def authored_predecessors(catalog, selected, existing):
     }
     configured = existing | selected.keys()
     routes = {key: rule.client_steps for key, rule in selected.items() if rule.client_steps}
-    if routes.keys() & (branches.keys() | automatic.keys() | alternatives.keys() | server_backed):
-        raise ValueError("Explicit client steps require a manual NPC route")
+    automatic_dialogue_routes = {
+        key for key in routes.keys() & automatic.keys() if isinstance(selected[key].action, Speak)
+    }
+    if (
+        routes.keys() & (branches.keys() | alternatives.keys())
+        or (routes.keys() & (automatic.keys() | server_backed)) - automatic_dialogue_routes
+    ):
+        raise ValueError("Explicit client steps require a manual NPC route or automatic speaking waypoint")
     manual_catalog = catalog.copy()
     for key, edges in automatic.items():
         for edge in edges:
@@ -843,6 +950,8 @@ def authored_predecessors(catalog, selected, existing):
         )
     )
     for key, edges in automatic.items():
+        if key in automatic_dialogue_routes:
+            continue
         parents = {edge.mission_id for edge in edges}
         if len(parents) != len(edges) or any(
             edge.mission_id not in catalog
@@ -864,7 +973,18 @@ def authored_predecessors(catalog, selected, existing):
                     raise ValueError(f"Incompatible profession branch from {previous} to mission {key}")
                 incoming[key].append(previous)
     for key, steps in routes.items():
-        incoming[key] = [client_route_parent(catalog, configured, key, steps)]
+        parent = client_route_parent(catalog, configured, key, steps)
+        if key in automatic_dialogue_routes:
+            edges = automatic[key]
+            if (
+                len(steps) != 1
+                or len(edges) != 1
+                or edges[0].mission_id != parent
+                or not edges[0].column.startswith("NextMisID")
+                or catalog[parent][1].get(edges[0].column) != steps[0]
+            ):
+                raise ValueError(f"Incompatible automatic client step for mission {key}")
+        incoming[key] = [parent]
     for key, declared in alternatives.items():
         if len(set(declared)) != len(declared) or set(incoming[key]) != set(declared):
             raise ValueError(f"Incomplete or incompatible OR prerequisites for mission {key}")

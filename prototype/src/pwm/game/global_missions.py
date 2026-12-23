@@ -295,6 +295,7 @@ class MissionProfile:
     speak: bool = False
     arrival_scene: int | None = None
     mount_ride: MissionMountRide | None = None
+    visit_before_speech: MissionArea | None = None
 
     @property
     def prerequisites(self):
@@ -315,6 +316,14 @@ class MissionProfile:
         for _ in range(2):
             entry.targets.add(state=0, parameters=[0] * 5)
         return entry
+
+    @property
+    def speech_visit_key(self):
+        """Return the identity of the current waypoint for persisted visit evidence."""
+        area = self.visit_before_speech
+        if area is None:
+            return None
+        return repr((self.scene_class, area.position, area.radius))
 
     def exclusions_clear(self, database, role_id):
         """Check whether the role has any active or completed excluded missions.
@@ -1000,6 +1009,7 @@ def parse_mission(profile, previous_mission_id):
     countdown_seconds = None
     mount_ride = None
     speak = False
+    visit_before_speech = None
     destination_on_arrival = None
     if arrival_objective:
         destination_on_arrival = action["arrival_scene"]
@@ -1132,11 +1142,21 @@ def parse_mission(profile, previous_mission_id):
         )
     elif action.keys() == {"complete_on_accept"} and action["complete_on_accept"] is True:
         complete_on_accept = True
-    elif action.keys() == {"speak"} and action["speak"] is True:
+    elif action.keys() - {"visit_before_speech"} == {"speak"} and action["speak"] is True:
         if turn_in_npc is None or turn_in_npc.data_id is None or turn_in_npc.scene_class != scene_class:
             raise ValueError("A speaking objective requires a local delivery NPC")
         area = turn_in_npc.area
         speak = True
+        if "visit_before_speech" in action:
+            visit = action["visit_before_speech"]
+            if (
+                npc is not None
+                or not prerequisites
+                or not isinstance(visit, dict)
+                or visit.keys() != {"position", "radius"}
+            ):
+                raise ValueError("A speaking waypoint requires an automatic prerequisite and a valid area")
+            visit_before_speech = parse_area(visit["position"], visit["radius"])
     elif action.keys() == {"countdown_seconds"}:
         countdown_seconds = action["countdown_seconds"]
         if not positive_item_integer(countdown_seconds):
@@ -1236,6 +1256,7 @@ def parse_mission(profile, previous_mission_id):
         speak=speak,
         move_recipient=move_recipient,
         arrival_scene=destination_on_arrival,
+        visit_before_speech=visit_before_speech,
         silver=silver,
         skill_soul=skill_soul,
         loot=loot,

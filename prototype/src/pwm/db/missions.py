@@ -23,6 +23,7 @@ class Progress(Base):
     stage: Mapped[int] = mapped_column(CheckConstraint("stage BETWEEN 1 AND 3"))
     loot_count: Mapped[int] = mapped_column(CheckConstraint("loot_count BETWEEN 0 AND 2147483647"), server_default="0")
     copy_event: Mapped[int] = mapped_column(CheckConstraint("copy_event >= 0"), server_default="0")
+    dialogue_visit: Mapped[str | None]
     timer_deadline: Mapped[float | None] = mapped_column(REAL)
     copy_result_until: Mapped[int | None]
     copy_deadline: Mapped[int | None]
@@ -40,6 +41,8 @@ def initialize_missions(database):
         add_column(database, Progress.loot_count)
     if "copy_event" not in columns:
         add_column(database, Progress.copy_event)
+    if "dialogue_visit" not in columns:
+        add_column(database, Progress.dialogue_visit)
     if "timer_deadline" not in columns:
         add_column(database, Progress.timer_deadline)
     if "copy_deadline" not in columns:
@@ -92,6 +95,37 @@ def advance(database, role_id, mission_id, previous, stage):
     """Keep concurrent turn-ins from advancing the same mission twice."""
     change = update(Progress.__table__).where(_key(role_id, mission_id), Progress.stage == previous)
     return execute(database, change.values(stage=stage, copy_deadline=None)).rowcount == 1
+
+
+def record_dialogue_visit(database, role_id, mission_id, visit_key):
+    """Record a verified waypoint only while the dialogue mission is active.
+
+    Args:
+        database: Transaction containing the saved character movement.
+        role_id: Character who reached the waypoint.
+        mission_id: Active dialogue mission identifier.
+        visit_key: Identity of the configured waypoint reached by the character.
+    """
+    statement = update(Progress.__table__).where(
+        _active(role_id, mission_id),
+        (Progress.dialogue_visit.is_(None)) | (Progress.dialogue_visit != visit_key),
+    )
+    execute(database, statement.values(dialogue_visit=visit_key))
+
+
+def dialogue_visit_met(database, role_id, mission_id, visit_key):
+    """Determine whether the active mission has visited its configured waypoint.
+
+    Args:
+        database: Transaction holding current mission progress.
+        role_id: Character attempting the dialogue or its turn-in.
+        mission_id: Mission requiring the waypoint.
+        visit_key: Identity of the currently configured waypoint, or None.
+
+    Returns:
+        Whether no waypoint is required or its identity matches the saved visit.
+    """
+    return visit_key is None or _read(database, Progress.dialogue_visit, _key(role_id, mission_id)) == visit_key
 
 
 def credit_defeat(database, role_id, mission_id, award, total):

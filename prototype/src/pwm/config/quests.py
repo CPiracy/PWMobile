@@ -184,6 +184,7 @@ class Speak(Model):
     """Objective completed by dialogue with the delivery contact."""
 
     speak: bool
+    visit_before_speech: Area | None = None
 
     @model_validator(mode="after")
     def requires_dialogue(self):

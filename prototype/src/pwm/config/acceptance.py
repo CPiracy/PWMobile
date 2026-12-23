@@ -328,6 +328,8 @@ def acceptance_gaps(
             if mission.action is not None:
                 centers.append(("objective", mission.scene_class, mission.action))
                 destinations.add(mission.scene_class)
+            if mission.visit_before_speech is not None:
+                centers.append(("dialogue waypoint", mission.scene_class, mission.visit_before_speech))
             delivery = mission.turn_in_npc
             if delivery is not None and delivery != mission.npc and not mission.turn_in_on_interaction:
                 centers.append(("delivery", delivery.scene_class, delivery.area))

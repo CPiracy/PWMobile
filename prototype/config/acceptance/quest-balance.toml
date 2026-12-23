@@ -754,7 +754,11 @@ return = { experience = 0, silver = 2 }
 2411 = {}
 2425 = { open_at_npc = true }
 2447 = { open_at_npc = true }
+# The return conversation requires visiting the sword's location after the handoff.
+2449 = { dialogue = true, client_steps = [2448], automatic_from = [{ mission_id = 2447, column = "NextMisID0" }] }
 2726 = { open_at_npc = true, event_id = 3002 }
+# A second dialogue at the same contact follows the wait.
+2727 = { dialogue = true, automatic_from = [{ mission_id = 2726, column = "NextMisID0" }] }
 2853 = { open_at_npc = true }
 2858 = { open_at_npc = true }
 2889 = { open_at_npc = true }

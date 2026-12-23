@@ -11094,8 +11094,10 @@ class GameHandler(BaseRequestHandler):
             diagnose_request(self.server, MISSION_OPERATE_NPC, "path_blocked")
             return
         with self.server.world.transaction(write=True) as database:
-            updated = (not quest.speak or quest.prerequisite_met(database, self.role_id)) and quest.advance(
-                database, self.role_id, ACCEPTED, COMPLETED
+            updated = (
+                (not quest.speak or quest.prerequisite_met(database, self.role_id))
+                and mission_store.dialogue_visit_met(database, self.role_id, quest.mission_id, quest.speech_visit_key)
+                and quest.advance(database, self.role_id, ACCEPTED, COMPLETED)
             )
         if updated:
             self.publish_completed_mission(quest.mission_id)
@@ -18992,6 +18994,10 @@ class GlobalGameServer(ThreadingTCPServer):
                 if copy is not None and copy.enter_on_accept and quest.mission_id != self.cultivation_mission:
                     return self.save_copy_position(database, account_id, role, self.scenes[copy.scene_class])
                 return True
+            if quest.visit_before_speech is not None and not mission_store.dialogue_visit_met(
+                database, role_id, quest.mission_id, quest.speech_visit_key
+            ):
+                return None
             if quest.experience and (
                 role["experience"] is None or role["experience"] > MAX_EXPERIENCE - quest.experience
             ):
@@ -20533,7 +20539,7 @@ class GlobalGameServer(ThreadingTCPServer):
             storage_errors.IntegrityError: The position update did not affect exactly one row.
         """
         scene = scene or self.scene
-        quests = ()
+        quests, speech_visits = (), ()
         if mission_progress:
             quests = tuple(
                 quest
@@ -20544,6 +20550,15 @@ class GlobalGameServer(ThreadingTCPServer):
                 and quest.scene_class == scene.class_id
                 and scene.reaches_objective(position, quest.action)
             )
+            if move_from is not None:
+                speech_visits = tuple(
+                    quest
+                    for quest in self.missions.values()
+                    if quest.visit_before_speech is not None
+                    and quest.scene_class == scene.class_id
+                    and not scene.reaches_objective(move_from, quest.visit_before_speech)
+                    and scene.reaches_objective(position, quest.visit_before_speech)
+                )
         copy_quest = self.copy_event_quests.get(scene.class_id) if move_from is not None else None
         events = copy_quest.copy_scene.events if copy_quest else ()
         check_passage = any(event.closed_passage is not None for event in events)
@@ -20572,6 +20587,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 raise storage_errors.IntegrityError("Could not save role position")
             if crossed_maze_checkpoint and floors.advance_maze(database, role_id):
                 maze_event = 2
+            for quest in speech_visits:
+                if quest.prerequisite_met(database, role_id):
+                    mission_store.record_dialogue_visit(database, role_id, quest.mission_id, quest.speech_visit_key)
             completed = tuple(
                 quest.mission_id for quest in quests if quest.advance(database, role_id, ACCEPTED, COMPLETED)
             )

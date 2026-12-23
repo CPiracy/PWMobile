@@ -6,7 +6,8 @@ import struct
 
 import pytest
 from compile_quest_balance import Goal
-from compile_quest_batches import infer_offer
+from compile_quest_batches import infer_offer, review_letter_walks
+from quest_batch_routes import Admissions, Route
 from test_mission_letters import change_field
 from test_mission_letters import letters as letters
 from test_profession_starts import add_synthetic_continuation, setup_guide_deliveries
@@ -234,6 +235,34 @@ def grounded_letters(letters):
             [placement, placement | {"Id": 701, "CreateMisId": 601, "RemoveMisId": 603}],
         )
     return letters
+
+
+@pytest.mark.parametrize(
+    "problem", [None, "disabled", "not_primary", "wrong_parent", "scheduled", "other_goal", "blocked"]
+)
+def test_family_approval_selects_only_verified_ground_successors(grounded_letters, problem):
+    """Keep unknown flight hints blocked unless the whole stationary letter route is proved."""
+    catalog = read_mission_links(grounded_letters)
+    if problem == "scheduled":
+        for path in grounded_letters.rglob("ClientNpc_JD.txt"):
+            with path.open(encoding="utf-8", newline="") as stream:
+                data = list(csv.DictReader(stream, delimiter="\t"))
+            data[0]["MaxCreateDate"] = "20240229-04:00:00"
+            write_rows(path, data)
+    column = "NextMisID1" if problem == "not_primary" else "NextMisID0"
+    parent = 601 if problem == "wrong_parent" else 501
+    fields = {"automatic_from": [{"mission_id": parent, "column": column}]}
+    routes = {502: Route("automatic", (parent,), fields, "trigger" if problem == "blocked" else None)}
+    goal = Goal(ids=[502], kind="speak" if problem == "other_goal" else "reach", pay="local")
+    approved = review_letter_walks(
+        grounded_letters,
+        catalog,
+        {502: unspecified_fields()},
+        {502: goal},
+        routes,
+        Admissions(ground_stationary_letters=problem != "disabled"),
+    )
+    assert approved == (set() if problem else {502})
 
 
 def test_grounded_letter_approval_does_not_waive_the_shared_combat_actor(grounded_letters):

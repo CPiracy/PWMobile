@@ -28,6 +28,10 @@ profession_report_entries = true
 # milestones. The stored level and completed predecessor still gate the award.
 personal_level_reports = true
 
+# Use land only when the automatic letter successor, stationary contact,
+# lifetime, dialogue and exact walking surface all agree.
+ground_stationary_letters = true
+
 # A listed self-event requires matching contact coordinates and NPC dialogue
 # membership in every mounted locale. The character must accept, speak and
 # deliver through the ordinary quest flow.
@@ -290,16 +294,3 @@ self_event_missions = [672, 7501, 7517, 7529, 7564, 7602, 7624, 7630, 7652, 7659
 7705 = 7704
 7707 = 7706
 7709 = 7708
-
-# Interpret absent flight hints as ground movement for reviewed stationary letter routes.
-[conditions.1903]
-grounded_if_unspecified = true
-
-[conditions.1916]
-grounded_if_unspecified = true
-
-[conditions.2149]
-grounded_if_unspecified = true
-
-[conditions.2155]
-grounded_if_unspecified = true

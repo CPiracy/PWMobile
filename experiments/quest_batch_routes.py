@@ -65,6 +65,7 @@ class Admissions(Model):
     manual_report_types: list[Literal[2, 3, 5, 12]] = Field(default_factory=list)
     profession_report_entries: bool = False
     personal_level_reports: bool = False
+    ground_stationary_letters: bool = False
     independent: DistinctMissionIds = Field(default_factory=list)
     dialogue_events: DistinctMissionIds = Field(default_factory=list)
     reviewed_dialogues: DistinctMissionIds = Field(default_factory=list)

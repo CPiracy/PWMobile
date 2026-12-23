@@ -54,7 +54,7 @@ from pwm.config.mission_rules import (
     survey_destination,
     travels_with_reporter,
 )
-from pwm.config.mission_walk_reports import public_report_walk_npcs
+from pwm.config.mission_walk_reports import public_report_walk_npcs, verify_public_walk_reports
 from pwm.config.open_defeats import defeat_catalog, plan_open_defeats
 from pwm.config.quests import Arrival, ChooseBranch, Copy, PaySilver, ReachLevel, RefineGear, Speak, Wait
 from pwm.config.scenario import resolve_scenario
@@ -759,6 +759,49 @@ def report_only_dialogue_approvals(root, catalog, details, goals, missions, lett
     return approved, rejected
 
 
+def review_letter_walks(root, catalog, details, goals, routes, policy):
+    """Derive stationary ground walks without per-mission approvals.
+
+    The route must point back to the exact issuing letter. The mounted actor
+    lifetime and dialogue remain mandatory even when flight flags are absent.
+
+    Args:
+        root: Mounted resources.
+        catalog: Checked incoming and outgoing source links.
+        details: Combined contact and action fields of pending server missions.
+        goals: Author objective groups.
+        routes: Candidate dependency routes before terrain validation.
+        policy: Operator approvals for the batch.
+
+    Returns:
+        Verified objective IDs. Invalid or conflicting source rows stay held.
+    """
+    if not policy.ground_stationary_letters:
+        return set()
+    candidates = {
+        key
+        for key, route in routes.items()
+        if goals[key].kind == "reach"
+        and catalog[key][2] == (12, 5)
+        and route.source == "automatic"
+        and not route.blocked
+        and len(route.parents) == 1
+        and route.fields == {"automatic_from": [{"mission_id": route.parents[0], "column": "NextMisID0"}]}
+        and catalog[route.parents[0]][1] == {"NextMisID0": key}
+        and public_report_walk_npcs(catalog[key][2], details[key], grounded_if_unspecified=True)
+    }
+
+    def review(keys):
+        """Check candidate groups together while isolating inconsistent evidence."""
+        approved = verify_public_walk_reports(
+            root, catalog, {k: details[k] for k in keys}, grounded_if_unspecified=keys
+        )
+        return {key: key in approved for key in keys}
+
+    checks, _ = _read_partitioned(candidates, review)
+    return {key for key, approved in checks.items() if approved}
+
+
 def assemble(baseline, document, admissions, profiles, *, source_review=None):
     """Infer static rules, then release the subset reached on the actual terrain.
 
@@ -841,6 +884,9 @@ def assemble(baseline, document, admissions, profiles, *, source_review=None):
     for key, reason in manual_report_rejections.items():
         if not dependencies[key].blocked:
             dependencies[key] = replace(dependencies[key], blocked=reason)
+    for key in review_letter_walks(root, catalog, details, goals, dependencies, policy):
+        route = dependencies[key]
+        dependencies[key] = replace(route, fields=route.fields | {"grounded_if_unspecified": True})
     portals = {key for key, route in dependencies.items() if route.fields.get("portal_entry")}
     destinations = locate_mission_destinations(root, portals, catalog=catalog) if portals else {}
     objectives = {

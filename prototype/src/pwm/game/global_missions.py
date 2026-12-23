@@ -126,6 +126,27 @@ def interaction_mission_id(payload):
     return None
 
 
+def pickup_interaction(payload):
+    """Read an explicit local pickup start or completion for one target.
+
+    Args:
+        payload: Original mission state request.
+
+    Returns:
+        Pickup mission ID, target index and state, or None for malformed data.
+    """
+    request = varint_request(MissionTargetState, payload)
+    if (
+        request is not None
+        and 1 <= request.mission_id <= MAX_MISSION_ID
+        and request.HasField("target_index")
+        and 0 <= request.target_index < 3
+        and request.state in (ACCEPTED, COMPLETED)
+    ):
+        return request.mission_id, request.target_index, request.state
+    return None
+
+
 def mission_target_state(mission_id, state):
     """Encode the state of the first mission target."""
     return MissionTargetState(mission_id=mission_id, target_index=0, state=state).SerializeToString()
@@ -153,6 +174,145 @@ def parse_mission_npc(config, scene_class, *, allow_area=False):
     if ("data_id" in config and not positive_item_integer(data_id)) or not positive_item_integer(npc_scene):
         raise ValueError("Invalid mission NPC data ID or scene class")
     return MissionNpc(data_id, npc_scene, parse_area(config["position"], config["radius"]))
+
+
+@dataclass(frozen=True)
+class PickupObject:
+    """One local mission object and its timed contact."""
+
+    object_id: int
+    area: MissionArea
+    seconds: float
+
+
+@dataclass(frozen=True)
+class PickupTarget:
+    """Number of distinct objects required for one target index."""
+
+    count: int
+    objects: tuple[PickupObject, ...]
+
+
+@dataclass(frozen=True)
+class PickupAttempt:
+    """A session-bound timed interaction with one mounted pickup object."""
+
+    role_id: int
+    pickup_mission_id: int
+    target_index: int
+    scene_instance: int
+    object_id: int
+    position: tuple[float, float, float]
+    started_at: float
+
+
+@dataclass(frozen=True)
+class PickupPrerequisite:
+    """A local collection step required before the visible server mission proceeds."""
+
+    pickup_mission_id: int
+    scene_class: int
+    targets: tuple[PickupTarget, ...]
+
+    def definition(self, target_index, obj):
+        """Return the identity of the collection that a receipt must attest to.
+
+        Args:
+            target_index: Required objective index.
+            obj: Authored object and interaction area.
+
+        Returns:
+            Stable identity for this target and current object definition.
+        """
+        return repr(
+            (
+                self.scene_class,
+                target_index,
+                tuple(map(float, obj.area.position)),
+                float(obj.area.radius),
+                float(obj.seconds),
+            )
+        )
+
+    def collected(self, database, role_id):
+        """Find distinct object receipts matching the currently configured step.
+
+        Args:
+            database: Transaction containing current mission progress.
+            role_id: Character whose pickup evidence is checked.
+
+        Returns:
+            Object IDs already collected from their current definitions.
+        """
+        receipts = mission_store.pickup_receipts(database, role_id, self.pickup_mission_id)
+        return {
+            obj.object_id
+            for index, target in enumerate(self.targets)
+            for obj in target.objects
+            if receipts.get(obj.object_id) == self.definition(index, obj)
+        }
+
+    def met(self, database, role_id):
+        """Check whether the required distinct count is met for every target.
+
+        Args:
+            database: Transaction containing completed pickup receipts.
+            role_id: Character attempting the owning mission.
+
+        Returns:
+            Whether the entire local pickup step is satisfied.
+        """
+        collected = self.collected(database, role_id)
+        return all(sum(obj.object_id in collected for obj in target.objects) >= target.count for target in self.targets)
+
+
+def parse_pickup_prerequisite(config):
+    """Validate a local collection step with one to three distinct-object targets.
+
+    Args:
+        config: Authored pickup mission, scene and target definitions.
+
+    Returns:
+        Ordered collection targets with checked object identities and interaction areas.
+
+    Raises:
+        ValueError: A step, target, contact or timed object definition is invalid.
+    """
+    if not isinstance(config, dict) or config.keys() != {"pickup_mission_id", "scene_class", "targets"}:
+        raise ValueError("A pickup prerequisite requires a mission, scene and targets")
+    mission_id, scene_class, targets = config["pickup_mission_id"], config["scene_class"], config["targets"]
+    if (
+        type(mission_id) is not int
+        or not 1 <= mission_id <= MAX_MISSION_ID
+        or not positive_item_integer(scene_class)
+        or not isinstance(targets, list)
+        or not 1 <= len(targets) <= 3
+    ):
+        raise ValueError("Invalid pickup mission, scene or target count")
+    result, known_objects = [], set()
+    for target in targets:
+        if not isinstance(target, dict) or target.keys() != {"count", "objects"}:
+            raise ValueError("A pickup target requires count and objects")
+        count, entries = target["count"], target["objects"]
+        if not isinstance(entries, list) or type(count) is not int or not 1 <= count <= len(entries):
+            raise ValueError("A pickup target requires enough distinct objects")
+        objects = []
+        for entry in entries:
+            if not isinstance(entry, dict) or entry.keys() != {"object_id", "position", "radius", "seconds"}:
+                raise ValueError("A pickup object requires identity, area and time")
+            object_id, seconds = entry["object_id"], entry["seconds"]
+            if (
+                not positive_item_integer(object_id)
+                or object_id in known_objects
+                or type(seconds) not in (int, float)
+                or not 0 < seconds < 2**31
+            ):
+                raise ValueError("Invalid or repeated pickup object")
+            known_objects.add(object_id)
+            area = parse_area(entry["position"], entry["radius"])
+            objects.append(PickupObject(object_id, area, seconds))
+        result.append(PickupTarget(count, tuple(objects)))
+    return PickupPrerequisite(mission_id, scene_class, tuple(result))
 
 
 @dataclass(frozen=True)
@@ -312,6 +472,7 @@ class MissionProfile:
     arrival_report: bool = False
     transfer_profession: int | None = None
     public_transfer: bool = False
+    pickup_prerequisite: PickupPrerequisite | None = None
     refine_gear: MissionRefineGear | None = None
     profession_items: dict[str, int] = field(default_factory=dict, hash=False)
 
@@ -385,6 +546,18 @@ class MissionProfile:
         return self.exclusions_clear(database, role_id) and (
             not prerequisites or any(mission_is_turned_in(database, role_id, key) for key in prerequisites)
         )
+
+    def pickup_met(self, database, role_id):
+        """Check the optional collection step before accepting or completing this mission.
+
+        Args:
+            database: Transaction containing completed pickup receipts.
+            role_id: Character whose collection evidence is checked.
+
+        Returns:
+            Whether every configured pickup target is satisfied or none is required.
+        """
+        return self.pickup_prerequisite is None or self.pickup_prerequisite.met(database, role_id)
 
     def accept(self, database, role_id, *, now=None):
         """Start an eligible mission and record its optional countdown.
@@ -727,8 +900,13 @@ def parse_missions(profile):
     unlocks = [mission.unlock_function for mission in missions.values() if mission.unlock_function is not None]
     if len(unlocks) != len(set(unlocks)):
         raise ValueError("An unlocked function must have one mission prerequisite")
-    transfer_branches = set()
+    transfer_branches, pickup_ids = set(), set()
     for mission in missions.values():
+        if mission.pickup_prerequisite is not None:
+            pickup_id = mission.pickup_prerequisite.pickup_mission_id
+            if pickup_id in missions or pickup_id in pickup_ids:
+                raise ValueError("A pickup prerequisite must have a unique local mission ID")
+            pickup_ids.add(pickup_id)
         if mission.transfer_profession is not None:
             for parent in mission.prerequisites:
                 report = missions[parent]
@@ -751,6 +929,7 @@ def parse_missions(profile):
                 or mission.mission_id not in target.prerequisites
                 or target.client_accept is not None
                 or target.transfers_on_accept
+                or (target.pickup_prerequisite is not None and not target.speak)
             ):
                 raise ValueError("An automatic follow-up must be a later mission requiring its predecessor")
         if mission.mount_ride is not None and any(
@@ -833,6 +1012,24 @@ def validate_arrival_defeat(quest, scenes):
     scene = scenes.get(quest.scene_class)
     if scene is None or not scene.arrival_only:
         raise ValueError("A private defeat mission requires an arrival-only scene")
+
+
+def validate_pickup_scene(quest, scenes):
+    """Require a registered scene with a reachable center for each pickup object.
+
+    Args:
+        quest: Parsed owning mission with a pickup prerequisite.
+        scenes: All registered scene profiles.
+
+    Raises:
+        ValueError: The collection scene or an objective location is unavailable.
+    """
+    pickup = quest.pickup_prerequisite
+    scene = scenes.get(pickup.scene_class)
+    if scene is None or any(
+        not scene.reaches_objective(obj.area.position, obj.area) for target in pickup.targets for obj in target.objects
+    ):
+        raise ValueError("A pickup prerequisite requires reachable objects in a registered scene")
 
 
 def validate_transfer_scene(quest, scenes):
@@ -1104,6 +1301,7 @@ def parse_mission(profile, previous_mission_id):
         "arrival_report",
         "transfer_profession",
         "public_transfer",
+        "pickup_prerequisite",
         "enter_scene_on_turn_in",
     }
     if not isinstance(profile, dict) or profile.keys() - optional != {"scene_class", "mission_id", "npc", "action"}:
@@ -1520,6 +1718,11 @@ def parse_mission(profile, previous_mission_id):
         or client_accept is not None
     ):
         raise ValueError("A profession transfer requires manual acceptance and a remote speech objective")
+    pickup = None
+    if "pickup_prerequisite" in profile:
+        if not prerequisites or start_professions or client_accept is not None or (npc is None and not speak):
+            raise ValueError("A pickup prerequisite requires a prior mission and a manual or speaking objective")
+        pickup = parse_pickup_prerequisite(profile["pickup_prerequisite"])
     if type(experience) is not int or not 0 <= experience <= MAX_EXPERIENCE:
         raise ValueError("Invalid mission experience award")
     if type(silver) is not int or not 0 <= silver <= MAX_BALANCE:
@@ -1574,6 +1777,7 @@ def parse_mission(profile, previous_mission_id):
         arrival_report=arrival_report,
         transfer_profession=transfer_profession,
         public_transfer=public_transfer,
+        pickup_prerequisite=pickup,
         silver=silver,
         skill_soul=skill_soul,
         loot=loot,

@@ -33,12 +33,27 @@ class Progress(Base):
     arrival_origin: Mapped[str | None]
 
 
+class PickupReceipt(Base):
+    """Persist distinct mission pickups independently of the visible quest stage."""
+
+    __tablename__ = "global_mission_pickups"
+
+    character_id: Mapped[int] = mapped_column(ForeignKey(Role.character_id, ondelete="CASCADE"), primary_key=True)
+    pickup_mission_id: Mapped[int] = mapped_column(
+        CheckConstraint("pickup_mission_id BETWEEN 1 AND 8191"), primary_key=True
+    )
+    object_id: Mapped[int] = mapped_column(CheckConstraint("object_id > 0"), primary_key=True)
+    definition: Mapped[str]
+
+
 MISSION_SCHEMA = create_table(Progress)
+PICKUP_RECEIPT_SCHEMA = create_table(PickupReceipt)
 
 
 def initialize_missions(database):
     """Upgrade prior saves without resetting progress or deadlines."""
     run_ddl(database, MISSION_SCHEMA)
+    run_ddl(database, PICKUP_RECEIPT_SCHEMA)
     columns = table_columns(database, Progress.__tablename__)
     if "loot_count" not in columns:
         add_column(database, Progress.loot_count)
@@ -131,6 +146,47 @@ def dialogue_visit_met(database, role_id, mission_id, visit_key):
         Whether no waypoint is required or its identity matches the saved visit.
     """
     return visit_key is None or _read(database, Progress.dialogue_visit, _key(role_id, mission_id)) == visit_key
+
+
+def pickup_receipts(database, role_id, pickup_mission_id):
+    """Collect the character's recorded pickup definitions for one local step.
+
+    Args:
+        database: Transaction containing current mission progress.
+        role_id: Character who completed the interactions.
+        pickup_mission_id: Identity of the local prerequisite step.
+
+    Returns:
+        Completed object IDs with the definitions verified at collection.
+    """
+    statement = select(PickupReceipt.object_id, PickupReceipt.definition).where(
+        PickupReceipt.character_id == role_id, PickupReceipt.pickup_mission_id == pickup_mission_id
+    )
+    return dict(execute(database, statement).fetchall())
+
+
+def record_pickup_receipt(database, role_id, pickup_mission_id, object_id, definition):
+    """Save a newly verified distinct pickup without crediting its duplicate.
+
+    Args:
+        database: Transaction validating the collection.
+        role_id: Character completing the interaction.
+        pickup_mission_id: Identity of the local prerequisite step.
+        object_id: Mounted object definition that was reached.
+        definition: Current configured target and interaction identity.
+
+    Returns:
+        Whether a new receipt was saved for this object definition.
+    """
+    row = upsert(database, PickupReceipt).values(
+        character_id=role_id, pickup_mission_id=pickup_mission_id, object_id=object_id, definition=definition
+    )
+    statement = row.on_conflict_do_update(
+        index_elements=["character_id", "pickup_mission_id", "object_id"],
+        set_={"definition": definition},
+        where=PickupReceipt.definition != definition,
+    )
+    return execute(database, statement).rowcount == 1
 
 
 def credit_defeat(database, role_id, mission_id, award, total):

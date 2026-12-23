@@ -111,6 +111,7 @@ def active_fields(package, key):
         for section, fields in (
             ("goal", goal.model_dump(exclude={"ids", "pay"}, exclude_defaults=True)),
             ("offer", package.plan.offers[str(key)].model_dump(exclude_defaults=True)),
+            ("access", package.plan.access.get(str(key), {})),
         )
         for name, value in fields.items()
     }

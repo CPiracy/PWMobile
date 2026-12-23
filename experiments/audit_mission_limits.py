@@ -99,13 +99,35 @@ def fields_positive(row):
     }
 
 
-def load_tables(apk, schema):
+def load_tables(apk, schema, tables=TABLES):
     """Decode only the selected JD tables using the existing checked reader."""
     import UnityPy
 
     with ZipFile(apk) as archive:
         data = UnityPy.load(archive.read("assets/ResData/common/table.data"))
-        return {name: read_table(data, schema, name, "JD") for name in TABLES}
+        return {name: read_table(data, schema, name, "JD") for name in tables}
+
+
+def mounted_rows(root, schema, selected):
+    """Compare every common scalar and indexed field in all mounted languages.
+
+    Args:
+        root: Mounted numeric resource tree.
+        schema: Numeric field declarations for the matching offline version.
+        selected: Mission IDs to resolve in every available locale.
+
+    Returns:
+        Mission IDs and their local integer fields, excluding absent rows.
+    """
+    columns = [
+        field.removeprefix("m_")
+        for kind, field in table_fields(schema, "MisBase")
+        if not kind.endswith("[]") and field != "m_Id"
+    ]
+    columns.extend(f"LogicID{i}" for i in range(3))
+    columns.extend(f"MisStateNeedMove{i}" for i in range(1, 5))
+    rows = localized_rows(root, "MisBase", selected, tuple(columns), optional=True, canonical_integers=True)
+    return {key: {name: int(value) for name, value in row.items()} for key, row in rows.items()}
 
 
 def summarize(ids, bases, limits, bonuses, mounted, graph, incoming, rules, rewards):
@@ -223,25 +245,8 @@ def audit(apk, schema, root, baseline, package_dir, examples=()):
         raise ValueError("Package coverage differs from baseline")
     decoded = load_tables(apk, schema)
     base, limits, bonuses = (decoded[name][0] for name in TABLES)
-    columns = [
-        field.removeprefix("m_")
-        for kind, field in table_fields(schema, "MisBase")
-        if not kind.endswith("[]") and field != "m_Id"
-    ]
-    columns.extend(f"LogicID{i}" for i in range(3))
-    columns.extend(f"MisStateNeedMove{i}" for i in range(1, 5))
     selected = baseline_ids | set(examples)
-    mounted = {
-        key: {name: int(value) for name, value in row.items()}
-        for key, row in localized_rows(
-            root,
-            "MisBase",
-            selected,
-            tuple(columns),
-            optional=True,
-            canonical_integers=True,
-        ).items()
-    }
+    mounted = mounted_rows(root, schema, selected)
     graph = read_mission_links(root)
     incoming = predecessor_links(graph, selected)
     with (package_dir / "rules.toml").open("rb") as stream:

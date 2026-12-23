@@ -1,0 +1,12 @@
+# Local v0.1 playtest. Build a review inventory for the entire quest catalog.
+# Only the previously approved manual private walks and rescues receive gates.
+# A ground route and a real server receipt remain mandatory in both families.
+activate = ["private_walk", "rescue"]
+
+# Missing minimum levels use the initial level for local balancing.
+# Unsupported repeat, payment, calendar and event conditions stay on hold.
+level_if_unset = 1
+
+# If an OR group mixes server and client steps, require a server completion.
+# Never remove a mandatory client step or a negative condition.
+allow_server_subset = true

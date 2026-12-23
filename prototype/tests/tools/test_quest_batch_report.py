@@ -103,11 +103,13 @@ def test_compare_loaded_packages(tmp_path):
         audit_missing=[2, 4, 7],
         configured_without_offer=[6],
     )
+    with (current / "balance.toml").open("a", encoding="utf-8") as file:
+        file.write("\n[access.5]\nmin_level = 6\n")
     report = compare_packages(baseline, current)
     assert report["active"] == {
         "added": [3, 8],
         "lost": [2],
-        "changed_rules": [1],
+        "changed_rules": [1, 5],
         "changed_rewards": [1, 5],
         "without_comparable_authored_rules": [6],
     }
@@ -119,6 +121,7 @@ def test_compare_loaded_packages(tmp_path):
     assert report["current"]["active"] == 5
     assert report["current"]["remaining"] == 3
     assert report["changed_keys"]["rules"] == {
+        "access.min_level": {"count": 1, "examples": [5]},
         "goal.radius": {"count": 1, "examples": [1]},
         "offer.correct_contact_height": {"count": 1, "examples": [1]},
     }

@@ -2,9 +2,9 @@
 
 import csv
 import math
-from collections import Counter
+from collections import Counter, defaultdict
 
-from pwm.config.mission_catalog import localized_rows
+from pwm.config.mission_catalog import localized_rows, predecessor_links
 
 _DIALOGUE_COLUMNS = tuple(f"MisID{index}" for index in range(1, 101))
 _CONTACTS = (("Acept", ""), ("Tar", "0"), ("Comit", ""))
@@ -25,13 +25,25 @@ def dialogue_event_npcs(mission_id, entry, fields):
         The positive giver and recipient NPC data IDs (without repetition), or None.
     """
     client, _, pair = entry
+    if client or pair not in ((2, 3), (3, 3)) or int(fields["EventTriggerID"]) != mission_id:
+        return None
+    return manual_dialogue_contacts(fields)
+
+
+def reviewed_dialogue_npcs(entry, fields):
+    """Recognize the contact shape of an explicitly reviewed type-five dialogue."""
+    client, _, pair = entry
+    if client or pair != (5, 3) or int(fields["EventTriggerID"]) > 0:
+        return None
+    return manual_dialogue_contacts(fields)
+
+
+def manual_dialogue_contacts(fields):
+    """Return the giver and exact reporting NPC for a manual stationary conversation."""
     if (
-        client
-        or pair not in ((2, 3), (3, 3))
-        or int(fields["AutoAccept"]) != 0
+        int(fields["AutoAccept"]) != 0
         or int(fields["AutoComit"]) != 0
         or int(fields["AutoAcceptTrigerType"]) != 1
-        or int(fields["EventTriggerID"]) != mission_id
         or any(int(fields[name]) > 0 for name in ("ScriptID", "LogicID1", "LogicID2"))
         or any(int(fields[name]) != 0 for name in ("AceptIsFly", "ComitIsFly", "TarPosIsFly0"))
     ):
@@ -248,3 +260,110 @@ def review_dialogue_events(root, catalog, fields, candidates):
 def mounted_dialogue_events(root, catalog, fields, candidates):
     """Return only explicit conversation events with matching localized evidence."""
     return frozenset(set(candidates) - review_dialogue_events(root, catalog, fields, candidates).keys())
+
+
+def dialogue_line_groups(root, keys):
+    """Read the agreeing numeric speaker groups for the selected dialogue references.
+
+    Args:
+        root: Mounted numeric catalog.
+        keys: Referenced positive dialogue group IDs.
+
+    Returns:
+        Valid, agreeing groups indexed by group ID.
+    """
+    directory = root / "UpdateResPackage/ResData"
+    languages = {path.parent.parent for path in directory.glob("*/Table/MisBase_JD.txt")}
+    paths = sorted(directory.glob("*/Table/MisDialog_JD.txt"))
+    if not languages or {path.parent.parent for path in paths} != languages:
+        return {}
+    fields = ("Id", "SpeakerType", "SpeakerID")
+    reference = None
+    valid = set(keys)
+    for path in paths:
+        groups = defaultdict(list)
+        with path.open(encoding="utf-8-sig", newline="") as stream:
+            reader = csv.DictReader(stream, delimiter="\t")
+            if not {"GroupID", *fields} <= set(reader.fieldnames or ()):
+                return {}
+            for row in reader:
+                if (row["Id"] or "").startswith("#"):
+                    continue
+                group = row["GroupID"] or ""
+                if not group.isdecimal() or (key := int(group)) not in keys:
+                    continue
+                try:
+                    groups[key].append(tuple(int(row[field]) for field in fields))
+                except (TypeError, ValueError):
+                    valid.discard(key)
+        rows = {key: sorted(lines) for key, lines in groups.items()}
+        valid.intersection_update(key for key, lines in rows.items() if len(lines) == len({line[0] for line in lines}))
+        if reference is None:
+            reference = rows
+        else:
+            valid.intersection_update({key for key in valid if rows.get(key) == reference.get(key)})
+    return {key: reference[key] for key in valid}
+
+
+def dialogue_line_speakers(root, contacts):
+    """Require each reviewed accept, report and option group to address its mounted NPC."""
+    if not contacts:
+        return set()
+    fields = ("AceptDesc", "ComitDesc", "OptDesc")
+    refs = localized_rows(root, "MisDictionary", set(contacts), fields, optional=True)
+    groups = dialogue_line_groups(
+        root, {int(value) for row in refs.values() for value in row.values() if int(value) > 0}
+    )
+    verified = set()
+    for key, npcs in contacts.items():
+        if key not in refs:
+            continue
+        speakers = (npcs[0], npcs[-1], npcs[0])
+        for field, npc in zip(fields, speakers, strict=True):
+            actual = {tuple(line[1:]) for line in groups.get(int(refs[key][field]), ())}
+            if (0, npc) not in actual or actual - {(0, npc), (1, -1)}:
+                break
+        else:
+            verified.add(key)
+    return verified
+
+
+def review_manual_dialogues(root, catalog, fields, candidates):
+    """Require explicit type-five dialogue approval and a single unconditional server predecessor.
+
+    Args:
+        root: Mounted numeric catalog.
+        catalog: Complete mission links and type pairs.
+        fields: Numeric source conditions and contacts by mission.
+        candidates: Explicitly reviewed server mission IDs.
+
+    Returns:
+        Refusal reasons by mission ID, excluding verified conversations.
+    """
+    if not candidates:
+        return {}
+    incoming = predecessor_links(catalog, candidates)
+    rejected, contacts = {}, {}
+    for key in candidates:
+        edges = incoming[key]
+        parent = next(iter(edges), None)
+        if (
+            len(edges) != 1
+            or catalog[parent][0]
+            or edges[parent] != ["NextMisID0"]
+            or catalog[parent][1] != {"NextMisID0": key}
+            or parent == key
+        ):
+            rejected[key] = "reviewed_dialogue_dependency"
+        elif (npcs := reviewed_dialogue_npcs(catalog[key], fields[key])) is None:
+            rejected[key] = "reviewed_dialogue_condition"
+        else:
+            contacts[key] = npcs
+    members = dialogue_membership(root, contacts)
+    rejected.update({key: "dialogue_condition" for key in contacts.keys() - members})
+    matched = {key: contacts[key] for key in members}
+    rejected.update(additional_conversation_checks(root, catalog, matched))
+    approved_contacts = {key: npcs for key, npcs in matched.items() if key not in rejected}
+    lines = dialogue_line_speakers(root, approved_contacts)
+    rejected.update({key: "reviewed_dialogue_lines" for key in approved_contacts.keys() - lines})
+    return rejected

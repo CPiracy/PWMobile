@@ -23,7 +23,7 @@ from pwm.config.mission_catalog import (
     read_mission_links,
     read_mission_server_rows,
 )
-from pwm.config.mission_dialogues import dialogue_event_npcs
+from pwm.config.mission_dialogues import dialogue_event_npcs, reviewed_dialogue_npcs
 from pwm.config.mission_rules import (
     SERVER_ACTION_TYPES,
     LootAction,
@@ -175,6 +175,15 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
     )
     if conditions.get("dialogue_event") and not dialogue_event:
         raise ValueError("dialogue_condition")
+    reviewed_dialogue = conditions.get("reviewed_dialogue") is True
+    if reviewed_dialogue and (
+        goal.kind != "speak"
+        or independent
+        or automatic
+        or interaction
+        or reviewed_dialogue_npcs((False, {}, pair), row) is None
+    ):
+        raise ValueError("reviewed_dialogue_condition")
     if (
         (int(row["ScriptID"]) > 0 and not (transfer or training or workshop))
         or (int(row["EventTriggerID"]) > 0 and not (dialogue_event or workshop or collection))
@@ -255,6 +264,8 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
     supported = ((2, 13),) if training else SERVER_ACTION_TYPES[ACTIONS[goal.kind]]
     if open_defeat:
         supported = (tuple(offer.open_defeat_type),)
+    if reviewed_dialogue:
+        supported = ((5, 3),)
     if pair not in supported:
         raise ValueError("type_pair")
     return offer
@@ -501,7 +512,9 @@ def assemble(baseline, document, admissions, profiles):
     open_defeats = plan_open_defeats(defeat_rows, scenes, objectives, policy.open_defeats)
     candidates, reasons = {}, {}
     for key in sorted(pending):
-        if (blocked := dependencies[key].blocked) and blocked.startswith(("dialogue_", "choice_", "catalog_turn_in_")):
+        if (blocked := dependencies[key].blocked) and blocked.startswith(
+            ("dialogue_", "choice_", "catalog_turn_in_", "reviewed_dialogue_")
+        ):
             reasons[key] = blocked
             continue
         try:
@@ -550,6 +563,11 @@ def assemble(baseline, document, admissions, profiles):
         for key in candidates
         if dependencies[key].source == "catalog_turn_in_trigger" and not dependencies[key].blocked
     )
+    reviewed_dialogues = frozenset(
+        key
+        for key in policy.reviewed_dialogues
+        if key in candidates and dependencies[key].fields.get("reviewed_dialogue") and not dependencies[key].blocked
+    )
     tables = MissionTables(
         catalog,
         rows,
@@ -559,6 +577,7 @@ def assemble(baseline, document, admissions, profiles):
         defeats=defeat_rows,
         completion_dialogues=completion_dialogues,
         choices=choices,
+        reviewed_dialogues=reviewed_dialogues,
     )
     admitted, held = bind_chains(root, dependencies, goals, candidates, draft, scenes, quests.copy(), tables)
     reasons.update(held)

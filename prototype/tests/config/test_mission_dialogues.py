@@ -367,3 +367,102 @@ def test_expanded_dialogue_refuses_additional_signals(two_contact_dialogue, tabl
         MISSION
     ]
     assert route.blocked in ("dialogue_condition", "dialogue_additional_condition", "dialogue_actor_condition")
+
+
+@pytest.fixture
+def reviewed_dialogue_world(two_contact_dialogue):
+    """Provide one type-five manual conversation with exact localized speaker groups."""
+    world, rule = two_contact_dialogue
+    document = json.loads(rule.read_text())
+    del document[0]["event_id"]
+    del document[0]["dialogue_event"]
+    document[0]["reviewed_dialogue"] = True
+    rule.write_text(json.dumps(document))
+    for base in world.game_profession_cdn_root.rglob("MisBase_JD.txt"):
+        set_field(base, MISSION, "MisType", 5)
+        set_field(base, MISSION, "EventTriggerID", -1)
+        dictionary = base.with_name("MisDictionary_JD.txt")
+        extend_fields(dictionary, {"AceptDesc": -1, "ComitDesc": -1, "OptDesc": -1})
+        for field, group in (("AceptDesc", 501), ("ComitDesc", 502), ("OptDesc", 503)):
+            set_field(dictionary, MISSION, field, group)
+        base.with_name("MisDialog_JD.txt").write_text(
+            "Id\tGroupID\tSpeakerType\tSpeakerID\n"
+            "1001\t501\t0\t39\n1002\t501\t1\t-1\n"
+            "1003\t502\t0\t53\n1004\t503\t0\t39\n#1005\t502\t0\t1111\n"
+        )
+    return world, rule
+
+
+def test_reviewed_type_five_dialogue_requires_an_explicit_direct_route(reviewed_dialogue_world):
+    """Use ordinary acceptance and speaking only for the specifically reviewed family member."""
+    world, rule = reviewed_dialogue_world
+    root = world.game_profession_cdn_root
+    mission = parse_missions(game_options(world)[1]["quest"])[MISSION]
+    assert mission.speak and mission.npc.data_id == ACTOR and mission.turn_in_npc.data_id == 53
+    assert mission.prerequisites == (PARENT,) and not mission.complete_on_accept
+    catalog = read_mission_links(root)
+    rows = read_mission_server_rows(root)
+    triggers = localized_rows(root, "MisBase", {MISSION}, ("AutoAcceptTrigerType",))
+    placement = read_mission_contacts(root, {MISSION})
+    details = {MISSION: rows[MISSION] | placement[MISSION] | triggers[MISSION]}
+    goal = Goal(ids=[MISSION], kind="speak", pay="local")
+    with pytest.raises(ValueError, match="type_pair"):
+        route = resolve_routes(catalog, details, Admissions(), {PARENT}, root=root, steps=rows)[MISSION]
+        infer_offer(goal, catalog[MISSION][2], details[MISSION], independent=False, conditions=route.fields)
+    policy = Admissions(reviewed_dialogues=[MISSION])
+    route = resolve_routes(catalog, details, policy, {PARENT}, root=root, steps=rows)[MISSION]
+    assert not route.blocked and route.parents == (PARENT,)
+    offer = infer_offer(goal, catalog[MISSION][2], details[MISSION], independent=False, conditions=route.fields)
+    assert offer.reviewed_dialogue and offer_action(goal, offer) == {"speak": True}
+    assert not policy.remaining(
+        {str(MISSION): type(offer).model_validate(offer.model_dump(exclude_defaults=True))}
+    ).reviewed_dialogues
+    document = json.loads(rule.read_text())
+    del document[0]["reviewed_dialogue"]
+    rule.write_text(json.dumps(document))
+    with pytest.raises(ValueError):
+        game_options(world)
+
+
+@pytest.mark.parametrize(
+    ("table", "key", "field", "value"),
+    [
+        ("MisDialog", 1003, "SpeakerID", 39),
+        ("MisDialog", 1003, "GroupID", 503),
+        ("MisDialog", 1003, "SpeakerType", 1),
+        ("MisBase", MISSION, "ScriptID", 12),
+        ("MisBase", MISSION, "EventTriggerID", MISSION),
+        ("MisBase", PARENT, "NextMisID0", -1),
+        ("MisDictionary", MISSION, "UsableItemID", 123),
+        ("MisDictionary", MISSION, "TarNpcDataID0", 39),
+        ("MisDictionary", MISSION, "TarPosX2", 0),
+        ("NpcDialog", 295, "MisID1", -1),
+    ],
+)
+def test_reviewed_dialogue_does_not_override_other_evidence(reviewed_dialogue_world, table, key, field, value):
+    """Reject an inconsistent line group, ambiguous route or condition even with author approval."""
+    world, _ = reviewed_dialogue_world
+    for path in world.game_profession_cdn_root.rglob(f"{table}_JD.txt"):
+        set_field(path, key, field, value)
+    with pytest.raises(ValueError):
+        game_options(world)
+
+
+def test_reviewed_dialogue_cannot_flatten_a_client_choice():
+    """Two manual successor rows must retain the actual choice made in the client step."""
+    from pwm.config.mission_dialogues import review_manual_dialogues
+
+    catalog = {1: (True, {"NextMisID0": 2, "NextMisID1": 3}, (5, 20)), 2: (False, {}, (5, 3)), 3: (False, {}, (5, 3))}
+    assert review_manual_dialogues(None, catalog, {}, {2, 3}) == {
+        2: "reviewed_dialogue_dependency",
+        3: "reviewed_dialogue_dependency",
+    }
+
+
+def test_reviewed_dialogue_requires_matching_speaker_group_in_every_locale(reviewed_dialogue_world):
+    """A single locale with a different recipient cannot prove the reviewed conversation."""
+    world, _ = reviewed_dialogue_world
+    path = next(world.game_profession_cdn_root.rglob("MisDialog_JD.txt"))
+    set_field(path, 1003, "SpeakerID", 39)
+    with pytest.raises(ValueError):
+        game_options(world)

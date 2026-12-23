@@ -12,7 +12,7 @@ from pydantic import Field, model_validator
 from pwm.config.base import Model, Name
 from pwm.config.mission_catalog import localized_rows, predecessor_links, profession_column
 from pwm.config.mission_choices import mounted_choice_routes
-from pwm.config.mission_dialogues import review_dialogue_events
+from pwm.config.mission_dialogues import review_dialogue_events, review_manual_dialogues
 from pwm.config.mission_pickups import PickupAction
 from pwm.config.mission_rules import PickupCounts, review_catalog_turn_in_dialogues, travels_with_reporter
 from pwm.config.mission_training import training_route, training_script
@@ -49,6 +49,7 @@ class Admissions(Model):
     travel_with_reporter: bool = False
     independent: DistinctMissionIds = Field(default_factory=list)
     dialogue_events: DistinctMissionIds = Field(default_factory=list)
+    reviewed_dialogues: DistinctMissionIds = Field(default_factory=list)
     choices: DistinctMissionIds = Field(default_factory=list)
     catalog_turn_in_triggers: dict[IdKey, Id] = Field(default_factory=dict)
     professions: dict[Name, Count] = Field(default_factory=dict)
@@ -127,6 +128,17 @@ class Admissions(Model):
                 - {"dialogue", "dialogue_event", "event_id", "correct_contact_height", "prerequisite_alternatives"}
             ):
                 raise ValueError(f"Local dialogue approval conflicts with existing mission {key}")
+        reviewed = []
+        for key in self.reviewed_dialogues:
+            current = offers.get(str(key))
+            if current is None:
+                reviewed.append(key)
+            elif not (
+                current.reviewed_dialogue
+                and current.dialogue
+                and not current.model_fields_set - {"reviewed_dialogue", "dialogue", "correct_contact_height"}
+            ):
+                raise ValueError(f"Reviewed dialogue approval conflicts with existing mission {key}")
         choices = []
         for key in self.choices:
             current = offers.get(str(key))
@@ -163,6 +175,7 @@ class Admissions(Model):
                 "conditions": conditions,
                 "practice": practice,
                 "dialogue_events": dialogues,
+                "reviewed_dialogues": reviewed,
                 "choices": choices,
                 "catalog_turn_in_triggers": catalog_triggers,
             }
@@ -312,6 +325,22 @@ def resolve_routes(catalog, rows, policy, configured, *, root=None, steps=None):
     if approved_triggers and root is None:
         raise ValueError("Catalog completion approvals require mounted catalog evidence")
     trigger_rejections = review_catalog_turn_in_dialogues(root, catalog, rows, approved_triggers)
+    reviewed_ids = set(policy.reviewed_dialogues)
+    if (
+        reviewed_ids - rows.keys()
+        or reviewed_ids
+        & (
+            roots
+            | dialogue_ids
+            | choice_ids
+            | chosen_successors.keys()
+            | approved_triggers.keys()
+            | set(map(int, policy.conditions.keys() | policy.practice.keys()))
+        )
+        or (reviewed_ids and root is None)
+    ):
+        raise ValueError("Reviewed dialogue approvals require exclusively selected pending mounted missions")
+    reviewed_rejections = review_manual_dialogues(root, catalog, rows, reviewed_ids)
     server = set(configured) | rows.keys()
     bridges = client_routes(catalog, server, rows)
     if any(
@@ -455,6 +484,11 @@ def resolve_routes(catalog, rows, policy, configured, *, root=None, steps=None):
                 route = replace(route, blocked=dialogue_rejections.get(key, "dialogue_condition"))
             else:
                 route = replace(route, fields=route.fields | {"event_id": key, "dialogue_event": True})
+        if key in reviewed_ids:
+            if key in reviewed_rejections or route.blocked or route.source != "direct" or route.fields:
+                route = replace(route, blocked=reviewed_rejections.get(key, "reviewed_dialogue_dependency"))
+            else:
+                route = replace(route, fields={"reviewed_dialogue": True})
         if route.source == "root" and key not in roots and not route.blocked:
             route = replace(route, blocked="unapproved_entry")
         if route.fields.get("turn_in_trigger") and route.fields.get("prerequisite_id"):

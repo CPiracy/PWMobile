@@ -23,6 +23,8 @@ from pwm.config.mission_dialogues import (
     dialogue_event_npcs,
     dialogue_membership,
     mounted_dialogue_events,
+    review_manual_dialogues,
+    reviewed_dialogue_npcs,
 )
 from pwm.config.mission_pickups import PickupAction, load_pickup_prerequisites
 from pwm.config.mission_training import training_contacts, training_route
@@ -154,6 +156,7 @@ class Dependencies(Model):
     open_at_npc: bool = False
     open_at_delivery: bool = False
     dialogue_event: bool = False
+    reviewed_dialogue: bool = False
     public_transfer: bool = False
     prerequisite_id: MissionId | None = None
     turn_in_trigger: Literal[3] | None = None
@@ -182,6 +185,20 @@ class Dependencies(Model):
         Raises:
             ValueError: Competing declarations define how to enter the same mission.
         """
+        if self.reviewed_dialogue and (
+            self.open_at_npc
+            or self.open_at_delivery
+            or self.dialogue_event
+            or self.public_transfer
+            or self.local_parents
+            or self.prerequisite_alternatives
+            or self.automatic_from
+            or self.turn_in_trigger
+            or self.choice_prerequisite
+            or self.client_steps
+            or self.branch
+        ):
+            raise ValueError("A reviewed manual dialogue requires its original direct catalog edge")
         if self.pickup_counts and (len(self.client_steps or []) != 1 or self.branch):
             raise ValueError("A pickup requires a single client step between ordinary missions")
         if self.pickup_action is not None and not self.pickup_counts:
@@ -572,6 +589,7 @@ class MissionTables:
     defeats: tuple | None = None
     choices: dict | None = None
     completion_dialogues: frozenset[int] = frozenset()
+    reviewed_dialogues: frozenset[int] = frozenset()
 
 
 def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
@@ -624,6 +642,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
     workshops = {key for key, rule in selected.items() if isinstance(rule.action, RefineGear)}
     workshop_steps = {step for key in workshops for step in (selected[key].client_steps or ())}
     dialogue_ids = {key for key, rule in selected.items() if rule.dialogue_event}
+    reviewed_ids = {key for key, rule in selected.items() if rule.reviewed_dialogue}
     triggered = (
         automatic_ids
         | choice_ids
@@ -631,6 +650,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         | trial_steps
         | trials.keys()
         | dialogue_ids
+        | reviewed_ids
         | workshops
         | workshop_steps
     )
@@ -706,6 +726,16 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         dialogue_events = dialogue_shapes & tables.dialogue_events
     else:
         dialogue_events = mounted_dialogue_events(root, catalog, event_fields, dialogue_ids)
+    reviewed_fields = {key: rows[key] | placements[key] | triggers[key] for key in reviewed_ids}
+    if tables:
+        verified_reviewed = {
+            key
+            for key in reviewed_ids
+            if key in tables.reviewed_dialogues
+            and reviewed_dialogue_npcs(catalog[key], reviewed_fields[key]) is not None
+        }
+    else:
+        verified_reviewed = reviewed_ids - review_manual_dialogues(root, catalog, reviewed_fields, reviewed_ids).keys()
     linked_completions = {
         key: rule.automatic_from[0].mission_id
         for key, rule in selected.items()
@@ -786,6 +816,25 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         ):
             raise ValueError(f"Independent delivery mission {key} requires an explicit ordinary dialogue side job")
         supported_types = ((2, 13),) if key in trials else SERVER_ACTION_TYPES[type(rule.action)]
+        if rule.reviewed_dialogue:
+            if (
+                rule.mission_id != key
+                or key not in verified_reviewed
+                or not isinstance(rule.action, Speak)
+                or rule.move_recipient
+                or rule.client_accept
+                or rule.client_copy
+                or rule.client_action
+                or rule.script_id
+                or rule.event_id
+                or rule.turn_in_on_interaction
+                or rule.turn_in_on_move
+                or rule.turn_in_on_defeat
+                or rule.turn_in_on_public_move
+                or rule.arrival_report
+            ):
+                raise ValueError(f"Unverified manual dialogue for mission {key}")
+            supported_types = ((5, 3),)
         open_defeat = isinstance(rule.action, LootAction) and rule.action.loot.open_defeat_type is not None
         if open_defeat:
             if (

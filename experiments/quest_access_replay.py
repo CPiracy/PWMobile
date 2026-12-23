@@ -13,13 +13,15 @@ from pwm.db.missions import ACCEPTED, COMPLETED, TURNED_IN
 
 STAGES = {"game_mission_accepted": ACCEPTED, "game_mission_completed": COMPLETED, "game_mission_turned_in": TURNED_IN}
 EVENTS = STAGES.keys() | {"game_role_created", "game_role_selected", "game_level_advanced", "game_mission_abandoned"}
+RECEIPT_EVENTS = {"game_mission_pickup_completed": "pickup", "game_mission_area_confirmed": "area"}
 
 
-def observations(path):
+def observations(path, *, receipts=False):
     """Read relevant numeric facts in server order, including lines prefixed by pytest.
 
     Args:
         path: Log for one acceptance database, including reconnects.
+        receipts: Include validated pickup and area confirmations in their original order.
 
     Yields:
         Role ID, event name and validated event fields.
@@ -27,18 +29,25 @@ def observations(path):
     Raises:
         ValueError: A relevant record cannot serve as evidence, with file and line.
     """
+    selected = EVENTS | RECEIPT_EVENTS.keys() if receipts else EVENTS
     with path.open(encoding="utf-8") as source:
         for number, line in enumerate(source, 1):
             line = line.lstrip(". ")
-            if not line.startswith("{") or not any(name in line for name in EVENTS):
+            if not line.startswith("{") or not any(name in line for name in selected):
                 continue
             try:
                 row = json.loads(line)
                 name = row["event"]
-                if name not in EVENTS:
+                if name not in selected:
                     continue
                 fields = {"role_id": 1}
-                if name in STAGES or name == "game_mission_abandoned":
+                if name in RECEIPT_EVENTS:
+                    fields.update(mission_id=1, target_index=0)
+                    if RECEIPT_EVENTS[name] == "pickup":
+                        fields["object_id"] = 1
+                    if "local_action_id" in row:
+                        fields["local_action_id"] = 1
+                elif name in STAGES or name == "game_mission_abandoned":
                     fields["mission_id"] = 1
                 elif name == "game_level_advanced":
                     fields["level"] = 1

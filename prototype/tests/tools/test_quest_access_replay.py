@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from quest_access_replay import evaluate
+from quest_access_replay import evaluate, observations
 
 
 def event(kind, key=None, *, actor=1, **values):
@@ -12,6 +12,19 @@ def event(kind, key=None, *, actor=1, **values):
     if key is not None:
         data["mission_id"] = key
     return "..." + json.dumps(data) + "\n"
+
+
+def test_receipt_replay_orders_the_whole_trace_without_changing_normal_observations(tmp_path):
+    """Keep receipts between their real neighbors and leave ordinary access checks unchanged."""
+    path = tmp_path / "restart.log"
+    path.write_text(
+        event("mission_turned_in", 2)
+        + event("mission_pickup_completed", 3, target_index=0, object_id=1)
+        + event("mission_area_confirmed", 4, target_index=1)
+        + event("mission_accepted", 5)
+    )
+    assert [row["mission_id"] for _, _, row in observations(path)] == [2, 5]
+    assert [row["mission_id"] for _, _, row in observations(path, receipts=True)] == [2, 3, 4, 5]
 
 
 def gate(**changes):

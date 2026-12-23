@@ -12,7 +12,7 @@ from pydantic import Field
 from pwm.config.base import Model, Name, read_json_profile, read_profile_document
 from pwm.config.mission_rules import Dependencies, FallbackReward, Spawn
 from pwm.config.profile_fields import Count, Distance, Id, IdKey
-from pwm.config.quests import ClientAccept, DistinctMissionIds, Instance, RideTarget
+from pwm.config.quests import ClientAccept, DistinctMissionIds, Instance, RefinementTarget, RideTarget
 
 
 class Goal(Model):
@@ -35,6 +35,7 @@ class Offer(Dependencies):
     """Optional independent entry and expected event for a reviewed NPC job."""
 
     copy_scene: Instance | None = None
+    refine_gear: RefinementTarget | None = None
     return_point: Literal["giver", "delivery"] | None = None
     mounted_target_scene: int | None = None
     entry_source: Literal["catalog", "scene"] = "catalog"
@@ -110,6 +111,19 @@ def offer_action(goal, offer=None):
         ValueError: The goal requires any other completion signal.
     """
     parameters = goal.model_fields_set - {"kind", "pay", "ids"}
+    if offer and offer.refine_gear:
+        if (
+            goal.kind != "refine_gear"
+            or parameters - {"level"}
+            or offer.refine_gear.level != (goal.level or 1)
+            or not offer.client_steps
+            or not offer.script_id
+            or not offer.event_id
+            or offer.model_fields_set
+            - {"refine_gear", "client_steps", "script_id", "event_id", "correct_contact_height"}
+        ):
+            raise ValueError("A workshop requires a single supported rank and contact")
+        return {"refine_gear": offer.refine_gear.model_dump()}
     if offer and offer.turn_in_on_interaction:
         if (
             goal.kind != "reach"
@@ -320,6 +334,7 @@ def compile_balance(report, document):
                     exclude_defaults=True,
                     exclude={
                         "copy_scene",
+                        "refine_gear",
                         "time_limit_seconds",
                         "reach_point",
                         "dialogue",

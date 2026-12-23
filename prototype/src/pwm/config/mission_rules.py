@@ -17,6 +17,7 @@ from pwm.config.mission_catalog import (
     unconditional_predecessors,
 )
 from pwm.config.mission_training import training_contacts, training_route
+from pwm.config.mission_workshop import workshop_contact
 from pwm.config.profile_fields import Balance, Count, Distance, Id, ItemAmount
 from pwm.config.quests import (
     Arrival,
@@ -29,6 +30,7 @@ from pwm.config.quests import (
     PaySilver,
     ProfessionItems,
     ReachLevel,
+    RefineGear,
     Speak,
     Wait,
 )
@@ -170,6 +172,7 @@ class Rule(Dependencies):
         | MountRide
         | ReachLevel
         | PaySilver
+        | RefineGear
     )
     client_accept: ClientAccept | None = None
     shared_professions: bool = False
@@ -248,6 +251,7 @@ SERVER_ACTION_TYPES = {
     Speak: ((2, 3), (3, 3), (4, 3)),
     MountRide: ((2, 7),),
     ReachLevel: ((2, 8),),
+    RefineGear: ((2, 12),),
     PaySilver: ((2, 16), (3, 16), (4, 16), (5, 16)),
 }
 
@@ -416,7 +420,9 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
     }
     trials = {key: rule.client_steps for key, rule in selected.items() if rule.branch and rule.client_steps}
     trial_steps = {step for steps in trials.values() for step in steps}
-    triggered = automatic_ids | manual_ids | trial_steps | trials.keys()
+    workshops = {key for key, rule in selected.items() if isinstance(rule.action, RefineGear)}
+    workshop_steps = {step for key in workshops for step in (selected[key].client_steps or ())}
+    triggered = automatic_ids | manual_ids | trial_steps | trials.keys() | workshops | workshop_steps
     triggers = (
         tables.details
         if tables
@@ -442,7 +448,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             or any(int(row[field]) > 0 for field in ("ScriptID", "EventTriggerID", "LogicID1", "LogicID2"))
         ):
             raise ValueError(f"Incompatible automatic client step for mission {key}")
-    step_ids = set(speech_steps.values()) | trial_steps
+    step_ids = set(speech_steps.values()) | trial_steps | workshop_steps
     if tables:
         speech_step_placements = {key: tables.details[key] for key in step_ids}
         placements = {key: tables.details[key] for key in selected}
@@ -452,6 +458,10 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
     for key in trials:
         placements[key] = training_contacts(
             key, selected[key], rows, speech_step_placements | {key: placements[key]}, triggers
+        )
+    for key in workshops:
+        placements[key] = workshop_contact(
+            key, selected[key], catalog, rows, speech_step_placements | {key: placements[key]}, triggers
         )
     contacts = {
         int(row[prefix + "NpcDataID"])
@@ -912,6 +922,17 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             del mission["turn_in_npc"]
             mission["action"] = rule.action.model_dump()
         elif mount_ride:
+            mission["action"] = rule.action.model_dump()
+        elif isinstance(rule.action, RefineGear):
+            if len(parents) != 1 or not giver or giver != delivery:
+                raise ValueError(f"Unverified workshop source for mission {key}")
+            granted = resolved[parents[0]].get("profession_items", {})
+            if (
+                not professions
+                or not set(map(str, professions)) <= granted.keys()
+                or set(granted.values()) != set(rule.action.refine_gear.item_ids)
+            ):
+                raise ValueError(f"Incomplete workshop equipment for mission {key}")
             mission["action"] = rule.action.model_dump()
         elif isinstance(rule.action, (Immediate, Wait, ReachLevel, PaySilver)):
             if (isinstance(rule.action, Immediate) and not rule.action.complete_on_accept) or "data_id" not in delivery:

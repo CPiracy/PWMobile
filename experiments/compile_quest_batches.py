@@ -32,9 +32,10 @@ from pwm.config.mission_rules import (
     load_continuations,
     reports_at_target,
 )
-from pwm.config.quests import Copy, PaySilver, ReachLevel, Speak, Wait
+from pwm.config.quests import Copy, PaySilver, ReachLevel, RefineGear, Speak, Wait
 from pwm.config.scenario import resolve_scenario
 from pwm.config.world import game_options, parse_options
+from pwm.game.global_inventory import parse_bag
 from pwm.game.global_missions import parse_missions
 
 ACTIONS = {
@@ -42,11 +43,55 @@ ACTIONS = {
     "inspect": Speak,
     "clear_instance": Copy,
     "training_defeat": Copy,
+    "refine_gear": RefineGear,
     "reach": ReachAction,
     "wait": Wait,
     "pay_silver": PaySilver,
     "reach_level": ReachLevel,
 }
+
+
+def workshop_offer(key, goal, route, row, missions, workshop):
+    """Match the first rank to the equipment and stone on the preceding report.
+
+    Args:
+        key: Server objective after a client lesson.
+        goal: Authored upgrade objective.
+        route: Unique preceding mission and client step.
+        row: Mounted conditions for the current mission.
+        missions: Already assembled server missions.
+        workshop: Loaded refinement rule from the bag profile.
+
+    Returns:
+        Offer fields bound to the exact event, script and supported equipment.
+
+    Raises:
+        ValueError: The chain cannot provide the requested upgrade.
+    """
+    error = "unverified_workshop"
+    if (
+        workshop is None
+        or not workshop.npc_data_id
+        or route.source != "client_steps"
+        or route.blocked
+        or len(route.parents) != 1
+        or len(route.fields.get("client_steps", ())) != 1
+        or int(row["EventTriggerID"]) != key
+        or int(row["ScriptID"]) <= 0
+        or (goal.level or 1) != 1
+    ):
+        raise ValueError(error)
+    grant = missions.get(route.parents[0])
+    if not grant or not grant.profession_items or grant.items != ((workshop.material_id, workshop.material_quantity),):
+        raise ValueError(error)
+    items = sorted(set(grant.profession_items.values()))
+    if not set(items) <= set(workshop.eligible_item_ids):
+        raise ValueError(error)
+    return route.fields | {
+        "script_id": int(row["ScriptID"]),
+        "event_id": key,
+        "refine_gear": {"level": 1, "item_ids": items},
+    }
 
 
 def infer_offer(goal, pair, row, *, independent, conditions=None):
@@ -92,8 +137,11 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
     )
     if training and (not conditions.get("script_id") or int(row["ScriptID"]) != conditions["script_id"]):
         raise ValueError("training_condition")
-    if (int(row["ScriptID"]) > 0 and not (transfer or training)) or any(
-        int(row[field]) > 0 for field in ("EventTriggerID", "LogicID1", "LogicID2")
+    workshop = goal.kind == "refine_gear"
+    if (
+        (int(row["ScriptID"]) > 0 and not (transfer or training or workshop))
+        or (int(row["EventTriggerID"]) > 0 and not workshop)
+        or any(int(row[field]) > 0 for field in ("LogicID1", "LogicID2"))
     ):
         raise ValueError("script_or_secondary_action")
     if any(int(row[field]) for field in ("AceptIsFly", "ComitIsFly", "TarPosIsFly0")):
@@ -110,6 +158,10 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
         if pair != (2, 3) or independent or automatic or giver <= 0 or delivery > 0:
             raise ValueError("unverified_area_interaction")
         offer = Offer(reach_point="delivery", correct_contact_height="giver", **conditions)
+    elif workshop:
+        if independent or automatic or not conditions.get("refine_gear"):
+            raise ValueError("unverified_workshop")
+        offer = Offer(correct_contact_height="both", **conditions)
     elif goal.kind == "clear_instance" or training:
         if not conditions.get("copy_scene") or independent:
             raise ValueError("missing_copy")
@@ -310,7 +362,9 @@ def assemble(baseline, document, admissions, profiles):
     plan = BalancePlan.model_validate(document)
     compile_balance(baseline, document)
     goals = {key: goal for goal in plan.goals for key in goal.ids}
-    configured = set(parse_missions(quests))
+    missions = parse_missions(quests)
+    configured = set(missions)
+    bag = parse_bag(settings.get("bag"))
     server = {key for key, (client, _, _) in catalog.items() if not client}
     if server & configured != (server - initial.keys()) | set(map(int, plan.offers)):
         raise ValueError("World must contain exactly the existing offers from the balance plan")
@@ -325,12 +379,16 @@ def assemble(baseline, document, admissions, profiles):
     candidates, reasons = {}, {}
     for key in sorted(pending):
         try:
+            route = dependencies[key]
+            fields = route.fields
+            if goals[key].kind == "refine_gear":
+                fields = workshop_offer(key, goals[key], route, details[key], missions, bag.refinement if bag else None)
             offer = infer_offer(
                 goals[key],
                 catalog[key][2],
                 details[key],
                 independent=dependencies[key].source == "root",
-                conditions=dependencies[key].fields,
+                conditions=fields,
             )
         except ValueError as error:
             reasons[key] = str(error)

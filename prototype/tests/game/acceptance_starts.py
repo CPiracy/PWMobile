@@ -121,6 +121,34 @@ def exit_for_pending_branch(current, exit_to, pending, children):
     return current not in sources and exit_to in sources
 
 
+def exit_completed_arrival(client, state, mission, web, game, pending, children, copy_assignment):
+    """Return to a public map when all current private work is finished.
+
+    Args:
+        client: Acknowledged loopback connection inside the private map.
+        state: Persisted checkpoint after the successful delivery.
+        mission: Delivered private arrival or movement objective.
+        web: Test world containing persisted mission progress.
+        game: Listener providing registered scenes.
+        pending: Previously deferred eligible missions.
+        children: Known follow-up objectives.
+        copy_assignment: Verify ordinary exit assignment and acknowledgment.
+
+    Returns:
+        Unchanged private checkpoint or the verified exit checkpoint.
+    """
+    account, role, scene_class, _, _, key = state
+    scene = game.scenes[scene_class]
+    if not exit_for_pending_branch(scene_class, scene.exit_to, pending, children):
+        return state
+    destination = game.scenes[scene.exit_to]
+    client.send(LEAVE_COPY_SCENE)
+    point = copy_assignment(client, state, destination, scene.exit_position or destination.spawn)
+    with web.transaction() as database:
+        assert mission_store.mission_stage(database, role, mission.mission_id) == mission_store.TURNED_IN, state
+    return account, role, destination.class_id, point, mission.mission_id, key
+
+
 def next_continuation(
     state, by_parent, missions, pending, considered, *, completed_parents=(), selected_successors=None
 ):
@@ -469,6 +497,94 @@ def collect_pickup_prerequisite(state, mission, web, game, clock, select_role, w
         assert balances(database) == before_balances, state
     after = game.role(account, role)
     assert all(after[field] == before[field] for field in ("level", "experience", "skill_soul")), state
+    return (*state[:3], saved, *state[4:])
+
+
+def collect_area_prerequisite(state, mission, web, game, select_role, walk_area, *, max_new=None):
+    """Verify distinct client-area actions before accepting their owning mission.
+
+    A partial run stops at its last confirmed position. A later listener reads
+    durable evidence on reconnect and confirms only the remaining areas.
+
+    Args:
+        state: Current persisted role checkpoint.
+        mission: Authored mission owning the client area prerequisite.
+        web: Test world containing role and receipt storage.
+        game: Listener providing the scene and role snapshot.
+        select_role: Context manager reconnecting at the saved checkpoint.
+        walk_area: Checked navigation for the selected character.
+        max_new: Optional maximum new receipts to collect before a restart.
+
+    Returns:
+        Updated checkpoint at the last confirmed area position.
+    """
+    account, role, scene_class, saved, _, _ = state
+    prerequisite = mission.area_prerequisite
+    assert scene_class == prerequisite.scene_class, state
+    scene = game.scenes[scene_class]
+    definition = mission.area_definition()
+    before = game.role(account, role)
+
+    def holdings(database):
+        """Read all balances the client-only step must leave unchanged."""
+        return (
+            load_bag(database, role),
+            load_equipment(database, role),
+            wallet_balance(database, role, SILVER_COIN, game.wallet_defaults.get(SILVER_COIN, 0)),
+            tuple(load_titles(database, role)),
+        )
+
+    with web.transaction() as database:
+        assert mission.prerequisite_met(database, role), state
+        collected = mission_store.area_receipts(database, role, prerequisite.area_mission_id)
+        assert all(0 <= index < len(prerequisite.areas) and value == definition for index, value in collected.items())
+        before_holdings = holdings(database)
+
+    def verify_progress():
+        """Check exact evidence without awarding or creating either mission."""
+        with web.transaction() as database:
+            assert mission_store.area_receipts(database, role, prerequisite.area_mission_id) == collected, state
+            assert mission_store.mission_stage(database, role, prerequisite.area_mission_id) is None, state
+            assert mission_store.mission_stage(database, role, mission.mission_id) is None, state
+            assert mission.area_met(database, role) == (len(collected) == len(prerequisite.areas)), state
+            assert holdings(database) == before_holdings, state
+        after = game.role(account, role)
+        assert all(after[field] == before[field] for field in ("level", "experience", "skill_soul")), state
+
+    def request(client, index):
+        """Send the explicit area's existing mission state request and await processing."""
+        client.send(
+            MISSION_STATE_REQUEST,
+            integer(1, prerequisite.area_mission_id) + integer(2, index) + integer(3, mission_store.COMPLETED),
+        )
+        client.send(1)
+        assert wait_for(client, 2) == {}, state
+
+    with select_role(state) as client:
+        entries = wait_for(client, 11306, repeated=True)
+        ids = {dict(scalar_fields(entry))[1] for field, entry in entries if field == 1}
+        assert not ids.intersection({prerequisite.area_mission_id, mission.mission_id}), state
+        verify_progress()
+        for index in collected:
+            if scene.reaches_objective(saved, prerequisite.areas[index], inclusive=False):
+                request(client, index)
+                verify_progress()
+        remaining = [index for index in range(len(prerequisite.areas)) if index not in collected]
+        if remaining:
+            saved = walk_area(client, state, scene, saved, mission.npc.area)
+            client.send(11257, integer(1, mission.mission_id))
+            assert wait_for(client, 10482) == {2: 0}, state
+            client.send(12895, integer(1, mission.mission_id))
+            assert wait_for(client, 12550) == {1: mission.mission_id, 2: 0}, state
+            verify_progress()
+        for index in remaining[:max_new]:
+            saved = walk_area(client, state, scene, saved, prerequisite.areas[index])
+            verify_progress()
+            request(client, index)
+            collected[index] = definition
+            verify_progress()
+            request(client, index)
+            verify_progress()
     return (*state[:3], saved, *state[4:])
 
 
@@ -999,6 +1115,12 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             if mission.prerequisites:
                 with web.transaction() as database:
                     assert mission.prerequisite_met(database, role), (state, mission.mission_id)
+                    if mission.area_prerequisite is not None:
+                        assert mission.area_met(database, role), state
+                        assert (
+                            mission_store.mission_stage(database, role, mission.area_prerequisite.area_mission_id)
+                            is None
+                        ), state
                     if mission.pickup_prerequisite is not None:
                         assert mission.pickup_met(database, role), state
                         assert (
@@ -1576,6 +1698,12 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             )
             waiting = mission.arrival_scene or mission.copy_scene and state[2] != mission.copy_scene.scene_class
             check_saved_mission(client, mission.mission_id, 2 if ready else 3 if waiting else 1)
+            if mission.area_prerequisite is not None:
+                with web.transaction() as database:
+                    assert mission.area_met(database, role), state
+                    assert (
+                        mission_store.mission_stage(database, role, mission.area_prerequisite.area_mission_id) is None
+                    )
             if mission.pickup_prerequisite is not None:
                 with web.transaction() as database:
                     assert mission.pickup_met(database, role), state
@@ -1716,7 +1844,16 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
         check_reward(state, mission, before, balance)
         client.send(12895, integer(1, mission.mission_id))
         assert wait_for(client, 12550) == {1: mission.mission_id, 2: 0}, state
-        return account, role, destination.class_id, point, mission.mission_id, key
+        return exit_completed_arrival(
+            client,
+            (account, role, destination.class_id, point, mission.mission_id, key),
+            mission,
+            web,
+            game,
+            deferred[account],
+            by_parent.get(mission.mission_id, ()),
+            copy_assignment,
+        )
 
     def complete_arrival_walk(client, state, mission, saved, before, balance):
         """Resume a private arrival stage and prove movement causes its only reward.
@@ -1756,16 +1893,16 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                 assert mission_store.mission_stage(database, role, mission.mission_id) == mission_store.ACCEPTED, state
 
         finished = complete_walk_reward(client, state, mission, saved, before, balance)
-        if not exit_for_pending_branch(
-            scene.class_id, scene.exit_to, deferred[account], by_parent.get(mission.mission_id, ())
-        ):
-            return finished
-        destination = game.scenes[scene.exit_to]
-        client.send(LEAVE_COPY_SCENE)
-        position = copy_assignment(client, finished, destination, scene.exit_position or destination.spawn)
-        with web.transaction() as database:
-            assert mission_store.mission_stage(database, role, mission.mission_id) == mission_store.TURNED_IN, state
-        return account, role, destination.class_id, position, mission.mission_id, key
+        return exit_completed_arrival(
+            client,
+            finished,
+            mission,
+            web,
+            game,
+            deferred[account],
+            by_parent.get(mission.mission_id, ()),
+            copy_assignment,
+        )
 
     def complete_walk_reward(client, state, mission, saved, before, balance):
         """Verify the actual movement-triggered delivery and its unique reward.
@@ -2026,6 +2163,21 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                 )
             if not stage:
                 break
+            areas = [index for index, (_, mission) in enumerate(stage) if mission.area_prerequisite is not None]
+            if areas:
+                for max_new in (1, None):
+                    with serve() as (web, game):
+                        for index in areas:
+                            state, mission = stage[index]
+                            state = collect_area_prerequisite(
+                                state, mission, web, game, select_role, walk_area, max_new=max_new
+                            )
+                            stage[index] = (state, mission)
+                print(
+                    f"Client areas {sorted({stage[index][1].area_prerequisite.area_mission_id for index in areas})}"
+                    f" verified across {len(areas)} roles",
+                    flush=True,
+                )
             pickups = [index for index, (_, mission) in enumerate(stage) if mission.pickup_prerequisite is not None]
             if pickups:
                 with serve() as (web, game):

@@ -73,6 +73,15 @@ accept_in_arrival = true
 [conditions.218]
 accept_in_arrival = true
 
+# Require a fresh arrival acknowledgement at a destination corroborated by
+# the next objective. For the first route, finish every mounted action first.
+[conditions.2377]
+portal_entry = true
+area_action = true
+
+[conditions.3216]
+portal_entry = true
+
 # Local test gates where the mounted type 3 has no condition table.
 # After a report in the same city, send the player to the next contact.
 # The report starts a conversation objective. It never completes it.

@@ -133,6 +133,17 @@ def offer_action(goal, offer=None):
         ValueError: The goal requires any other completion signal.
     """
     parameters = goal.model_fields_set - {"kind", "pay", "ids"}
+    if offer and (offer.portal_entry or offer.area_action):
+        if (
+            not offer.portal_entry
+            or goal.kind != "change_scene"
+            or parameters
+            or not offer.arrival_scene
+            or len(offer.client_steps or ()) != int(offer.area_action)
+            or offer.model_fields_set - {"portal_entry", "arrival_scene", "area_action", "client_steps"}
+        ):
+            raise ValueError("A portal requires an arrival and at most one checked area step")
+        return {"arrival_scene": offer.arrival_scene}
     if offer and offer.accept_in_arrival:
         if (
             goal.kind != "reach"

@@ -1,6 +1,10 @@
 # Additional mounted copies required by the reviewed quest playtest.
 # Layout paths are relative to this document.
-layouts = ["fishing-copy.toml", "arrival-copy.toml", "training-copy.toml", "tracking-arrival-256.toml", "tracking-arrival-257.toml", "tracking-arrival-258.toml"]
+layouts = [
+    "fishing-copy.toml", "arrival-copy.toml", "training-copy.toml",
+    "tracking-arrival-256.toml", "tracking-arrival-257.toml", "tracking-arrival-258.toml",
+    "portal-arrival-308.toml", "portal-arrival-325.toml",
+]
 
 # The approach to each underwater lesson is on the mounted water surface.
 pole_swim_scenes = [11, 38, 91]

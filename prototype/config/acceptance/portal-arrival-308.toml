@@ -1,0 +1,7 @@
+# The entry of the Teleportation Array's private scene matches mission 2377.
+# This layout prepares terrain and arrival only; the encounter is configured separately.
+class_id = 308
+exit_to = 92
+move_speed = 3.6
+arrival_only = true
+portal_entry_mission_id = 2377

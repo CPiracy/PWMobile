@@ -1,0 +1,7 @@
+# The entry of Mt. Brokenbow matches the portal objective of mission 3216.
+# This layout prepares terrain and arrival only; the encounter is configured separately.
+class_id = 325
+exit_to = 34
+move_speed = 3.6
+arrival_only = true
+portal_entry_mission_id = 3216

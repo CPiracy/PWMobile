@@ -24,6 +24,7 @@ from pwm.config.mission_catalog import (
     read_mission_links,
     read_mission_server_rows,
 )
+from pwm.config.mission_destinations import locate_mission_destinations
 from pwm.config.mission_dialogues import REVIEWED_DIALOGUE_TYPES, dialogue_event_npcs, reviewed_dialogue_npcs
 from pwm.config.mission_rules import (
     CATALOG_TURN_IN_DIALOGUE_TYPES,
@@ -49,6 +50,7 @@ from pwm.game.global_inventory import parse_bag
 from pwm.game.global_missions import (
     MissionArea,
     parse_missions,
+    validate_area_scene,
     validate_arrival_scene,
     validate_arrival_walk,
     validate_pickup_scene,
@@ -139,9 +141,23 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
     Raises:
         ValueError: A required condition cannot be expressed safely.
     """
+    conditions = conditions or {}
+    if conditions.get("portal_entry"):
+        if (
+            independent
+            or pair != (3, 7)
+            or row["AutoAccept"] != "0"
+            or row["AutoAcceptTrigerType"] not in ("0", "1")
+            or row["AutoComit"] != "1"
+            or any(int(row[field]) > 0 for field in ("LogicID1", "LogicID2", "ScriptID", "EventTriggerID"))
+            or not conditions.get("arrival_scene")
+        ):
+            raise ValueError("unverified_portal")
+        offer = Offer(**conditions)
+        offer_action(goal, offer)
+        return offer
     if goal.kind not in ACTIONS:
         raise ValueError("other_mechanic")
-    conditions = conditions or {}
     if conditions.get("accept_in_arrival"):
         if independent or pair != (2, 5) or not private_walk_shape(row):
             raise ValueError("unverified_private_walk")
@@ -348,6 +364,9 @@ def walk(scene, mission, start, kind, *, source=None, defeat_targets=()):
         validate_pickup_scene(mission, {mission.scene_class: scene})
         visits.extend((obj.area, False) for target in pickup.targets for obj in target.objects[: target.count])
     pickup_count = len(visits)
+    if action := getattr(mission, "area_prerequisite", None):
+        validate_area_scene(mission, {mission.scene_class: scene})
+        visits.extend((area, False) for area in action.areas)
     if source is not None:
         try:
             route_to(source, start, mission.npc.area)
@@ -578,6 +597,8 @@ def assemble(baseline, document, admissions, profiles):
     details = {key: rows[key] | triggers[key] | contacts[key] for key in pending}
     policy = admissions.remaining(plan.offers)
     dependencies = resolve_routes(catalog, details, policy, configured, root=root, steps=rows)
+    portals = {key for key, route in dependencies.items() if route.fields.get("portal_entry")}
+    destinations = locate_mission_destinations(root, portals, catalog=catalog) if portals else {}
     objectives = {
         key: (goals[key].kind, goals[key].counts)
         for key in pending
@@ -593,6 +614,11 @@ def assemble(baseline, document, admissions, profiles):
         try:
             route = dependencies[key]
             fields = route.fields
+            if key in portals:
+                evidence = destinations[key]
+                if evidence["reason"] != "portal_confirmed" or evidence["portal_confirmation"] != "successor_target":
+                    raise ValueError("unverified_portal")
+                fields = fields | {"arrival_scene": evidence["destination_scene"]}
             if goals[key].kind in ("defeat", "collect_defeat_drops") and key in open_defeats:
                 if open_defeats[key]["reason"] != "ready":
                     raise ValueError(open_defeats[key]["reason"])

@@ -28,6 +28,8 @@ from pwm.config.quests import DistinctIds, DistinctMissionIds, Instance
 
 BRANCH = re.compile(r"Next([A-Za-z]+)MisID[0-9]+")
 LOCAL_FIELDS = {
+    "portal_entry",
+    "area_action",
     "accept_in_arrival",
     "prerequisite_id",
     "turn_in_trigger",
@@ -428,6 +430,19 @@ def resolve_routes(catalog, rows, policy, configured, *, root=None, steps=None):
                         "branch": {"column": column, "profession": profession},
                     },
                 )
+        elif settings and (settings.portal_entry or settings.area_action):
+            sequence = route.fields.get("client_steps", ())
+            if (
+                not settings.portal_entry
+                or settings.model_fields_set - {"portal_entry", "area_action"}
+                or route.source != ("client_steps" if settings.area_action else "direct")
+                or route.blocked
+                or route.fields.keys() - {"client_steps"}
+                or len(route.parents) != 1
+                or len(sequence) != int(settings.area_action)
+                or any(catalog[step][2] != (3, 14) for step in sequence)
+            ):
+                raise ValueError(f"A manual portal requires a single checked route for mission {key}")
         elif route.source == "client_steps" and any(
             catalog[step][2][1] == 9 for step in route.fields.get("client_steps", ())
         ):

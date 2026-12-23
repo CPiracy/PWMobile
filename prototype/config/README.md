@@ -744,14 +744,55 @@ full-world check returns 2. Start each run from the reviewed world in the
 same shell. Use a fresh output directory so a failed build cannot leave an
 older profile in place.
 
-[Entry permissions](acceptance/quest-batches.toml) name ordinary, unlinked
-side jobs with reviewed local admission. A missing parent alone cannot
-establish eligibility. The compiler checks mounted actors, flags, links,
-terrain and objectives. It follows a single unconditional continuation
-only after its parent is available. The five supported actions are a
-conversation, a walk, a wait, a silver payment and a level check. A search
-with no recipient requires one valid ground target and an explicit report
-there. Walking to that point alone does not grant the reward.
+[Admission settings](acceptance/quest-batches.toml) supply reviewed local
+rules when mounted fields are missing. The batch compiler checks actors,
+flags, terrain, objectives and handoffs for each admitted route. It covers
+conversations, searches, inspections, waits, payments, level checks and
+configured copies with explicit targets or events.
+
+The [dependency resolver](../../experiments/quest_batch_routes.py) reads
+incoming links from the mounted catalog first.
+
+- A direct link waits for its server predecessor. A unique linear sequence
+  of client-only steps keeps its ordered IDs in `client_steps`. A script,
+  extra action or event on a step blocks inference. A client-only step
+  cannot produce an additional server reward.
+- For an ordinary join, `prerequisite_alternatives` records every source.
+  Any one active alternative can unlock the destination. The planner checks
+  the walk from each enabled handoff before publishing the offer.
+- `automatic_from` records the source ID and exact slot for a completion
+  trigger. A manual area interaction beside an automatic continuation
+  requires the second branch to be present. Auto-assignment after an area
+  report still requires interaction with the mounted inspection target.
+- Profession columns must match the profession of the configured copy.
+  Matching suffixes in both mounted profession icon identifiers supply
+  the number. Use `[professions]` for absent aliases. Slots for the same
+  profession and target count once. Unrelated profession branches stay
+  separate.
+
+Use `independent` only for confirmed side jobs without an incoming link.
+Use `[conditions.<id>]` for missing prerequisites or exclusions. The
+following synthetic example requires completion of either 11 or 12 and
+excludes 15. Mission 14 has a single required predecessor.
+
+```toml
+[conditions.13]
+prerequisite_any_of = [11, 12]
+excluded_missions = [15]
+
+[conditions.14]
+prerequisite_id = 13
+```
+
+Local positive requirements cannot replace a mounted edge or coexist with
+an independent entrance. A known inactive alternative remains in the
+configuration. The server requires at least one active route. A condition
+may also provide a missing `copy_scene`, `entry_source`, `return_point`,
+`mounted_target_scene` or `client_accept` using the regular offer schema.
+A subsequent run can
+reuse the previous batch's `balance.toml` and matching world profiles with
+the original baseline and a new output directory. Incompatible local
+admission settings cause an error.
 
 ```bash
 batch="$out/batch"
@@ -773,8 +814,11 @@ make -j1 acceptance-coverage EXTRA_SHOPS=1 REPORTS="$batch"
 ```
 
 In `batch.json`, `matched` counts compatible action shapes. Only `added`
-lists newly enabled quests. Each `pending` row records its first rejection
-and any reusable offer parameters. `frontier.groups` counts each pending
+lists newly enabled quests. See `admitted_routes` for their exact links.
+Each `pending` row records its `dependency`, first rejection
+and any reusable offer parameters. Batch paths include local links.
+The separate catalog audit follows the mounted links only.
+`frontier.groups` counts each pending
 ID once at the first unresolved step of one upstream path. Alternative
 paths and later conditions still need review. `frontier.unresolved` lists
 IDs without a traced entry. Use `audit.json` for alternative predecessors,

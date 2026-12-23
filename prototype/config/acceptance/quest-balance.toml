@@ -542,7 +542,7 @@ goals = [
     # Read message
     { kind = "read_message", pay = "brief", ids = [
         160, 1902, 1906, 1909, 1915, 2136, 2143, 2148, 2154, 2160, 2165, 2195, 2431, 2530, 2565, 2605,
-        2645, 2659, 4173, 4481, 4575, 4601, 4640, 4651, 4671, 4685, 4701, 4751, 4801, 4837, 4851, 4901,
+        2645, 2659, 4481, 4575, 4601, 4640, 4651, 4671, 4685, 4701, 4751, 4801, 4837, 4851, 4901,
         4940, 5113, 5701, 7365, 8131, 8191
     ] },
 
@@ -660,6 +660,9 @@ goals = [
     # Take harvest
     { kind = "take_harvest", pay = "task", ids = [5569] },
 
+    # The library errand requires a conversation with the scholar who reads the letter.
+    { kind = "speak", pay = "brief", ids = [4173] },
+
     # Ride a training mount
     # Require the acquired mount, not the preceding choice.
     { kind = "ride_mount", pay = "hunt", ids = [902, 912, 918] },
@@ -772,16 +775,20 @@ return = { experience = 0, silver = 2 }
 
 # Unlinked conversations start at the mounted recipient. Speak to the actual NPC
 # before reporting back. The two follow-ups keep their catalogue prerequisites.
+2442 = { open_at_delivery = true }
 2481 = { open_at_delivery = true }
 2730 = { open_at_delivery = true }
 2790 = { open_at_delivery = true }
+2831 = { open_at_delivery = true }
 2836 = { open_at_delivery = true }
+2868 = { open_at_delivery = true }
 2902 = { open_at_delivery = true }
 2985 = { open_at_delivery = true }
 2996 = { open_at_delivery = true }
 3463 = { open_at_delivery = true }
 4139 = { open_at_delivery = true }
 4140 = { dialogue = true }
+4173 = { open_at_delivery = true }
 4250 = { open_at_delivery = true }
 4795 = { open_at_delivery = true }
 4796 = { dialogue = true }

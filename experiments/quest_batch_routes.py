@@ -12,7 +12,7 @@ from pydantic import Field
 from pwm.config.base import Model, Name
 from pwm.config.mission_catalog import localized_rows, predecessor_links, profession_column
 from pwm.config.mission_dialogues import mounted_dialogue_events
-from pwm.config.mission_rules import travels_with_reporter
+from pwm.config.mission_rules import PickupCounts, travels_with_reporter
 from pwm.config.mission_training import training_route, training_script
 from pwm.config.profile_fields import Count, Id, IdKey
 from pwm.config.quests import DistinctIds, DistinctMissionIds, Instance
@@ -47,6 +47,7 @@ class Admissions(Model):
     dialogue_events: DistinctMissionIds = Field(default_factory=list)
     professions: dict[Name, Count] = Field(default_factory=dict)
     conditions: dict[IdKey, Offer] = Field(default_factory=dict)
+    pickups: dict[IdKey, PickupCounts] = Field(default_factory=dict)
     practice: dict[IdKey, Practice] = Field(default_factory=dict)
 
     def remaining(self, offers):
@@ -90,6 +91,11 @@ class Admissions(Model):
                 and current.copy_scene.defeat_targets == gate.defeat_targets
             ):
                 raise ValueError(f"Local practice conflicts with existing mission {key}")
+        pickups = self.pickups.copy()
+        for current in offers.values():
+            for step in current.client_steps or ():
+                if str(step) in pickups and pickups.pop(str(step)) != current.pickup_counts:
+                    raise ValueError(f"Local pickup count conflicts with active client step {step}")
         dialogues = []
         for key in self.dialogue_events:
             current = offers.get(str(key))
@@ -104,7 +110,13 @@ class Admissions(Model):
             ):
                 raise ValueError(f"Local dialogue approval conflicts with existing mission {key}")
         return self.model_copy(
-            update={"independent": roots, "conditions": conditions, "practice": practice, "dialogue_events": dialogues}
+            update={
+                "pickups": pickups,
+                "independent": roots,
+                "conditions": conditions,
+                "practice": practice,
+                "dialogue_events": dialogues,
+            }
         )
 
 
@@ -240,6 +252,11 @@ def resolve_routes(catalog, rows, policy, configured, *, root=None, steps=None):
     verified_dialogues = mounted_dialogue_events(root, catalog, rows, dialogue_ids)
     server = set(configured) | rows.keys()
     bridges = client_routes(catalog, server, rows)
+    if any(
+        int(key) not in catalog or not catalog[int(key)][0] or catalog[int(key)][2] not in ((2, 9), (3, 9))
+        for key in policy.pickups
+    ):
+        raise ValueError("Local pickup counts require a mounted client collection step")
     professions = profession_columns(root, catalog, policy.professions)
     routes, auto_targets = {}, defaultdict(set)
     for key in sorted(rows):
@@ -296,6 +313,14 @@ def resolve_routes(catalog, rows, policy, configured, *, root=None, steps=None):
                         "branch": {"column": column, "profession": profession},
                     },
                 )
+        elif route.source == "client_steps" and any(
+            catalog[step][2][1] == 9 for step in route.fields.get("client_steps", ())
+        ):
+            sequence = route.fields["client_steps"]
+            if len(sequence) != 1 or not (counts := policy.pickups.get(str(sequence[0]))):
+                route = replace(route, blocked="pickup_counts")
+            else:
+                route = replace(route, fields=route.fields | {"pickup_counts": counts})
         elif steps is not None and any(
             int(steps[step].get(field, "0")) > 0
             for step in route.fields.get("client_steps", ())

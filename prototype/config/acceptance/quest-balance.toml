@@ -373,7 +373,10 @@ goals = [
     { kind = "promotion", pay = "milestone", level = 60, ids = [703] },
 
     # Purchase item
-    { kind = "purchase_item", pay = "fee", ids = [2048, 2919, 2926, 3380] },
+    { kind = "purchase_item", pay = "fee", ids = [2048, 2919, 2926] },
+    # Local tool handoff after collecting supplies. The mounted actor has
+    # no confirmed product or price. Require a conversation, with no order.
+    { kind = "speak", pay = "fee", ids = [3380] },
 
     # The city workshop supplies a bound starter weapon and one material.
     { kind = "reach", pay = "workshop", radius = 0.5, ids = [5611] },

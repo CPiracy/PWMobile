@@ -17,6 +17,7 @@ from pwm.config.mission_catalog import (
     unconditional_predecessors,
 )
 from pwm.config.mission_dialogues import dialogue_event_npc, mounted_dialogue_events
+from pwm.config.mission_pickups import load_pickup_prerequisites
 from pwm.config.mission_training import training_contacts, training_route
 from pwm.config.mission_workshop import workshop_contact
 from pwm.config.profile_fields import Balance, Count, Distance, Id, ItemAmount
@@ -110,6 +111,9 @@ class FallbackReward(Model):
     title_id: Id | None = None
 
 
+PickupCounts = Annotated[list[Id], Field(min_length=1, max_length=3)]
+
+
 class Dependencies(Model):
     """Describe verified catalog routes and explicit links missing from the catalog."""
 
@@ -122,6 +126,7 @@ class Dependencies(Model):
     prerequisite_any_of: Annotated[DistinctMissionIds, Field(min_length=1)] | None = None
     excluded_missions: DistinctMissionIds | None = None
     prerequisite_alternatives: Annotated[DistinctMissionIds, Field(min_length=2)] | None = None
+    pickup_counts: PickupCounts | None = None
     client_steps: Annotated[DistinctMissionIds, Field(min_length=1)] | None = None
     automatic_from: Annotated[list[AutomaticLink], Field(min_length=1)] | None = None
     branch: ProfessionBranch | None = None
@@ -141,6 +146,8 @@ class Dependencies(Model):
         Raises:
             ValueError: Competing declarations define how to enter the same mission.
         """
+        if self.pickup_counts and (len(self.client_steps or []) != 1 or self.branch):
+            raise ValueError("A pickup requires a single client step between ordinary missions")
         if self.turn_in_trigger is not None and not self.prerequisite_id:
             raise ValueError("A local completion trigger requires one explicit prerequisite")
         if self.local_parents and (
@@ -461,11 +468,18 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
     for key in automatic_ids:
         if triggers[key]["AutoAcceptTrigerType"] != str(selected[key].turn_in_trigger or 1):
             raise ValueError(f"Unsupported automatic trigger for mission {key}")
+    collection_steps = {key: rule.client_steps[0] for key, rule in selected.items() if rule.pickup_counts}
+    pickups = (
+        load_pickup_prerequisites(root, {step: selected[key].pickup_counts for key, step in collection_steps.items()})
+        if collection_steps
+        else {}
+    )
     speech_steps = {
         key: rule.client_steps[0]
         for key, rule in selected.items()
         if isinstance(rule.action, Speak)
         and rule.automatic_from is not None
+        and not rule.pickup_counts
         and rule.client_steps is not None
         and len(rule.client_steps) == 1
     }
@@ -478,7 +492,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             or any(int(row[field]) > 0 for field in ("ScriptID", "EventTriggerID", "LogicID1", "LogicID2"))
         ):
             raise ValueError(f"Incompatible automatic client step for mission {key}")
-    step_ids = set(speech_steps.values()) | trial_steps | workshop_steps
+    step_ids = set(speech_steps.values()) | trial_steps | workshop_steps | set(pickups)
     if tables:
         speech_step_placements = {key: tables.details[key] for key in step_ids}
         placements = {key: tables.details[key] for key in selected}
@@ -916,6 +930,39 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             can_abandon=row["IsCanAbandon"] == "1" and not automatic,
             **reward,
         )
+        if rule.pickup_counts:
+            step_id = collection_steps[key]
+            step = speech_step_placements[step_id]
+            pickup = pickups[step_id]
+            if (
+                len(parents) != 1
+                or not rule.mission_id
+                or pickup["scene_class"] != city
+                or any(int(step[name]) for name in ("AceptIsFly", "ComitIsFly"))
+                or contact(step_id, step, city, "Acept", scenes, actors, correct_height=True)
+                != resolved[parents[0]].get("turn_in_npc")
+                or not (
+                    (
+                        automatic_dialogue
+                        and catalog[step_id][2] == (3, 9)
+                        and rows[step_id]["AutoComit"] == "1"
+                        and all(
+                            float(step["Comit" + name]) == -1
+                            for name in ("NpcDataID", "NpcSceneID", "PosX", "PosY", "PosZ")
+                        )
+                        and inspection_at_target(placement)
+                    )
+                    or (
+                        not giverless
+                        and isinstance(rule.action, LootAction)
+                        and catalog[step_id][2] == (2, 9)
+                        and rows[step_id]["AutoComit"] == "0"
+                        and contact(step_id, step, city, "Comit", scenes, actors, correct_height=True) == giver
+                    )
+                )
+            ):
+                raise ValueError(f"Incompatible pickup route for mission {key}")
+            mission["pickup_prerequisite"] = pickup
         if (
             giverless
             and not automatic_dialogue
@@ -989,7 +1036,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
                 mission["transfer_profession"] = rule.branch.profession
             elif rule.public_transfer:
                 mission["public_transfer"] = True
-            if automatic_dialogue:
+            if automatic_dialogue and not rule.pickup_counts:
                 visit = automatic_dialogue_visit(
                     key, rule, placement, city, scenes, actors, resolved, parents, delivery, speech_step_placements
                 )

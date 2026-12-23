@@ -38,7 +38,7 @@ from pwm.config.quests import Copy, PaySilver, ReachLevel, RefineGear, Speak, Wa
 from pwm.config.scenario import resolve_scenario
 from pwm.config.world import game_options, parse_options
 from pwm.game.global_inventory import parse_bag
-from pwm.game.global_missions import parse_missions
+from pwm.game.global_missions import parse_missions, validate_pickup_scene
 
 ACTIONS = {
     "speak": Speak,
@@ -239,6 +239,9 @@ def walk(scene, mission, start, kind, *, source=None):
         ValueError: No checked walking route was found within the search budget.
     """
     visits = []
+    if pickup := mission.pickup_prerequisite:
+        validate_pickup_scene(mission, {mission.scene_class: scene})
+        visits.extend((obj.area, False) for target in pickup.targets for obj in target.objects[: target.count])
     if source is not None:
         try:
             route_to(source, start, mission.npc.area)

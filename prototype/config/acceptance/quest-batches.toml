@@ -53,3 +53,11 @@ turn_in_trigger = 3
 [practice.1999]
 min_level = 1
 defeat_targets = [21003231]
+
+# Required distinct counts per mounted objective. Object IDs, map, radius
+# and gathering time come from the client-only steps and PickItems.
+[pickups]
+277 = [1, 1, 1]
+328 = [1, 1, 1]
+367 = [1, 1, 1]
+3379 = [3]

@@ -165,7 +165,12 @@ def test_walk_discards_failed_chain_and_checks_the_actual_radius(monkeypatch):
     npc = SimpleNamespace(area=SimpleNamespace(position=(1.0, 0.0, 2.0), radius=3.0))
     turn_in = SimpleNamespace(area=SimpleNamespace(position=(6.0, 0.0, 4.0), radius=2.0))
     mission = SimpleNamespace(
-        npc=npc, turn_in_npc=turn_in, action=turn_in.area, visit_before_speech=None, copy_scene=None
+        npc=npc,
+        turn_in_npc=turn_in,
+        action=turn_in.area,
+        visit_before_speech=None,
+        copy_scene=None,
+        pickup_prerequisite=None,
     )
     steps = []
 

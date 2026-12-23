@@ -149,8 +149,7 @@ def prepare(root, output, compile_all):
     if output.exists() or output.is_symlink() or output.resolve().is_relative_to(root.resolve()):
         raise ValueError("Use a new directory outside the CDN")
     with tempfile.TemporaryDirectory(dir=output.parent) as temp:
-        directory = Path(temp) / "review"
-        directory.mkdir()
+        directory = Path(temp)
         result = compile_all(directory)
         directory.rename(output)
     return result

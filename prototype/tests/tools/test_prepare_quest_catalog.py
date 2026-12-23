@@ -1,5 +1,6 @@
 """Test one source-checked inventory across different stages of quest production."""
 
+import os
 from pathlib import Path
 
 import pytest
@@ -168,3 +169,22 @@ def test_finalizes_all_outputs_at_once(tmp_path):
 
     assert prepare(tmp_path / "source", output, write) == {"count": 3}
     assert (output / "evidence.json").read_text() == "{}"
+
+
+def test_published_world_keeps_relative_profile_paths(tmp_path):
+    """Keep the original launch resources resolvable after publishing a generated package."""
+    root = tmp_path / "mount"
+    root.mkdir()
+    initial = root / "rules.toml"
+    initial.write_text("version = 1")
+    output = tmp_path / "release"
+
+    def write(directory):
+        """Store the same relative reference that a world overlay would use."""
+        package = directory / "batch"
+        package.mkdir()
+        (package / "ref").write_text(os.path.relpath(initial, package))
+
+    prepare(root, output, write)
+    batch = output / "batch"
+    assert (batch / (batch / "ref").read_text()).resolve() == initial

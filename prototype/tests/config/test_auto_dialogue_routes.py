@@ -8,7 +8,7 @@ from pwm.config.world import game_options
 from pwm.game.global_missions import parse_missions
 
 
-@pytest.mark.parametrize("shape", ["stationary", "waypoint"])
+@pytest.mark.parametrize("shape", ["stationary", "waypoint", "handoff"])
 @pytest.mark.parametrize("problem", [None, "trigger", "actor", "location"])
 def test_automatic_dialogue_links_require_confirmed_contact_or_waypoint(world, tmp_path, shape, problem):
     """Match the server predecessor and the mounted contact or one explicit client-only step."""
@@ -49,6 +49,10 @@ def test_automatic_dialogue_links_require_confirmed_contact_or_waypoint(world, t
                 local[header.index(f"{prefix}PosZ{suffix}")] = "0.25"
             child[header.index("AceptNpcDataID")] = "-1"
             child[header.index("AceptPosX")] = "0.75"
+        if shape == "handoff":
+            child[header.index("ComitNpcDataID")] = "52"
+            child[header.index("TarNpcDataID0")] = "52"
+            child[header.index("ComitPosX")] = "0.75"
         if problem == "location":
             child[header.index("AceptPosX")] = "0.8"
         if problem == "actor":
@@ -83,4 +87,5 @@ speak=true
     assert mission.prerequisites == (831,) and mission.npc is None
     assert mission.speak and not mission.complete_on_accept and not mission.abandonable
     assert (mission.visit_before_speech is not None) == middle
+    assert mission.turn_in_npc.data_id == (52 if shape == "handoff" else 39)
     assert 7410 not in missions

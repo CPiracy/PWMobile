@@ -1295,7 +1295,17 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
                 mission["choice_prerequisite"] = rule.choice_prerequisite
             if automatic_dialogue and not rule.pickup_counts:
                 visit = automatic_dialogue_visit(
-                    key, rule, placement, city, scenes, actors, resolved, parents, delivery, speech_step_placements
+                    key,
+                    rule,
+                    placement,
+                    city,
+                    scenes,
+                    actors,
+                    resolved,
+                    parents,
+                    delivery,
+                    speech_step_placements,
+                    allow_handoff=side_job and not rule.script_id and not rule.event_id,
                 )
                 if visit is not None:
                     mission["action"]["visit_before_speech"] = visit
@@ -1480,7 +1490,9 @@ def review_catalog_turn_in_dialogues(root, catalog, fields, approvals):
     return rejected
 
 
-def automatic_dialogue_visit(key, rule, placement, city, scenes, actors, resolved, parents, delivery, steps):
+def automatic_dialogue_visit(
+    key, rule, placement, city, scenes, actors, resolved, parents, delivery, steps, *, allow_handoff=False
+):
     """Validate an automatic speaking route and its optional client-only waypoint.
 
     Args:
@@ -1494,6 +1506,7 @@ def automatic_dialogue_visit(key, rule, placement, city, scenes, actors, resolve
         parents: Validated automatic predecessors.
         delivery: Mounted speaking contact.
         steps: Placements of declared client-only steps, keyed by their ID.
+        allow_handoff: Permit an ordinary side-job report to a new confirmed contact.
 
     Returns:
         The mandatory waypoint for a client step, or None for a stationary
@@ -1525,8 +1538,17 @@ def automatic_dialogue_visit(key, rule, placement, city, scenes, actors, resolve
             return None
         if inspection_at_target(placement):
             return None
-        acceptance = contact(key, placement, city, "Acept", scenes, actors)
-        if acceptance != previous or delivery != previous:
+        acceptance = contact(
+            key, placement, city, "Acept", scenes, actors, personal=inherited_contacts(resolved, parents, city)
+        )
+        handoff = (
+            allow_handoff
+            and delivery.get("data_id") != previous["data_id"]
+            and int(placement["TarNpcDataID0"]) == delivery.get("data_id")
+            and int(placement["TarNpcSceneID0"]) == city
+            and all(float(placement[f"TarPos{axis}0"]) == float(placement[f"ComitPos{axis}"]) for axis in "XYZ")
+        )
+        if acceptance != previous or (delivery != previous and not handoff):
             raise ValueError(error)
         return None
 

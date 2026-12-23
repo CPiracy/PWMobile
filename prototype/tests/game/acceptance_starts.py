@@ -1617,11 +1617,16 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                     saved = walk_area(client, state, scene, saved, mission.visit_before_speech, require_step=True)
                 contact = mission.turn_in_npc
                 saved = walk_area(client, state, scene, saved, contact.area)
+                binding = game.relocated_contacts.get((scene.class_id, contact.data_id))
+                contact_xz = contact.area.position[::2]
                 (actor,) = (
                     npc
                     for npc in scene.npcs
                     if npc.data_id == contact.data_id
-                    and (mission.move_recipient or npc.position[::2] == contact.area.position[::2])
+                    and (
+                        npc.position[::2] == contact_xz
+                        or (binding and binding[0].turn_in_npc.area.position[::2] == contact_xz and binding[1] == npc)
+                    )
                 )
                 client.send(
                     MISSION_OPERATE_NPC, integer(1, mission.mission_id) + integer(3, 3) + integer(4, actor.server_id)

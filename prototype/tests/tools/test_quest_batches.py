@@ -268,3 +268,34 @@ def test_copy_admission_is_required_even_with_a_known_profession_column(direct):
     assert offer_action(goal, offer)["copy_scene"]["defeat_targets"] == [541]
     with pytest.raises(ValueError, match="profession_requires_copy"):
         infer_offer(Goal(ids=[890], kind="speak", pay="local"), (4, 3), direct, independent=False, conditions=branch)
+
+
+def test_automatic_inspection_requires_contact_instead_of_granting_a_reward(direct):
+    """Require a matched mounted target and completion trigger for a local inspection.
+
+    Args:
+        direct: Numeric contact fields for a single scene.
+    """
+    goal = Goal(ids=[890], kind="inspect", pay="local")
+    link = {"automatic_from": [{"mission_id": 880, "column": "NextMisID0"}]}
+    row = direct | {
+        "AutoAccept": "1",
+        "AceptNpcDataID": "-1",
+        "AceptNpcSceneID": "-1",
+        "AceptPosX": "-1",
+        "AceptPosY": "-1",
+        "AceptPosZ": "-1",
+        "ComitPosY": "2",
+    }
+    offer = infer_offer(goal, (4, 3), row, independent=False, conditions=link)
+    assert offer_action(goal, offer) == {"speak": True}
+    for change in (
+        {"TarNpcDataID0": "-1"},
+        {"ComitPosY": "3"},
+        {"AceptNpcDataID": "300"},
+        {"AutoAcceptTrigerType": "3"},
+    ):
+        with pytest.raises(ValueError):
+            infer_offer(goal, (4, 3), row | change, independent=False, conditions=link)
+    with pytest.raises(ValueError):
+        infer_offer(goal, (4, 3), direct, independent=True)

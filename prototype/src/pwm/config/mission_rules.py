@@ -886,6 +886,26 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
     return additions
 
 
+def inspection_at_target(placement):
+    """Match a missing giver and one exact contact for an automatic inspection.
+
+    Args:
+        placement: Numeric acceptance, target and hand-in fields.
+
+    Returns:
+        Whether the target identifies the same mounted actor and location as the hand-in.
+    """
+    return (
+        all(int(placement[f"AceptNpc{field}"]) == -1 for field in ("DataID", "SceneID"))
+        and all(float(placement[f"AceptPos{axis}"]) == -1 for axis in "XYZ")
+        and all(
+            int(placement[f"TarNpc{field}0"]) == int(placement[f"ComitNpc{field}"]) > 0
+            for field in ("DataID", "SceneID")
+        )
+        and all(float(placement[f"TarPos{axis}0"]) == float(placement[f"ComitPos{axis}"]) for axis in "XYZ")
+    )
+
+
 def automatic_dialogue_visit(key, rule, placement, city, scenes, actors, resolved, parents, delivery, steps):
     """Validate an automatic speaking route and its optional client-only waypoint.
 
@@ -903,7 +923,7 @@ def automatic_dialogue_visit(key, rule, placement, city, scenes, actors, resolve
 
     Returns:
         The mandatory waypoint for a client step, or None for a stationary
-        automatic dialogue following the same NPC.
+        dialogue or a verified inspection after an area report.
 
     Raises:
         ValueError: A contact, link, or waypoint is ambiguous or inconsistent.
@@ -916,6 +936,19 @@ def automatic_dialogue_visit(key, rule, placement, city, scenes, actors, resolve
     if previous is None:
         raise ValueError(error)
     if rule.client_steps is None:
+        if "data_id" not in previous:
+            area = parent.get("action", {})
+            if (
+                not inspection_at_target(placement)
+                or area.get("requires_interaction") is not False
+                or area.get("position") != previous["position"]
+                or area.get("radius") != previous["radius"]
+                or not parent.get("npc")
+                or parent.get("turn_in_on_move")
+                or parent.get("turn_in_on_interaction")
+            ):
+                raise ValueError(error)
+            return None
         acceptance = contact(key, placement, city, "Acept", scenes, actors)
         if acceptance != previous or delivery != previous:
             raise ValueError(error)

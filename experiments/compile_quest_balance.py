@@ -196,7 +196,13 @@ def offer_action(goal, offer=None):
             return {"arrival_scene": offer.arrival_scene}
         raise ValueError(f"Unsupported transfer objective: {goal.kind}")
     if offer and (offer.open_at_delivery or offer.dialogue):
-        if goal.kind == "speak" and not parameters and not offer.reach_point and not offer.time_limit_seconds:
+        inspection = goal.kind == "inspect" and offer.automatic_from and offer.dialogue and not offer.client_steps
+        if (
+            (goal.kind == "speak" or inspection)
+            and not parameters
+            and not offer.reach_point
+            and not offer.time_limit_seconds
+        ):
             return {"speak": True}
         raise ValueError(f"Unsupported dialogue objective: {goal.kind}")
     if offer and offer.time_limit_seconds:

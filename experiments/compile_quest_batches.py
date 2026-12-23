@@ -23,7 +23,14 @@ from pwm.config.mission_catalog import (
     read_mission_links,
     read_mission_server_rows,
 )
-from pwm.config.mission_rules import SERVER_ACTION_TYPES, ReachAction, Rule, load_continuations, reports_at_target
+from pwm.config.mission_rules import (
+    SERVER_ACTION_TYPES,
+    ReachAction,
+    Rule,
+    inspection_at_target,
+    load_continuations,
+    reports_at_target,
+)
 from pwm.config.quests import Copy, PaySilver, ReachLevel, Speak, Wait
 from pwm.config.scenario import resolve_scenario
 from pwm.config.world import game_options, parse_options
@@ -31,6 +38,7 @@ from pwm.game.global_missions import parse_missions
 
 ACTIONS = {
     "speak": Speak,
+    "inspect": Speak,
     "clear_instance": Copy,
     "reach": ReachAction,
     "wait": Wait,
@@ -74,6 +82,8 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
         raise ValueError("special_entry")
     giver = int(row["AceptNpcDataID"])
     delivery = int(row["ComitNpcDataID"])
+    if goal.kind == "inspect" and (not automatic or pair != (4, 3) or not inspection_at_target(row)):
+        raise ValueError("unverified_inspection")
     if "branch" in conditions and goal.kind != "clear_instance":
         raise ValueError("profession_requires_copy")
     if goal.kind == "clear_instance":
@@ -103,7 +113,7 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
         offer = Offer(
             open_at_npc=independent and giver > 0,
             open_at_delivery=independent and giver <= 0,
-            dialogue=goal.kind == "speak",
+            dialogue=goal.kind in ("speak", "inspect"),
             reach_point=point,
             correct_contact_height="both" if giver > 0 and not automatic else "delivery",
             **conditions,
@@ -136,7 +146,7 @@ def walk(scene, mission, start, kind):
         visits.append((mission.visit_before_speech, True))
     if mission.copy_scene and mission.copy_scene.entry_area:
         visits.append((mission.copy_scene.entry_area, False))
-    if kind in ("reach", "speak"):
+    if kind in ("reach", "speak", "inspect"):
         visits.append((mission.action, kind == "reach"))
     visits.append((mission.turn_in_npc.area, False))
     for index, (area, require_step) in enumerate(visits):

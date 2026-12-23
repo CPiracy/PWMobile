@@ -54,13 +54,13 @@ turn_in_trigger = 3
 min_level = 1
 defeat_targets = [21003231]
 
-# Required distinct counts per mounted objective. Object IDs, map, radius
-# and gathering time come from the client-only steps and PickItems.
+# Read each target's displayed count from all mounted locales. A local
+# list of distinct counts is allowed only if the counters are absent.
 [pickups]
-277 = [1, 1, 1]
-328 = [1, 1, 1]
-367 = [1, 1, 1]
-3379 = [3]
+277 = "cdn"
+328 = "cdn"
+367 = "cdn"
+3379 = "cdn"
 
 # Explicitly reviewed ordinary defeats and three first defeat-drop counters.
 # Every candidate still requires a checked target, grounded contacts and an active predecessor.

@@ -3,7 +3,7 @@
 import math
 from collections import defaultdict
 
-from pwm.config.mission_catalog import localized_rows
+from pwm.config.mission_catalog import localized_rows, progress_counts
 
 _MISSION_FIELDS = (
     "MisType",
@@ -145,16 +145,14 @@ def pickup_prerequisite(mission_id, counts, mission, placement, objects):
 def load_pickup_prerequisites(root, counts):
     """Load explicitly approved pickup targets from every available table version.
 
-    The mounted PickItems table supplies object IDs, positions, radius and
-    duration but does not state the required distinct count. The caller must
-    supply these counts explicitly, indexed by client-only mission ID. Read
-    each localized table once for the whole selection. Some catalogs omit
+    Use matching displayed totals from the mounted dictionaries. Local
+    counts may only fill missing totals. Some catalogs omit
     PickItems in individual languages; verify every version actually supplied.
 
     Args:
         root: Mounted numeric catalog root.
-        counts: Mapping from positive pickup mission IDs to one to three positive
-            counts in mounted target order.
+        counts: Mapping from positive pickup mission IDs to 'cdn' or explicit
+            fallback counts in mounted target order.
 
     Returns:
         Server prerequisite dictionaries indexed by pickup mission ID.
@@ -166,9 +164,14 @@ def load_pickup_prerequisites(root, counts):
     if any(
         type(key) is not int
         or key <= 0
-        or not isinstance(values, (tuple, list))
-        or not 1 <= len(values) <= 3
-        or any(type(count) is not int or count <= 0 for count in values)
+        or (
+            values != "cdn"
+            and (
+                not isinstance(values, (tuple, list))
+                or not 1 <= len(values) <= 3
+                or any(type(count) is not int or count <= 0 for count in values)
+            )
+        )
         for key, values in counts.items()
     ):
         raise ValueError("Pickup approval requires positive mission IDs and explicit positive target counts")
@@ -184,11 +187,19 @@ def load_pickup_prerequisites(root, counts):
         raise ValueError("Missing or inconsistent pickup catalog languages")
     missions = localized_rows(root, "MisBase", ids, _MISSION_FIELDS, canonical_integers=True)
     targets = localized_rows(root, "MisDictionary", ids, _TARGET_FIELDS)
+    mounted = progress_counts(root, ids)
+    required = {}
+    for key, fallback in counts.items():
+        if key in mounted and (not mounted[key] or (fallback != "cdn" and list(fallback) != mounted[key])):
+            raise ValueError(f"Conflicting pickup counter for mission {key}")
+        if fallback == "cdn" and key not in mounted:
+            raise ValueError(f"Missing pickup counter for mission {key}")
+        required[key] = mounted.get(key, fallback)
     rows = localized_rows(root, "PickItems", None, _OBJECT_FIELDS)
     objects = {key: {} for key in ids}
     for object_id, row in rows.items():
         for key in ids.intersection((int(row["MissionID"]), int(row["TriggerMisId"]))):
             objects[key][object_id] = row
     return {
-        key: pickup_prerequisite(key, counts[key], missions[key], targets[key], objects[key]) for key in sorted(ids)
+        key: pickup_prerequisite(key, required[key], missions[key], targets[key], objects[key]) for key in sorted(ids)
     }

@@ -325,3 +325,60 @@ def test_empty_selection_needs_no_mounted_inputs(tmp_path):
         tmp_path: Empty directory representing an unused catalog.
     """
     assert load_pickup_prerequisites(tmp_path, {}) == {}
+
+
+def progress_fixture(root):
+    """Add the displayed counters to each mounted dictionary.
+
+    Args:
+        root: Test directory.
+
+    Returns:
+        Synthetic tables with the same maxima in each locale.
+    """
+    paths = fixture_catalog(root)
+    for (locale, name), path in paths.items():
+        if name != "MisDictionary":
+            continue
+        header, single, multiple = path.read_text().splitlines()
+        path.write_text(
+            header
+            + "\tProgressText0\tProgressText1\tProgressText2\n"
+            + single
+            + f"\t{locale} {{0}}{{1}}/3\t\t\n"
+            + multiple
+            + "\t{0}{1}/1\t{0}{1}/1\t{0}{1}/1\n"
+        )
+    return paths
+
+
+def test_bind_quantities_from_each_mounted_slot(tmp_path):
+    """Use matching localized maxima and reject any local override of the counts."""
+    progress_fixture(tmp_path)
+    verified = load_pickup_prerequisites(tmp_path, {3379: "cdn", 328: "cdn"})
+    assert [row["count"] for row in verified[3379]["targets"]] == [3]
+    assert [row["count"] for row in verified[328]["targets"]] == [1, 1, 1]
+    with pytest.raises(ValueError, match="counter"):
+        load_pickup_prerequisites(tmp_path, {3379: [1]})
+
+
+@pytest.mark.parametrize("value", ["", "{0}/2", "{0}/0", "unknown"])
+def test_disagreement_cannot_lower_or_fallback_to_a_local_count(tmp_path, value):
+    """Reject missing or different maxima within any one locale.
+
+    Args:
+        tmp_path: Temporary mounted catalog.
+        value: Conflicting display field for one required slot.
+    """
+    paths = progress_fixture(tmp_path)
+    change_field(paths["fr", "MisDictionary"], 328, "ProgressText1", value)
+    with pytest.raises(ValueError, match="counter"):
+        load_pickup_prerequisites(tmp_path, {328: [1, 1, 1]})
+
+
+def test_absent_counts_need_an_explicit_fallback(tmp_path):
+    """A missing counter is not proof that one object is sufficient."""
+    fixture_catalog(tmp_path)
+    with pytest.raises(ValueError, match="counter"):
+        load_pickup_prerequisites(tmp_path, {328: "cdn"})
+    assert load_pickup_prerequisites(tmp_path, {328: [1, 1, 1]})

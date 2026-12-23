@@ -137,7 +137,7 @@ class FallbackReward(Model):
     title_id: Id | None = None
 
 
-PickupCounts = Annotated[list[Id], Field(min_length=1, max_length=3)]
+PickupCounts = Annotated[list[Id], Field(min_length=1, max_length=3)] | Literal["cdn"]
 
 
 class Dependencies(Model):

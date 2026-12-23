@@ -3,6 +3,51 @@
 import csv
 import re
 
+_COUNTER = re.compile(r"/([1-9][0-9]{0,8})\s*$")
+
+
+def progress_counts(root, keys):
+    """Read the objective totals displayed by every available dictionary.
+
+    Args:
+        root: Mounted catalog root.
+        keys: Numeric mission IDs to inspect.
+
+    Returns:
+        Counts in consecutive slot order. Missions with no displayed total
+        in any locale are absent. An inconsistent or ambiguous total maps
+        to None and must not be supplied from a fallback.
+    """
+    if not keys:
+        return {}
+    result = {}
+    paths = sorted((root / "UpdateResPackage/ResData").glob("*/Table/MisDictionary_JD.txt"))
+    fields = [f"ProgressText{index}" for index in range(3)]
+    for path in paths:
+        seen = set()
+        with path.open(encoding="utf-8-sig", newline="") as stream:
+            reader = csv.DictReader(stream, delimiter="\t")
+            headers = reader.fieldnames or []
+            if any(headers.count(name) > 1 for name in fields):
+                raise ValueError(f"Duplicate objective counter column in {path}")
+            for row in reader:
+                raw = row.get("Id")
+                if not raw or not raw.isdecimal() or (key := int(raw)) not in keys:
+                    continue
+                if key in seen:
+                    raise ValueError(f"Duplicate objective counter row {key} in {path}")
+                seen.add(key)
+                values = [(row.get(field) or "").strip() for field in fields]
+                while values and not values[-1]:
+                    values.pop()
+                matches = [_COUNTER.search(value) for value in values]
+                totals = [int(match[1]) for match in matches if match] if all(matches) else None
+                if result.setdefault(key, totals) != totals:
+                    result[key] = None
+        for key in keys - seen:
+            result[key] = None
+    return {key: totals for key, totals in result.items() if totals != []}
+
 
 def integer_rows(reader, path, label, columns):
     """Validate all requested integer cells before any row filters run.

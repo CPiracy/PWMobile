@@ -1,21 +1,17 @@
 """Plan bounded personal targets only for explicitly reviewed ordinary defeat jobs."""
 
-import csv
 import math
-import re
-from collections import defaultdict
 from typing import Annotated
 
 from pydantic import AfterValidator, Field, model_validator
 
 from pwm.config.base import Model
-from pwm.config.mission_catalog import localized_rows, read_mission_links
+from pwm.config.mission_catalog import localized_rows, progress_counts, read_mission_links
 from pwm.config.profile_fields import Distance, Id, IdKey
 from pwm.config.starter_missions import grounded_objective
 from pwm.game.global_inventory import positive_item_integer
 
 ACTORS_PER_MISSION = 128
-PROGRESS = re.compile(r"/([1-9][0-9]*)\s*$")
 CONDITIONS = ("ScriptID", "EventTriggerID", "LogicID1", "LogicID2", "AutoAccept", "AutoAcceptTrigerType", "AutoComit")
 CONTACTS = (
     "AceptNpcSceneID",
@@ -106,32 +102,6 @@ class OpenDefeatPolicy(Model):
 def numeric(row, key):
     """Read one integer from an already validated numeric row."""
     return int(row.get(key, "-1"))
-
-
-def progress_counts(root, keys):
-    """Extract agreeing displayed maximum counts without comparing localized text.
-
-    Args:
-        root: Mounted resource root.
-        keys: Reviewed mission IDs whose visible counters should match their author count.
-
-    Returns:
-        Displayed positive maxima present and equal in every locale.
-    """
-    counts = defaultdict(list)
-    paths = sorted((root / "UpdateResPackage/ResData").glob("*/Table/MisDictionary_JD.txt"))
-    for path in paths:
-        with path.open(encoding="utf-8-sig", newline="") as stream:
-            for row in csv.DictReader(stream, delimiter="\t"):
-                if not row["Id"].isdecimal() or int(row["Id"]) not in keys:
-                    continue
-                match = PROGRESS.search(row.get("ProgressText0", ""))
-                counts[int(row["Id"])].append(int(match[1]) if match else None)
-    return {
-        key: values[0]
-        for key, values in counts.items()
-        if len(values) == len(paths) and values[0] is not None and len(set(values)) == 1
-    }
 
 
 def defeat_catalog(root, keys, *, links=None):
@@ -255,7 +225,7 @@ def inspect_defeat(catalog, key, kind, counts, approved, max_targets):
         return info | {"reason": "missing_exact_count"}
     if counts[0] > max_targets:
         return info | {"reason": "target_limit"}
-    if progress.get(key) != counts[0]:
+    if progress.get(key) != counts:
         return info | {"reason": "count_mismatch"}
     if approved is None:
         return info | {"reason": "unapproved_open_defeat"}

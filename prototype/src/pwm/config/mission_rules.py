@@ -1,5 +1,6 @@
 """Bind authored objective parameters to unambiguous mounted quest routes."""
 
+import math
 from dataclasses import replace
 from graphlib import TopologicalSorter
 from typing import Annotated, Literal
@@ -134,6 +135,7 @@ class Rule(Model):
     turn_in_on_interaction: bool = False
     turn_in_on_move: bool = False
     turn_in_on_defeat: bool = False
+    arrival_report: bool = False
     automatic_from: Annotated[list[AutomaticLink], Field(min_length=1)] | None = None
     prerequisite_alternatives: Annotated[list[Id], Field(min_length=2)] | None = None
     mounted_target_scene: int | None = None
@@ -393,10 +395,11 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
         travel = isinstance(rule.action, Arrival)
         arrival_walk = rule.turn_in_on_move
         arrival_defeat = rule.turn_in_on_defeat
-        arrival_continuation = arrival_walk or arrival_defeat
+        arrival_report = rule.arrival_report
+        arrival_continuation = arrival_walk or arrival_defeat or arrival_report
         if arrival_defeat:
             supported_types = ((2, 2),)
-        if arrival_walk:
+        if arrival_walk or arrival_report:
             supported_types = ((2, 5),)
         if (
             isinstance(rule.action, Wait)
@@ -464,6 +467,28 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
                     or row["IsCanAbandon"] != "0"
                 )
             )
+            or (
+                arrival_report
+                and (
+                    not automatic
+                    or not isinstance(rule.action, ReachAction)
+                    or rule.action.reach.point != "delivery"
+                    or rule.action.reach.requires_interaction
+                    or rule.action.reach.target_kind != "area"
+                    or arrival_walk
+                    or arrival_defeat
+                    or rule.turn_in_on_interaction
+                    or row["IsCanAbandon"] != "0"
+                    or not direct_contact
+                    or int(placement["ComitNpcDataID"]) <= 0
+                    or int(placement["TarNpcDataID0"]) != int(placement["ComitNpcDataID"])
+                    or not math.dist(
+                        (float(placement[f"TarPos{axis}0"]) for axis in "XYZ"),
+                        (float(placement[f"ComitPos{axis}"]) for axis in "XYZ"),
+                    )
+                    <= rule.action.reach.radius
+                )
+            )
             or (catalog[key][2] == (2, 2) and not arrival_defeat)
             or (
                 arrival_defeat
@@ -500,7 +525,8 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
             or max(0, int(row["ScriptID"])) != (rule.script_id or 0)
             or max(0, int(row["EventTriggerID"])) != (rule.event_id or 0)
             or int(row["AutoAccept"]) != int(automatic)
-            or int(row["AutoComit"]) != int(rule.turn_in_on_interaction or travel or mount_ride or arrival_continuation)
+            or int(row["AutoComit"])
+            != int(rule.turn_in_on_interaction or travel or mount_ride or arrival_walk or arrival_defeat)
             or (travel and (rule.turn_in_on_interaction or giverless or row["IsCanAbandon"] != "0"))
             or (rule.turn_in_on_interaction and not (area_interaction or (rule.client_action and rule.event_id)))
             or (key in object_targets and not rule.turn_in_on_interaction)
@@ -710,7 +736,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
             mission["action"] = rule.action.model_dump()
         else:
             reach = rule.action.reach
-            if catalog[key][2][1] == 5 and not arrival_walk:
+            if catalog[key][2][1] == 5 and not (arrival_walk or arrival_report):
                 target = [float(placement[f"TarPos{axis}0"]) for axis in "XYZ"]
                 if reach.point == "delivery":
                     if (
@@ -743,7 +769,9 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
             mission["action"] = dict(
                 position=list(point), radius=reach.radius, requires_interaction=reach.requires_interaction
             )
-            if arrival_walk:
+            if arrival_report:
+                mission["arrival_report"] = True
+            elif arrival_walk:
                 mission["turn_in_on_move"] = True
                 if delivery is None:
                     del mission["turn_in_npc"]

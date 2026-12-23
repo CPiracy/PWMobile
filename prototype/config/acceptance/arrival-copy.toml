@@ -20,3 +20,10 @@ mission_id = 394
 source = [350.66, 341.39, 98.38]
 radius = 0.5
 destination = [113.55, 300.04, 103.21]
+
+[[mission_portal]]
+portal_id = 900395
+mission_id = 395
+source = [350.66, 341.39, 98.38]
+radius = 0.5
+destination = [113.55, 300.04, 103.21]

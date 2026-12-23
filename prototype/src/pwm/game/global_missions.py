@@ -300,11 +300,12 @@ class MissionProfile:
     reach_level: int | None = None
     pay_silver: int | None = None
     turn_in_on_defeat: bool = False
+    arrival_report: bool = False
 
     @property
     def arrival_continuation(self):
         """Return whether this objective resumes in its private arrival scene."""
-        return self.turn_in_on_move or self.turn_in_on_defeat
+        return self.turn_in_on_move or self.turn_in_on_defeat or self.arrival_report
 
     @property
     def prerequisites(self):
@@ -320,7 +321,11 @@ class MissionProfile:
         destination = self.copy_scene.scene_class if self.copy_scene is not None else self.arrival_scene
         if self.arrival_continuation:
             destination = self.scene_class
-        if destination is not None and state == ACCEPTED and destination != scene_class:
+        if (
+            destination is not None
+            and (state == ACCEPTED or self.arrival_report and state == COMPLETED)
+            and destination != scene_class
+        ):
             state = WAIT_ENTER_COPY_SCENE
         entry = Mission(mission_id=self.mission_id, target_count=1)
         entry.targets.add(state=state, parameters=[loot_count, 0, 0, 0, 0])
@@ -984,6 +989,7 @@ def parse_mission(profile, previous_mission_id):
         "turn_in_on_interaction",
         "turn_in_on_move",
         "turn_in_on_defeat",
+        "arrival_report",
         "enter_scene_on_turn_in",
     }
     if not isinstance(profile, dict) or profile.keys() - optional != {"scene_class", "mission_id", "npc", "action"}:
@@ -1055,7 +1061,8 @@ def parse_mission(profile, previous_mission_id):
     turn_in_on_interaction = profile.get("turn_in_on_interaction", False)
     turn_in_on_move = profile.get("turn_in_on_move", False)
     turn_in_on_defeat = profile.get("turn_in_on_defeat", False)
-    if type(turn_in_on_move) is not bool or type(turn_in_on_defeat) is not bool:
+    arrival_report = profile.get("arrival_report", False)
+    if any(type(flag) is not bool for flag in (turn_in_on_move, turn_in_on_defeat, arrival_report)):
         raise ValueError("Automatic movement and defeat settings must be boolean")
 
     if type(turn_in_on_interaction) is not bool:
@@ -1302,6 +1309,22 @@ def parse_mission(profile, previous_mission_id):
         or "client_accept" in profile
     ):
         raise ValueError("A private walking mission requires an automatic predecessor and movement objective")
+    if arrival_report and (
+        area is None
+        or requires_interaction
+        or npc is not None
+        or turn_in_npc is None
+        or turn_in_npc.data_id is None
+        or turn_in_npc.scene_class != scene_class
+        or area.position != turn_in_npc.area.position
+        or not prerequisites
+        or can_abandon
+        or turn_in_on_move
+        or turn_in_on_defeat
+        or turn_in_on_interaction
+        or "client_accept" in profile
+    ):
+        raise ValueError("A private report requires a local recipient and automatic predecessor")
     if turn_in_on_defeat and (
         loot is None
         or loot.per_defeat != 1
@@ -1375,6 +1398,7 @@ def parse_mission(profile, previous_mission_id):
         visit_before_speech=visit_before_speech,
         turn_in_on_move=turn_in_on_move,
         turn_in_on_defeat=turn_in_on_defeat,
+        arrival_report=arrival_report,
         silver=silver,
         skill_soul=skill_soul,
         loot=loot,

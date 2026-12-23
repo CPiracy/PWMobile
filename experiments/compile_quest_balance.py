@@ -47,6 +47,7 @@ class Offer(Model):
     report_at_area: bool = False
     turn_in_on_move: bool = False
     turn_in_on_defeat: bool = False
+    arrival_report: bool = False
     defeat_spawn: list[Spawn] | None = None
     target_height: int | float | None = None
     dialogue: bool = False
@@ -130,6 +131,18 @@ def offer_action(goal, offer=None):
         ):
             return {"loot": {"count": len(spawns), "per_defeat": 1, "spawn": [spawn.model_dump() for spawn in spawns]}}
         raise ValueError(f"Unsupported private defeat: {goal.kind}")
+    if offer and offer.arrival_report:
+        if not (
+            goal.kind == "reach"
+            and parameters == {"radius"}
+            and goal.radius
+            and offer.reach_point == "delivery"
+            and offer.automatic_from
+            and offer.script_id
+            and not offer.model_fields_set
+            - {"arrival_report", "automatic_from", "reach_point", "script_id", "correct_contact_height"}
+        ):
+            raise ValueError("Unsupported private arrival report")
     if offer and (offer.target_height is not None or offer.turn_in_on_move):
         if not (
             offer.turn_in_on_move

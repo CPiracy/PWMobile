@@ -2904,17 +2904,17 @@ def test_walking_job_requires_explicit_recipient_or_area(world, tmp_path, endpoi
     assert not quest.turn_in_on_interaction
 
 
-@pytest.mark.parametrize("height", [None, 2.5, 3.2, 5.0])
-def test_private_arrival_walk_requires_an_explicit_supported_height(world, tmp_path, height):
-    """Allow one authored layer while retaining the mounted horizontal target.
+@pytest.fixture
+def arrival_walk_world(world, tmp_path):
+    """Prepare a private walk between two layered cells with a single admitted parent.
 
     Args:
         world: Launch options for synthetic cities.
         tmp_path: Isolated catalog and profile files.
-        height: Candidate authored surface height or absent correction.
-    """
-    from pwm.game.global_missions import parse_missions
 
+    Returns:
+        The launch options with the travel and walk rows mounted.
+    """
     setup_guide_deliveries(world, tmp_path)
     world.game_guide_delivery_limits = [71]
     add_synthetic_continuation(tmp_path, 831, 7107, 901017, 902017, 7, 2.5, target_scene_id=910, target_npc_id=-1)
@@ -2969,6 +2969,21 @@ def test_private_arrival_walk_requires_an_explicit_supported_height(world, tmp_p
             "arrival_only": True,
         }
     )
+    return world
+
+
+@pytest.mark.parametrize("height", [None, 2.5, 3.2, 5.0])
+def test_private_arrival_walk_requires_an_explicit_supported_height(arrival_walk_world, tmp_path, height):
+    """Allow one authored layer while retaining the mounted horizontal target.
+
+    Args:
+        arrival_walk_world: Private arrival profile.
+        tmp_path: Isolated catalog and profile files.
+        height: Candidate authored surface height or absent correction.
+    """
+    from pwm.game.global_missions import parse_missions
+
+    world = arrival_walk_world
     reach = {"point": "target", "radius": 0.2, "requires_interaction": False}
     if height is not None:
         reach["target_height"] = height
@@ -3004,3 +3019,69 @@ def test_private_arrival_walk_requires_an_explicit_supported_height(world, tmp_p
     assert missions[7107].auto_accept_next == 7108
     assert missions[7108].action.position == (0.75, 2.5, 0.25)
     assert missions[7108].turn_in_on_move and missions[7108].turn_in_npc is None
+
+
+@pytest.mark.parametrize("radius, valid", [(0.15, False), (0.2, True)])
+def test_private_report_checks_full_target_distance(arrival_walk_world, tmp_path, radius, valid):
+    """Require the delivery actor to be inside the authored three-dimensional radius.
+
+    Args:
+        arrival_walk_world: Private arrival profile.
+        tmp_path: Isolated source table directory.
+        radius: Assigned reach distance.
+        valid: Whether the two offsets jointly fit inside the radius.
+    """
+    from pwm.game.global_missions import parse_missions
+
+    world = arrival_walk_world
+    for base in tmp_path.rglob("MisBase_JD.txt"):
+        for path, updates in (
+            (base, {"AutoComit": 0}),
+            (
+                base.with_name("MisDictionary_JD.txt"),
+                {
+                    "TarNpcDataID0": 39,
+                    "TarPosX0": 0.625,
+                    "TarPosY0": 2.5,
+                    "TarPosZ0": 0.375,
+                    "ComitNpcDataID": 39,
+                    "ComitPosX": 0.75,
+                    "ComitPosY": 2.5,
+                    "ComitPosZ": 0.25,
+                },
+            ),
+        ):
+            header, *data = [line.split("\t") for line in path.read_text().splitlines()]
+            row = next(row for row in data if row[0] == "7108")
+            for key, value in updates.items():
+                row[header.index(key)] = str(value)
+            path.write_text("\n".join("\t".join(row) for row in [header, *data]) + "\n")
+
+    world.game_mission_rules = tmp_path / "report.toml"
+    world.game_mission_rules.write_text(
+        f"""[[rules]]
+mission_id = 7107
+limit_id = 901017
+logic_id = 902017
+script_id = 701
+action = {{ arrival_scene = 910 }}
+
+[[rules]]
+mission_id = 7108
+limit_id = 901018
+logic_id = 902018
+script_id = 701
+automatic_from = [{{mission_id = 7107, column = "NextMisID0"}}]
+arrival_report = true
+action = {{reach = {{point = "delivery", radius = {radius}, requires_interaction = false}}}}
+"""
+    )
+    if not valid:
+        with pytest.raises(ValueError, match="Unsupported authored action"):
+            game_options(world)
+        return
+    _, options = game_options(world)
+    quest = parse_missions(options["quest"])[7108]
+    assert quest.arrival_report and not quest.turn_in_on_move
+    assert quest.turn_in_npc.data_id == 39
+    assert quest.action.radius == radius

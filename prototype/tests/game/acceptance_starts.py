@@ -930,6 +930,52 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             assert mission_store.mission_stage(database, role, mission.mission_id) == mission_store.TURNED_IN, state
         return account, role, scene.class_id, saved, mission.mission_id, key
 
+    def complete_arrival_report(client, state, mission, saved, before, balance):
+        """Keep a reached private report unpaid through exit, reentry and a second walk."""
+        account, role, _, _, _, key = state
+        scene = game.scenes[mission.scene_class]
+        client.send(12895, integer(1, mission.mission_id))
+        assert wait_for(client, 12550) == {1: mission.mission_id, 2: 0}, state
+        saved = walk_area(client, state, scene, saved, mission.action, require_step=True)
+        assert holdings(role, mission) == balance, state
+        with web.transaction() as database:
+            assert mission_store.mission_stage(database, role, mission.mission_id) == mission_store.COMPLETED, state
+        client.send(LEAVE_COPY_SCENE)
+        assert wait_for(client, 10954)[1] == scene.exit_to, state
+        wait_for(client, 12507)
+        client.send(10276, integer(1, 1))
+        script_heartbeat(client)
+        client.send(12895, integer(1, mission.mission_id))
+        assert wait_for(client, 12550) == {1: mission.mission_id, 2: 0}, state
+        assert not game.transfer_role(account, role, scene.class_id), state
+        client.send(MISSION_SPECIAL_OPERATE, integer(1, mission.mission_id))
+        assignment = wait_for(client, 10954)
+        assert (assignment[1], assignment[2], assignment[5]) == (scene.class_id, role, role), state
+        saved = coordinates(assignment)
+        wait_for(client, 12507)
+        client.send(10276, integer(1, 1))
+        script_heartbeat(client)
+        (portal,) = [item for item in scene.mission_portals if item.mission_id == mission.mission_id]
+        try:
+            route_to(scene, saved, mission.action)
+        except AssertionError:
+            walk_area(client, state, scene, saved, portal.entrance)
+            client.send(11800, integer(1, portal.portal_id))
+            reply = wait_for(client, 12856)
+            assert reply[1] == role, state
+            assert wait_for(client, 11804)[1] > 0, state
+            saved = tuple(game.role(account, role)[axis] for axis in "xyz")
+            assert math.dist(saved, portal.destination) < 0.001, state
+        saved = walk_area(client, state, scene, saved, mission.action)
+        assert holdings(role, mission) == balance, state
+        with web.transaction() as database:
+            assert mission_store.mission_stage(database, role, mission.mission_id) == mission_store.COMPLETED, state
+        turn_in(client, mission.mission_id, key)
+        check_reward(state, mission, before, balance)
+        with web.transaction() as database:
+            assert mission_store.mission_stage(database, role, mission.mission_id) == mission_store.TURNED_IN, state
+        return account, role, scene.class_id, saved, mission.mission_id, key
+
     def complete_continuation(pair):
         """Resume an authored objective, complete it, and verify exactly one reward."""
         state, mission = pair
@@ -955,6 +1001,8 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                 return (account, role, mission.scene_class, saved, mission.mission_id, key), None
             if mission.turn_in_on_move:
                 return complete_arrival_walk(client, state, mission, saved, before, balance), None
+            if mission.arrival_report:
+                return complete_arrival_report(client, state, mission, saved, before, balance), None
             if mission.turn_in_on_defeat:
                 return complete_arrival_battle(client, state, mission, saved, before, balance), None
             if mission.copy_scene and mission.copy_scene.events:

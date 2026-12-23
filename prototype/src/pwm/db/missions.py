@@ -153,7 +153,7 @@ def mission_arrival(database, role_id, mission_id):
     return _read(database, Progress.arrival_scene, _key(role_id, mission_id))
 
 
-def record_arrival(database, role_id, mission_id, scene_class, origin):
+def record_arrival(database, role_id, mission_id, scene_class, origin, *, stage=ACCEPTED):
     """Record entry and its actual public source point before moving the role.
 
     Args:
@@ -162,11 +162,12 @@ def record_arrival(database, role_id, mission_id, scene_class, origin):
         mission_id: Accepted mission granting the entry.
         scene_class: Destination template class.
         origin: Current stored role from the admission check.
+        stage: Verified accepted stage, or completed private report still awaiting submission.
     """
     source = json.dumps([origin["scene_class"], origin["scene_instance"], *(origin[axis] for axis in "xyz")])
     statement = (
         update(Progress.__table__)
-        .where(_active(role_id, mission_id))
+        .where(_key(role_id, mission_id), Progress.stage == stage)
         .values(arrival_scene=scene_class, arrival_origin=source)
     )
     change_one(database, statement, "Could not record mission arrival")
@@ -190,7 +191,7 @@ def arrival_origin(database, role_id, scene_class):
         select(Progress.arrival_origin).where(
             Progress.character_id == role_id,
             Progress.arrival_scene == scene_class,
-            Progress.stage.in_((ACCEPTED, TURNED_IN)),
+            Progress.stage.in_((ACCEPTED, COMPLETED, TURNED_IN)),
         ),
     )
     origins = {row[0] for row in rows}

@@ -6,17 +6,19 @@ from dataclasses import replace
 
 import test_arrival_walk_quests as walk_fixture
 import test_global_game as fixture
+from loopback_client import position
 from protocol.fixture_fields import integer
 
 from pwm.db import missions as mission_store
 from pwm.game.global_game import LEAVE_COPY_SCENE, Scene, SceneNpc
-from pwm.game.global_missions import ACCEPTED, TURNED_IN
+from pwm.game.global_missions import ACCEPTED, COMPLETED, TURNED_IN
 from pwm.game.global_shop import SILVER_COIN, wallet_balance
 from pwm.game.navigation import PoleGrid
 
 SOURCE, PRIVATE = 11, 185
-PRIOR, ARRIVAL, FIGHT, BOSS = 7621, 7622, 7623, 7624
-PORTAL, BOSS_PORTAL, SKILL = 401, 402, 9212
+PRIOR, ARRIVAL, FIGHT, BOSS, REPORT = 7621, 7622, 7623, 7624, 7625
+PORTAL, BOSS_PORTAL, REPORT_PORTAL, SKILL = 401, 402, 403, 9212
+REPORT_POINT = [3.25, 2.5, 0.25]
 SPAWN, ENTRY, DESTINATION = [0.25, 2.5, 0.25], [0.75, 2.5, 0.25], [2.75, 2.5, 0.25]
 
 
@@ -54,7 +56,7 @@ class PrivateArrivalBattleTest(unittest.TestCase):
                 "radius": 0.2,
                 "destination": DESTINATION,
             }
-            for portal_id, mission_id in ((PORTAL, FIGHT), (BOSS_PORTAL, BOSS))
+            for portal_id, mission_id in ((PORTAL, FIGHT), (BOSS_PORTAL, BOSS), (REPORT_PORTAL, REPORT))
         ]
         actors = (
             SceneNpc(601, 7001, (2.75, 2.5, 0.25), 1, 3),
@@ -68,7 +70,7 @@ class PrivateArrivalBattleTest(unittest.TestCase):
             require_ground_contact=True,
             exit_to=SOURCE,
             arrival_only=True,
-            npcs=actors,
+            npcs=(*actors, SceneNpc(604, 7003, tuple(REPORT_POINT), 1, 0)),
             mission_portal=portals,
         )
         npc = {"data_id": 600, "position": SPAWN, "radius": 0.2}
@@ -98,6 +100,16 @@ class PrivateArrivalBattleTest(unittest.TestCase):
                 "turn_in_on_defeat": True,
                 "action": {"loot": {"npc_data_id": 7002, "count": 1, "per_defeat": 1}},
                 "silver": 13,
+                "auto_accept_next": REPORT,
+            },
+            {
+                "scene_class": PRIVATE,
+                "mission_id": REPORT,
+                "npc": None,
+                "arrival_report": True,
+                "action": {"position": REPORT_POINT, "radius": 0.2},
+                "turn_in_npc": {"data_id": 7003, "position": REPORT_POINT, "radius": 0.2},
+                "silver": 17,
             },
         ]
         combat = {
@@ -186,3 +198,30 @@ class PrivateArrivalBattleTest(unittest.TestCase):
                 self.barrier(client)
                 self.assertEqual(self.state(game, first)[1], 31)
                 self.assertEqual(self.state(game, second)[0][FIGHT], (ACCEPTED, 0))
+                self.assertEqual(self.state(game, first)[0][REPORT], (ACCEPTED, 0))
+                client.send(12895, integer(1, REPORT))
+                self.assertEqual(self.reply(client, 12550), {1: REPORT, 2: 0})
+                client.send(13032, position(REPORT_POINT))
+                self.barrier(client)
+                self.assertEqual(self.state(game, first)[0][REPORT], (COMPLETED, 0))
+                self.assertEqual(self.state(game, first)[1], 31)
+                client.send(LEAVE_COPY_SCENE)
+                self.assignment(client, first, SOURCE)
+                client.send(12895, integer(1, REPORT))
+                self.assertEqual(self.reply(client, 12550), {1: REPORT, 2: 0})
+                self.assertFalse(game.transfer_role("local", first, PRIVATE))
+                client.send(11385, integer(1, REPORT))
+                self.assignment(client, first, PRIVATE)
+                client.send(11800, integer(1, REPORT_PORTAL))
+                self.reply(client, 12856)
+                self.barrier(client)
+                client.send(13032, position(REPORT_POINT))
+                self.barrier(client)
+                self.assertEqual(self.state(game, first)[1], 31)
+                client.send(12895, integer(1, REPORT))
+                self.assertEqual(self.reply(client, 12550), {1: REPORT, 2: 1})
+                self.assertEqual(self.state(game, first)[0][REPORT], (TURNED_IN, 0))
+                self.assertEqual(self.state(game, first)[1], 48)
+                client.send(12895, integer(1, REPORT))
+                self.assertEqual(self.reply(client, 12550), {1: REPORT, 2: 0})
+                self.assertNotIn(REPORT, self.state(game, second)[0])

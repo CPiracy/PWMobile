@@ -12642,13 +12642,18 @@ class GameHandler(BaseRequestHandler):
             and mission.copy_scene.scene_class == self.scene.class_id
             and mission.copy_source_scene_class == destination.class_id
         ]
+        report_missions = self.server.arrival_report_quests.get(self.scene.class_id, ())
         waiting_missions = ()
-        if copy_missions:
+        if copy_missions or report_missions:
             with self.server.world.transaction() as database:
                 waiting_missions = tuple(
                     mission_id
                     for mission_id in copy_missions
                     if mission_stage(database, self.role_id, mission_id) == ACCEPTED
+                ) + tuple(
+                    mission.mission_id
+                    for mission in report_missions
+                    if mission_stage(database, self.role_id, mission.mission_id) in (ACCEPTED, COMPLETED)
                 )
         copy_quest = self.server.copy_event_quests.get(self.scene.class_id)
         entry_position = self.server.copy_leave_positions.get(self.scene.class_id, self.scene.exit_position)
@@ -12715,6 +12720,7 @@ class GameHandler(BaseRequestHandler):
         """
         scene, role_id = self.scene, self.role_id
         portal = next((route for route in scene.mission_portals if portal_id == route.portal_id), None)
+        portal_quest = self.server.missions.get(portal.mission_id) if portal is not None else None
         if (
             portal is None
             or self.role_selection_pending
@@ -12733,7 +12739,12 @@ class GameHandler(BaseRequestHandler):
                     or role["hp"] == 0
                     or (role["scene_class"], role["scene_instance"]) != (scene.class_id, scene.instance)
                     or not portal.entrance.contains((role["x"], role["y"], role["z"]))
-                    or mission_stage(database, role_id, portal.mission_id) != ACCEPTED
+                    or mission_stage(database, role_id, portal.mission_id)
+                    not in (
+                        (ACCEPTED, COMPLETED)
+                        if portal_quest is not None and portal_quest.arrival_report
+                        else (ACCEPTED,)
+                    )
                 ):
                     return
                 if not self.server.permits_room_action(database, role, scene):
@@ -13271,7 +13282,11 @@ class GameHandler(BaseRequestHandler):
             self.reply(EXIT_COPY_ENVIRONMENT, b"")
         copy_state = None
         if copy_mission_id is not None:
-            copy_state = mission_target_state(copy_mission_id, ACCEPTED)
+            copy_stage = ACCEPTED
+            if self.server.missions[copy_mission_id].arrival_report:
+                with self.server.world.transaction() as database:
+                    copy_stage = mission_stage(database, role["id"], copy_mission_id)
+            copy_state = mission_target_state(copy_mission_id, copy_stage)
             if scene.class_id not in self.server.copy_event_quests:
                 self.reply(MISSION_STATE, copy_state)
         self.role_id = role["id"]
@@ -14636,6 +14651,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.arrival_quests = {}
         self.arrival_walk_quests = {}
         self.arrival_defeat_quests = {}
+        self.arrival_report_quests = {}
         self.copy_event_quests = {}
         self.copy_battle_missions = {}
         self.copy_leave_positions = {}
@@ -14650,6 +14666,9 @@ class GlobalGameServer(ThreadingTCPServer):
             if quest.turn_in_on_move:
                 validate_arrival_walk(quest, self.scenes)
                 self.arrival_walk_quests.setdefault(quest.scene_class, []).append(quest)
+            if quest.arrival_report:
+                validate_arrival_walk(quest, self.scenes)
+                self.arrival_report_quests.setdefault(quest.scene_class, []).append(quest)
             if quest.turn_in_on_defeat:
                 validate_arrival_defeat(quest, self.scenes)
                 self.arrival_defeat_quests.setdefault(quest.scene_class, []).append(quest)
@@ -17817,12 +17836,14 @@ class GlobalGameServer(ThreadingTCPServer):
             role["scene_class"] == scene.class_id
             and role["scene_instance"] == role["id"]
             and any(
-                mission_stage(database, role["id"], quest.mission_id) in (ACCEPTED, TURNED_IN)
+                mission_stage(database, role["id"], quest.mission_id)
+                in ((ACCEPTED, COMPLETED, TURNED_IN) if quest.arrival_report else (ACCEPTED, TURNED_IN))
                 and mission_store.mission_arrival(database, role["id"], quest.mission_id) == scene.class_id
                 for quest in (
                     *self.arrival_quests.get(scene.class_id, ()),
                     *self.arrival_walk_quests.get(scene.class_id, ()),
                     *self.arrival_defeat_quests.get(scene.class_id, ()),
+                    *self.arrival_report_quests.get(scene.class_id, ()),
                 )
             )
         )
@@ -17850,7 +17871,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 and role["scene_class"] == scene.exit_to
                 and role["hp"] != 0
                 and quest.prerequisite_met(database, role["id"])
-                and mission_stage(database, role["id"], mission_id) == ACCEPTED
+                and mission_stage(database, role["id"], mission_id)
+                in ((ACCEPTED, COMPLETED) if quest.arrival_report else (ACCEPTED,))
             )
         return (
             quest is not None
@@ -17929,7 +17951,14 @@ class GlobalGameServer(ThreadingTCPServer):
                     origin = current
                     if origin["scene_instance"] is None:
                         origin = dict(origin, scene_instance=self.scenes[origin["scene_class"]].instance)
-                    mission_store.record_arrival(database, role["id"], arrival_mission_id, scene.class_id, origin)
+                    mission_store.record_arrival(
+                        database,
+                        role["id"],
+                        arrival_mission_id,
+                        scene.class_id,
+                        origin,
+                        stage=mission_stage(database, role["id"], arrival_mission_id),
+                    )
             if practice_lobby is not None:
                 admission = practice_lobby.practice_admission
                 if (
@@ -19142,6 +19171,21 @@ class GlobalGameServer(ThreadingTCPServer):
         with self.world.transaction(write=True) if database is None else nullcontext(database) as database:
             role = owned_role(database, account_id, role_id)
             if role is None:
+                return None
+            if (
+                commit
+                and quest.arrival_report
+                and (
+                    role["scene_class"] != quest.scene_class
+                    or role["scene_instance"] != role_id
+                    or role["hp"] == 0
+                    or not quest.prerequisite_met(database, role_id)
+                    or not self.can_restore_arrival(database, role, self.scenes[quest.scene_class])
+                    or not self.scenes[quest.scene_class].reaches_objective(
+                        tuple(role[axis] for axis in "xyz"), quest.turn_in_npc.area
+                    )
+                )
+            ):
                 return None
             if from_defeat:
                 if (
@@ -20823,6 +20867,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 and not quest.requires_interaction
                 and not quest.speak
                 and not quest.turn_in_on_move
+                and not quest.arrival_report
                 and quest.scene_class == scene.class_id
                 and scene.reaches_objective(position, quest.action)
             )
@@ -20849,7 +20894,7 @@ class GlobalGameServer(ThreadingTCPServer):
         maze_event = None
         turn_ins = []
         with self.world.transaction(write=True) as database:
-            walking_quests = ()
+            walking_quests, report_quests = (), ()
             if scene.arrival_only or self.group_admission and scene.class_id in self.visit_maps:
                 role = owned_role(database, account_id, role_id)
                 if role is None or not self.permits_room_action(database, role, scene):
@@ -20868,6 +20913,12 @@ class GlobalGameServer(ThreadingTCPServer):
                         if mission_stage(database, role_id, quest.mission_id) == ACCEPTED
                         and scene.reaches_objective(position, quest.action, inclusive=False)
                     )
+                    report_quests = tuple(
+                        quest
+                        for quest in self.arrival_report_quests.get(scene.class_id, ())
+                        if mission_stage(database, role_id, quest.mission_id) == ACCEPTED
+                        and scene.reaches_objective(position, quest.action, inclusive=False)
+                    )
             if check_passage:
                 phase = current_copy_event(database, role_id, copy_quest.mission_id)
                 if phase is not None and phase < len(events):
@@ -20883,7 +20934,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 if quest.prerequisite_met(database, role_id):
                     mission_store.record_dialogue_visit(database, role_id, quest.mission_id, quest.speech_visit_key)
             completed = tuple(
-                quest.mission_id for quest in quests if quest.advance(database, role_id, ACCEPTED, COMPLETED)
+                quest.mission_id
+                for quest in (*quests, *report_quests)
+                if quest.advance(database, role_id, ACCEPTED, COMPLETED)
             )
             for quest in walking_quests:
                 result = self.change_mission(account_id, role_id, quest, commit=True, from_move=True, database=database)

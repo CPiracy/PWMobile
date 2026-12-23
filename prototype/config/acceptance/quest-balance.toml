@@ -862,6 +862,7 @@ return = { experience = 0, silver = 2 }
 392 = { reach_point = "target", target_height = 341.39, turn_in_on_move = true, script_id = 1069, event_id = 5058, automatic_from = [{ mission_id = 391, column = "NextMisID1" }] }
 393 = { turn_in_on_defeat = true, script_id = 1069, automatic_from = [{ mission_id = 392, column = "NextMisID0" }], defeat_spawn = [{ server_id = 21003931, offset = [0, 0] }, { server_id = 21003932, offset = [0.5, 0] }, { server_id = 21003933, offset = [-0.5, 0] }, { server_id = 21003934, offset = [0, 0.5] }] }
 394 = { turn_in_on_defeat = true, script_id = 1069, automatic_from = [{ mission_id = 393, column = "NextMisID0" }], defeat_spawn = [{ server_id = 21003940, offset = [0, 0] }] }
+395 = { reach_point = "delivery", arrival_report = true, script_id = 1069, automatic_from = [{ mission_id = 394, column = "NextMisID0" }], correct_contact_height = "delivery" }
 
 # Training token on parent turn-in. Ownership alone does not complete a ride.
 902 = { script_id = 1076, automatic_from = [{ mission_id = 901, column = "NextMisID0" }], mount_ride = { item_id = 20136, mount_id = 14 } }

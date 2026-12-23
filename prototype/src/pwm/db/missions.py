@@ -120,12 +120,25 @@ def accept(database, role_id, mission_id, stage, deadline):
     return execute(database, row.on_conflict_do_nothing(index_elements=["character_id", "mission_id"])).rowcount == 1
 
 
-def abandon(database, account_id, role_id, mission_id):
-    """Only the account that owns this role can remove an unfinished objective."""
+def abandon(database, account_id, role_id, mission_id, *, before_entry=False):
+    """Remove an unfinished objective without orphaning an in-flight journey.
+
+    Args:
+        database: Current write transaction.
+        account_id: Account expected to own the role.
+        role_id: Selected character.
+        mission_id: Objective whose cancellation has been approved.
+        before_entry: Require that no private arrival has been recorded.
+
+    Returns:
+        Whether the owned objective was removed.
+    """
     owner = select(Character.id).where(Character.id == Progress.character_id, Character.account_id == account_id)
     statement = delete(Progress.__table__).where(
         _key(role_id, mission_id), Progress.stage.in_((ACCEPTED, COMPLETED)), owner.exists()
     )
+    if before_entry:
+        statement = statement.where(Progress.arrival_scene.is_(None))
     return execute(database, statement).rowcount == 1
 
 

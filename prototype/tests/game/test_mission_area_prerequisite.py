@@ -12,7 +12,14 @@ from protocol.fixture_fields import integer
 
 from pwm.db import missions as mission_store
 from pwm.game.global_game import Scene, SceneNpc
-from pwm.game.global_missions import ACCEPTED, COMPLETED, TURNED_IN, parse_missions
+from pwm.game.global_missions import (
+    ACCEPTED,
+    COMPLETED,
+    MISSION_ABANDON,
+    MISSION_ABANDON_RESULT,
+    TURNED_IN,
+    parse_missions,
+)
 from pwm.game.global_shop import SILVER_COIN, wallet_balance
 from pwm.game.navigation import PoleGrid
 
@@ -148,6 +155,7 @@ class MissionAreaPrerequisiteTest(unittest.TestCase):
         """Count three unique owned actions only, then use the ordinary arrival and reward path."""
         source, private = scenes()
         options = dict(quest=profiles(), extra_scenes=(private,), starting_stats=fixture.LAB_STARTING_STATS)
+        options["quest"][-1]["can_abandon"] = True
         with self.serve(source, **options) as (web, game):
             with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
                 self.take(client, 10003)
@@ -204,8 +212,22 @@ class MissionAreaPrerequisiteTest(unittest.TestCase):
                 client.send(11257, integer(1, NEXT))
                 self.assertEqual(self.reply(client, 10482)[2], 1)
                 self.assertEqual(self.state(game, role), (None, ACCEPTED, {0, 1, 2}))
+                client.send(MISSION_ABANDON, integer(1, NEXT))
+                self.assertEqual(self.reply(client, MISSION_ABANDON_RESULT), {1: NEXT, 2: 1})
+                self.assertEqual(self.state(game, role), (None, None, {0, 1, 2}))
+                self.assertEqual(self.silver(game, role), 0)
+                client.send(11257, integer(1, NEXT))
+                self.assertEqual(self.reply(client, 10482)[2], 1)
                 client.send(11385, integer(1, NEXT))
-                self.assignment(client, role, PRIVATE)
+
+                def refuse_late_abandonment():
+                    """Keep the saved arrival even before the client acknowledges the map."""
+                    with game.world.transaction(write=True) as database:
+                        self.assertFalse(game.missions[NEXT].abandon(database, "local", role))
+                        self.assertEqual(mission_store.mission_arrival(database, role, NEXT), PRIVATE)
+                        self.assertEqual(mission_store.mission_stage(database, role, NEXT), ACCEPTED)
+
+                self.assignment(client, role, PRIVATE, before_ack=refuse_late_abandonment)
                 self.action(client, 0)
                 self.assertEqual(self.state(game, role), (None, TURNED_IN, {0, 1, 2}))
                 self.assertEqual(self.silver(game, role), 11)

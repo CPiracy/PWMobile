@@ -707,19 +707,14 @@ class MissionProfile:
     @property
     def abandonable(self):
         """Report whether an unclaimed mission can be abandoned."""
-        return (
-            self.can_abandon
-            and self.mission_id >= MIN_ABANDONABLE_MISSION_ID
-            and self.copy_scene is None
-            and self.arrival_scene is None
-        )
+        return self.can_abandon and self.mission_id >= MIN_ABANDONABLE_MISSION_ID and self.copy_scene is None
 
     def abandon(self, database, account_id, role_id):
         """Remove an unclaimed quest owned by the account.
 
         Global hides abandonment below its minimum quest ID and consults
-        IsCanAbandon for other entries. A copied scene has a separate lifecycle
-        and must retain its mission record.
+        IsCanAbandon for other entries. A battle copy has its own lifecycle.
+        The database protects a private arrival after the transfer starts.
 
         Args:
             database: Connection in the transaction for the request.
@@ -734,7 +729,9 @@ class MissionProfile:
         """
         if not self.abandonable:
             return False
-        return mission_store.abandon(database, account_id, role_id, self.mission_id)
+        return mission_store.abandon(
+            database, account_id, role_id, self.mission_id, before_entry=self.arrival_scene is not None
+        )
 
     def advance(self, database, role_id, previous, stage):
         """Advance a mission only if its current stage matches the expected one.
@@ -1671,7 +1668,6 @@ def parse_mission(profile, previous_mission_id):
             or npc is None
             or npc.scene_class != scene_class
             or not prerequisites
-            or can_abandon
             or "turn_in_npc" in profile
             or turn_in_on_interaction
             or "client_accept" in profile

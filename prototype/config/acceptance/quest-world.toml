@@ -12,6 +12,14 @@ practice_target_hp = 40
 # Keep the trainer's profession gate and all entry levels intact.
 shared_copies = [1975]
 
+# Complete missing professions from the basic skill slot and its linked hits.
+# Keep authored attacks intact. Test damage and timing match the starter trials.
+# Skill 1301 and its follow-ups use a distance reference absent from this catalog.
+[basic_attacks]
+damage = 20
+cooldown_ms = 1000
+radius_by_reference = { "10095001" = 8 }
+
 # Local encounter health. The mission grants the payout once, each defeat pays zero.
 [[combat_targets]]
 scene_class = 146

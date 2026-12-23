@@ -11,6 +11,7 @@ from typing import Annotated
 import tomlkit
 from prepare_mounted_copy_scene import copy_scene_profile
 from pydantic import Field, TypeAdapter, field_validator
+from quest_attacks import AttackPlan, complete_attacks
 
 from pwm.config.base import Model, Name, read_profile_document
 from pwm.config.combat import Combat, Target
@@ -60,6 +61,7 @@ class WorldPlan(Model):
     practice_target_hp: Id | None = None
     mount_min_level: dict[IdKey, Id]
     combat_targets: list[Target] = Field(default_factory=list)
+    basic_attacks: AttackPlan | None = None
     pole_swim_scenes: DistinctIds = Field(default_factory=list)
     shared_copies: DistinctMissionIds = Field(default_factory=list)
     refinement: RefinementPlan | None = None
@@ -588,7 +590,8 @@ def prepare_world(maps, missions, world_path, review_dir, output_dir):
     selected = list(read_mission_rules(rules).values())
     open_targets = open_defeat_combat_targets(root, selected)
     if (
-        open_targets
+        world.basic_attacks
+        or open_targets
         or world.combat_targets
         or any(rule.turn_in_on_defeat or (rule.client_steps and rule.branch) for rule in selected)
     ):
@@ -596,6 +599,8 @@ def prepare_world(maps, missions, world_path, review_dir, output_dir):
         if base is None:
             raise ValueError("Private defeats require a base combat profile")
         base = read_profile_document(base) if isinstance(base, Path) else base
+        if world.basic_attacks:
+            base = {**base, "attacks": complete_attacks(root, base["attacks"], world.basic_attacks)}
         combined = prepare_combat_profile(base, world, selected, open_targets=open_targets)
         for document in (map_document, mission_document):
             profiles = document.get("scenario", {}).get("profiles", {})

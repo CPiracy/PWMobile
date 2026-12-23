@@ -23,6 +23,7 @@ from pwm.config.mission_catalog import (
     read_mission_links,
     read_mission_server_rows,
 )
+from pwm.config.mission_dialogues import dialogue_event_npc
 from pwm.config.mission_rules import (
     SERVER_ACTION_TYPES,
     MissionTables,
@@ -138,9 +139,22 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
     if training and (not conditions.get("script_id") or int(row["ScriptID"]) != conditions["script_id"]):
         raise ValueError("training_condition")
     workshop = goal.kind == "refine_gear"
+    event_id = conditions.get("event_id")
+    dialogue_event = (
+        conditions.get("dialogue_event") is True
+        and event_id is not None
+        and event_id in goal.ids
+        and goal.kind == "speak"
+        and not independent
+        and not automatic
+        and not interaction
+        and dialogue_event_npc(event_id, (False, {}, pair), row) is not None
+    )
+    if conditions.get("dialogue_event") and not dialogue_event:
+        raise ValueError("dialogue_condition")
     if (
         (int(row["ScriptID"]) > 0 and not (transfer or training or workshop))
-        or (int(row["EventTriggerID"]) > 0 and not workshop)
+        or (int(row["EventTriggerID"]) > 0 and not (dialogue_event or workshop))
         or any(int(row[field]) > 0 for field in ("LogicID1", "LogicID2"))
     ):
         raise ValueError("script_or_secondary_action")
@@ -373,11 +387,13 @@ def assemble(baseline, document, admissions, profiles):
     triggers = localized_rows(root, "MisBase", pending, ("AutoAcceptTrigerType",)) if pending else {}
     contacts = read_mission_contacts(root, pending) if pending else {}
     details = {key: rows[key] | triggers[key] | contacts[key] for key in pending}
-    dependencies = resolve_routes(
-        catalog, details, admissions.remaining(plan.offers), configured, root=root, steps=rows
-    )
+    policy = admissions.remaining(plan.offers)
+    dependencies = resolve_routes(catalog, details, policy, configured, root=root, steps=rows)
     candidates, reasons = {}, {}
     for key in sorted(pending):
+        if dependencies[key].blocked == "dialogue_condition":
+            reasons[key] = "dialogue_condition"
+            continue
         try:
             route = dependencies[key]
             fields = route.fields
@@ -402,7 +418,15 @@ def assemble(baseline, document, admissions, profiles):
         step_triggers = localized_rows(root, "MisBase", steps, ("AutoAcceptTrigerType",))
         details.update({key: step_contacts[key] | step_triggers[key] for key in steps})
     actors = localized_rows(root, "NpcAttr", None, ("Level", "ForceId", "DialogRadius")) if candidates else {}
-    tables = MissionTables(catalog, rows, details, actors)
+    dialogue_events = frozenset(
+        key
+        for key in policy.dialogue_events
+        if key in candidates
+        and dependencies[key].fields.get("dialogue_event")
+        and dependencies[key].fields.get("event_id") == key
+        and not dependencies[key].blocked
+    )
+    tables = MissionTables(catalog, rows, details, actors, dialogue_events=dialogue_events)
     admitted, held = bind_chains(root, dependencies, goals, candidates, draft, scenes, quests.copy(), tables)
     reasons.update(held)
     released = {str(key): candidates[key] for key in admitted}

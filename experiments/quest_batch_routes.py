@@ -11,6 +11,7 @@ from pydantic import Field
 
 from pwm.config.base import Model, Name
 from pwm.config.mission_catalog import localized_rows, predecessor_links, profession_column
+from pwm.config.mission_dialogues import mounted_dialogue_events
 from pwm.config.mission_training import training_route, training_script
 from pwm.config.profile_fields import Count, Id, IdKey
 from pwm.config.quests import DistinctIds, DistinctMissionIds, Instance
@@ -41,6 +42,7 @@ class Admissions(Model):
 
     transfer_after_report: bool = False
     independent: DistinctMissionIds = Field(default_factory=list)
+    dialogue_events: DistinctMissionIds = Field(default_factory=list)
     professions: dict[Name, Count] = Field(default_factory=dict)
     conditions: dict[IdKey, Offer] = Field(default_factory=dict)
     practice: dict[IdKey, Practice] = Field(default_factory=dict)
@@ -86,7 +88,22 @@ class Admissions(Model):
                 and current.copy_scene.defeat_targets == gate.defeat_targets
             ):
                 raise ValueError(f"Local practice conflicts with existing mission {key}")
-        return self.model_copy(update={"independent": roots, "conditions": conditions, "practice": practice})
+        dialogues = []
+        for key in self.dialogue_events:
+            current = offers.get(str(key))
+            if current is None:
+                dialogues.append(key)
+            elif not (
+                current.dialogue
+                and current.dialogue_event
+                and current.event_id == key
+                and not current.model_fields_set
+                - {"dialogue", "dialogue_event", "event_id", "correct_contact_height", "prerequisite_alternatives"}
+            ):
+                raise ValueError(f"Local dialogue approval conflicts with existing mission {key}")
+        return self.model_copy(
+            update={"independent": roots, "conditions": conditions, "practice": practice, "dialogue_events": dialogues}
+        )
 
 
 @dataclass(frozen=True)
@@ -213,6 +230,12 @@ def resolve_routes(catalog, rows, policy, configured, *, root=None, steps=None):
         raise ValueError("Standalone approvals require unlinked, pending catalog entries")
     if set(map(int, policy.conditions.keys() | policy.practice.keys())) - rows.keys():
         raise ValueError("Local conditions require pending catalog entries")
+    dialogue_ids = set(policy.dialogue_events)
+    if dialogue_ids - rows.keys() or dialogue_ids.intersection(roots | set(map(int, policy.practice))):
+        raise ValueError("Dialogue approvals require pending, catalog-linked missions")
+    if dialogue_ids and root is None:
+        raise ValueError("Dialogue approvals require mounted catalog evidence")
+    verified_dialogues = mounted_dialogue_events(root, catalog, rows, dialogue_ids)
     server = set(configured) | rows.keys()
     bridges = client_routes(catalog, server, rows)
     professions = profession_columns(root, catalog, policy.professions)
@@ -294,6 +317,17 @@ def resolve_routes(catalog, rows, policy, configured, *, root=None, steps=None):
             if key in excluded or excluded.intersection(route.parents) or excluded - catalog.keys() - configured:
                 raise ValueError(f"Invalid exclusions for mission {key}")
             route = replace(route, fields=route.fields | settings.model_dump(exclude_defaults=True))
+        if key in dialogue_ids:
+            if (
+                key not in verified_dialogues
+                or route.blocked
+                or route.source not in ("direct", "alternatives")
+                or not route.parents
+                or route.fields.keys() - {"prerequisite_alternatives"}
+            ):
+                route = replace(route, blocked="dialogue_condition")
+            else:
+                route = replace(route, fields=route.fields | {"event_id": key, "dialogue_event": True})
         if route.source == "root" and key not in roots and not route.blocked:
             route = replace(route, blocked="unapproved_entry")
         if route.fields.get("turn_in_trigger"):

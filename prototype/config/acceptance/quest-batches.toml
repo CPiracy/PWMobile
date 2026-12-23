@@ -6,6 +6,10 @@
 # A profession branch may carry a private report into a public city.
 # Require the same mounted script on both sides and the actual reporting NPC.
 transfer_after_report = true
+# A listed self-event requires matching contact coordinates and NPC dialogue
+# membership in every mounted locale. The character must accept, speak and
+# deliver through the ordinary quest flow.
+dialogue_events = [261, 267, 291]
 independent = [
     2450, 2456, 2475, 2746, 2777, 2871, 2876,
     2894, 2932, 3481, 4335, 4343, 4536,

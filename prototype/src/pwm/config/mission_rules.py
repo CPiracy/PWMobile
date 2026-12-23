@@ -16,6 +16,7 @@ from pwm.config.mission_catalog import (
     read_mission_server_rows,
     unconditional_predecessors,
 )
+from pwm.config.mission_dialogues import dialogue_event_npc, mounted_dialogue_events
 from pwm.config.mission_training import training_contacts, training_route
 from pwm.config.mission_workshop import workshop_contact
 from pwm.config.profile_fields import Balance, Count, Distance, Id, ItemAmount
@@ -114,6 +115,7 @@ class Dependencies(Model):
 
     open_at_npc: bool = False
     open_at_delivery: bool = False
+    dialogue_event: bool = False
     prerequisite_id: MissionId | None = None
     turn_in_trigger: Literal[3] | None = None
     prerequisite_any_of: Annotated[DistinctMissionIds, Field(min_length=1)] | None = None
@@ -387,6 +389,7 @@ class MissionTables:
     rows: dict
     details: dict
     actors: dict
+    dialogue_events: frozenset[int] = frozenset()
 
 
 def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
@@ -422,7 +425,8 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
     trial_steps = {step for steps in trials.values() for step in steps}
     workshops = {key for key, rule in selected.items() if isinstance(rule.action, RefineGear)}
     workshop_steps = {step for key in workshops for step in (selected[key].client_steps or ())}
-    triggered = automatic_ids | manual_ids | trial_steps | trials.keys() | workshops | workshop_steps
+    dialogue_ids = {key for key, rule in selected.items() if rule.dialogue_event}
+    triggered = automatic_ids | manual_ids | trial_steps | trials.keys() | dialogue_ids | workshops | workshop_steps
     triggers = (
         tables.details
         if tables
@@ -463,6 +467,14 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         placements[key] = workshop_contact(
             key, selected[key], catalog, rows, speech_step_placements | {key: placements[key]}, triggers
         )
+    event_fields = {key: rows[key] | placements[key] | triggers[key] for key in dialogue_ids}
+    dialogue_shapes = {
+        key for key in dialogue_ids if dialogue_event_npc(key, catalog[key], event_fields[key]) is not None
+    }
+    if tables:
+        dialogue_events = dialogue_shapes & tables.dialogue_events
+    else:
+        dialogue_events = mounted_dialogue_events(root, catalog, event_fields, dialogue_ids)
     contacts = {
         int(row[prefix + "NpcDataID"])
         for row in placements.values()
@@ -544,6 +556,18 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
             raise ValueError(f"Incompatible local story trigger for mission {key}")
         automatic_dialogue = automatic and isinstance(rule.action, Speak)
         giverless = invitation_mode or automatic
+        dialogue_event = (
+            rule.dialogue_event
+            and isinstance(rule.action, Speak)
+            and key in dialogue_events
+            and rule.event_id == key
+            and bool(parents)
+            and not giverless
+            and not (
+                rule.open_at_npc or rule.open_at_delivery or rule.local_parents or rule.client_steps or rule.branch
+            )
+            and not (rule.client_copy or rule.client_action or rule.move_recipient or rule.turn_in_on_interaction)
+        )
         client_objective = rule.client_action or (invitation_mode and isinstance(rule.action, ReachAction))
         travel = isinstance(rule.action, Arrival)
         arrival_walk = rule.turn_in_on_move
@@ -660,10 +684,14 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
                 and (not arrival_walk or rule.action.reach.point != "target")
             )
             or catalog[key][2] not in supported_types
+            or (rule.dialogue_event and not dialogue_event)
             or (side_job and ((giverless and not automatic_dialogue) or int(row["ScriptID"]) > 0 or not direct_contact))
             or (
                 isinstance(rule.action, Speak)
-                and (rule.action.visit_before_speech is not None or int(row["EventTriggerID"]) > 0)
+                and (
+                    rule.action.visit_before_speech is not None
+                    or (int(row["EventTriggerID"]) > 0 and not dialogue_event)
+                )
             )
             or (
                 not isinstance(rule.action, Copy)

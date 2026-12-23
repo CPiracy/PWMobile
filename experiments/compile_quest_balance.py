@@ -61,9 +61,39 @@ class Offer(Model):
     client_steps: DistinctMissionIds | None = None
 
 
+class Completion(Model):
+    """Document the required server evidence and validate the shape of one kind of goal."""
+
+    proof: Name
+    required: list[Name] = Field(default_factory=list)
+    optional: list[Name] = Field(default_factory=list)
+
+    def verify(self, goal):
+        """Check author parameters without enabling gameplay or generating a reward.
+
+        Args:
+            goal: One priced group, including those held in reserve.
+
+        Raises:
+            ValueError: A proof is blank or the declared parameters do not match the group.
+        """
+        identity = {"kind", "pay", "ids"}
+        present = goal.model_fields_set - identity
+        allowed = set(self.required + self.optional)
+        if (
+            not self.proof.strip()
+            or len(allowed) != len(self.required) + len(self.optional)
+            or not allowed <= Goal.model_fields.keys() - identity
+            or not set(self.required) <= present <= allowed
+            or any(getattr(goal, name) is None for name in present)
+        ):
+            raise ValueError(f"Invalid completion rule for {goal.kind} at mission {goal.ids[0]}")
+
+
 class BalancePlan(Model):
     """Keep author decisions separate from the subset ready for execution."""
 
+    completion: dict[Name, Completion] | None = None
     payouts: dict[Name, Payout]
     goals: list[Goal]
     offers: Annotated[dict[IdKey, Offer], Field(min_length=1)]
@@ -191,15 +221,28 @@ def compile_balance(report, document):
         ValueError: Coverage, reward references, or released rules are inconsistent.
     """
     plan = BalancePlan.model_validate(document)
+    if plan.completion is not None:
+        if drift := plan.completion.keys() ^ {goal.kind for goal in plan.goals}:
+            raise ValueError(f"Inconsistent completion coverage: {sorted(drift)}")
+        for goal in plan.goals:
+            plan.completion[goal.kind].verify(goal)
     rows = draft_worklist(report)["entries"]
     by_id = {}
     for goal in plan.goals:
         if goal.pay not in plan.payouts:
             raise ValueError(f"Unknown payout {goal.pay}")
-        if goal.kind == "reach_level" and plan.payouts[goal.pay].experience:
-            raise ValueError("A level milestone cannot issue experience toward the next level")
-        if goal.kind == "pay_silver" and plan.payouts[goal.pay].silver:
-            raise ValueError("A silver payment cannot refund its own fee")
+        milestone = goal.kind in {"reach_level", "cultivation_rank", "progress_threshold", "next_daily_reset"}
+        if milestone and plan.payouts[goal.pay].experience:
+            raise ValueError(f"{goal.kind} cannot issue experience toward the next level")
+        if goal.kind == "pay_silver":
+            if plan.payouts[goal.pay].silver:
+                raise ValueError("A silver payment cannot refund its own fee")
+            if not goal.counts or len(goal.counts) != 1:
+                raise ValueError("Unsupported payment without one exact silver cost")
+        if goal.kind == "defeat_all_groups" and len(goal.counts or []) < 2:
+            raise ValueError("Distinct enemy groups require separate counters")
+        if goal.min_players is not None and goal.min_players < 2:
+            raise ValueError("Group goals require at least two players")
         for key in goal.ids:
             if key in by_id:
                 raise ValueError(f"Duplicate objective for mission {key}")

@@ -211,6 +211,8 @@ def audit(root, catalog, baseline, remaining, document):
         row = dict(source)
         row.update(graph[key])
         row["goal"] = goal.model_dump(exclude={"ids"}, exclude_none=True)
+        if plan.completion is not None:
+            row["completion"] = plan.completion[goal.kind].proof
         row["offer_action_supported"] = action_shape(goal)
         row["next_review"] = next_review(row, row["offer_action_supported"])
         rows.append(row)

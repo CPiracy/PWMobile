@@ -91,6 +91,7 @@ def test_acceptance_plan_has_unique_priced_goals():
     plan = BalancePlan.model_validate(tomllib.loads(path.read_text(encoding="utf-8")))
     assigned = [key for goal in plan.goals for key in goal.ids]
     assert len(assigned) == len(set(assigned)) == 2694
+    assert set(plan.completion) == {goal.kind for goal in plan.goals}
     assert {goal.pay for goal in plan.goals} == plan.payouts.keys()
     goals = {key: goal for goal in plan.goals for key in goal.ids}
     for goal in plan.goals:
@@ -345,3 +346,62 @@ def test_private_defeat_offer(report, plan, count, enabled):
     assert rule["action"]["loot"]["count"] == 2
     assert rule["action"]["loot"]["per_defeat"] == 1
     assert rule["action"]["loot"]["spawn"] == plan["offers"]["22"]["defeat_spawn"]
+
+
+@pytest.mark.parametrize("change", ["absent", "unused", "blank", "extra_parameter", "missing_parameter"])
+def test_completion_contracts_apply_even_to_reserved_goals(report, plan, change):
+    """Reject missing proofs and mismatched parameters before a job becomes playable.
+
+    Args:
+        report: Independent mission references.
+        plan: Prices including a reserved fishing objective.
+        change: Malformed completion condition.
+    """
+    plan["completion"] = {
+        "speak": {"proof": "Visit the recipient."},
+        "wait": {"proof": "Reach the deadline.", "required": ["seconds"]},
+        "fish": {"proof": "Record each successful catch.", "required": ["counts"]},
+    }
+    compile_balance(report, plan)
+    if change == "absent":
+        del plan["completion"]["fish"]
+    elif change == "unused":
+        plan["completion"]["extra"] = {"proof": "Record the event."}
+    elif change == "blank":
+        plan["completion"]["fish"]["proof"] = "   "
+    elif change == "extra_parameter":
+        plan["goals"][2]["seconds"] = 1
+    else:
+        del plan["goals"][2]["counts"]
+    with pytest.raises(ValueError, match="completion"):
+        compile_balance(report, plan)
+
+
+@pytest.mark.parametrize(
+    ("kind", "parameters", "diagnostic"),
+    [
+        ("next_daily_reset", {}, "experience"),
+        ("cultivation_rank", {}, "experience"),
+        ("progress_threshold", {"percent": 50}, "experience"),
+        ("defeat_all_groups", {"counts": [2]}, "groups"),
+        ("group_formation", {"min_players": 1}, "players"),
+        ("pay_silver", {"counts": [5, 6]}, "Unsupported"),
+    ],
+)
+def test_reserved_goal_keeps_its_economy_and_counter_constraints(report, plan, kind, parameters, diagnostic):
+    """Check that the reserve obeys payout and quantity constraints before release.
+
+    Args:
+        report: Numeric references for three sample tasks.
+        plan: Local playtest choices.
+        kind: Type of the intentionally inconsistent reserved goal.
+        parameters: Goal-specific settings.
+        diagnostic: Expected cause for the rejection.
+    """
+    goal = plan["goals"][2]
+    del goal["counts"]
+    goal.update(kind=kind, **parameters)
+    if kind == "pay_silver":
+        plan["payouts"]["basic"]["silver"] = 0
+    with pytest.raises(ValueError, match=diagnostic):
+        compile_balance(report, plan)

@@ -719,6 +719,106 @@ goals = [
     { kind = "watch_fireworks", pay = "local", ids = [177, 178, 179, 180, 181, 182] },
 ]
 
+# Completion evidence for the design inventory, including goals still in reserve.
+# Bind identities and scope to the assigned target, character, scene and run.
+# Count distinct events after acceptance. Check persistent milestones at turn-in.
+# A proof describes the server rule. Only reviewed offers install executable actions.
+[completion]
+activate_portal = { proof = "Use the designated portal while admitted and acknowledge arrival on its linked map." }
+activate_sigil = { proof = "Persist activation of the required sigil in the character's own collection." }
+alchemy = { proof = "Count successful alchemy batches after the ingredient debit and product grant.", required = ["counts"] }
+ascend = { proof = "Commit ascension and consume the required stone in the same character transaction." }
+assist_group = { proof = "Credit an eligible member who participated in the requested assist encounter." }
+await_event = { proof = "Receive the matching successful event result during this stage of the active run." }
+capture = { proof = "Complete the capture of a live eligible target and record its entity once." }
+change_appearance = { proof = "Persist a newly applied appearance for the intended role." }
+change_scene = { proof = "Acknowledge entry into the designated destination with a saved travel receipt." }
+charge_object = { proof = "Deposit the required charge into the designated object and observe its charged state." }
+choose_branch = { proof = "Save one eligible choice and close all mutually exclusive siblings for this run." }
+claim_milestone = { proof = "Commit the milestone claim and suppress repeated acknowledgments." }
+clear_floor = { proof = "Record victory at the requested floor during a valid tower attempt.", required = ["floor"] }
+clear_instance = { proof = "Record a successful run with this role as an eligible participant." }
+clear_instance_thresholds = { proof = "Accumulate distinct successful runs against each specified threshold.", required = ["counts"] }
+collect_defeat_drops = { proof = "Count eligible item grants from the designated defeated targets up to each requested amount.", optional = ["counts"] }
+collect_production = { proof = "Collect the specified product from a ready production slot owned by the role." }
+combat_encounter = { proof = "Resolve the assigned encounter with the required opponents defeated and the role eligible.", optional = ["counts"] }
+combine_items = { proof = "Consume all recipe components and persist the combined item." }
+confirm_choice = { proof = "Record an allowed answer at the current decision step." }
+cook = { proof = "Count successful recipe completions that consume ingredients and yield food.", optional = ["counts"] }
+craft = { proof = "Commit the requested recipe output and debit its ingredients." }
+craft_furniture = { proof = "Credit the character when the specified furniture is actually crafted." }
+cultivation_rank = { proof = "Verify the required persistent cultivation rank and grant no advancement experience." }
+defeat = { proof = "Count distinct eligible defeats of the designated target in this stage and instance.", optional = ["counts"] }
+defeat_all_groups = { proof = "Meet each enemy group's own threshold. Surplus kills never transfer between groups.", required = ["counts"] }
+defend = { proof = "Finish the defense event with the protected target alive and the role participating." }
+deliver = { proof = "Accept at the source and report in range of the intended recipient with the same assignment." }
+departure_talk = { proof = "Visit the departure point within its radius and interact with the source contact.", required = ["radius"] }
+dig_treasure = { proof = "Resolve each assigned dig site once after a successful excavation.", optional = ["counts"] }
+donate = { proof = "Commit the requested donation to the recipient and debit the donor once." }
+engrave_gear = { proof = "Persist a successful engraving on eligible owned equipment." }
+equip_item = { proof = "Verify the required item in the character's active equipment slot." }
+escort = { proof = "Keep the designated escort alive through its final checkpoint in the same run." }
+evade = { proof = "Conclude the escape sequence without triggering its failure condition." }
+exchange = { proof = "Commit the specified input debit and output grant as one exchange." }
+feed = { proof = "Consume the prescribed feed and persist the target's updated feeding state." }
+fill_experience_bar = { proof = "Verify the full experience bar before advancement at the required stage." }
+finish_activity = { proof = "Register an eligible successful activity result once per distinct run.", optional = ["counts"] }
+finish_guild_chain = { proof = "Record the final eligible guild step under the same chain identifier." }
+finish_match = { proof = "Receive the final match result for the participant and count the match once." }
+finish_training = { proof = "Record completion of the designated training exercise by this role." }
+finish_trial = { proof = "Receive the assigned trial's success result for a participating role." }
+fish = { proof = "Count successful catches or the assigned timed underwater interaction, then report before expiry.", optional = ["counts", "radius"] }
+follow = { proof = "Reach the final checkpoint with the designated moving actor inside the permitted follow range." }
+fortune_telling = { proof = "Resolve the assigned reading once after a valid interaction." }
+gather = { proof = "Grant the requested gather output from eligible live resource nodes.", optional = ["counts"] }
+group_formation = { proof = "Verify the minimum number of distinct eligible active members including the role.", required = ["min_players"] }
+grow_crop = { proof = "Reach maturity for the requested crop on the role's own plot." }
+guild_job = { proof = "Count distinct completed guild commissions under eligible membership.", required = ["counts"] }
+hand_in_items = { proof = "Consume all required items in the same transaction that records the hand-in.", optional = ["counts"] }
+ignite_fireworks = { proof = "Use the designated fireworks at the eligible location and consume the item." }
+increase_rating = { proof = "Verify a positive change in the computed character rating from its acceptance snapshot." }
+inspect = { proof = "Record the interaction with the assigned object in range of its active scene." }
+master_book = { proof = "Complete mastery of the designated book on this character." }
+next_daily_reset = { proof = "Cross the next server calendar reset after acceptance and prevent repeated claims." }
+observe_sequence = { proof = "Follow the ordered observation stages until the required server time has elapsed.", required = ["seconds"] }
+paired_defeat = { proof = "Count eligible defeats during the same encounter for the participating pair.", optional = ["counts"] }
+participate_event = { proof = "Register qualifying participation in the requested active event run." }
+partner_emote = { proof = "Confirm a joint emote from distinct eligible nearby participants in the same scene.", required = ["min_players"] }
+pay_silver = { proof = "Require the full silver debit at the recipient during turn-in and return no silver.", required = ["counts"] }
+perform_emote = { proof = "Register the requested emote at its assigned stage and location." }
+place_objects = { proof = "Persist one successful placement at each designated site without counting a site twice.", required = ["counts"] }
+pray = { proof = "Complete the prayer at the designated active shrine in interaction range." }
+present_evidence = { proof = "Verify the assigned proof and present it at the intended recipient." }
+produce = { proof = "Complete the assigned production recipe and persist its result." }
+progress_threshold = { proof = "Reach the required percentage on the authoritative progress counter for this activity.", required = ["percent"] }
+promotion = { proof = "Verify the recorded promotion at or beyond the required level.", required = ["level"] }
+purchase_item = { proof = "Commit the requested in-world purchase and delivery with the configured virtual currency." }
+reach = { proof = "Enter the target radius by an accepted path on the assigned floor and satisfy any required contact.", required = ["radius"] }
+reach_level = { proof = "Check the current saved level in the required stage without granting further experience.", required = ["level", "stage"] }
+read_message = { proof = "Register opening the relevant delivered message by its recipient." }
+recast_gear = { proof = "Persist a successful recast on the role's eligible equipment and debit its cost." }
+refine_gear = { proof = "Complete an eligible item upgrade and meet the specified resulting level if present.", optional = ["level"] }
+rescue = { proof = "Release distinct eligible captives until the required number have reached safety.", required = ["counts"] }
+ride_mount = { proof = "Register a successful mounted transition for the owned training mount in the assigned city." }
+socket_gear = { proof = "Commit a successful socket operation on eligible equipment with its material debit." }
+solve_puzzle = { proof = "Accept the final valid puzzle solution in the same challenge run." }
+speak = { proof = "Report to the requested NPC in range and require the dialogue action when specified.", optional = ["counts"] }
+study_geomancy = { proof = "Complete the assigned geomancy study and persist its result." }
+summon_companion = { proof = "Verify the character owns and has actively summoned the required companion." }
+survey = { proof = "Reach each assigned survey point within radius and count each point once.", required = ["radius"], optional = ["counts"] }
+survive = { proof = "Remain alive in the assigned encounter for the full interval on the server clock.", required = ["seconds"] }
+take_harvest = { proof = "Harvest the mature plot once and persist the yield." }
+train_sigil = { proof = "Commit an increase in the requested sigil's training progress." }
+train_skills = { proof = "Verify the eligible trained skills at or above the required level.", required = ["level"] }
+training_defeat = { proof = "Defeat the designated practice opponent in the character's own training run." }
+traverse = { proof = "Reach the route checkpoints in order within their specified radii.", required = ["radius"] }
+unlock_area = { proof = "Persist the designated map unlock for this role after its prerequisites." }
+upgrade_house = { proof = "Complete the upgrade to the required level in the role's own home.", required = ["level"] }
+use_item = { proof = "Apply the required item effect successfully and commit any specified consumption." }
+visit_house = { proof = "Verify entry to eligible housing and count distinct required visits.", optional = ["counts"] }
+wait = { proof = "Reach the persisted server deadline after acceptance and report to the designated recipient.", required = ["seconds"] }
+watch_fireworks = { proof = "Remain in the viewing area until the assigned display reaches its completion event." }
+
 # Conservative test values. Short contact, then travel bands at 4, 40 and 150 map units.
 # Checked walking distance takes precedence over straight-line estimates.
 # Two journeys over 300 units share a rate. Timed fishing adds a silver premium.

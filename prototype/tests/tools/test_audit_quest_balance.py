@@ -107,7 +107,9 @@ def test_audit_reports_actual_loaded_set(audit_inputs):
         audit_inputs: Synthetic audit arguments.
     """
     root, catalog, baseline, remaining, plan = audit_inputs
+    plan["completion"] = {"speak": {"proof": "Contact the recipient."}}
     result = audit(*audit_inputs)
+    assert result["missions"][0]["completion"] == "Contact the recipient."
     assert result["remaining_missing"] == 1
     assert result["newly_configured"] == 1
     assert not result["offered_but_missing"]

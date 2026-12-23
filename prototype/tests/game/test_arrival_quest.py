@@ -3,13 +3,23 @@
 import struct
 import unittest
 
+import pytest
 import test_global_game as fixture
-from loopback_client import pending_packets
+from acceptance_starts import wait_for
+from loopback_client import pending_packets, position
 from protocol.fixture_fields import integer, scalar_fields
 
 from pwm.db import missions as mission_store
 from pwm.game.global_game import LEAVE_COPY_SCENE, Scene
-from pwm.game.global_missions import ACCEPTED, TURNED_IN, WAIT_ENTER_COPY_SCENE
+from pwm.game.global_missions import (
+    ACCEPTED,
+    MISSION_ABANDON,
+    MISSION_ABANDON_RESULT,
+    TURNED_IN,
+    WAIT_ENTER_COPY_SCENE,
+    parse_missions,
+    validate_arrival_scene,
+)
 from pwm.game.global_shop import SILVER_COIN, wallet_balance
 from pwm.game.navigation import PoleGrid
 
@@ -310,3 +320,157 @@ class ArrivalQuestTest(unittest.TestCase):
             with web.transaction() as database:
                 self.assertEqual(mission_store.mission_stage(database, roles[1], 7622), ACCEPTED)
                 self.assertEqual(mission_store.mission_arrival(database, roles[1], 7622), 185)
+
+
+@pytest.mark.parametrize("restore", [False, True])
+def test_automatic_private_arrival_waits_for_owner_confirmation(tmp_path, restore):
+    """Reward an automatic entry only after the owner's confirmed assignment.
+
+    Args:
+        tmp_path: Isolated database reused after reconnecting.
+        restore: Whether to restore the saved scene before confirmation.
+    """
+    floor = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+    ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 3, 1) + floor * 3)
+    source = Scene(11, (0.25, 2.5, 0.25), ground=ground, require_ground_contact=True)
+    other = Scene(185, (0.75, 2.5, 0.25), ground=ground, require_ground_contact=True, exit_to=11, arrival_only=True)
+    prior = {
+        "scene_class": 11,
+        "mission_id": 7621,
+        "npc": {"data_id": 602, "position": list(source.spawn), "radius": 0.2},
+        "action": {"complete_on_accept": True},
+        "auto_accept_next": 7622,
+    }
+    arrival = {
+        "scene_class": 11,
+        "mission_id": 7622,
+        "npc": None,
+        "action": {"arrival_scene": 185, "entry_area": {"position": [1.25, 2.5, 0.25], "radius": 0.2}},
+        "experience": 7,
+    }
+    options = dict(extra_scenes=(other,), quest=[prior, arrival], starting_stats=fixture.LAB_STARTING_STATS)
+    case = fixture.GlobalGameTest()
+    case.database = tmp_path / "arrival.db"
+    with case.serve(source, **options) as (web, game):
+        with case.connect(game, case.ticket(web, fixture.OTHER_KEY)[1]) as observer:
+            case.take(observer, 10003)
+            second = case.create(observer, "Observer", profession=1)
+            case.read_scene(observer, second)
+            observer.send(10276, integer(1, 1))
+            observer.send(13032, position((1.25, 2.5, 0.25)))
+            observer.send(11385, integer(1, 7622))
+            observer.send(1)
+            wait_for(observer, 2)
+            assert game.role("second", second)["scene_class"] == 11
+            assert not game.transfer_role("second", second, 185)
+        with case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
+            case.take(client, 10003)
+            first = case.create(client, "Traveler", profession=1)
+            case.read_scene(client, first)
+            client.send(10276, integer(1, 1))
+            client.send(1)
+            wait_for(client, 2)
+            client.send(11385, integer(1, 7622))
+            client.send(1)
+            wait_for(client, 2)
+            assert game.role("local", first)["scene_class"] == 11
+
+            client.send(11257, integer(1, 7621))
+            assert wait_for(client, 10482)[2] == 1
+            client.send(12895, integer(1, 7621))
+            assert wait_for(client, 12550) == {1: 7621, 2: 1}
+            client.send(MISSION_ABANDON, integer(1, 7622))
+            assert wait_for(client, MISSION_ABANDON_RESULT) == {1: 7622, 2: 0}
+            client.send(11385, integer(1, 7622))
+            client.send(1)
+            wait_for(client, 2)
+            with web.transaction() as database:
+                assert mission_store.mission_stage(database, first, 7622) == ACCEPTED
+                assert mission_store.mission_arrival(database, first, 7622) is None
+            client.send(13032, position((1.25, 2.5, 0.25)))
+            client.send(11385, integer(1, 7622))
+            assert wait_for(client, 11827) == {1: 7622, 2: 0, 3: ACCEPTED}
+            assert case.read_scene(client, first, class_id=185, include_config=False) == other.spawn
+            client.send(LEAVE_COPY_SCENE)
+            client.send(1)
+            wait_for(client, 2)
+            with web.transaction() as database:
+                assert mission_store.mission_stage(database, first, 7622) == ACCEPTED
+                assert mission_store.mission_arrival(database, first, 7622) == 185
+                assert mission_store.mission_stage(database, second, 7622) is None
+            assert game.role("local", first)["experience"] == 0
+            assert game.role("local", first)["scene_instance"] == first
+            if not restore:
+                client.send(10276, integer(1, 1))
+                assert wait_for(client, 12550) == {1: 7622, 2: 1}
+
+    with case.serve(source, **options) as (web, game):
+        with case.connect(game, case.ticket(web, fixture.OTHER_KEY)[1]) as observer:
+            case.take(observer, 10003)
+            observer.send(11271, integer(1, first))
+            assert wait_for(observer, 12354) == {1: 1}
+        with case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
+            case.take(client, 10003)
+            client.send(11271, integer(1, first))
+            case.take(client, 12354)
+            assert case.read_scene(client, first, class_id=185) == other.spawn
+            client.send(10276, integer(1, 1))
+            if restore:
+                assert wait_for(client, 12550) == {1: 7622, 2: 1}
+            client.send(10276, integer(1, 1))
+            client.send(12895, integer(1, 7622))
+            assert wait_for(client, 12550) == {1: 7622, 2: 0}
+            client.send(LEAVE_COPY_SCENE)
+            case.read_scene(client, first, class_id=11, include_config=False)
+            client.send(10276, integer(1, 1))
+            client.send(13032, position((1.25, 2.5, 0.25)))
+            client.send(11385, integer(1, 7622))
+            client.send(1)
+            wait_for(client, 2)
+            assert game.role("local", first)["scene_class"] == 11
+            assert game.role("local", first)["experience"] == 7
+            assert game.role("second", second)["experience"] == 0
+            with web.transaction() as database:
+                assert mission_store.mission_stage(database, first, 7622) == TURNED_IN
+                assert mission_store.mission_stage(database, second, 7622) is None
+                assert mission_store.mission_arrival(database, first, 7622) is None
+
+
+@pytest.mark.parametrize("problem", ["no_automatic_parent", "abandonable", "npc", "off_ground"])
+def test_automatic_arrival_requires_an_explicit_grounded_predecessor_route(problem):
+    """Reject ambiguous entry routes and assignments that could be stranded.
+
+    Args:
+        problem: Invalid variation of an otherwise checked automatic route.
+    """
+    floor = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+    ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 0.5, 10.0, 2, 1) + floor * 2)
+    source = Scene(11, (0.25, 2.5, 0.25), ground=ground, require_ground_contact=True)
+    target = Scene(185, (0.75, 2.5, 0.25), ground=ground, require_ground_contact=True, exit_to=11, arrival_only=True)
+    prior = {
+        "scene_class": 11,
+        "mission_id": 7621,
+        "npc": {"data_id": 602, "position": list(source.spawn), "radius": 0.2},
+        "action": {"complete_on_accept": True},
+        "auto_accept_next": 7622,
+    }
+    arrival = {
+        "scene_class": 11,
+        "mission_id": 7622,
+        "npc": None,
+        "action": {"arrival_scene": 185, "entry_area": {"position": [0.75, 2.5, 0.25], "radius": 0.2}},
+    }
+    if problem == "off_ground":
+        arrival["action"]["entry_area"]["position"][1] = 100
+        parsed = parse_missions([prior, arrival])[7622]
+        with pytest.raises(ValueError):
+            validate_arrival_scene(parsed, {11: source, 185: target})
+        return
+    if problem == "no_automatic_parent":
+        del prior["auto_accept_next"]
+    elif problem == "abandonable":
+        arrival["can_abandon"] = True
+    else:
+        arrival["npc"] = prior["npc"]
+    with pytest.raises(ValueError):
+        parse_missions([prior, arrival])

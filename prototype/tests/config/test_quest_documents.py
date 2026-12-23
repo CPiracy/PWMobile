@@ -208,3 +208,24 @@ def test_inline_quest_public_walk_destination_is_preserved(tmp_path):
     missions = parse_missions(resolve_scenario(files)["game_quest"])
     assert missions[102].scene_class == 11
     assert missions[102].public_walk_scene == 12
+
+
+def test_inline_automatic_arrival_preserves_the_explicit_source_area(tmp_path):
+    """Keep the entrance and destination in the authored mission after TOML resolution.
+
+    Args:
+        tmp_path: Directory for the independent authoring document.
+    """
+    source = tmp_path / "scenario.toml"
+    source.write_text(
+        "[[scenario.profiles.quest]]\n"
+        "scene_class=11\nnpc={data_id=1,position=[1,0,0],radius=1}\naction={complete_on_accept=true}\n"
+        "mission_id=101\nauto_accept_next=102\n"
+        "[[scenario.profiles.quest]]\n"
+        "scene_class=11\nnpc={json_null=true}\nmission_id=102\n"
+        "action={arrival_scene=12,entry_area={position=[2,0,0],radius=0.5}}\n"
+    )
+    missions = parse_missions(resolve_scenario(ConfigFiles.load([source]))["game_quest"])
+    assert missions[102].arrival_scene == 12
+    assert missions[102].arrival_contact.position == (2, 0, 0)
+    assert missions[102].arrival_contact.radius == 0.5

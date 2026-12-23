@@ -610,6 +610,16 @@ class MissionProfile:
     personal_level_report: bool = False
     access: MissionAccess | None = None
     public_walk_scene: int | None = None
+    arrival_entry: MissionArea | None = None
+
+    @property
+    def arrival_contact(self):
+        """Return the configured source area for admission to a private arrival.
+
+        Returns:
+            Explicit entrance area or the acceptance contact for an NPC route.
+        """
+        return self.arrival_entry if self.npc is None else self.npc.area
 
     @property
     def transfers_on_accept(self):
@@ -756,6 +766,8 @@ class MissionProfile:
         Returns:
             True if a new mission record was created.
         """
+        if self.arrival_entry is not None and automatic_parent not in self.prerequisites:
+            return False
         if (self.read_message or self.personal_level_report) and self.prerequisites != (automatic_parent,):
             return False
         if not self.prerequisite_met(database, role_id) or not self.area_met(database, role_id):
@@ -1248,6 +1260,8 @@ def parse_missions(profile):
 def validate_arrival_scene(quest, scenes):
     """Validate a private arrival route and its public exit.
 
+    An automatically assigned route may have an explicit entry area instead of an NPC.
+
     Args:
         quest: Parsed arrival mission.
         scenes: All registered scene profiles.
@@ -1265,7 +1279,8 @@ def validate_arrival_scene(quest, scenes):
         or destination is None
         or exit_scene is None
         or not source.require_ground_contact
-        or not source.reaches_objective(quest.npc.area.position, quest.npc.area)
+        or (quest.arrival_entry is not None and (source.arrival_only or not source.supports_public_return))
+        or not source.reaches_objective(quest.arrival_contact.position, quest.arrival_contact)
         or not destination.arrival_only
         or exit_scene.arrival_only
         or not exit_scene.supports_public_return
@@ -1745,7 +1760,7 @@ def parse_mission(profile, previous_mission_id):
         type(auto_accept_next) is not int or not 1 <= auto_accept_next <= MAX_MISSION_ID
     ):
         raise ValueError("Invalid automatic follow-up ID")
-    arrival_objective = isinstance(action, dict) and action.keys() == {"arrival_scene"}
+    arrival_objective = isinstance(action, dict) and action.keys() - {"entry_area"} == {"arrival_scene"}
     read_message = isinstance(action, dict) and action.keys() == {"read_message"} and action["read_message"] is True
     personal_level_report = profile.get("personal_level_report", False)
     if type(personal_level_report) is not bool:
@@ -1855,14 +1870,22 @@ def parse_mission(profile, previous_mission_id):
     speak = False
     visit_before_speech = None
     destination_on_arrival = None
+    arrival_entry = None
     choice = None
     if arrival_objective:
         destination_on_arrival = action["arrival_scene"]
+        if "entry_area" in action:
+            entrance = action["entry_area"]
+            if not isinstance(entrance, dict) or entrance.keys() != {"position", "radius"}:
+                raise ValueError("Mission arrival entry_area requires a position and radius")
+            if npc is not None or can_abandon or pickup_departure:
+                raise ValueError("Mission arrival entry_area requires an automatic non-abandonable route")
+            arrival_entry = parse_area(entrance["position"], entrance["radius"])
         if (
             not positive_item_integer(destination_on_arrival)
             or destination_on_arrival == scene_class
-            or npc is None
-            or npc.scene_class != scene_class
+            or (npc is None and arrival_entry is None)
+            or (npc is not None and npc.scene_class != scene_class)
             or not prerequisites
             or "turn_in_npc" in profile
             or turn_in_on_interaction
@@ -2356,6 +2379,7 @@ def parse_mission(profile, previous_mission_id):
         speak=speak,
         move_recipient=move_recipient,
         arrival_scene=destination_on_arrival,
+        arrival_entry=arrival_entry,
         visit_before_speech=visit_before_speech,
         turn_in_on_move=turn_in_on_move,
         accept_in_arrival=accept_in_arrival,

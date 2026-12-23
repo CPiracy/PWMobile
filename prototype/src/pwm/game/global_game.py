@@ -11110,7 +11110,7 @@ class GameHandler(BaseRequestHandler):
         self.enter_scene(role, destination=self.server.scenes[quest.copy_scene.scene_class], copy_mission_id=mission_id)
 
     def enter_mission_arrival_scene(self, quest):
-        """Enter a private journey destination from its accepted source contact.
+        """Enter a private journey destination from its authorized source area.
 
         Args:
             quest: Validated arrival mission that identifies the source and destination.
@@ -11124,7 +11124,7 @@ class GameHandler(BaseRequestHandler):
                 self.scene.class_id != destination.exit_to
                 if quest.arrival_continuation
                 else self.scene.class_id != quest.scene_class
-                or not self.scene.reaches_objective(self.position, quest.npc.area)
+                or not self.scene.reaches_objective(self.position, quest.arrival_contact)
             )
             or self.practice_aircraft is not None
             or self.airbus_ride is not None
@@ -18474,7 +18474,9 @@ class GlobalGameServer(ThreadingTCPServer):
             and role["hp"] != 0
             and quest.prerequisite_met(database, role["id"])
             and mission_stage(database, role["id"], mission_id) == ACCEPTED
-            and self.scenes[quest.scene_class].reaches_objective(tuple(role[axis] for axis in "xyz"), quest.npc.area)
+            and self.scenes[quest.scene_class].reaches_objective(
+                tuple(role[axis] for axis in "xyz"), quest.arrival_contact
+            )
         )
 
     def persist_scene_entry(

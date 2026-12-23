@@ -194,6 +194,7 @@ class Arrival(Model):
 
     arrival_scene: Id
     departure_radius: Distance | None = None
+    entry_area: Area | None = None
 
 
 class Wait(Model):

@@ -95,7 +95,9 @@ def publish_review(stage, output):
         raise
 
 
-def compile_world(baseline_path, balance_path, policy_path, maps, missions, world, profiles, output):
+def compile_world(
+    baseline_path, balance_path, policy_path, maps, missions, world, profiles, output, *, preserve_balance=None
+):
     """Build the full review and recompute reachability until a pass adds nothing.
 
     Recompile each cumulative offer set against the original world documents.
@@ -111,6 +113,7 @@ def compile_world(baseline_path, balance_path, policy_path, maps, missions, worl
         world: Authored layouts and admission settings.
         profiles: Additional scenario documents in launch order.
         output: New destination for the final review and launch documents.
+        preserve_balance: Previously accepted TOML whose offer IDs must remain available.
 
     Returns:
         Initial, added and unassigned counts and total number of passes.
@@ -130,6 +133,16 @@ def compile_world(baseline_path, balance_path, policy_path, maps, missions, worl
         raise ValueError("Write generated reviews outside the mounted resource tree")
     baseline = read_json_profile(baseline_path)
     document = tomlkit.parse(balance_path.read_text(encoding="utf-8-sig"))
+    required = set()
+    if preserve_balance is not None:
+        accepted = read_profile_document(preserve_balance).get("offers")
+        if (
+            not isinstance(accepted, dict)
+            or not accepted
+            or any(not key.isascii() or not key.isdecimal() or key.startswith("0") for key in accepted)
+        ):
+            raise ValueError("Previously accepted balance must contain positive numeric offer IDs")
+        required.update(accepted)
     admissions = Admissions.model_validate(read_profile_document(policy_path))
     draft = compile_balance(baseline, document.unwrap())
     initial_count = len(document["offers"])
@@ -167,6 +180,8 @@ def compile_world(baseline_path, balance_path, policy_path, maps, missions, worl
                     admitted_routes.update(result["admitted_routes"])
                     draft = compile_balance(baseline, combined)
                     continue
+                if lost := required - combined["offers"].keys():
+                    raise ValueError("Missing previously approved offers: " + ", ".join(sorted(lost, key=int)))
                 summary = {
                     "previous": initial_count,
                     "passes": len(counts),
@@ -206,6 +221,9 @@ def main(argv=None):
     parser.add_argument("--missions", type=Path, required=True, help="Original mission scenario TOML")
     parser.add_argument("--world", type=Path, required=True, help="Authored copy layouts and admission settings")
     parser.add_argument("--profile", type=Path, action="append", default=[], help="Additional launch profile, in order")
+    parser.add_argument(
+        "--preserve-balance", type=Path, help="Require every previously accepted offer ID in the rebuilt world"
+    )
     parser.add_argument("--output-dir", type=Path, required=True, help="New directory for the complete review")
     args = parser.parse_args(argv)
     try:
@@ -218,6 +236,7 @@ def main(argv=None):
             args.world,
             args.profile,
             args.output_dir,
+            preserve_balance=args.preserve_balance,
         )
     except (OSError, ValueError) as error:
         parser.error(str(error))

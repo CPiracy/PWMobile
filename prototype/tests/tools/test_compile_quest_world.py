@@ -127,7 +127,9 @@ def test_compile_reaches_fixed_point_and_preserves_relative_paths(inputs, tmp_pa
     monkeypatch.setattr(tool, "assemble", next_batch)
     output = tmp_path / "published"
     originals = {path: path.read_bytes() for path in inputs}
-    tool.main(command(inputs, output))
+    previous = tmp_path / "accepted.toml"
+    previous.write_text("[offers]\n200={prerequisite_id=100}\n" + ("400={}\n" if iterations else ""))
+    tool.main([*command(inputs, output), "--preserve-balance", str(previous)])
     assert len(calls) == iterations + 1
     assert calls == ([{200}, {200, 300}, {200, 300, 400}] if iterations else [{200}])
     batch = json.loads((output / "batch.json").read_text())
@@ -210,3 +212,29 @@ def test_compile_does_not_stage_inside_mounted_inputs(inputs, tmp_path, monkeypa
         tool.main(command(inputs, output))
     assert failure.value.code == 2
     assert not output.parent.exists()
+
+
+def test_compile_rejects_lost_approved_offers_before_publication(inputs, tmp_path, monkeypatch, capsys):
+    """Report lost routes even when a new route offsets the total count."""
+    import compile_quest_world as tool
+
+    def next_batch(baseline, document, admissions, profiles):
+        """Simulate an earlier route that is no longer reachable after a map change."""
+        assert_stage(document, profiles, inputs[-1])
+        new = [] if "400" in document["offers"] else [400]
+        return document | {"offers": document["offers"] | {"400": {}}}, {
+            "added": new,
+            "admitted_routes": {key: {} for key in new},
+            "remaining": 2,
+        }
+
+    monkeypatch.setattr(tool, "assemble", next_batch)
+    accepted = tmp_path / "approved.toml"
+    accepted.write_text("[offers]\n200={}\n300={}\n")
+    output = tmp_path / "new-parent" / "published"
+    with pytest.raises(SystemExit) as failure:
+        tool.main([*command(inputs, output), "--preserve-balance", str(accepted)])
+    assert failure.value.code == 2
+    assert "Missing previously approved offers: 300" in capsys.readouterr().err
+    assert not output.parent.exists()
+    assert accepted.read_text() == "[offers]\n200={}\n300={}\n"

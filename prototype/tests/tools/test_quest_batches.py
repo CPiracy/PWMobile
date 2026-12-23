@@ -174,7 +174,7 @@ def test_walk_discards_failed_chain_and_checks_the_actual_radius(monkeypatch):
     )
     steps = []
 
-    def blocked(scene, start, area, *, require_step=False):
+    def blocked(scene, start, area, *, require_step=False, pickup=False):
         """Refuse the second walking segment after moving the role.
 
         Args:
@@ -182,6 +182,7 @@ def test_walk_discards_failed_chain_and_checks_the_actual_radius(monkeypatch):
             start: Last confirmed position.
             area: Requested contact.
             require_step: Whether to require motion inside a trigger.
+            pickup: Whether the destination is a pickup object.
 
         Returns:
             The first completed movement.

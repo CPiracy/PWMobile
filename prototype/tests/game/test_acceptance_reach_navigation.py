@@ -1,5 +1,6 @@
 """Cover reachable off-center objectives and the automatic mission completion signal."""
 
+from dataclasses import replace
 from struct import pack
 
 import pytest
@@ -12,6 +13,7 @@ from pwm.db import missions as mission_store
 from pwm.db import roles
 from pwm.game.global_game import Scene
 from pwm.game.global_missions import MISSION_STATE, MissionArea
+from pwm.game.mesh_navigation import GroundMesh
 from pwm.game.navigation import PoleGrid, wire_height
 
 
@@ -52,6 +54,59 @@ def test_route_reaches_an_off_center_objective(cells, target):
     assert path
     assert all(scene.accepts_move(start, end) for start, end in zip((scene.spawn, *path[:-1]), path, strict=True))
     assert scene.reaches_objective(path[-1], area, inclusive=False)
+
+
+@pytest.mark.parametrize("problem", ["none", "radius", "gap", "wall", "ceiling", "below_floor", "layers"])
+def test_route_to_pickup_above_checked_ground(problem):
+    """Allow a collection within its authored radius only over a clear supported surface."""
+    scene = flat_scene(4, gap=problem == "gap")
+    center = (1.25, 3.01, 0.25)
+    radius = 0.5 if problem == "radius" else 1.5
+    if problem == "below_floor":
+        center = (center[0], 1.99, center[2])
+    if problem == "layers":
+        header = pack("<4sI4fii", b"POLE", 2, 0.5, 2.0, 0.5, 10, 4, 1)
+        floor = pack("<IBBHH", 0, 1, 0, 250, 200)
+        layered = pack("<IBBHHHH", 0, 2, 0, 250, 200, 400, 350)
+        scene = replace(scene, ground=PoleGrid(header + floor * 2 + layered + floor))
+    if problem in ("wall", "ceiling"):
+        faces = [
+            [[0, 2.5, 0], [0, 2.5, 0.5], [2, 2.5, 0.5]],
+            [[0, 2.5, 0], [2, 2.5, 0.5], [2, 2.5, 0]],
+        ]
+        if problem == "wall":
+            faces.extend(
+                [
+                    [[0.5, 2, 0], [0.5, 4, 0], [0.5, 4, 0.5]],
+                    [[0.5, 2, 0], [0.5, 4, 0.5], [0.5, 2, 0.5]],
+                ]
+            )
+        else:
+            faces.extend(
+                [
+                    [[0, 2.8, 0], [2, 2.8, 0], [2, 2.8, 0.5]],
+                    [[0, 2.8, 0], [2, 2.8, 0.5], [0, 2.8, 0.5]],
+                ]
+            )
+        scene = replace(
+            scene, ground_mesh=GroundMesh({"scene_class": scene.class_id, "triangles": faces}, scene.class_id)
+        )
+    area = MissionArea(center, radius)
+    assert not scene.reaches_objective(scene.spawn, area)
+    if problem == "none":
+        assert scene.reaches_pickup(scene.spawn, area)
+        assert route_to(scene, scene.spawn, area, pickup=True) == []
+        narrow = MissionArea((1.49, 3.01, 0.49), 0.52)
+        route = route_to(scene, scene.spawn, narrow, pickup=True)
+        assert route
+        assert scene.reaches_pickup(route[-1], narrow, inclusive=False)
+        assert narrow.position == (1.49, 3.01, 0.49)
+        assert not scene.reaches_pickup((1.49, 2.5, 0.25), narrow)
+        assert all(scene.accepts_move(start, end) for start, end in zip((scene.spawn, *route[:-1]), route, strict=True))
+    else:
+        assert not scene.reaches_pickup(scene.spawn, area)
+        with pytest.raises(AssertionError, match="No checked"):
+            route_to(scene, scene.spawn, area, pickup=True)
 
 
 def test_route_finishes_inside_the_map_after_movement_rounding():

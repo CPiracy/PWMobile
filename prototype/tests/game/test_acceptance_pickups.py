@@ -98,7 +98,7 @@ def test_acceptance_pickups_are_distinct_and_survive_reconnect(tmp_path, monkeyp
                 acceptance_starts.check_vitals(client, role, game.role("local", role))
                 yield client
 
-        def walk_area(client, state, current_scene, start, area):
+        def walk_area(client, state, current_scene, start, area, *, pickup=False):
             """Follow a checked ground route and confirm the stored position.
 
             Args:
@@ -107,16 +107,18 @@ def test_acceptance_pickups_are_distinct_and_survive_reconnect(tmp_path, monkeyp
                 current_scene: Scene containing the contact.
                 start: Last confirmed position.
                 area: Target area.
+                pickup: Whether the destination is a pickup object.
 
             Returns:
                 Saved position inside the contact.
             """
-            for point in route_to(current_scene, start, area):
+            for point in route_to(current_scene, start, area, pickup=pickup):
                 client.send(13032, position(point))
             client.send(1)
             acceptance_starts.wait_for(client, 2)
             saved = tuple(game.role(state[0], state[1])[axis] for axis in "xyz")
-            assert current_scene.reaches_objective(saved, area, inclusive=False)
+            contact = current_scene.reaches_pickup if pickup else current_scene.reaches_objective
+            assert contact(saved, area, inclusive=False)
             return saved
 
         state = ("local", role, scene.class_id, scene.spawn, PRIOR, "1:0")

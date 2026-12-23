@@ -260,6 +260,7 @@ def walk(scene, mission, start, kind, *, source=None, defeat_targets=()):
     if pickup := mission.pickup_prerequisite:
         validate_pickup_scene(mission, {mission.scene_class: scene})
         visits.extend((obj.area, False) for target in pickup.targets for obj in target.objects[: target.count])
+    pickup_count = len(visits)
     if source is not None:
         try:
             route_to(source, start, mission.npc.area)
@@ -282,7 +283,7 @@ def walk(scene, mission, start, kind, *, source=None, defeat_targets=()):
                 raise ValueError("missing_return")
             start = mission.copy_scene.return_position
         try:
-            path = route_to(scene, start, area, require_step=require_step)
+            path = route_to(scene, start, area, require_step=require_step, pickup=index < pickup_count)
         except AssertionError as error:
             raise ValueError("no_ground_route") from error
         if path:

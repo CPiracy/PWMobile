@@ -1016,7 +1016,7 @@ def validate_arrival_defeat(quest, scenes):
 
 
 def validate_pickup_scene(quest, scenes):
-    """Require a registered scene with a reachable center for each pickup object.
+    """Require a registered scene with a checked approach for each pickup object.
 
     Args:
         quest: Parsed owning mission with a pickup prerequisite.
@@ -1028,7 +1028,7 @@ def validate_pickup_scene(quest, scenes):
     pickup = quest.pickup_prerequisite
     scene = scenes.get(pickup.scene_class)
     if scene is None or any(
-        not scene.reaches_objective(obj.area.position, obj.area) for target in pickup.targets for obj in target.objects
+        scene.pickup_approach(obj.area) is None for target in pickup.targets for obj in target.objects
     ):
         raise ValueError("A pickup prerequisite requires reachable objects in a registered scene")
 

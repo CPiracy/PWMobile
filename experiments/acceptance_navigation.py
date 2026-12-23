@@ -8,7 +8,7 @@ from pwm.game.navigation import wire_height
 MAX_SEARCH_POSITIONS = 150_000
 
 
-def route_to(scene, start, area, *, require_step=False):
+def route_to(scene, start, area, *, require_step=False, pickup=False):
     """Find a bounded walking route ending at the objective.
 
     Args:
@@ -16,6 +16,7 @@ def route_to(scene, start, area, *, require_step=False):
         start: Last confirmed character position.
         area: Objective with a position and contact radius.
         require_step: Trigger a walking objective even when already in its area.
+        pickup: Use checked pickup contact within the original radius.
 
     Returns:
         Ordered checked positions, excluding the starting position.
@@ -25,22 +26,25 @@ def route_to(scene, start, area, *, require_step=False):
     """
     ground = scene.ground
     step = ground.step
-    target = tuple(area.position)
+    contact = scene.reaches_pickup if pickup else scene.reaches_objective
+    target = scene.pickup_approach(area) if pickup else tuple(area.position)
+    if target is None:
+        raise AssertionError(f"No checked pickup approach in scene {scene.class_id}: {area}")
     wire_target = tuple(map(wire_height, target))
 
     def reached(point):
         """Check a short final step at the precision received by the server."""
-        if scene.reaches_objective(point, area, inclusive=False):
+        if contact(point, area, inclusive=False):
             return point
         distance = math.dist(point, target)
         if distance > 2 * step or not scene.accepts_move(point, target):
             return None
-        if scene.accepts_move(point, wire_target) and scene.reaches_objective(wire_target, area, inclusive=False):
+        if scene.accepts_move(point, wire_target) and contact(wire_target, area, inclusive=False):
             return wire_target
         if distance and wire_target != target:
             fraction = min(0.5, area.radius / (2 * distance))
             inside = tuple(wire_height(t + (p - t) * fraction) for p, t in zip(point, target, strict=True))
-            if scene.accepts_move(point, inside) and scene.reaches_objective(inside, area, inclusive=False):
+            if scene.accepts_move(point, inside) and contact(inside, area, inclusive=False):
                 return inside
         return None
 
@@ -63,11 +67,9 @@ def route_to(scene, start, area, *, require_step=False):
                         continue
                 point = tuple(map(wire_height, point))
                 if point != start and scene.accepts_move(start, point):
-                    if scene.reaches_objective(point, area, inclusive=False):
+                    if contact(point, area, inclusive=False):
                         return [point]
-                    if scene.accepts_move(point, return_point) and scene.reaches_objective(
-                        return_point, area, inclusive=False
-                    ):
+                    if scene.accepts_move(point, return_point) and contact(return_point, area, inclusive=False):
                         return [point, return_point]
         raise AssertionError(f"No checked walking step from scene {scene.class_id}: {start}")
 

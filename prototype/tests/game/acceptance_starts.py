@@ -343,11 +343,11 @@ def collect_pickup_prerequisite(state, mission, web, game, clock, select_role, w
             obj: Authored object selected for this distinct collection.
         """
         nonlocal saved
-        saved = walk_area(client, state, scene, saved, obj.area)
+        saved = walk_area(client, state, scene, saved, obj.area, pickup=True)
         assert [
             candidate.object_id
             for candidate in pickup.targets[index].objects
-            if candidate.object_id not in collected and scene.reaches_objective(saved, candidate.area)
+            if candidate.object_id not in collected and scene.reaches_pickup(saved, candidate.area)
         ] == [obj.object_id], state
 
     def collect(client, index, obj, *, test_early=False):
@@ -893,14 +893,15 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
     routes = {}
     route_lock = Lock()
 
-    def walk_area(client, state, scene, start, area, *, require_step=False, on_arrival=None):
+    def walk_area(client, state, scene, start, area, *, require_step=False, on_arrival=None, pickup=False):
         """Share path planning across roles in this fixed profile and verify each walk independently."""
         account, role, *_ = state
         last = start
-        key = scene.class_id, tuple(start), tuple(area.position), area.radius, require_step
+        contact = scene.reaches_pickup if pickup else scene.reaches_objective
+        key = scene.class_id, tuple(start), tuple(area.position), area.radius, require_step, pickup
         with route_lock:
             if key not in routes:
-                routes[key] = route_to(scene, start, area, require_step=require_step)
+                routes[key] = route_to(scene, start, area, require_step=require_step, pickup=pickup)
             path = routes[key]
         for index, point in enumerate(path, 1):
             if point == last:
@@ -909,7 +910,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                 sleep(math.dist(last, point) / (scene.move_speed or 3.6) + 0.04)
             client.send(13032, position(point))
             last = point
-            if on_arrival is not None and scene.reaches_objective(point, area, inclusive=False):
+            if on_arrival is not None and contact(point, area, inclusive=False):
                 on_arrival()
                 on_arrival = None
             if index % 20 == 0:
@@ -920,7 +921,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
         wait_for(client, 2)
         saved = tuple(game.role(account, role)[k] for k in "xyz")
         assert math.dist(saved, last) < 0.001, (state, scene.class_id, last, saved)
-        assert scene.reaches_objective(saved, area, inclusive=False), (state, area, saved)
+        assert contact(saved, area, inclusive=False), (state, area, saved)
         return saved
 
     def accept_continuation(pair):

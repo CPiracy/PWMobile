@@ -2455,7 +2455,57 @@ class Scene:
         """
         if not area.contains(point, inclusive=inclusive):
             return False
+        return self._reaches_ground_position(point, area.position)
+
+    def pickup_approach(self, area):
+        """Find a checked approach beneath a pickup's authored object position.
+
+        Args:
+            area: Original pickup position and interaction radius.
+
+        Returns:
+            The center or a supported point vertically below it, or None.
+        """
         target = area.position
+        if not self.require_ground_contact or self.accepts_move(target, target):
+            return target
+        try:
+            approach = self.ground.resolve_entry(target, recovery=True)
+        except ValueError:
+            return None
+        if (
+            approach[1] >= target[1]
+            or not area.contains(approach)
+            or not self.accepts_move(approach, approach)
+            or (self.ground_mesh is not None and self.ground_mesh.crosses_obstacle(approach, target))
+        ):
+            return None
+        return approach
+
+    def reaches_pickup(self, point, area, *, inclusive=True):
+        """Check contact with a gathering object from a supported nearby position.
+
+        Args:
+            point: Accepted character coordinates.
+            area: Original pickup position and interaction radius.
+            inclusive: Whether the radius boundary counts as a reached object.
+
+        Returns:
+            Whether the object is within range, with a supported approach and no obstacle in the way.
+        """
+        if not area.contains(point, inclusive=inclusive):
+            return False
+        approach = self.pickup_approach(area)
+        if approach is None or not self._reaches_ground_position(point, approach):
+            return False
+        return (
+            approach == area.position
+            or self.ground_mesh is None
+            or not self.ground_mesh.crosses_obstacle(point, area.position)
+        )
+
+    def _reaches_ground_position(self, point, target):
+        """Check a continuous movement path to the specified approach point."""
         if not self.require_ground_contact or self.accepts_move(point, target):
             return True
         if self.ground_mesh is None:
@@ -19380,9 +19430,7 @@ class GlobalGameServer(ThreadingTCPServer):
         if sum(obj.object_id in collected for obj in target.objects) >= target.count:
             return None, "mission_not_available"
         nearby = [
-            obj
-            for obj in target.objects
-            if obj.object_id not in collected and scene.reaches_objective(position, obj.area)
+            obj for obj in target.objects if obj.object_id not in collected and scene.reaches_pickup(position, obj.area)
         ]
         if len(nearby) != 1:
             return None, "out_of_range" if not nearby else "ambiguous_pickup"

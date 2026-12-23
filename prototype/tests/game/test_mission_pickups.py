@@ -247,6 +247,34 @@ class MissionPickupTest(unittest.TestCase):
                 client.send(12895, integer(1, NEXT))
                 self.assertEqual(self.reply(client, 12550), {1: NEXT, 2: 0})
 
+    def test_airborne_pickup_uses_timed_contact_from_supported_floor(self):
+        """Collect the original object from the floor without moving its authored center."""
+        now = [1000.0]
+        quests = profiles(True)
+        obj = quests[-1]["pickup_prerequisite"]["targets"][0]["objects"][0]
+        obj["position"][1] = 3.01
+        obj["radius"] = 0.55
+        scene = flat_scene()
+        with self.serve(scene, quest=quests) as (web, game):
+            web.clock = lambda: now[0]
+            with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                role = self.create(client, "ElevatedGather")
+                self.assignment(client, role, CITY)
+                client.send(11257, integer(1, PRIOR))
+                self.reply(client, 10482)
+                client.send(12895, integer(1, PRIOR))
+                self.assertEqual(self.reply(client, 12550), {1: PRIOR, 2: 1})
+                self.send_pickup(client, 0, ACCEPTED)
+                now[0] += 1
+                self.send_pickup(client, 0, COMPLETED)
+                self.assertEqual(self.state(game, role), (ACCEPTED, set()))
+                self.send_move(client, POINTS[0])
+                self.send_pickup(client, 0, ACCEPTED)
+                now[0] += 1
+                self.send_pickup(client, 0, COMPLETED)
+                self.assertEqual(self.state(game, role), (ACCEPTED, {298}))
+
     def test_manual_accept_requires_each_of_the_three_target_groups(self):
         """Allow verified collection before a manual mission becomes accepted."""
         now = [1000.0]

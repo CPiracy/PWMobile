@@ -5,20 +5,21 @@ import json
 import sys
 from collections import Counter
 from contextlib import redirect_stdout
+from itertools import product
 from pathlib import Path
 
 from audit_mission_limits import compare_base, fields_positive, load_tables, mounted_rows
 from build_global_quest_reward_profile import fixed_rewards
-from compile_quest_access import GatePolicy, compile_gate
+from compile_quest_access import GatePolicy, compile_gate, load_races
 from compile_quest_balance import BalancePlan
 from quest_progression_routes import level_capacity
 
 from pwm.config.base import read_json_profile, read_profile_document
 from pwm.config.documents import ConfigFiles
-from pwm.config.mission_catalog import localized_rows, predecessor_links, read_mission_links
-from pwm.config.profession_starts import read_starts
+from pwm.config.mission_catalog import predecessor_links, read_mission_links
 from pwm.config.scenario import resolve_scenario
 from pwm.config.world import game_options, parse_options
+from pwm.db.missions import TURNED_IN
 from pwm.game.global_game import MAX_EXPERIENCE
 from pwm.game.global_missions import parse_missions
 
@@ -45,6 +46,67 @@ def level_for_budget(amount, costs):
         raise ValueError("Expected a nonnegative experience budget")
     level = max(key for key, total in costs.items() if total <= amount)
     return {"level": level, "remainder": amount - costs[level], "catalog_ceiling": level == max(costs)}
+
+
+def live_progression_bound(missions, costs, profession, ceiling):
+    """Bound one profession's quest XP without crediting its next level in advance.
+
+    Every round starts with XP from earlier rounds. Each explicit choice is
+    evaluated separately, including descendants. Ignore negative constraints
+    other than those choices, inventory, terrain and actions. This makes the
+    result optimistic even when it contains incompatible side objectives.
+
+    Args:
+        missions: Current loaded mission profiles by ID.
+        costs: Cumulative reference thresholds indexed by level.
+        profession: Fixed profession of a new level-one role.
+        ceiling: Maximum level allowed in this comparison.
+
+    Returns:
+        Highest once-only XP and its supporting candidate IDs and level.
+
+    Raises:
+        ValueError: Independent choices would exceed the offline search bound.
+    """
+    choices = [m.choice for m in missions.values() if m.choice]
+    if len(choices) > 8:
+        raise ValueError("Too many explicit branches for an exhaustive XP comparison")
+    eligible = []
+    for key, mission in sorted(missions.items()):
+        jobs = [mission.start_professions]
+        if mission.transfer_profession is not None:
+            jobs.append((mission.transfer_profession,))
+        for entry in (mission.client_accept, mission.copy_scene):
+            if entry is not None:
+                jobs.append(entry.allowed_professions)
+        if all(not restricted or profession in restricted for restricted in jobs):
+            eligible.append((key, mission))
+    best = None
+    for selected in product(*choices):
+        experience, stages = 0, {}
+        while True:
+            level = min(ceiling, level_for_budget(experience, costs)["level"])
+            role = {"profession": profession, "level": level}
+            ready = []
+            for key, mission in eligible:
+                if key in stages or (mission.reach_level or 1) > level:
+                    continue
+                if mission.choice_prerequisite is not None and (
+                    mission.choice_prerequisite not in stages or key not in selected
+                ):
+                    continue
+                if mission.prerequisites and not any(k in stages for k in mission.prerequisites):
+                    continue
+                if mission.access and set(mission.access.reasons(role, stages)) - {"excluded"}:
+                    continue
+                ready.append(key)
+            if not ready:
+                break
+            stages.update(dict.fromkeys(ready, TURNED_IN))
+            experience += sum(missions[key].experience for key in ready)
+        if best is None or experience > best["experience"]:
+            best = dict(experience=experience, missions=sorted(stages), level=level)
+    return best
 
 
 def partition_missions(baseline, live, pending):
@@ -187,21 +249,6 @@ def cohort(ids, records, cap, models, *, gate_name="admission"):
     total = summarize(union, records)
     total["local_review_missions"] = sum(bool(records[key][gate_name].get("local")) for key in union)
     return {"any_model": total, "models": {key: summarize(values, records) for key, values in eligible.items()}}
-
-
-def load_races(root):
-    """Read the same localized profession/race mapping used by the admission compiler."""
-    paths = sorted((root / "UpdateResPackage/ResData").glob("*/Table/ProfessionConfig_Com_JD.txt"))
-    if not paths:
-        raise ValueError("Missing mounted profession table")
-    jobs = read_starts(paths[0]).keys()
-    if any(read_starts(path).keys() != jobs for path in paths[1:]):
-        raise ValueError("Profession selectors disagree across locales")
-    rows = localized_rows(root, "ProfessionConfig_Com", jobs, ("Race",), canonical_integers=True)
-    races = {key: int(rows[key]["Race"]) for key in jobs}
-    if any(value < 0 for value in races.values()):
-        raise ValueError("Unexpected negative race selector")
-    return races
 
 
 def admission_evidence(key, base, mounted, limit, catalog, races, incoming, policy, audit):
@@ -445,6 +492,20 @@ def main(argv=None):
                 settings,
                 progression=read_json_profile(args.progression_report) if args.progression_report else None,
             )
+            costs = level_costs(decoded["LevelUp"][0])
+            report["live_positive_bound"] = {
+                "scope": "Quest XP only, using reference level costs. Excludes outside XP, repeated awards and paid progression. Ignores negative side conditions, items, geography and actions.",
+                "models": {
+                    model: {
+                        "profile_cap": live_progression_bound(
+                            missions, costs, int(model.split(":")[0]), state["maximum"]
+                        ),
+                        "catalog_cap": live_progression_bound(missions, costs, int(model.split(":")[0]), max(costs)),
+                    }
+                    for model, state in report["configured_capacity"]["models"].items()
+                    if state["reason"] != "starting_stats_missing"
+                },
+            }
     except (OSError, ValueError, KeyError) as error:
         parser.error(str(error))
     print(json.dumps(report, indent=2, sort_keys=True))

@@ -272,6 +272,31 @@ def apply_gates(policy, families, records, current, *, manual_report_types=()):
     return result
 
 
+def load_races(root):
+    """Resolve the same profession selectors in every mounted locale.
+
+    Args:
+        root: Mounted resource catalog.
+
+    Returns:
+        Race selectors indexed by profession, including profession zero.
+
+    Raises:
+        ValueError: Profession or race declarations are missing or inconsistent.
+    """
+    tables = sorted((root / "UpdateResPackage/ResData").glob("*/Table/ProfessionConfig_Com_JD.txt"))
+    if not tables:
+        raise ValueError("Missing mounted profession table")
+    jobs = read_starts(tables[0]).keys()
+    if any(read_starts(path).keys() != jobs for path in tables[1:]):
+        raise ValueError("Profession selectors disagree across locales")
+    job_rows = localized_rows(root, "ProfessionConfig_Com", jobs, ("Race",), canonical_integers=True)
+    races = {job: int(job_rows[job]["Race"]) for job in jobs}
+    if any(race < 0 for race in races.values()):
+        raise ValueError("Unexpected negative race selector")
+    return races
+
+
 def build_records(apk, schema, root, ids, policy, *, receipt_steps=None, graph=None):
     """Translate all independently verified references in one pass over the inputs.
 
@@ -293,16 +318,7 @@ def build_records(apk, schema, root, ids, policy, *, receipt_steps=None, graph=N
     mounted = mounted_rows(root, schema, ids)
     decoded = load_tables(apk, schema, ("MisBase", "MisLimit"))
     bases, limits = (decoded[t][0] for t in ("MisBase", "MisLimit"))
-    tables = sorted((root / "UpdateResPackage/ResData").glob("*/Table/ProfessionConfig_Com_JD.txt"))
-    if not tables:
-        raise ValueError("Missing mounted profession table")
-    jobs = read_starts(tables[0]).keys()
-    if any(read_starts(path).keys() != jobs for path in tables[1:]):
-        raise ValueError("Profession selectors disagree across locales")
-    job_rows = localized_rows(root, "ProfessionConfig_Com", jobs, ("Race",), canonical_integers=True)
-    races = {job: int(job_rows[job]["Race"]) for job in jobs}
-    if any(race < 0 for race in races.values()):
-        raise ValueError("Unexpected negative race selector")
+    races = load_races(root)
     return {
         key: compile_gate(
             key,

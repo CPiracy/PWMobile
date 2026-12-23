@@ -11,12 +11,54 @@ from quest_xp_budget import (
     economy_report,
     level_costs,
     level_for_budget,
+    live_progression_bound,
     objective_cohort,
     partition_missions,
     reward_evidence,
     runtime_gate,
     summarize,
 )
+
+from pwm.config.mission_access import MissionAccess
+from pwm.game.global_missions import MissionProfile
+
+
+@pytest.mark.parametrize(("job", "cap", "xp", "level"), [(0, 3, 35, 3), (0, 1, 23, 1), (1, 3, 0, 1)])
+def test_one_profession_must_earn_levels_before_using_higher_quests(job, cap, xp, level):
+    """Keep disconnected rewards and the other side of a choice out of one role's budget."""
+
+    def mission(k, amount, parent=None, **extra):
+        """Create a numeric quest with optional role and path restrictions."""
+        return MissionProfile(1, k, None, None, None, amount, parent, **extra)
+
+    missions = {
+        1: mission(1, 3, start_professions=(0,), choice=(2, 3)),
+        2: mission(2, 20, 1, choice_prerequisite=1),
+        3: mission(3, 7, 1, choice_prerequisite=1),
+        4: mission(4, 12, 3, access=MissionAccess(min_level=2)),
+        5: mission(5, 13, 4, reach_level=3, prerequisite_any_of=()),
+        6: mission(6, 999, 3, access=MissionAccess(all_of=(2,))),
+        7: mission(7, 999, 1, transfer_profession=1),
+        8: mission(8, 999, reach_level=4),
+    }
+    bound = live_progression_bound(missions, {1: 0, 2: 10, 3: 20, 4: 300}, job, cap)
+    assert (bound["experience"], bound["level"]) == (xp, level)
+    assert not {6, 7, 8}.intersection(bound["missions"])
+    if job == 0:
+        assert bound["missions"] == ([1, 3, 4, 5] if cap == 3 else [1, 2])
+
+
+def test_positive_history_allows_alternatives_and_never_uses_its_own_award():
+    """Revisit earlier rows after a valid alternative but keep the first high-level reward unavailable."""
+    missions = {
+        5: MissionProfile(1, 5, None, None, None, 100, 4, access=MissionAccess(min_level=3)),
+        4: MissionProfile(1, 4, None, None, None, 8, None, prerequisite_any_of=(2, 3)),
+        3: MissionProfile(1, 3, None, None, None, 6, None, access=MissionAccess(any_of=(1, 2))),
+        2: MissionProfile(1, 2, None, None, None, 900, None, start_professions=(1,)),
+        1: MissionProfile(1, 1, None, None, None, 4, None),
+    }
+    bound = live_progression_bound(missions, {1: 0, 2: 10, 3: 20}, 0, 3)
+    assert bound == {"missions": [1, 3, 4], "experience": 18, "level": 2}
 
 
 def test_catalog_curve_exact_boundaries():

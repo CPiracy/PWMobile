@@ -12530,7 +12530,7 @@ class GameHandler(BaseRequestHandler):
             self.set_friend_presence(None)
         self.set_scene_player(None)
         self.reply(SELECT_ROLE_RESULT, command_type(SELECT_ROLE_RESULT)(f1=0, f2=role_id))
-        record("game_role_selected", role_id=role_id)
+        record("game_role_selected", role_id=role_id, level=role["level"], profession=role["profession"])
         if arrival_return is None:
             self.enter_scene(role)
         else:

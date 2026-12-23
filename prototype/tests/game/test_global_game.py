@@ -21652,6 +21652,8 @@ class GlobalGameTest(LoopbackCase):
                     client.send(11271, integer(1, role))
                     self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
                     self.assertIsNone(client.receive_before_disconnect())
+                selected = [entry for entry in events.call_args_list if entry.args[0] == "game_role_selected"]
+                self.assertEqual(selected, [call("game_role_selected", role_id=role, level=1, profession=1)])
                 closed = [entry for entry in events.call_args_list if entry.args[0] == "game_session_closed"]
                 self.assertEqual(
                     closed,

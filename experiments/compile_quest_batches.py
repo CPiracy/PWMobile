@@ -37,6 +37,7 @@ from pwm.config.mission_dialogues import (
 )
 from pwm.config.mission_escorts import escort_routes, load_escort_prerequisites
 from pwm.config.mission_letters import read_letter_sources
+from pwm.config.mission_levels import personal_level_shape, read_personal_level_sources
 from pwm.config.mission_rules import (
     CATALOG_TURN_IN_DIALOGUE_TYPES,
     SERVER_ACTION_TYPES,
@@ -85,7 +86,14 @@ ACTIONS = {
 }
 
 
-SKIP_ACTION_PREFIXES = ("dialogue_", "choice_", "catalog_turn_in_", "reviewed_dialogue_", "report_only_dialogue_")
+SKIP_ACTION_PREFIXES = (
+    "dialogue_",
+    "choice_",
+    "catalog_turn_in_",
+    "reviewed_dialogue_",
+    "report_only_dialogue_",
+    "personal_level_",
+)
 
 
 def workshop_offer(key, goal, route, row, missions, workshop):
@@ -154,6 +162,17 @@ def infer_offer(goal, pair, row, *, independent, conditions=None):
         ValueError: A required condition cannot be expressed safely.
     """
     conditions = conditions or {}
+    if conditions.get("personal_level_report"):
+        if (
+            goal.kind != "reach_level"
+            or independent
+            or set(conditions) != {"personal_level_report", "automatic_from"}
+            or not personal_level_shape(pair, row)
+        ):
+            raise ValueError("unverified_personal_level_report")
+        offer = Offer(**conditions)
+        offer_action(goal, offer)
+        return offer
     if conditions.get("escort"):
         if (
             independent
@@ -503,7 +522,7 @@ def bind_chains(root, routes, goals, candidates, draft, scenes, quests, tables):
             validate_arrival_scene(mission, scenes)
             endpoints[key] = {tuple(scenes[mission.arrival_scene].spawn)}
     for key, mission in existing.items():
-        if mission.read_message and len(mission.prerequisites) == 1:
+        if (mission.read_message or mission.personal_level_report) and len(mission.prerequisites) == 1:
             parent = mission.prerequisites[0]
             if parent in endpoints and existing[parent].scene_class == mission.scene_class:
                 endpoints[key] = endpoints[parent].copy()
@@ -560,6 +579,7 @@ def bind_chains(root, routes, goals, candidates, draft, scenes, quests, tables):
                 and not mission.arrival_scene
                 and not mission.turn_in_on_move
                 and not mission.read_message
+                and not mission.personal_level_report
             ) or (not preceding and not mission.npc):
                 raise ValueError("unverified_handoff")
             starts = (
@@ -747,6 +767,19 @@ def assemble(baseline, document, admissions, profiles, *, source_review=None):
     policy = admissions.remaining(plan.offers)
     letters = read_letter_sources(root, {k for k in pending if goals[k].kind == "read_message"}, catalog=catalog)
     verified_letters = frozenset(k for k, entry in letters.items() if entry["reason"] is None)
+    level_sources = (
+        read_personal_level_sources(root, {key for key in pending if goals[key].kind == "reach_level"}, catalog=catalog)
+        if policy.personal_level_reports
+        else {}
+    )
+    personal_levels = {
+        key: entry["raw_level"]
+        for key, entry in level_sources.items()
+        if entry["reason"] is None and (goals[key].stage, goals[key].level) == (entry["stage"], entry["level"])
+    }
+    for key in level_sources.keys() - personal_levels.keys():
+        if level_sources[key]["reason"] is None:
+            level_sources[key]["reason"] = "goal_threshold_mismatch"
     report_only = report_only_dialogue_approvals(root, catalog, details, goals, missions, verified_letters, policy)
     dependencies = resolve_routes(
         catalog,
@@ -758,6 +791,7 @@ def assemble(baseline, document, admissions, profiles, *, source_review=None):
         letters=verified_letters,
         report_only_dialogues=report_only,
         access=plan.access,
+        personal_levels=personal_levels.keys(),
     )
     portals = {key for key, route in dependencies.items() if route.fields.get("portal_entry")}
     destinations = locate_mission_destinations(root, portals, catalog=catalog) if portals else {}
@@ -863,6 +897,7 @@ def assemble(baseline, document, admissions, profiles, *, source_review=None):
             and dependencies[key].fields.get("report_only_dialogue")
             and not dependencies[key].blocked
         ),
+        personal_levels=personal_levels,
     )
     admitted, held = bind_chains(root, dependencies, goals, candidates, draft, scenes, quests.copy(), tables)
     reasons.update(held)
@@ -874,6 +909,15 @@ def assemble(baseline, document, admissions, profiles, *, source_review=None):
     for key, report in open_defeats.items():
         report["admission"] = reasons.get(key, "admitted")
     return combined, {
+        **(
+            {
+                "personal_level_reports": {
+                    key: entry | {"admission": reasons.get(key, "admitted")} for key, entry in level_sources.items()
+                }
+            }
+            if admissions.personal_level_reports
+            else {}
+        ),
         **({"open_defeats": open_defeats} if admissions.open_defeats is not None else {}),
         "frontier": routes,
         "forecast": forecast_dependencies(dependencies, reasons, configured | set(admitted)),

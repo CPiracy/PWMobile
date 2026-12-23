@@ -39,6 +39,7 @@ from pwm.config.mission_dialogues import (
 )
 from pwm.config.mission_escorts import escort_routes, load_escort_prerequisites
 from pwm.config.mission_letters import read_letter_sources
+from pwm.config.mission_levels import read_personal_level_sources
 from pwm.config.mission_pickups import PickupAction, load_pickup_prerequisites
 from pwm.config.mission_training import training_contacts, training_route
 from pwm.config.mission_walk_reports import PUBLIC_REPORT_WALK_TYPES, verify_public_walk_reports
@@ -211,6 +212,7 @@ class Dependencies(Model):
     dialogue_event: bool = False
     reviewed_dialogue: bool = False
     report_only_dialogue: bool = False
+    personal_level_report: bool = False
     public_transfer: bool = False
     grounded_if_unspecified: bool = False
     prerequisite_id: MissionId | None = None
@@ -242,6 +244,13 @@ class Dependencies(Model):
         Raises:
             ValueError: Competing declarations define how to enter the same mission.
         """
+        if self.personal_level_report and (
+            len(self.automatic_from or ()) != 1
+            or self.automatic_from[0].column != "NextMisID0"
+            or self.model_dump(exclude_defaults=True, include=set(Dependencies.model_fields)).keys()
+            - {"personal_level_report", "automatic_from"}
+        ):
+            raise ValueError("A personal level report requires one ordinary automatic primary predecessor")
         if self.report_only_dialogue and (
             len(self.automatic_from or ()) != 1
             or self.automatic_from[0].column != "NextMisID0"
@@ -479,6 +488,21 @@ class Rule(Dependencies):
                 or self.model_dump(exclude_defaults=True).keys() - allowed
             ):
                 raise ValueError("A report-only dialogue requires an explicit ordinary NPC report")
+        if self.personal_level_report and (
+            not isinstance(self.action, ReachLevel)
+            or self.model_dump(exclude_defaults=True).keys()
+            - {
+                "limit_id",
+                "logic_id",
+                "mission_id",
+                "bonus_id",
+                "action",
+                "personal_level_report",
+                "automatic_from",
+                "fallback_reward",
+            }
+        ):
+            raise ValueError("A personal level report requires its exact automatic level objective")
         if isinstance(self.action, ReadMessage) or self.turn_in_trigger == 11:
             allowed = {
                 "limit_id",
@@ -788,6 +812,7 @@ class MissionTables:
     letters: frozenset[int] = frozenset()
     escorts: dict | None = None
     report_only_dialogues: frozenset[int] = frozenset()
+    personal_levels: dict | None = None
 
 
 def bind_letter(key, rule, row, parents, resolved, scenes, rewards):
@@ -829,6 +854,59 @@ def bind_letter(key, rule, row, parents, resolved, scenes, rewards):
         action={"read_message": True},
         can_abandon=False,
         **fixed_reward(rewards, row, key),
+    )
+
+
+def bind_personal_level(key, rule, row, parents, resolved, scenes, rewards):
+    """Bind a verified automatic level report to its existing public predecessor.
+
+    Args:
+        key: Verified mission ID.
+        rule: Authored level objective and automatic edge.
+        row: Mounted reward reference.
+        parents: Resolved prerequisite IDs.
+        resolved: Earlier mission profiles.
+        scenes: Available gameplay scenes.
+        rewards: Local fixed reward amounts.
+
+    Returns:
+        A personal claim tied to the earned automatic prerequisite.
+
+    Raises:
+        ValueError: The source, reward or public predecessor is incompatible.
+    """
+    parent = resolved.get(parents[0]) if len(parents) == 1 else None
+    if (
+        parent is None
+        or rule.mission_id != key
+        or rule.automatic_from[0].mission_id != parents[0]
+        or parent.get("auto_accept_next")
+        or parent.get("enter_scene_on_turn_in")
+        or parent.get("arrival_report")
+        or parent.get("action", {}).get("arrival_scene")
+        or not (scene := scenes.get(parent["scene_class"]))
+        or not scene.supports_public_return
+        or scene.arrival_only
+        or not scene.require_ground_contact
+    ):
+        raise ValueError(f"A personal level report requires one available public predecessor for mission {key}")
+    if rule.fallback_reward is not None:
+        if int(row["BonusID"]) > 0:
+            raise ValueError(f"Fallback reward conflicts with bonus reference for mission {key}")
+        reward = rule.fallback_reward.model_dump(exclude_none=True)
+    else:
+        reward = fixed_reward(rewards, row, key)
+    if reward["experience"]:
+        raise ValueError(f"A personal level milestone cannot issue experience for mission {key}")
+    return dict(
+        mission_id=key,
+        scene_class=parent["scene_class"],
+        prerequisite_any_of=parents,
+        npc=None,
+        action={"reach_level": rule.action.reach_level},
+        personal_level_report=True,
+        can_abandon=False,
+        **reward,
     )
 
 
@@ -919,6 +997,19 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
     rows = tables.rows if tables else read_mission_server_rows(root)
     resolved = {quest["mission_id"]: quest for quest in quests}
     selected = select_mission_rules(rows, by_limit, resolved)
+    level_ids = {key for key, rule in selected.items() if rule.personal_level_report}
+    if level_ids:
+        levels = (
+            tables.personal_levels
+            if tables and tables.personal_levels is not None
+            else {
+                key: entry["raw_level"]
+                for key, entry in read_personal_level_sources(root, level_ids, catalog=catalog).items()
+                if entry["reason"] is None
+            }
+        )
+        if any(levels.get(key) != selected[key].action.reach_level for key in level_ids):
+            raise ValueError("Unverified personal level report threshold")
     letters = {k for k, r in selected.items() if isinstance(r.action, ReadMessage)}
     if letters:
         verified = (
@@ -1175,14 +1266,16 @@ def load_continuations(root, by_limit, rewards, quests, scenes, *, tables=None):
         rule, row, placement = selected[key], rows[key], placements[key]
         parents = sorted(incoming[key])
         professions = set().union(*(reachable[parent] for parent in parents))
-        if key in escorts or key in letters:
+        if key in escorts or key in letters or key in level_ids:
             if key in escorts:
                 mission = bind_escort(
                     key, rule, escorts[key], rescue_sources.get(key), resolved, scenes, placement, actors
                 )
                 mission.update(fixed_reward(rewards, row, key))
             else:
-                mission = bind_letter(key, rule, row, parents, resolved, scenes, rewards)
+                mission = (bind_personal_level if key in level_ids else bind_letter)(
+                    key, rule, row, parents, resolved, scenes, rewards
+                )
                 resolved[parents[0]]["auto_accept_next"] = key
             resolved[key] = mission
             reachable[key] = professions

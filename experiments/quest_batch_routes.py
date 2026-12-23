@@ -62,6 +62,7 @@ class Admissions(Model):
     travel_with_reporter: bool = False
     report_only_dialogues: bool = False
     profession_report_entries: bool = False
+    personal_level_reports: bool = False
     independent: DistinctMissionIds = Field(default_factory=list)
     dialogue_events: DistinctMissionIds = Field(default_factory=list)
     reviewed_dialogues: DistinctMissionIds = Field(default_factory=list)
@@ -339,6 +340,7 @@ def resolve_routes(
     letters=frozenset(),
     report_only_dialogues=frozenset(),
     access=None,
+    personal_levels=frozenset(),
 ):
     """Add missing local constraints without overriding catalog conditions.
 
@@ -352,6 +354,7 @@ def resolve_routes(
         letters: Reviewed self-dialogue objectives with checked trigger 11.
         report_only_dialogues: Verified automatic report contacts selected by the local family policy.
         access: Explicit author access conditions by decimal mission ID.
+        personal_levels: Verified contact-free level reports selected by the local family policy.
 
     Returns:
         One route for every pending server mission.
@@ -362,6 +365,8 @@ def resolve_routes(
     incoming = predecessor_links(catalog, rows)
     if report_only_dialogues - rows.keys() or (report_only_dialogues and not policy.report_only_dialogues):
         raise ValueError("Report-only dialogue approvals require the opted-in pending family")
+    if personal_levels - rows.keys() or (personal_levels and not policy.personal_level_reports):
+        raise ValueError("Personal level approvals require the opted-in pending family")
     roots = set(policy.independent)
     if any(key not in rows or incoming[key] for key in roots):
         raise ValueError("Standalone approvals require unlinked, pending catalog entries")
@@ -610,6 +615,18 @@ def resolve_routes(
                 route = replace(route, blocked="report_only_dialogue_dependency")
             else:
                 route = replace(route, fields=route.fields | {"report_only_dialogue": True})
+        if key in personal_levels:
+            if (
+                route.source != "automatic"
+                or route.blocked
+                or len(route.parents) != 1
+                or route.fields != {"automatic_from": [{"mission_id": route.parents[0], "column": "NextMisID0"}]}
+                or catalog[key][2] != (2, 8)
+                or settings
+            ):
+                route = replace(route, blocked="personal_level_dependency")
+            else:
+                route = replace(route, fields=route.fields | {"personal_level_report": True})
         if (
             route.source == "root"
             and key not in roots

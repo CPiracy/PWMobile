@@ -10625,17 +10625,23 @@ class GameHandler(BaseRequestHandler):
                 and self.scene.instance == self.role_id
                 and self.server.active_handler(self.account, self.role_id) is self
             )
-            read_commit = commit and quest.read_message
-            if near_npc or client_accept or starter or arrival_accept or read_commit:
+            personal_commit = commit and (quest.read_message or quest.personal_level_report)
+            if near_npc or client_accept or starter or arrival_accept or personal_commit:
                 if commit and quest.countdown_seconds and self.mission_timer_due(self.server.world.clock()):
                     self.sync_missions()
-                if read_commit:
+                if personal_commit:
                     try:
                         result = self.server.change_mission(
                             self.account.id, self.role_id, quest, commit=True, reading_handler=self
                         )
                     except storage_errors.Error as error:
-                        record("game_mission_read_commit_failed", role_id=self.role_id, reason=type(error).__name__)
+                        record(
+                            "game_mission_level_commit_failed"
+                            if quest.personal_level_report
+                            else "game_mission_read_commit_failed",
+                            role_id=self.role_id,
+                            reason=type(error).__name__,
+                        )
                 elif not quest.transfers_on_accept:
                     result = self.server.change_mission(
                         self.account.id,
@@ -11539,7 +11545,7 @@ class GameHandler(BaseRequestHandler):
         try:
             with self.server.world.transaction(write=True) as database:
                 role = owned_role(database, self.account.id, self.role_id)
-                updated = self.server.read_message_context_valid(database, role, quest, self) and quest.advance(
+                updated = self.server.personal_report_context_valid(database, role, quest, self) and quest.advance(
                     database, self.role_id, ACCEPTED, COMPLETED
                 )
         except storage_errors.Error as error:
@@ -15106,7 +15112,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 profile.validate_exit(self.scenes[profile.exit_to])
                 self.copy_leave_positions[profile.class_id] = profile.exit_position
         for quest in self.missions.values():
-            if quest.read_message:
+            if quest.read_message or quest.personal_level_report:
                 reading_scene = self.scenes.get(quest.scene_class)
                 if (
                     reading_scene is None
@@ -15120,7 +15126,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     and reading_scene is self.wedding_route[1]
                 ):
                     raise ValueError(
-                        f"Mission {quest.mission_id}: a read-message mission requires a grounded public scene"
+                        f"Mission {quest.mission_id}: a read-message or personal level report requires a grounded public scene"
                     )
             if quest.choice is not None:
                 choice_scene = self.scenes.get(quest.scene_class)
@@ -19877,13 +19883,13 @@ class GlobalGameServer(ThreadingTCPServer):
             and scene.reaches_objective(tuple(role[axis] for axis in "xyz"), area, inclusive=inclusive)
         )
 
-    def read_message_context_valid(self, database, role, quest, handler):
-        """Verify the acknowledged public position for a reading acknowledgement or claim.
+    def personal_report_context_valid(self, database, role, quest, handler):
+        """Verify the acknowledged public position for a personal acknowledgement or claim.
 
         Args:
             database: Transaction containing the saved role and mission state.
             role: Stored role owned by the requesting account.
-            quest: Reading objective bound to one public scene.
+            quest: Personal objective, anchored to one scene only for a reading dialogue.
             handler: Current connection identified before the write transaction.
 
         Returns:
@@ -19904,14 +19910,24 @@ class GlobalGameServer(ThreadingTCPServer):
         ):
             return False
         scene = handler.scene
-        registered = self.scenes[quest.scene_class]
+        scene_class = scene.class_id if quest.personal_level_report and scene is not None else quest.scene_class
+        registered = self.scenes.get(scene_class)
         point = tuple(role[axis] for axis in "xyz")
         return (
             scene is not None
+            and registered is not None
             and scene.require_ground_contact
             and scene.supports_public_return
             and not scene.arrival_only
-            and role["scene_class"] == scene.class_id == quest.scene_class
+            and (
+                not quest.personal_level_report
+                or (
+                    scene_class not in self.restricted_recovery_maps
+                    and (self.home_scene is None or self.home_scene.class_id != scene_class)
+                    and (self.wedding_route is None or self.wedding_route[1].class_id != scene_class)
+                )
+            )
+            and role["scene_class"] == scene.class_id == scene_class
             and (scene is registered or self.public_line_scene(registered, scene.instance) is scene)
             and (
                 role["scene_instance"] == scene.instance
@@ -19972,7 +19988,7 @@ class GlobalGameServer(ThreadingTCPServer):
             contact_scene: Acknowledged live scene for a checked contact or transfer.
             choice_selection: Explicit successor selected for a branch-choice mission.
             choice_position: Live position used to recheck the selected branch contact.
-            reading_handler: Authenticated connection submitting an explicit read-message commit.
+            reading_handler: Authenticated connection submitting an explicit personal mission commit.
 
         Returns:
             True for acceptance, a role dictionary for immediate scene entry,
@@ -19981,7 +19997,7 @@ class GlobalGameServer(ThreadingTCPServer):
         Raises:
             storage_errors.Error: A database operation in the transaction failed.
         """
-        if quest.read_message:
+        if quest.read_message or quest.personal_level_report:
             if (
                 not commit
                 or reading_handler is None
@@ -19996,6 +20012,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 or from_defeat
                 or choice_selection is not None
                 or database is not None
+                or (quest.personal_level_report and self.missions.get(quest.mission_id) is not quest)
             ):
                 return None
         elif reading_handler is not None:
@@ -20014,7 +20031,12 @@ class GlobalGameServer(ThreadingTCPServer):
                 return None
             if quest.read_message and (
                 mission_stage(database, role_id, quest.mission_id) != COMPLETED
-                or not self.read_message_context_valid(database, role, quest, reading_handler)
+                or not self.personal_report_context_valid(database, role, quest, reading_handler)
+            ):
+                return None
+            if quest.personal_level_report and (
+                mission_stage(database, role_id, quest.mission_id) not in (ACCEPTED, COMPLETED)
+                or not self.personal_report_context_valid(database, role, quest, reading_handler)
             ):
                 return None
             if not quest.pickup_met(database, role_id) or not quest.area_met(database, role_id):
@@ -20259,7 +20281,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 or from_mount is not None
                 else COMPLETED
             )
-            if quest.read_message and not self.read_message_context_valid(database, role, quest, reading_handler):
+            if (quest.read_message or quest.personal_level_report) and not self.personal_report_context_valid(
+                database, role, quest, reading_handler
+            ):
                 return None
             if choice_selection is not None:
                 if not mission_store.choose_successor(database, role_id, quest.mission_id, choice_selection):

@@ -606,6 +606,7 @@ class MissionProfile:
     refine_gear: MissionRefineGear | None = None
     profession_items: dict[str, int] = field(default_factory=dict, hash=False)
     read_message: bool = False
+    personal_level_report: bool = False
     access: MissionAccess | None = None
 
     @property
@@ -753,7 +754,7 @@ class MissionProfile:
         Returns:
             True if a new mission record was created.
         """
-        if self.read_message and self.prerequisites != (automatic_parent,):
+        if (self.read_message or self.personal_level_report) and self.prerequisites != (automatic_parent,):
             return False
         if not self.prerequisite_met(database, role_id) or not self.area_met(database, role_id):
             return False
@@ -1165,6 +1166,16 @@ def parse_missions(profile):
                 raise ValueError("A selected successor requires its declaring choice mission")
         if mission.read_message and missions[mission.prerequisites[0]].auto_accept_next != mission.mission_id:
             raise ValueError("A read-message mission requires its automatic predecessor")
+        if mission.personal_level_report:
+            parent = missions[mission.prerequisites[0]]
+            if (
+                parent.auto_accept_next != mission.mission_id
+                or parent.scene_class != mission.scene_class
+                or parent.arrival_scene is not None
+                or parent.enter_scene_on_turn_in is not None
+                or parent.arrival_report
+            ):
+                raise ValueError("A personal level report requires its automatic public predecessor")
         if mission.auto_accept_next is not None:
             target = missions.get(mission.auto_accept_next)
             if target is not None and target.access is not None:
@@ -1655,6 +1666,7 @@ def parse_mission(profile, previous_mission_id):
         "area_prerequisite",
         "choice_prerequisite",
         "enter_scene_on_turn_in",
+        "personal_level_report",
     }
     if not isinstance(profile, dict) or profile.keys() - optional != {"scene_class", "mission_id", "npc", "action"}:
         raise ValueError("A mission requires scene_class, mission_id, npc and action")
@@ -1706,6 +1718,9 @@ def parse_mission(profile, previous_mission_id):
         raise ValueError("Invalid automatic follow-up ID")
     arrival_objective = isinstance(action, dict) and action.keys() == {"arrival_scene"}
     read_message = isinstance(action, dict) and action.keys() == {"read_message"} and action["read_message"] is True
+    personal_level_report = profile.get("personal_level_report", False)
+    if type(personal_level_report) is not bool:
+        raise ValueError("A personal level report must be boolean")
     pickup_departure = arrival_objective and "pickup_prerequisite" in profile
     npc = (
         parse_mission_npc(profile["npc"], scene_class, allow_area=pickup_departure)
@@ -1725,7 +1740,7 @@ def parse_mission(profile, previous_mission_id):
     public_move = profile.get("turn_in_on_public_move", False)
     turn_in_npc = (
         None
-        if arrival_objective or read_message or (public_move and "turn_in_npc" not in profile)
+        if arrival_objective or read_message or personal_level_report or (public_move and "turn_in_npc" not in profile)
         else (
             parse_mission_npc(profile["turn_in_npc"], scene_class, allow_area=True) if "turn_in_npc" in profile else npc
         )
@@ -1754,10 +1769,40 @@ def parse_mission(profile, previous_mission_id):
         raise ValueError("enter_scene_on_turn_in requires an interaction and a different scene")
     if not isinstance(action, dict):
         raise ValueError("Expected a mission action object")
+    if personal_level_report:
+        allowed = {
+            "scene_class",
+            "mission_id",
+            "npc",
+            "action",
+            "prerequisite_id",
+            "prerequisite_any_of",
+            "auto_accept_next",
+            "can_abandon",
+            "experience",
+            "silver",
+            "skill_soul",
+            "items",
+            "title_id",
+            "profession_items",
+            "personal_level_report",
+        }
+        if (
+            action.keys() != {"reach_level"}
+            or npc is not None
+            or len(prerequisites) != 1
+            or can_abandon
+            or profile.get("experience", 0) != 0
+            or profile.keys() - allowed
+        ):
+            raise ValueError(
+                "A personal level report requires one automatic predecessor, no contact or experience reward"
+            )
     if turn_in_npc is None and not (
         turn_in_on_interaction
         or arrival_objective
         or read_message
+        or personal_level_report
         or turn_in_on_move
         or public_move
         or turn_in_on_defeat
@@ -2302,4 +2347,5 @@ def parse_mission(profile, previous_mission_id):
         profession_items=dict(profession_items),
         access=access,
         read_message=read_message,
+        personal_level_report=personal_level_report,
     )

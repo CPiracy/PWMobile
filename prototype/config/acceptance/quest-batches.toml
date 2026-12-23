@@ -20,6 +20,10 @@ report_only_dialogues = true
 # profession list and no mounted giver, parent or additional effect.
 profession_report_entries = true
 
+# Allow an explicit personal claim for verified, contact-free automatic level
+# milestones. The stored level and completed predecessor still gate the award.
+personal_level_reports = true
+
 # A listed self-event requires matching contact coordinates and NPC dialogue
 # membership in every mounted locale. The character must accept, speak and
 # deliver through the ordinary quest flow.

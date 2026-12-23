@@ -49,8 +49,16 @@ _GROUP_FIELDS = ("AceptDesc", "ComitDesc", "OptDesc")
 _LINE_FIELDS = ("Id", "CameraType", "SpeakerType", "SpeakerID", "LifeTime", "SoundID", "EffectID", "AnimID", "IsBlank")
 
 
-def _read_objective_labels(paths, keys):
-    """Require a description and a single nonempty objective label in every locale."""
+def read_objective_labels(paths, keys):
+    """Require a description and a single nonempty objective label in every locale.
+
+    Args:
+        paths: Localized mission dictionary files.
+        keys: Selected mission IDs.
+
+    Returns:
+        Mission IDs whose required labels agree in presence across locales.
+    """
     required = ("MainUIDec", "TraceText0")
     secondary = ("TraceText1", "TraceText2")
     valid = set(keys)
@@ -73,8 +81,16 @@ def _read_objective_labels(paths, keys):
     return valid
 
 
-def _read_dialogue_groups(paths, keys):
-    """Return agreeing numeric line IDs for self-only, effect-free dialogue groups."""
+def read_self_dialogue_groups(paths, keys):
+    """Return agreeing numeric line IDs for self-only, effect-free dialogue groups.
+
+    Args:
+        paths: Localized mission dialogue files.
+        keys: Selected numeric dialogue group IDs.
+
+    Returns:
+        Validated line IDs by group, omitting conflicting or invalid references.
+    """
     reference = None
     valid = set(keys)
     for path in paths:
@@ -179,12 +195,12 @@ def read_letter_sources(root, ids, *, catalog=None):
         candidates,
         (*_GROUP_FIELDS, *_CONTACT_FIELDS, *_DICTIONARY_CONDITIONS, "SkipAcceptUI", "SearchMove", "InUnAceptList"),
     )
-    groups = _read_dialogue_groups(
+    groups = read_self_dialogue_groups(
         paths["MisDialog"],
         {int(row[field]) for row in dictionaries.values() for field in _GROUP_FIELDS if int(row[field]) > 0},
     )
     counts = progress_counts(root, candidates)
-    labels = _read_objective_labels(paths["MisDictionary"], candidates)
+    labels = read_objective_labels(paths["MisDictionary"], candidates)
     mailbox = mail_signals(root, candidates)
     incoming = predecessor_links(catalog, candidates)
     for key in sorted(candidates):

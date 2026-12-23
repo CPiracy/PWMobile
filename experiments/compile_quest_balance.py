@@ -11,6 +11,7 @@ from pydantic import Field, model_validator
 
 from pwm.config.base import Model, Name, read_json_profile, read_profile_document
 from pwm.config.mission_access import MissionAccess
+from pwm.config.mission_levels import raw_level
 from pwm.config.mission_rules import Dependencies, FallbackReward, Rule, SourceSpawn, Spawn
 from pwm.config.open_defeats import OpenDefeatType
 from pwm.config.profile_fields import Count, Distance, Id, IdKey, Point
@@ -142,6 +143,14 @@ def offer_action(goal, offer=None):
         ValueError: The goal requires any other completion signal.
     """
     parameters = goal.model_fields_set - {"kind", "pay", "ids"}
+    if offer and offer.personal_level_report:
+        if (
+            goal.kind != "reach_level"
+            or parameters != {"stage", "level"}
+            or offer.model_dump(exclude_defaults=True).keys() - {"personal_level_report", "automatic_from"}
+        ):
+            raise ValueError("A personal level report requires one exact level objective")
+        return {"reach_level": raw_level(goal.stage, goal.level)}
     if offer and offer.escort:
         if (
             goal.kind != "reach"

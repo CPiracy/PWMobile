@@ -214,3 +214,30 @@ def test_deduplicate_frontier_work_even_when_there_are_client_steps():
         {"mission_id": 83, "frontier_path": [83]},
     ]
     assert blocked_routes(pending) == {"groups": {41: 2, 83: 1}, "unresolved": [82]}
+
+
+def test_linked_manual_search_with_no_recipient_uses_target(direct):
+    """Avoid conflating a missing NPC position with an intentionally absent hand-in.
+
+    Args:
+        direct: Ordinary contact data to remove the recipient from.
+    """
+    goal = Goal(ids=[74], kind="reach", pay="local", radius=0.5)
+    absent = direct | dict(
+        ComitNpcDataID="-1", ComitNpcSceneID="-1", ComitPosX="-1", ComitPosY="-1", ComitPosZ="-1", TarNpcDataID0="-1"
+    )
+    offer = infer_offer(goal, (4, 5), absent, independent=False)
+    assert offer.report_at_area and offer.reach_point == "target"
+    assert not offer.open_at_delivery and not offer.open_at_npc
+    for change in (
+        {"ComitPosY": "0"},
+        {"TarNpcDataID0": "301"},
+        {"TarNpcSceneID0": "41"},
+        {"TarPosY0": "-1"},
+        {"TarPosX0": "inf"},
+        {"TarPosZ0": "nan"},
+    ):
+        with pytest.raises(ValueError):
+            infer_offer(goal, (4, 5), absent | change, independent=False)
+    with pytest.raises(ValueError, match="waypoint objective"):
+        infer_offer(goal.model_copy(update={"radius": None}), (4, 5), absent, independent=False)

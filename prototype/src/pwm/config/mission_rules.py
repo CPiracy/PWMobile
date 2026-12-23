@@ -275,6 +275,29 @@ def select_mission_rules(rows, rules, configured=()):
     return {key: selected[key] for key in rows if key in selected}
 
 
+def reports_at_target(placement):
+    """Recognize a local search with no separate delivery position or actor.
+
+    Args:
+        placement: Numeric contact fields from the mounted mission dictionary.
+
+    Returns:
+        Whether a manual side search can use its destination as the report area.
+    """
+    point = [float(placement[f"TarPos{axis}0"]) for axis in "XYZ"]
+    return (
+        int(placement["AceptNpcDataID"]) > 0
+        and int(placement["AceptNpcSceneID"]) > 0
+        and placement["TarNpcSceneID0"] == placement["AceptNpcSceneID"]
+        and int(placement["TarNpcDataID0"]) == -1
+        and all(
+            float(placement[f"Comit{field}"]) == -1 for field in ("NpcDataID", "NpcSceneID", "PosX", "PosY", "PosZ")
+        )
+        and all(math.isfinite(value) and value != -1 for value in point)
+        and any(point)
+    )
+
+
 def load_continuations(root, by_limit, rewards, quests, scenes):
     """Resolve authored objectives and register their required contacts.
 
@@ -302,10 +325,12 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
         for key, trigger in triggers.items():
             if trigger["AutoAcceptTrigerType"] != "1":
                 raise ValueError(f"Unsupported automatic trigger for mission {key}")
-    delivery_roots = {key for key, rule in selected.items() if rule.open_at_delivery}
-    delivery_triggers = (
-        localized_rows(root, "MisBase", delivery_roots, ("AutoAcceptTrigerType",)) if delivery_roots else {}
-    )
+    manual_ids = {
+        key
+        for key, rule in selected.items()
+        if rule.open_at_delivery or (rule.report_at_area and catalog[key][2] == (4, 5))
+    }
+    manual_triggers = localized_rows(root, "MisBase", manual_ids, ("AutoAcceptTrigerType",)) if manual_ids else {}
     speech_steps = {
         key: rule.client_steps[0]
         for key, rule in selected.items()
@@ -378,7 +403,7 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
             or not isinstance(rule.action, Speak)
             or any(int(placement[field]) > 0 for field in ("AceptNpcSceneID", "AceptNpcDataID"))
             or any(float(placement[f"AceptPos{axis}"]) != -1 for axis in "XYZ")
-            or delivery_triggers[key]["AutoAcceptTrigerType"] not in ("0", "1")
+            or manual_triggers[key]["AutoAcceptTrigerType"] not in ("0", "1")
             or int(row["EventTriggerID"]) > 0
             or int(row["ScriptID"]) > 0
             or int(row["AutoAccept"]) != 0
@@ -569,7 +594,20 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
                 correct_height=rule.correct_contact_height in ("giver", "both"),
             )
         )
-        if isinstance(rule.action, ReachAction) and rule.action.reach.point == "giver":
+        target_report = rule.report_at_area and catalog[key][2] == (4, 5)
+        if target_report:
+            if (
+                not isinstance(rule.action, ReachAction)
+                or rule.action.reach.point != "target"
+                or rule.action.reach.requires_interaction
+                or rule.action.reach.target_kind != "area"
+                or rule.event_id
+                or manual_triggers[key]["AutoAcceptTrigerType"] not in ("0", "1")
+                or not reports_at_target(placement)
+            ):
+                raise ValueError(f"Unsupported search report for mission {key}")
+            delivery = None
+        elif isinstance(rule.action, ReachAction) and rule.action.reach.point == "giver":
             if (
                 not giver
                 or catalog[key][2] != (2, 3)
@@ -618,16 +656,20 @@ def load_continuations(root, by_limit, rewards, quests, scenes):
             if "data_id" not in delivery:
                 raise ValueError(f"Missing delivery actor for mission {key}")
             giver = delivery
-        if rule.report_at_area and (
-            not isinstance(rule.action, ReachAction)
-            or catalog[key][2] != (2, 5)
-            or rule.action.reach.point != "target"
-            or rule.action.reach.requires_interaction
-            or not delivery
-            or "data_id" in delivery
-            or not giver
-            or int(placement["TarNpcDataID0"]) > 0
-            or delivery["position"] in ([-1, -1, -1], [0, 0, 0])
+        if (
+            rule.report_at_area
+            and not target_report
+            and (
+                not isinstance(rule.action, ReachAction)
+                or catalog[key][2] != (2, 5)
+                or rule.action.reach.point != "target"
+                or rule.action.reach.requires_interaction
+                or not delivery
+                or "data_id" in delivery
+                or not giver
+                or int(placement["TarNpcDataID0"]) > 0
+                or delivery["position"] in ([-1, -1, -1], [0, 0, 0])
+            )
         ):
             raise ValueError(f"Unsupported walking report for mission {key}")
         if rule.move_recipient and (

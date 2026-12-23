@@ -22,7 +22,7 @@ from pwm.config.mission_catalog import (
     read_mission_links,
     read_mission_server_rows,
 )
-from pwm.config.mission_rules import SERVER_ACTION_TYPES, ReachAction, Rule, load_continuations
+from pwm.config.mission_rules import SERVER_ACTION_TYPES, ReachAction, Rule, load_continuations, reports_at_target
 from pwm.config.quests import DistinctMissionIds, PaySilver, ReachLevel, Speak, Wait
 from pwm.config.scenario import resolve_scenario
 from pwm.config.world import game_options, parse_options
@@ -64,24 +64,29 @@ def infer_offer(goal, pair, row, *, independent):
         raise ValueError("special_entry")
     giver = int(row["AceptNpcDataID"])
     delivery = int(row["ComitNpcDataID"])
-    if delivery <= 0 or int(row["ComitNpcSceneID"]) <= 0:
-        raise ValueError("missing_delivery")
-    if giver <= 0 and not (independent and goal.kind == "speak" and pair == (4, 3)):
-        raise ValueError("missing_giver")
-    if giver > 0 and row["AceptNpcSceneID"] != row["ComitNpcSceneID"]:
-        raise ValueError("transfer")
-    if giver == delivery and any(float(row[f"AceptPos{axis}"]) != float(row[f"ComitPos{axis}"]) for axis in "XZ"):
-        raise ValueError("moving_contact")
-    point = None
-    if goal.kind == "reach":
-        point = "delivery" if all(float(row[f"TarPos{axis}0"]) == -1 for axis in "XYZ") else "target"
-    offer = Offer(
-        open_at_npc=independent and giver > 0,
-        open_at_delivery=independent and giver <= 0,
-        dialogue=goal.kind == "speak",
-        reach_point=point,
-        correct_contact_height="both" if giver > 0 else "delivery",
-    )
+    if goal.kind == "reach" and pair == (4, 5) and reports_at_target(row):
+        offer = Offer(
+            open_at_npc=independent, report_at_area=True, reach_point="target", correct_contact_height="giver"
+        )
+    else:
+        if delivery <= 0 or int(row["ComitNpcSceneID"]) <= 0:
+            raise ValueError("missing_delivery")
+        if giver <= 0 and not (independent and goal.kind == "speak" and pair == (4, 3)):
+            raise ValueError("missing_giver")
+        if giver > 0 and row["AceptNpcSceneID"] != row["ComitNpcSceneID"]:
+            raise ValueError("transfer")
+        if giver == delivery and any(float(row[f"AceptPos{axis}"]) != float(row[f"ComitPos{axis}"]) for axis in "XZ"):
+            raise ValueError("moving_contact")
+        point = None
+        if goal.kind == "reach":
+            point = "delivery" if all(float(row[f"TarPos{axis}0"]) == -1 for axis in "XYZ") else "target"
+        offer = Offer(
+            open_at_npc=independent and giver > 0,
+            open_at_delivery=independent and giver <= 0,
+            dialogue=goal.kind == "speak",
+            reach_point=point,
+            correct_contact_height="both" if giver > 0 else "delivery",
+        )
     offer_action(goal, offer)
     if pair not in SERVER_ACTION_TYPES[ACTIONS[goal.kind]]:
         raise ValueError("type_pair")

@@ -448,6 +448,7 @@ from pwm.game.global_missions import (
     MISSION_STATE_REQUEST,
     TURNED_IN,
     WAIT_ENTER_COPY_SCENE,
+    AreaAttempt,
     MissionArea,
     MissionProfile,
     PickupAttempt,
@@ -3288,6 +3289,7 @@ class GameHandler(BaseRequestHandler):
         self.guild_chat_membership_announced = False
         self.mission_list_sent = False
         self.mission_function_ids = set()
+        self.area_attempt = None
         self.pickup_attempt = None
         self.achievement_level_seen = None
         self.fate_level_seen = None
@@ -4053,6 +4055,7 @@ class GameHandler(BaseRequestHandler):
             attempt = global_jump.JumpAttempt(
                 self.client_move_serial, self.position, report, report.timestamp, now, now
             )
+        self.area_attempt = None
         self.jump_attempt = attempt
         return report.notification(role_id)
 
@@ -4680,6 +4683,7 @@ class GameHandler(BaseRequestHandler):
             recovered = self.server.recover_practice_role(self.account.id, self.role_id, self.scene, onsite=onsite)
             if recovered is None:
                 return
+            self.area_attempt = None
             if onsite:
                 result = command_type(PRACTICE_RECOVERY_RESULT)(
                     f1=self.role_id, f2=recovered["x"], f3=recovered["y"], f4=recovered["z"]
@@ -6513,6 +6517,7 @@ class GameHandler(BaseRequestHandler):
             if (restored["scene_class"], restored["scene_instance"]) != (scene.class_id, scene.instance):
                 self.enter_scene(restored)
             else:
+                self.area_attempt = None
                 self.pickup_attempt = None
                 self.position = tuple(restored[key] for key in "xyz")
                 self.send_position_correction()
@@ -9386,9 +9391,13 @@ class GameHandler(BaseRequestHandler):
     def sync_attributes(self, role):
         """Send the effective live attributes for a saved role.
 
+        A defeated role loses its in-progress area interaction.
+
         Args:
             role: Stored role attributes, or None if the role is unavailable.
         """
+        if role is not None and role.get("hp") == 0:
+            self.area_attempt = None
         if role is not None and (attributes := self.server.role_live_attributes(role)) is not None:
             self.reply(SYNC_ATTRIBUTES, encode_attributes(attributes))
 
@@ -11191,6 +11200,7 @@ class GameHandler(BaseRequestHandler):
         self.server.save_position(
             self.account.id, self.role_id, mount.position, scene=self.scene, ground_profile=self.scene.ground_profile
         )
+        self.area_attempt = None
         self.pickup_attempt = None
         self.position = mount.position
         role = self.role_id
@@ -11408,12 +11418,16 @@ class GameHandler(BaseRequestHandler):
         )
         self.publish_mission_turn_in(quest, result)
 
-    def confirm_mission_area(self, quest, target_index):
-        """Record one explicit area visit by the current role in its public map.
+    def confirm_mission_area(self, quest, target_index, state):
+        """Start or finish one area action by the current role in its public map.
+
+        A positive duration requires one uninterrupted stationary attempt on
+        this connection. An untimed area still requires explicit completion.
 
         Args:
             quest: Server quest owning the local area step.
             target_index: Requested area in the ordered prerequisite.
+            state: ACCEPTED to start an action or COMPLETED to finish it.
         """
         prerequisite = quest.area_prerequisite
         if (
@@ -11422,14 +11436,18 @@ class GameHandler(BaseRequestHandler):
             or self.role_id is None
             or self.scene.class_id != prerequisite.scene_class
             or not 0 <= target_index < len(prerequisite.areas)
+            or state not in (ACCEPTED, COMPLETED)
             or self.practice_aircraft is not None
             or self.airbus_ride is not None
             or self.copy_mount is not None
+            or self.jump_attempt is not None
             or self.server.active_handler(self.account, self.role_id) is not self
         ):
+            self.area_attempt = None
             return diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
         scene = self.scene
         area = prerequisite.areas[target_index]
+        definition = quest.area_definition()
         with self.server.world.transaction(write=True) as database:
             role = owned_role(database, self.account.id, self.role_id)
             if (
@@ -11439,10 +11457,46 @@ class GameHandler(BaseRequestHandler):
                 or mission_stage(database, self.role_id, quest.mission_id) is not None
                 or self.account.game_socket is not self.request
             ):
+                self.area_attempt = None
+                return diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
+            if (
+                mission_store.area_receipts(database, self.role_id, prerequisite.area_mission_id).get(target_index)
+                == definition
+            ):
+                self.area_attempt = None
+                return diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
+            if area.seconds:
+                now = self.server.world.clock()
+                attempt = AreaAttempt(
+                    self.role_id,
+                    prerequisite.area_mission_id,
+                    target_index,
+                    scene.instance,
+                    self.position,
+                    definition,
+                    now,
+                )
+                previous = self.area_attempt
+                same_attempt = previous is not None and replace(attempt, started_at=previous.started_at) == previous
+                if state == ACCEPTED:
+                    if not same_attempt:
+                        self.area_attempt = attempt
+                    return diagnose_request(self.server, MISSION_STATE_REQUEST, accepted_transition="area_started")
+                if not same_attempt:
+                    self.area_attempt = None
+                    return diagnose_request(self.server, MISSION_STATE_REQUEST, "area_not_started")
+                if now - previous.started_at < area.seconds:
+                    return diagnose_request(self.server, MISSION_STATE_REQUEST, "area_in_progress")
+            elif state != COMPLETED:
+                self.area_attempt = None
+                return diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
+            if self.account.game_socket is not self.request:
+                self.area_attempt = None
                 return diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
             recorded = mission_store.record_area_receipt(
-                database, self.role_id, prerequisite.area_mission_id, target_index, quest.area_definition()
+                database, self.role_id, prerequisite.area_mission_id, target_index, definition
             )
+        self.area_attempt = None
         if recorded:
             record(
                 "game_mission_area_confirmed",
@@ -11467,8 +11521,9 @@ class GameHandler(BaseRequestHandler):
         if area_quests and (visit := area_interaction(payload)) is not None:
             if (owner := area_quests.get(visit[0])) is not None:
                 try:
-                    self.confirm_mission_area(owner, visit[1])
+                    self.confirm_mission_area(owner, visit[1], visit[2])
                 except storage_errors.Error as error:
+                    self.area_attempt = None
                     record("game_mission_area_failed", role_id=self.role_id, reason=type(error).__name__)
                 return
         pickup_quests = getattr(self.server, "pickup_quests", {})
@@ -12363,6 +12418,7 @@ class GameHandler(BaseRequestHandler):
         adjusted_fields = fields | {tag: value for tag, value in zip((4, 5, 6), visual_ids(role)) if tag in fields}
         result = created_role(role, adjusted_fields, appearance)
         with self.send_lock:
+            self.area_attempt = None
             self.role_selection_pending = True
         self.set_friend_presence(None)
         self.set_scene_player(None)
@@ -12424,6 +12480,7 @@ class GameHandler(BaseRequestHandler):
             with self.server.world.transaction(write=True) as database:
                 clear_buyback(database, role_id)
         with self.send_lock:
+            self.area_attempt = None
             self.role_selection_pending = True
         if self.friend_presence_role != role_id:
             self.set_friend_presence(None)
@@ -13067,6 +13124,7 @@ class GameHandler(BaseRequestHandler):
         except storage_errors.Error as error:
             record("game_mission_portal_write_rejected", role_id=role_id, reason=type(error).__name__)
             return
+        self.area_attempt = None
         self.pickup_attempt = None
         self.position = portal.destination
         self.client_move_serial = self.client_move_serial % MAX_STAT + 1
@@ -13264,6 +13322,7 @@ class GameHandler(BaseRequestHandler):
             except storage_errors.Error as error:
                 record("game_airbus_arrival_write_rejected", role_id=self.role_id, reason=type(error).__name__)
                 return
+            self.area_attempt = None
             self.pickup_attempt = None
             self.position = endpoint
             self.airbus_ride = None
@@ -13593,6 +13652,7 @@ class GameHandler(BaseRequestHandler):
             copy_state = mission_target_state(copy_mission_id, copy_stage)
             if scene.class_id not in self.server.copy_event_quests:
                 self.reply(MISSION_STATE, copy_state)
+        self.area_attempt = None
         self.pickup_attempt = None
         self.role_id = role["id"]
         self.scene = scene
@@ -13909,6 +13969,7 @@ class GameHandler(BaseRequestHandler):
         update = flight_data(self.role_id, takeoff, position, aircraft)
         was_fast = self.practice_fast_flight
         with self.server.connections_lock:
+            self.area_attempt = None
             self.pickup_attempt = None
             self.position = position
             self.practice_aircraft = aircraft if takeoff else None
@@ -14119,6 +14180,7 @@ class GameHandler(BaseRequestHandler):
             )
             return
         if moved:
+            self.area_attempt = None
             self.pickup_attempt = None
         if moved and self.pending_cast is not None and isinstance(self.pending_cast[0], RecoveryCast):
             self.publish_cast_break(self.clear_pending_cast())

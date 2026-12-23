@@ -127,13 +127,13 @@ def interaction_mission_id(payload):
 
 
 def area_interaction(payload):
-    """Decode an explicit completion of one client-area target.
+    """Decode an explicit start or completion of one client-area target.
 
     Args:
         payload: Original mission state request.
 
     Returns:
-        Client mission ID and explicit target index, or None for other requests.
+        Client mission ID, explicit target index and state, or None for malformed requests.
     """
     request = varint_request(MissionTargetState, payload)
     if (
@@ -141,9 +141,9 @@ def area_interaction(payload):
         and 1 <= request.mission_id <= MAX_MISSION_ID
         and request.HasField("target_index")
         and 0 <= request.target_index < 3
-        and request.state == COMPLETED
+        and request.state in (ACCEPTED, COMPLETED)
     ):
-        return request.mission_id, request.target_index
+        return request.mission_id, request.target_index, request.state
     return None
 
 
@@ -354,15 +354,37 @@ def parse_pickup_prerequisite(config):
 
 
 @dataclass(frozen=True)
+class AreaTarget(MissionArea):
+    """One client area and its required stationary interaction time."""
+
+    seconds: float = 0
+
+
+@dataclass(frozen=True)
+class AreaAttempt:
+    """A session-bound timed action in one indexed area."""
+
+    role_id: int
+    area_mission_id: int
+    target_index: int
+    scene_instance: int
+    position: tuple[float, float, float]
+    definition: str
+    started_at: float
+
+
+@dataclass(frozen=True)
 class AreaPrerequisite:
     """Require separate actions inside nonoverlapping zones of a client quest."""
 
     area_mission_id: int
     scene_class: int
-    areas: tuple[MissionArea, ...]
+    areas: tuple[AreaTarget, ...]
 
     def definition(self, parent_id, owner_id):
         """Identify the current parent, owner, scene and complete ordered area set.
+
+        Include every positive duration while preserving existing zero-time receipts.
 
         Args:
             parent_id: Required turned-in server mission.
@@ -371,12 +393,15 @@ class AreaPrerequisite:
         Returns:
             Stable identity for every receipt in the current definition.
         """
-        points = tuple((tuple(map(float, area.position)), float(area.radius)) for area in self.areas)
+        points = tuple(
+            (tuple(map(float, area.position)), float(area.radius)) + ((float(area.seconds),) if area.seconds else ())
+            for area in self.areas
+        )
         return repr((parent_id, owner_id, self.scene_class, points))
 
 
 def parse_area_prerequisite(config):
-    """Validate one to three distinct, nonoverlapping client-area targets.
+    """Validate one to three distinct client-area targets and their optional durations.
 
     Args:
         config: Authored client step, public scene and ordered areas.
@@ -400,12 +425,15 @@ def parse_area_prerequisite(config):
         raise ValueError("Invalid area prerequisite mission, scene or target count")
     result = []
     for entry in areas:
-        if not isinstance(entry, dict) or entry.keys() != {"position", "radius"}:
+        if not isinstance(entry, dict) or entry.keys() - {"seconds"} != {"position", "radius"}:
             raise ValueError("An area requires a position and radius")
+        seconds = entry.get("seconds", 0)
+        if type(seconds) not in (int, float) or not 0 <= seconds < 2**31:
+            raise ValueError("Invalid area duration")
         area = parse_area(entry["position"], entry["radius"])
         if any(dist(area.position, prior.position) <= area.radius + prior.radius for prior in result):
             raise ValueError("Area prerequisite targets must not overlap")
-        result.append(area)
+        result.append(AreaTarget(area.position, area.radius, seconds))
     return AreaPrerequisite(mission_id, scene_class, tuple(result))
 
 

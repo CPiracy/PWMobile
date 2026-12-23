@@ -500,7 +500,7 @@ def collect_pickup_prerequisite(state, mission, web, game, clock, select_role, w
     return (*state[:3], saved, *state[4:])
 
 
-def collect_area_prerequisite(state, mission, web, game, select_role, walk_area, *, max_new=None):
+def collect_area_prerequisite(state, mission, web, game, clock, select_role, walk_area, *, max_new=None):
     """Verify distinct client-area actions before accepting their owning mission.
 
     A partial run stops at its last confirmed position. A later listener reads
@@ -511,6 +511,7 @@ def collect_area_prerequisite(state, mission, web, game, select_role, walk_area,
         mission: Authored mission owning the client area prerequisite.
         web: Test world containing role and receipt storage.
         game: Listener providing the scene and role snapshot.
+        clock: Shared controlled world clock for timed actions.
         select_role: Context manager reconnecting at the saved checkpoint.
         walk_area: Checked navigation for the selected character.
         max_new: Optional maximum new receipts to collect before a restart.
@@ -551,11 +552,11 @@ def collect_area_prerequisite(state, mission, web, game, select_role, walk_area,
         after = game.role(account, role)
         assert all(after[field] == before[field] for field in ("level", "experience", "skill_soul")), state
 
-    def request(client, index):
-        """Send the explicit area's existing mission state request and await processing."""
+    def request(client, index, target_state=mission_store.COMPLETED):
+        """Send an explicit area start or completion and await server processing."""
         client.send(
             MISSION_STATE_REQUEST,
-            integer(1, prerequisite.area_mission_id) + integer(2, index) + integer(3, mission_store.COMPLETED),
+            integer(1, prerequisite.area_mission_id) + integer(2, index) + integer(3, target_state),
         )
         client.send(1)
         assert wait_for(client, 2) == {}, state
@@ -578,8 +579,17 @@ def collect_area_prerequisite(state, mission, web, game, select_role, walk_area,
             assert wait_for(client, 12550) == {1: mission.mission_id, 2: 0}, state
             verify_progress()
         for index in remaining[:max_new]:
-            saved = walk_area(client, state, scene, saved, prerequisite.areas[index])
+            area = prerequisite.areas[index]
+            saved = walk_area(client, state, scene, saved, area)
             verify_progress()
+            if area.seconds:
+                request(client, index)
+                verify_progress()
+                request(client, index, mission_store.ACCEPTED)
+                if not clock.soak:
+                    request(client, index)
+                    verify_progress()
+                clock.until(clock() + area.seconds + 0.01)
             request(client, index)
             collected[index] = definition
             verify_progress()
@@ -2170,7 +2180,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                         for index in areas:
                             state, mission = stage[index]
                             state = collect_area_prerequisite(
-                                state, mission, web, game, select_role, walk_area, max_new=max_new
+                                state, mission, web, game, clock, select_role, walk_area, max_new=max_new
                             )
                             stage[index] = (state, mission)
                 print(

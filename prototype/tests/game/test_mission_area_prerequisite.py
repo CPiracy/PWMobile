@@ -3,6 +3,7 @@
 import struct
 import unittest
 from copy import deepcopy
+from dataclasses import replace
 
 import pytest
 import test_arrival_walk_quests as walk_fixture
@@ -11,6 +12,7 @@ from loopback_client import position
 from protocol.fixture_fields import integer
 
 from pwm.db import missions as mission_store
+from pwm.db import roles as role_store
 from pwm.game.global_game import Scene, SceneNpc
 from pwm.game.global_missions import (
     ACCEPTED,
@@ -67,6 +69,23 @@ def scenes():
         ),
         Scene(PRIVATE, SPAWN, ground=ground, require_ground_contact=True, exit_to=CITY, arrival_only=True),
     )
+
+
+@pytest.mark.parametrize("seconds", [True, -1, None, "2", float("inf"), float("nan"), 2**31])
+def test_area_profile_rejects_invalid_duration(seconds):
+    """Reject nonnumeric durations and values outside the supported clock range."""
+    plan = profiles()
+    plan[-1]["area_prerequisite"]["areas"][0]["seconds"] = seconds
+    with pytest.raises(ValueError):
+        parse_missions(plan)
+
+
+@pytest.mark.parametrize("seconds", [0, 0.5, 2])
+def test_area_profile_keeps_duration(seconds):
+    """Preserve a reviewed zero or positive duration for each indexed area."""
+    plan = profiles()
+    plan[-1]["area_prerequisite"]["areas"][0]["seconds"] = seconds
+    assert parse_missions(plan)[NEXT].area_prerequisite.areas[0].seconds == seconds
 
 
 @pytest.mark.parametrize("count", [1, 2, 3])
@@ -237,3 +256,152 @@ class MissionAreaPrerequisiteTest(unittest.TestCase):
                 self.assertEqual(self.reply(client, 10482), {2: 0})
                 self.assertEqual(self.state(game, role), (None, TURNED_IN, {0, 1, 2}))
                 self.assertEqual(self.silver(game, role), 11)
+
+    def test_timed_actions_require_stationary_start_and_survive_only_as_receipts(self):
+        """Use elapsed server time for each area while rejecting aborted attempts."""
+        source, private = scenes()
+        plan = profiles()
+        for area in plan[-1]["area_prerequisite"]["areas"]:
+            area["seconds"] = 2
+        options = dict(quest=plan, extra_scenes=(private,), starting_stats=fixture.LAB_STARTING_STATS)
+        now = [1000.0]
+        with self.serve(source, **options) as (web, game):
+            web.clock = lambda: now[0]
+            with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                role = self.create(client, "TimedArea")
+                self.assignment(client, role, CITY)
+                self.move(client, POINTS[0])
+                self.action(client, 0, ACCEPTED)
+                now[0] += 2
+                self.action(client, 0)
+                self.assertEqual(self.state(game, role), (None, None, set()))
+                self.move(client, SPAWN)
+                client.send(11257, integer(1, PRIOR))
+                self.reply(client, 10482)
+                client.send(12895, integer(1, PRIOR))
+                self.assertEqual(self.reply(client, 12550), {1: PRIOR, 2: 1})
+                self.move(client, POINTS[0])
+                self.action(client, 0)
+                self.assertEqual(self.state(game, role), (None, None, set()))
+                self.action(client, 0, ACCEPTED)
+                now[0] += 1
+                self.action(client, 0)
+                self.assertEqual(self.state(game, role), (None, None, set()))
+                self.action(client, 0, ACCEPTED)
+                now[0] += 1
+                self.action(client, 0)
+                self.assertEqual(self.state(game, role), (None, None, {0}))
+                self.action(client, 0, ACCEPTED)
+                now[0] += 2
+                self.action(client, 0)
+                self.assertEqual(self.state(game, role), (None, None, {0}))
+                self.move(client, POINTS[1])
+                self.action(client, 1, ACCEPTED)
+                self.move(client, POINTS[2])
+                self.move(client, POINTS[1])
+                now[0] += 2
+                self.action(client, 1)
+                self.assertEqual(self.state(game, role), (None, None, {0}))
+                self.action(client, 1, ACCEPTED)
+                now[0] += 1
+        with self.serve(source, **options) as (web, game):
+            web.clock = lambda: now[0]
+            with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.reply(client, 12354)
+                self.assignment(client, role, CITY)
+                now[0] += 2
+                self.action(client, 1)
+                self.assertEqual(self.state(game, role), (None, None, {0}))
+                self.action(client, 1, ACCEPTED)
+                now[0] += 2
+                self.action(client, 1)
+                self.move(client, POINTS[2])
+                self.action(client, 2, ACCEPTED)
+                now[0] += 2
+                self.action(client, 2)
+                self.assertEqual(self.state(game, role), (None, None, {0, 1, 2}))
+                changed = deepcopy(plan)
+                changed[-1]["area_prerequisite"]["areas"][0]["seconds"] = 3
+                with game.world.transaction() as database:
+                    self.assertFalse(parse_missions(changed)[NEXT].area_met(database, role))
+                self.assertEqual(self.silver(game, role), 0)
+
+        with self.serve(source, **(options | {"quest": changed})) as (web, game):
+            web.clock = lambda: now[0]
+            with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.reply(client, 12354)
+                self.assignment(client, role, CITY)
+                self.move(client, POINTS[0])
+                self.action(client, 0, ACCEPTED)
+                now[0] += 2
+                self.action(client, 0)
+                definition = game.missions[NEXT].area_definition()
+                with game.world.transaction() as database:
+                    self.assertNotEqual(mission_store.area_receipts(database, role, STEP)[0], definition)
+                now[0] += 1
+                self.action(client, 0)
+                with game.world.transaction() as database:
+                    self.assertEqual(mission_store.area_receipts(database, role, STEP)[0], definition)
+                    self.assertFalse(game.missions[NEXT].area_met(database, role))
+                self.assertEqual(self.silver(game, role), 0)
+
+    def test_timed_attempt_aborts_on_transfer_selection_and_death(self):
+        """Discard an unpaid timer while keeping the role's later eligible action available."""
+        source, private = scenes()
+        other_scene = replace(source, class_id=12, npcs=())
+        plan = profiles()
+        plan[-1]["area_prerequisite"]["areas"][0] = {"position": list(SPAWN), "radius": 0.2, "seconds": 2}
+        options = dict(quest=plan, extra_scenes=(private, other_scene), starting_stats=fixture.LAB_STARTING_STATS)
+        now = [1000.0]
+        with self.serve(source, **options) as (web, game):
+            web.clock = lambda: now[0]
+            with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                role = self.create(client, "InterruptedArea")
+                self.assignment(client, role, CITY)
+                client.send(11257, integer(1, PRIOR))
+                self.reply(client, 10482)
+                client.send(12895, integer(1, PRIOR))
+                self.assertEqual(self.reply(client, 12550), {1: PRIOR, 2: 1})
+
+                self.action(client, 0, ACCEPTED)
+                self.assertTrue(game.transfer_role("local", role, other_scene.class_id))
+                self.assignment(client, role, other_scene.class_id)
+                self.assertTrue(game.transfer_role("local", role, CITY))
+                self.assignment(client, role, CITY)
+                now[0] += 2
+                self.action(client, 0)
+                self.assertEqual(self.state(game, role), (None, None, set()))
+
+                self.action(client, 0, ACCEPTED)
+                other = self.create(client, "OtherAreaRole")
+                self.assignment(client, other, CITY)
+                now[0] += 2
+                self.action(client, 0)
+                self.assertEqual(self.state(game, other), (None, None, set()))
+                client.send(11271, integer(1, role))
+                self.reply(client, 12354)
+                self.assignment(client, role, CITY)
+                self.action(client, 0)
+                self.assertEqual(self.state(game, role), (None, None, set()))
+
+                self.action(client, 0, ACCEPTED)
+                with game.world.transaction(write=True) as database:
+                    role_store.save_stats(database, role, hp=0)
+                account = game.world.account_for_session("local")
+                handler = game.active_handler(account, role)
+                handler.sync_attributes(game.role("local", role))
+                with game.world.transaction(write=True) as database:
+                    role_store.revive(database, role)
+                now[0] += 2
+                self.action(client, 0)
+                self.assertEqual(self.state(game, role), (None, None, set()))
+                self.action(client, 0, ACCEPTED)
+                now[0] += 2
+                self.action(client, 0)
+                self.assertEqual(self.state(game, role), (None, None, {0}))

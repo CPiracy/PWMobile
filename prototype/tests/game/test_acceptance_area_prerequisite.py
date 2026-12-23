@@ -8,6 +8,7 @@ from dataclasses import replace
 import acceptance_starts
 import pytest
 import test_global_game as fixture
+from acceptance_clock import AcceptanceClock
 from acceptance_navigation import route_to
 from loopback_client import integer, position
 from test_acceptance_reach_navigation import flat_scene
@@ -20,15 +21,19 @@ from pwm.game.global_shop import SILVER_COIN, wallet_balance
 PRIOR, STEP, NEXT = 2375, 2376, 2377
 
 
-@pytest.mark.parametrize(("count", "arrival"), [(1, False), (3, True)])
-def test_acceptance_areas_resume_after_restart(tmp_path, count, arrival):
+@pytest.mark.parametrize(("count", "arrival", "seconds"), [(1, False, 0), (3, True, 2)])
+def test_acceptance_areas_resume_after_restart(tmp_path, monkeypatch, count, arrival, seconds):
     """Keep a partial area checkpoint without granting rewards until child delivery.
 
     Args:
         tmp_path: Isolated world database spanning listener lifetimes.
+        monkeypatch: Select deterministic acceptance clock mode.
         count: Number of explicit targets in the client step.
         arrival: Whether the child leads to a private scene.
+        seconds: Configured duration for each action.
     """
+    monkeypatch.setenv("PWM_ACCEPTANCE_SOAK", "0")
+    clock = AcceptanceClock()
     case = fixture.GlobalGameTest()
     case.database = tmp_path / "area-acceptance.sqlite3"
     scene = replace(
@@ -37,7 +42,7 @@ def test_acceptance_areas_resume_after_restart(tmp_path, count, arrival):
     )
     giver = {"data_id": 602, "position": list(scene.spawn), "radius": 0.2}
     receiver = {"data_id": 603, "position": [3.75, 2.5, 0.25], "radius": 0.2}
-    areas = [{"position": [x, 2.5, 0.25], "radius": 0.2} for x in (1.25, 2.25, 3.25)[:count]]
+    areas = [{"position": [x, 2.5, 0.25], "radius": 0.2, "seconds": seconds} for x in (1.25, 2.25, 3.25)[:count]]
     quests = [
         {
             "scene_class": scene.class_id,
@@ -96,6 +101,7 @@ def test_acceptance_areas_resume_after_restart(tmp_path, count, arrival):
             assert wallet_balance(database, role, SILVER_COIN, 0) == silver
 
     with case.serve(scene, **options) as (web, game):
+        web.clock = clock
         with case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
             case.take(client, 10003)
             role = case.create(client, "AreaRoute")
@@ -109,13 +115,14 @@ def test_acceptance_areas_resume_after_restart(tmp_path, count, arrival):
             assert acceptance_starts.wait_for(client, 12550) == {1: PRIOR, 2: 1}
         state = ("local", role, scene.class_id, scene.spawn, PRIOR, "1:0")
         state = acceptance_starts.collect_area_prerequisite(
-            state, game.missions[NEXT], web, game, select_role, walk_area, max_new=1
+            state, game.missions[NEXT], web, game, clock, select_role, walk_area, max_new=1
         )
         verify({0})
         assert scene.reaches_objective(state[3], game.missions[NEXT].area_prerequisite.areas[0], inclusive=False)
     with case.serve(scene, **options) as (web, game):
+        web.clock = clock
         state = acceptance_starts.collect_area_prerequisite(
-            state, game.missions[NEXT], web, game, select_role, walk_area
+            state, game.missions[NEXT], web, game, clock, select_role, walk_area
         )
         verify(set(range(count)))
         assert scene.reaches_objective(state[3], game.missions[NEXT].area_prerequisite.areas[-1], inclusive=False)

@@ -466,3 +466,39 @@ def test_reviewed_dialogue_requires_matching_speaker_group_in_every_locale(revie
     set_field(path, 1003, "SpeakerID", 39)
     with pytest.raises(ValueError):
         game_options(world)
+
+
+@pytest.mark.parametrize("event", [True, False])
+@pytest.mark.parametrize("problem", ["none", "speaker", "fork"])
+def test_dialogue_family_requires_complete_contact_and_parent_evidence(reviewed_dialogue_world, event, problem):
+    """Select only fully evidenced conversations under the opted-in common family."""
+    world, _ = reviewed_dialogue_world
+    root = world.game_profession_cdn_root
+    for path in root.rglob("MisBase_JD.txt"):
+        if event:
+            set_field(path, MISSION, "MisType", 2)
+            set_field(path, MISSION, "EventTriggerID", MISSION)
+        if problem == "fork":
+            extend_fields(path, {"NextMisID1": -1})
+            set_field(path, PARENT, "NextMisID1", 855)
+        if problem == "speaker":
+            set_field(path.with_name("MisDialog_JD.txt"), 1003, "SpeakerID", 39)
+    catalog = read_mission_links(root)
+    rows = read_mission_server_rows(root)
+    triggers = localized_rows(root, "MisBase", {MISSION}, ("AutoAcceptTrigerType",))
+    placement = read_mission_contacts(root, {MISSION})
+    details = {MISSION: rows[MISSION] | placement[MISSION] | triggers[MISSION]}
+    policy = Admissions(dialogue_family=True)
+    route = resolve_routes(catalog, details, policy, {PARENT}, root=root, steps=rows, dialogues={MISSION})[MISSION]
+    if problem != "none":
+        assert not route.fields.get("dialogue_event") and not route.fields.get("reviewed_dialogue")
+        return
+    assert route.parents == (PARENT,) and not route.blocked
+    offer = infer_offer(
+        Goal(ids=[MISSION], kind="speak", pay="local"),
+        catalog[MISSION][2],
+        details[MISSION],
+        independent=False,
+        conditions=route.fields,
+    )
+    assert offer.dialogue_event if event else offer.reviewed_dialogue

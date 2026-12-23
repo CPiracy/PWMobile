@@ -16,6 +16,11 @@ travel_with_reporter = true
 # Check the actor, dialogue, scene and path again when loading the world.
 report_only_dialogues = true
 
+# Resolve unambiguous primary handoffs from the catalog. Require matching
+# speakers, contacts and effect-free dialogue before admitting a conversation.
+catalog_completion_family = true
+dialogue_family = true
+
 # Accept a manual report only with a verified access rule and a stationary
 # actor available throughout the handoff within the configured level cap.
 manual_report_types = [12]
@@ -274,23 +279,3 @@ self_event_missions = [672, 7501, 7517, 7529, 7564, 7602, 7624, 7630, 7652, 7659
 "2724" = [4, 6]
 "2963" = [4, 6]
 "7334" = [5, 6]
-
-# Require one direct primary successor and both the NPC and dialogue evidence.
-# A missing or changed edge cannot be replaced with a local prerequisite.
-[catalog_turn_in_triggers]
-1811 = 1807
-1841 = 5078
-1851 = 1847
-2386 = 2385
-3213 = 3247
-3230 = 2400
-3248 = 3226
-3267 = 3266
-3330 = 3311
-5021 = 5012
-7341 = 7350
-7344 = 1819
-7363 = 7359
-7705 = 7704
-7707 = 7706
-7709 = 7708

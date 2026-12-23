@@ -20,7 +20,14 @@ from pwm.config.mission_catalog import (
     profession_column,
 )
 from pwm.config.mission_choices import mounted_choice_routes
-from pwm.config.mission_dialogues import review_dialogue_events, review_manual_dialogues
+from pwm.config.mission_dialogues import (
+    additional_conversation_checks,
+    dialogue_event_npcs,
+    dialogue_line_speakers,
+    review_dialogue_events,
+    review_manual_dialogues,
+    reviewed_dialogue_npcs,
+)
 from pwm.config.mission_escorts import escort_routes
 from pwm.config.mission_pickups import PickupAction
 from pwm.config.mission_rules import (
@@ -76,6 +83,7 @@ class Admissions(Model):
     personal_level_reports: bool = False
     ground_stationary_letters: bool = False
     independent: DistinctMissionIds = Field(default_factory=list)
+    dialogue_family: bool = False
     dialogue_events: DistinctMissionIds = Field(default_factory=list)
     reviewed_dialogues: DistinctMissionIds = Field(default_factory=list)
     choices: DistinctMissionIds = Field(default_factory=list)
@@ -354,6 +362,7 @@ def resolve_routes(
     report_only_dialogues=frozenset(),
     access=None,
     personal_levels=frozenset(),
+    dialogues=frozenset(),
 ):
     """Add missing local constraints without overriding catalog conditions.
 
@@ -368,6 +377,7 @@ def resolve_routes(
         report_only_dialogues: Verified report contacts selected by the respective local family policy.
         access: Explicit author access conditions by decimal mission ID.
         personal_levels: Verified contact-free level reports selected by the local family policy.
+        dialogues: Pending authored speaking objectives eligible for common-family review.
 
     Returns:
         One route for every pending server mission.
@@ -452,6 +462,38 @@ def resolve_routes(
     ):
         raise ValueError("Reviewed dialogue approvals require exclusively selected pending mounted missions")
     reviewed_rejections = review_manual_dialogues(root, catalog, rows, reviewed_ids)
+    if policy.dialogue_family:
+        if root is None:
+            raise ValueError("Dialogue family requires mounted catalog evidence")
+        reserved = (
+            roots
+            | dialogue_ids
+            | reviewed_ids
+            | choice_ids
+            | chosen_successors.keys()
+            | approved_triggers.keys()
+            | set(map(int, policy.conditions.keys() | policy.practice.keys()))
+            | letters
+            | report_only_dialogues
+            | personal_levels
+        )
+        candidates = set(dialogues) & rows.keys() - reserved
+        direct = {
+            key
+            for key in candidates
+            if len(incoming[key]) == 1
+            and (parent := next(iter(incoming[key]))) != key
+            and not catalog[parent][0]
+            and catalog[parent][1] == {"NextMisID0": key}
+        }
+        event_contacts = {
+            key: npcs for key in direct if (npcs := dialogue_event_npcs(key, catalog[key], rows[key])) is not None
+        }
+        event_ok = event_contacts.keys() - review_dialogue_events(root, catalog, rows, event_contacts).keys()
+        event_ok -= additional_conversation_checks(root, catalog, {key: event_contacts[key] for key in event_ok}).keys()
+        dialogue_ids.update(dialogue_line_speakers(root, {key: event_contacts[key] for key in event_ok}))
+        ordinary = {key for key in direct if reviewed_dialogue_npcs(catalog[key], rows[key]) is not None}
+        reviewed_ids.update(ordinary - review_manual_dialogues(root, catalog, rows, ordinary).keys())
     story_ids = {int(key) for key, offer in policy.conditions.items() if offer.story_entry}
     if story_ids and root is None:
         raise ValueError("Story entries require mounted catalog evidence")

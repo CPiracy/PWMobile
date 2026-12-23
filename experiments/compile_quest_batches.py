@@ -898,6 +898,7 @@ def assemble(baseline, document, admissions, profiles, *, source_review=None, en
         report_only_dialogues=report_only,
         access=plan.access,
         personal_levels=personal_levels.keys(),
+        dialogues={key for key in pending if goals[key].kind == "speak"},
     )
     for key, reason in manual_report_rejections.items():
         if not dependencies[key].blocked:
@@ -971,9 +972,8 @@ def assemble(baseline, document, admissions, profiles, *, source_review=None, en
     actors = localized_rows(root, "NpcAttr", None, ("Level", "ForceId", "DialogRadius")) if candidates else {}
     dialogue_events = frozenset(
         key
-        for key in policy.dialogue_events
-        if key in candidates
-        and dependencies[key].fields.get("dialogue_event")
+        for key in candidates
+        if dependencies[key].fields.get("dialogue_event")
         and dependencies[key].fields.get("event_id") == key
         and not dependencies[key].blocked
     )
@@ -988,9 +988,7 @@ def assemble(baseline, document, admissions, profiles, *, source_review=None, en
         if dependencies[key].source == "catalog_turn_in_trigger" and not dependencies[key].blocked
     )
     reviewed_dialogues = frozenset(
-        key
-        for key in policy.reviewed_dialogues
-        if key in candidates and dependencies[key].fields.get("reviewed_dialogue") and not dependencies[key].blocked
+        key for key in candidates if dependencies[key].fields.get("reviewed_dialogue") and not dependencies[key].blocked
     )
     tables = MissionTables(
         catalog,

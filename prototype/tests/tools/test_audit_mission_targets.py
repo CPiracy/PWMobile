@@ -5,6 +5,60 @@ from audit_mission_targets import actor_evidence, quantity_evidence, slot_relati
 
 
 @pytest.mark.parametrize(
+    ("field", "value", "linked"),
+    [
+        ("scene_comparison", "exact", True),
+        ("scene_comparison", "mismatch", False),
+        ("copy_comparison", "missing", False),
+        ("mounted_copy_script_id", 45, False),
+        ("target_scene_relation", "entry_scene", False),
+        ("mounted_target", {"npc_id": 17}, False),
+    ],
+)
+def test_link_copies_across_owners_without_generating_a_second_offer(field, value, linked):
+    """Relate a client-only passage to its server continuation and the matching server encounter."""
+    from audit_mission_targets import shared_copy_targets
+
+    slot = {
+        "index": 0,
+        "mounted_target": {"npc_id": 44},
+        "mounted_copy_script_id": 9,
+        "scene_comparison": "exact",
+        "copy_comparison": "exact",
+        "target_scene_relation": "destination",
+        "destination_scene": 80,
+    }
+    server = {5: {"slots": [slot]}}
+    client = {2: {"slots": [slot | {"destination_scene": 81, field: value}]}}
+    actors = {44: {"comparison": "exact", "attributes": {"CombatNPC": 1}}}
+    graph = {
+        1: (False, {"NextMisID0": 2}, (2, 5)),
+        2: (True, {"NextMisID0": 3}, (2, 7)),
+        3: (False, {}, (2, 3)),
+        5: (False, {}, (2, 7)),
+    }
+    result = shared_copy_targets(server, client, actors, graph)
+    if not linked:
+        assert result == []
+        return
+    assert result == [
+        {
+            "actor_id": 44,
+            "copy_script_id": 9,
+            "members": [
+                {"step_id": 2, "scene_id": 81, "slot": 0, "server_id": 3},
+                {"step_id": 5, "scene_id": 80, "slot": 0, "server_id": 5},
+            ],
+        }
+    ]
+    graph[2][1]["NextMisID1"] = 5
+    assert shared_copy_targets(server, client, actors, graph) == []
+    graph[2][1].pop("NextMisID1")
+    actors[44]["comparison"] = "mismatch"
+    assert shared_copy_targets(server, client, actors, graph) == []
+
+
+@pytest.mark.parametrize(
     ("typed", "mounted", "expected"),
     [
         ([81, None, 82], [81, -1, 82], "exact"),

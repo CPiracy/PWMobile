@@ -14,7 +14,7 @@ from audit_mission_limits import compare_base, load_tables, mounted_rows, table_
 from quest_batch_report import read_package
 from quest_dialogue_contacts import _read_partitioned
 
-from pwm.config.mission_catalog import localized_rows, progress_counts, read_mission_links
+from pwm.config.mission_catalog import localized_rows, predecessor_links, progress_counts, read_mission_links
 from pwm.config.mission_destinations import mounted_ground
 from pwm.config.open_defeats import CONDITIONS, CONTACTS, NPC_FIELDS, SCENE_FIELDS
 from pwm.config.starter_missions import grounded_objective
@@ -734,17 +734,68 @@ def indexed_evidence(root, schema, points, tables, check_ground):
     }
 
 
+def shared_copy_targets(server, client, actors, graph):
+    """Group verified destination hints without claiming a spawn or a server reward.
+
+    Args:
+        server: Numeric server mission reviews.
+        client: Separate reviews of client-only visits to instances.
+        actors: Combat actor evidence from the matching resource build.
+        graph: Mounted transition columns and client ownership by mission.
+
+    Returns:
+        Copy callback and combat actor pairs spanning multiple server missions.
+        A client step must have an unambiguous ordinary server continuation.
+    """
+    incoming = predecessor_links(graph, graph.keys())
+    groups = defaultdict(list)
+    for key, row in sorted((server | client).items()):
+        local, edges, _ = graph[key]
+        if local != (key in client):
+            raise ValueError(f"Inconsistent copy ownership for {key}")
+        owner = key
+        if local:
+            owner = edges.get("NextMisID0")
+            if len(edges) != 1 or owner not in graph or graph[owner][0] or incoming.get(owner) != {key: ["NextMisID0"]}:
+                continue
+        for slot in row.get("slots", []):
+            if (
+                slot.get("target_scene_relation") != "destination"
+                or slot.get("scene_comparison") != "exact"
+                or slot.get("copy_comparison") != "exact"
+            ):
+                continue
+            script = slot["mounted_copy_script_id"]
+            npc = slot["mounted_target"]["npc_id"]
+            actor = actors.get(npc, {})
+            if (
+                not script
+                or script < 1
+                or actor.get("comparison") != "exact"
+                or actor["attributes"].get("CombatNPC") != 1
+            ):
+                continue
+            groups[npc, script].append(
+                dict(step_id=key, scene_id=slot["destination_scene"], slot=slot["index"], server_id=owner)
+            )
+    return [
+        dict(actor_id=npc, copy_script_id=script, members=members)
+        for (npc, script), members in sorted(groups.items())
+        if len({member["server_id"] for member in members}) > 1
+    ]
+
+
 def review_missions(ids, exact, points, conflicts, counts, package, tables, indices, geometry):
-    """Create independent numeric findings for pending and previously configured missions."""
+    """Review numeric targets for an authored package or a separate set of client copy steps."""
     records = {}
     for key in sorted(ids):
-        goal = package.goals[key]
-        pending = package.pending.get(key)
+        goal = package.goals[key] if package is not None else None
+        pending = package.pending.get(key) if package is not None else None
         record = {
             "mission_id": key,
-            "goal": goal.kind,
+            "goal": goal.kind if goal else None,
             "base_reference": exact[key],
-            "package_status": "pending" if key in package.pending else "configured",
+            "package_status": "client_only" if package is None else "pending" if pending is not None else "configured",
         }
         records[key] = record
         if pending is not None:
@@ -774,6 +825,8 @@ def review_missions(ids, exact, points, conflicts, counts, package, tables, indi
         controls = point["controls"]
         record["event"] = event_evidence(controls["EventTriggerID"], tables)
         if logic in DIRECT:
+            if goal is None:
+                raise ValueError(f"Expected a client copy step for {key}")
             record.update(
                 review_direct(base, point | {"contacts": contacts}, counts.get(key), goal.counts, tables, indices)
             )
@@ -790,7 +843,7 @@ def review_missions(ids, exact, points, conflicts, counts, package, tables, indi
                 controls=controls,
                 contacts=contacts,
                 display_counts=counts.get(key),
-                authored_counts=goal.counts,
+                authored_counts=goal.counts if goal else None,
                 slots=[
                     review_copy_slot(
                         index,
@@ -888,9 +941,10 @@ def audit(apk, schema, root, baseline, package_dir, *, check_ground=False):
         raise ValueError("Package coverage differs from baseline")
     decoded = load_tables(apk, schema, TABLES)
     tables = {name: rows for name, (rows, _) in decoded.items()}
-    mounted = mounted_rows(root, schema, ids)
     graph = read_mission_links(root)
-    exact = {key: checked_reference(key, tables["MisBase"], mounted, graph) for key in ids}
+    clients = {key for key, (client, _, pair) in graph.items() if client and pair[1] in COPY}
+    mounted = mounted_rows(root, schema, ids | clients)
+    exact = {key: checked_reference(key, tables["MisBase"], mounted, graph) for key in ids | clients}
     selected = {
         key
         for key in ids
@@ -898,7 +952,7 @@ def audit(apk, schema, root, baseline, package_dir, *, check_ground=False):
     }
     resolved = {
         key
-        for key in selected
+        for key in selected | clients
         if exact[key]["comparison"] == "exact" and tables["MisBase"][key]["m_LogicType"] in DIRECT | COPY
     }
     points, conflicts = mission_points(root, resolved)
@@ -906,6 +960,7 @@ def audit(apk, schema, root, baseline, package_dir, *, check_ground=False):
     counts = progress_counts(root, resolved)
     geometry = json.loads((package_dir / "batch.json").read_text()).get("open_defeats", {})
     records = review_missions(selected, exact, points, conflicts, counts, package, tables, indices, geometry)
+    client_copies = review_missions(clients, exact, points, conflicts, counts, None, tables, indices, {})
     entity_summary = {
         name: Counter(row["comparison"] for row in indices[name].values()) for name in ("actors", "scenes", "copies")
     }
@@ -919,6 +974,8 @@ def audit(apk, schema, root, baseline, package_dir, *, check_ground=False):
         "configured": summarize(package.active, exact, records),
         "pending": summarize(package.remaining, exact, records),
         "missions": records,
+        "client_copies": client_copies,
+        "shared_copy_targets": shared_copy_targets(records, client_copies, indices["actors"], graph),
         **indices,
     }
 

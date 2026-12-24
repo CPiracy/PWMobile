@@ -1,0 +1,149 @@
+"""Attach an authored dialogue pack to a new copy of a world launch profile."""
+
+import argparse
+import json
+import os
+import tomllib
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+import tomlkit
+from acceptance_navigation import route_to
+from pwm.config.documents import ConfigFiles
+from pwm.config.scenario import resolve_scenario
+from pwm.config.world import game_options, parse_options, read_quest_profile
+from pwm.game.global_missions import MissionArea, parse_missions
+
+
+def load_profile(config):
+    """Resolve launch options and terrain without opening the configured database."""
+    settings = resolve_scenario(ConfigFiles.load(config))
+    _, launch = parse_options(
+        [],
+        database=Path("unused.db"),
+        api_port=0,
+        game_port=0,
+        allow_registration=False,
+        require_game=True,
+        scenario=settings,
+    )
+    scene, options = game_options(launch)
+    return settings, scene, options
+
+
+def toml_values(value):
+    """Preserve explicit nulls from legacy JSON rules using the server's TOML marker."""
+    if value is None:
+        return {"json_null": True}
+    if isinstance(value, dict):
+        return {key: toml_values(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [toml_values(item) for item in value]
+    return value
+
+
+def contact_point(scene, start, contact, radius):
+    """Return a walkable point where this actor can be interacted with."""
+    area = MissionArea(contact.position, radius)
+    steps = route_to(scene, start, area, dry_only=True)
+    return steps[-1] if steps else start
+
+
+def build_dialogues(policy, scene):
+    """Build authored quest chains and verify walking approaches between their contacts."""
+    actors = {npc.server_id: npc for npc in scene.npcs}
+    contacts = {name: actors[server_id] for name, server_id in policy["contacts"].items()}
+    size, radius = policy["maximum_route_length"], policy["radius"]
+    if type(size) is not int or size < 1:
+        raise ValueError("maximum_route_length must be a positive integer")
+    missions = []
+    for route in policy["routes"].values():
+        giver, recipient = (contacts[route[key]] for key in ("giver", "recipient"))
+        if giver.data_id == recipient.data_id:
+            raise ValueError("Dialogue routes require two distinct actor data IDs")
+        start = contact_point(scene, scene.spawn, giver, radius)
+        end = contact_point(scene, start, recipient, radius)
+        contact_point(scene, end, giver, radius)
+        quest_ids = route["missions"]
+        for index, mission_id in enumerate(quest_ids):
+            missions.append(
+                {
+                    "mission_id": mission_id,
+                    "scene_class": scene.class_id,
+                    "npc": {"data_id": giver.data_id, "position": list(giver.position), "radius": radius},
+                    "turn_in_npc": {
+                        "data_id": recipient.data_id,
+                        "position": list(recipient.position),
+                        "radius": radius,
+                    },
+                    "action": {"speak": True},
+                    "prerequisite_id": quest_ids[index - 1] if index % size else None,
+                    "experience": route["experience"],
+                    "silver": route["silver"],
+                }
+            )
+    ids = {row["mission_id"] for row in missions}
+    if len(missions) != len(ids) or len(ids) != policy["mission_count"] or parse_missions(missions).keys() != ids:
+        raise ValueError("Dialogue pack contains missing, duplicate or invalid missions")
+    return missions, ids
+
+
+def attach_dialogues(config, policy, output):
+    """Write the merged profile only after proving that it preserves all prior runtime quests."""
+    owner, *extras = config
+    quest_field = ("scenario", "profiles", "quest")
+    if output in config or output.parent != owner.parent:
+        raise ValueError("Output must be a new profile beside the original quest owner")
+    if output.exists():
+        raise FileExistsError(output)
+    if ConfigFiles.load(config).owners.get(quest_field) != owner:
+        raise ValueError("Pass the config that defines scenario.profiles.quest first")
+    settings, primary, options = load_profile(config)
+    before = parse_missions(options["quest"])
+    scene = next(
+        (scene for scene in (primary, *options["extra_scenes"]) if scene.class_id == policy["scene_class"]), None
+    )
+    if scene is None:
+        raise ValueError(f"Dialogue scene {policy['scene_class']} is not loaded")
+    rows, ids = build_dialogues(policy, scene)
+    if overlap := before.keys() & ids:
+        raise ValueError(f"Dialogue missions already present in the base profile: {sorted(overlap)}")
+    base = read_quest_profile(settings["game_quest"])
+    base = base if isinstance(base, list) else [base]
+    document = tomlkit.parse(owner.read_text(encoding="utf-8-sig"))
+    document["scenario"]["profiles"]["quest"] = toml_values([*base, *rows])
+    document.add(tomlkit.comment("Includes the authored dialogue pack. Rewards are test values."))
+    text = tomlkit.dumps(document)
+
+    with NamedTemporaryFile(dir=output.parent, suffix=".toml", delete=False) as stream:
+        staging = Path(stream.name)
+        stream.write(text.encode("utf-8"))
+    try:
+        _, _, combined = load_profile([staging, *extras])
+        after = parse_missions(combined["quest"])
+        if after.keys() != before.keys() | ids or any(after[key] != value for key, value in before.items()):
+            raise ValueError("The merged profile changed an existing mission or omitted an authored mission")
+        if os.name == "nt":
+            staging.rename(output)
+        else:
+            output.hardlink_to(staging)
+    finally:
+        staging.unlink(missing_ok=True)
+    return {"base": len(before), "added": len(ids), "loaded": len(after), "scene": scene.class_id}
+
+
+def main():
+    """Compile an authored dialogue pack using the operator's mounted profiles."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", action="append", type=Path, required=True)
+    parser.add_argument("--pack", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    with args.pack.open("rb") as stream:
+        policy = tomllib.load(stream)
+    report = attach_dialogues([path.resolve() for path in args.config], policy, args.output.resolve())
+    print(json.dumps(report))
+
+
+if __name__ == "__main__":
+    main()

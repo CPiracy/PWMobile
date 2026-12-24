@@ -1,0 +1,244 @@
+# Authored station chains and a reading follow-up. Payments use the existing world wallet.
+mission_count = 24
+
+[[chains]]
+scene_class = 11
+contact = 2005657
+contact_radius = 0.8
+
+[[chains.steps]]
+mission_id = 2350
+experience = 1
+silver = 1
+
+[chains.steps.action]
+countdown_seconds = 6
+
+[[chains.steps]]
+mission_id = 2725
+experience = 1
+silver = 1
+
+[chains.steps.action]
+countdown_seconds = 6
+
+[[chains.steps]]
+mission_id = 3262
+experience = 1
+silver = 1
+
+[chains.steps.action]
+countdown_seconds = 6
+
+[[chains.steps]]
+mission_id = 4295
+experience = 1
+silver = 1
+
+[chains.steps.action]
+countdown_seconds = 6
+
+[[chains.steps]]
+mission_id = 4298
+experience = 1
+silver = 1
+
+[chains.steps.action]
+countdown_seconds = 6
+
+[[chains.steps]]
+mission_id = 4314
+experience = 1
+silver = 1
+
+[chains.steps.action]
+countdown_seconds = 6
+
+[[chains.steps]]
+mission_id = 4403
+experience = 1
+silver = 1
+
+[chains.steps.action]
+countdown_seconds = 6
+
+[[chains.steps]]
+mission_id = 4404
+experience = 1
+silver = 1
+
+[chains.steps.action]
+countdown_seconds = 6
+
+[[chains.steps]]
+mission_id = 4754
+experience = 1
+silver = 1
+
+[chains.steps.action]
+countdown_seconds = 6
+
+[[chains.steps]]
+mission_id = 4868
+experience = 1
+silver = 1
+
+[chains.steps.action]
+countdown_seconds = 6
+
+[[chains]]
+scene_class = 11
+contact = 2005657
+contact_radius = 0.8
+
+[[chains.steps]]
+mission_id = 969
+experience = 3
+silver = 0
+
+[chains.steps.action]
+pay_silver = 300
+
+[[chains.steps]]
+mission_id = 971
+experience = 3
+silver = 0
+
+[chains.steps.action]
+pay_silver = 300
+
+[[chains.steps]]
+mission_id = 2338
+experience = 3
+silver = 0
+
+[chains.steps.action]
+pay_silver = 30000
+
+[[chains.steps]]
+mission_id = 2733
+experience = 3
+silver = 0
+
+[chains.steps.action]
+pay_silver = 100000
+
+[[chains.steps]]
+mission_id = 2848
+experience = 3
+silver = 0
+
+[chains.steps.action]
+pay_silver = 500
+
+[[chains.steps]]
+mission_id = 3260
+experience = 3
+silver = 0
+
+[chains.steps.action]
+pay_silver = 10000
+
+[[chains.steps]]
+mission_id = 5005
+experience = 3
+silver = 0
+
+[chains.steps.action]
+pay_silver = 300
+
+[[chains]]
+scene_class = 11
+contact = 2005657
+contact_radius = 0.8
+
+[[chains.steps]]
+mission_id = 4265
+experience = 1
+silver = 1
+
+[chains.steps.action]
+position = [107.63999938964844, 299.4800109863281, 72.13999938964844]
+radius = 0.5
+requires_interaction = true
+
+[[chains]]
+scene_class = 11
+contact = 2005657
+contact_radius = 0.8
+
+[[chains.steps]]
+mission_id = 2502
+experience = 3
+silver = 5
+
+[chains.steps.action]
+position = [112.86000061035156, 299.6700134277344, 79.91999816894531]
+radius = 0.5
+requires_interaction = true
+
+[[chains]]
+scene_class = 11
+contact = 2005657
+contact_radius = 0.8
+
+[[chains.steps]]
+mission_id = 4450
+experience = 3
+silver = 5
+
+[chains.steps.action]
+position = [128.4199981689453, 299.6300048828125, 79.91999816894531]
+radius = 0.5
+requires_interaction = true
+
+[[chains]]
+scene_class = 11
+contact = 2005657
+contact_radius = 0.8
+
+[[chains.steps]]
+mission_id = 4539
+experience = 3
+silver = 5
+
+[chains.steps.action]
+position = [129.8300018310547, 299.7699890136719, 81.33000183105469]
+radius = 0.5
+requires_interaction = true
+
+[[chains]]
+scene_class = 11
+contact = 2005657
+contact_radius = 0.8
+
+[[chains.steps]]
+mission_id = 4543
+experience = 3
+silver = 5
+
+[chains.steps.action]
+position = [131.63999938964844, 301.0799865722656, 72.13999938964844]
+radius = 0.5
+requires_interaction = true
+
+[[chains]]
+scene_class = 11
+contact = 2005657
+contact_radius = 0.8
+
+[[chains.steps]]
+mission_id = 4884
+experience = 3
+silver = 5
+
+[chains.steps.action]
+position = [133.63999938964844, 301.1700134277344, 72.13999938964844]
+radius = 0.5
+requires_interaction = true
+
+[[readings]]
+station_id = 4450
+mission_id = 2530
+experience = 1
+silver = 1

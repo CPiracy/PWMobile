@@ -1,0 +1,26 @@
+# Authored solo trials share the mounted room and unlock after turn-in.
+source_class = 11
+copy_class = 188
+contact = 2005657
+contact_radius = 0.8
+actor_base = 51900000
+opponent_data_id = 6003
+opponent_hp = 25
+
+[[trials]]
+id = 7329
+experience = 12
+silver = 18
+
+[[trials]]
+id = 7330
+experience = 12
+silver = 18
+
+# The finale requires both distinct opponents to be defeated.
+[[trials]]
+id = 2111
+opponents = [6003, 6005]
+opponent_hp = 40
+experience = 16
+silver = 24

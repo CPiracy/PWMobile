@@ -1,0 +1,346 @@
+"""Attach authored personal encounters using the native quest and combat profiles."""
+
+import argparse
+import json
+import os
+import tomllib
+from collections import defaultdict
+from contextlib import contextmanager
+from dataclasses import asdict
+from math import dist, hypot
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+import tomlkit
+from acceptance_navigation import cache_route_searches, dry_step, route_to
+from attach_quest_dialogues import attach_quests, contact_point, load_profile
+from pwm.config.documents import ConfigFiles
+from pwm.game.global_game import SceneNpc
+from pwm.game.global_missions import MissionArea, parse_missions
+from pwm.game.navigation import wire_height
+
+COMBAT_OWNER = ("scenario", "profiles", "combat", "targets")
+CONTACT_RADIUS = 0.8
+
+
+def build_encounters(policy, scenes):
+    """Produce quests, personal actors and combat rules for verified dry encounter sites."""
+    missions, targets, bindings = [], [], []
+    actors = defaultdict(list)
+    slots = policy["slots_per_mission"]
+    positions = {scene.class_id: {actor.position for actor in scene.npcs} for scene in scenes.values()}
+    occupied = {actor.server_id for scene in scenes.values() for actor in scene.npcs}
+    radius = policy["spawn_radius"]
+    spacing = policy["spawn_spacing"]
+    width = int(radius / spacing)
+    offsets = sorted(
+        (
+            (x * spacing, z * spacing)
+            for x in range(-width, width + 1)
+            for z in range(-width, width + 1)
+            if hypot(x, z) * spacing <= radius
+        ),
+        key=lambda pair: (hypot(*pair), pair),
+    )
+    with cache_route_searches():
+        for row in policy["encounters"]:
+            mid = row["mission_id"]
+            scene = scenes[row["scene_class"]]
+            if not scene.supports_public_return or not scene.require_ground_contact or scene.move_speed is None:
+                raise ValueError(f"Mission {mid} requires a public ground scene")
+            giver = next(npc for npc in scene.npcs if npc.server_id == row["contact"])
+            count = row["count"]
+            if not 1 <= count <= slots:
+                raise ValueError(f"Mission {mid} exceeds its allocation of personal opponents")
+            start = contact_point(scene, scene.spawn, giver, CONTACT_RADIUS)
+            anchor = tuple(row["anchor"])
+            area = MissionArea(anchor, 0.6)
+            path = route_to(scene, start, area, require_step=True, dry_only=True)
+            contact_point(scene, path[-1], giver, CONTACT_RADIUS)
+            x, y, z = anchor
+            data_id = row["opponent"]
+            encounter = []
+            for dx, dz in offsets:
+                try:
+                    point = scene.ground.resolve_entry((x + dx, y, z + dz))
+                except ValueError:
+                    continue
+                if point in positions[scene.class_id] or not dry_step(scene, path[-1], point):
+                    continue
+                server_id = policy["actor_base"] + mid * slots + len(encounter)
+                if server_id in occupied:
+                    raise ValueError(f"Personal opponent ID collision for mission {mid}")
+                occupied.add(server_id)
+                positions[scene.class_id].add(point)
+                encounter.append(SceneNpc(server_id, data_id, point, policy["opponent_level"], 2))
+                if len(encounter) == count:
+                    break
+            if len(encounter) != count:
+                raise ValueError(f"Mission {mid} cannot fit {count} distinct accessible opponents")
+            actors[scene.class_id].extend(encounter)
+            targets.extend(
+                dict(
+                    scene_class=scene.class_id,
+                    server_id=actor.server_id,
+                    hp=policy["opponent_hp"],
+                    requires_mission=mid,
+                    experience=0,
+                )
+                for actor in encounter
+            )
+            contact = {"data_id": giver.data_id, "position": list(giver.position), "radius": CONTACT_RADIUS}
+            missions.append(
+                {
+                    "mission_id": mid,
+                    "scene_class": scene.class_id,
+                    "npc": contact,
+                    "turn_in_npc": contact,
+                    "prerequisite_id": None,
+                    "experience": row["experience"],
+                    "silver": row["silver"],
+                    "action": {
+                        "loot": {"npc_data_id": data_id, "count": count, "per_defeat": 1, "personal_targets": True}
+                    },
+                }
+            )
+            bindings.append(
+                dict(
+                    mission_id=mid,
+                    scene_class=scene.class_id,
+                    giver_server_id=giver.server_id,
+                    target_ids=[actor.server_id for actor in encounter],
+                )
+            )
+    if len(missions) != policy["mission_count"] or len({row["mission_id"] for row in missions}) != len(missions):
+        raise ValueError("Defeat pack does not match the declared scope")
+    return missions, actors, targets, bindings
+
+
+def build_trials(policy, scenes, prior_missions):
+    """Build a sequence of authored clears in an existing unscripted room.
+
+    Requiring the previous turn-in keeps two target sets from being active together.
+
+    Args:
+        policy: Source contact, room, target settings, and ordered trials.
+        scenes: Mounted scenes keyed by their class IDs.
+        prior_missions: Installed mission rules used to check the room contract.
+
+    Returns:
+        Native quests, room actors, and quest-gated combat targets.
+
+    Raises:
+        ValueError: The room contract or its dry combat space cannot support the trials.
+    """
+    source, room = (scenes[policy[key]] for key in ("source_class", "copy_class"))
+    resident = [
+        quest.copy_scene
+        for quest in prior_missions.values()
+        if quest.copy_scene and quest.copy_scene.scene_class == room.class_id
+    ]
+    if (
+        not source.start_professions
+        or not source.supports_public_return
+        or not resident
+        or any(copy.events for copy in resident)
+        or room.arrival_only
+        or room.requires_solo_admission
+        or room.exit_to != source.class_id
+        or room.ground is None
+    ):
+        raise ValueError("Trials require an unscripted mounted room returning to the public starting scene")
+    giver = next((npc for npc in source.npcs if npc.server_id == policy["contact"]), None)
+    if giver is None:
+        raise ValueError("Trials require a mounted public contact")
+    radius = policy["contact_radius"]
+    contact_point(source, source.spawn, giver, radius)
+    contact = {"data_id": giver.data_id, "position": list(giver.position), "radius": radius}
+    points = trial_points(room, 2 * len(policy["trials"]))
+    occupied_ids = {npc.server_id for scene in scenes.values() for npc in scene.npcs}
+    missions, actors, targets = [], [], []
+    previous = None
+    for trial in policy["trials"]:
+        mid = trial["id"]
+        ids = [policy["actor_base"] + 2 * mid + offset for offset in range(2)]
+        if occupied_ids.intersection(ids):
+            raise ValueError(f"Trial {mid} overlaps a mounted combat actor")
+        occupied_ids.update(ids)
+        opponents = trial.get("opponents", [policy["opponent_data_id"]] * len(ids))
+        for server_id, data_id in zip(ids, opponents, strict=True):
+            actors.append(SceneNpc(server_id, data_id, next(points), 1, 2))
+            targets.append(
+                {
+                    "scene_class": room.class_id,
+                    "server_id": server_id,
+                    "hp": trial.get("opponent_hp", policy["opponent_hp"]),
+                    "requires_mission": mid,
+                }
+            )
+        missions.append(
+            {
+                "mission_id": mid,
+                "scene_class": source.class_id,
+                "prerequisite_id": previous,
+                "npc": contact,
+                "turn_in_npc": contact,
+                "action": {
+                    "copy_scene": {
+                        "scene_class": room.class_id,
+                        "min_level": 1,
+                        "professions": list(source.start_professions),
+                        "excluded_missions": [],
+                        "defeat_targets": ids,
+                    }
+                },
+                "experience": trial["experience"],
+                "silver": trial["silver"],
+            }
+        )
+        previous = mid
+    return missions, {room.class_id: actors}, targets
+
+
+def trial_points(room, count):
+    """Find separate, reachable positions for the authored trial opponents.
+
+    Args:
+        room: Mounted combat room with a ground profile.
+        count: Required number of distinct positions.
+
+    Returns:
+        An iterator over the checked positions around the entry.
+
+    Raises:
+        ValueError: The fixed offsets cannot fit all opponents.
+    """
+    x, y, z = room.spawn
+    occupied = [room.spawn, *(npc.position for npc in room.npcs)]
+    points = []
+    for distance in (2.5, 3.5, 4.5):
+        for dx, dz in ((distance, 0), (0, distance), (-distance, 0), (0, -distance)):
+            try:
+                point = tuple(map(wire_height, room.ground.resolve_entry((x + dx, y, z + dz), recovery=True)))
+                if not room.accepts_saved_position(point, room.ground_profile):
+                    continue
+                if any(dist(point, other) < 1 for other in (*occupied, *points)):
+                    continue
+                route_to(room, room.spawn, MissionArea(point, 0.6), dry_only=True)
+            except (AssertionError, ValueError):
+                continue
+            points.append(point)
+            if len(points) == count:
+                return iter(points)
+    raise ValueError("Not enough separate dry combat positions in the mounted room")
+
+
+def append_scene_actors(doc, actors):
+    """Write new actor definitions only into existing inline scene profiles."""
+    profiles = doc["scenario"]["profiles"]
+    entries = [profiles["scene"], *profiles.get("extra_scene", [])]
+    for entry in entries:
+        if isinstance(entry, dict) and (additions := actors.pop(entry["class_id"], [])):
+            payload = list(entry.get("npcs", []))
+            payload.extend(asdict(actor) | {"position": list(actor.position)} for actor in additions)
+            entry["npcs"] = [{key: value for key, value in actor.items() if value is not None} for actor in payload]
+    if actors:
+        raise ValueError(f"No inline world profile for combat scenes {sorted(actors)}")
+
+
+@contextmanager
+def staged_toml(path, content):
+    """Stage a temporary TOML beside its input and remove any unused copy on exit."""
+    with NamedTemporaryFile(dir=path.parent, suffix=".toml", delete=False) as stream:
+        staging = Path(stream.name)
+        stream.write(tomlkit.dumps(content).encode("utf-8"))
+    try:
+        yield staging
+    finally:
+        staging.unlink(missing_ok=True)
+
+
+def attach_defeats(config, policy, output, combat_output, trials=None):
+    """Create a validated map and combat pair without modifying either base profile."""
+    owner = config[0]
+    combat_owner = ConfigFiles.load(config).owners[COMBAT_OWNER]
+    output_parent, combat_parent = output.parent, combat_output.parent
+    if output in config or combat_output in config or output == combat_output:
+        raise ValueError("Both output files must be distinct from the original profiles")
+    if (output_parent, combat_parent) != (owner.parent, combat_owner.parent) or combat_owner == owner:
+        raise ValueError("Output files must be beside their distinct map and combat owners")
+    for path in (output, combat_output):
+        if path.exists():
+            raise FileExistsError(path)
+    _, primary, options = load_profile(config)
+    base = parse_missions(options["quest"])
+    scenes = {scene.class_id: scene for scene in (primary, *options["extra_scenes"])}
+    rows, actors, targets, bindings = build_encounters(policy, scenes)
+    if trials is not None:
+        trial_rows, trial_actors, trial_targets = build_trials(trials, scenes, base)
+        if actors.keys() & trial_actors.keys():
+            raise ValueError("Trial rooms must be separate from public encounter scenes")
+        rows.extend(trial_rows)
+        actors.update(trial_actors)
+        targets.extend(trial_targets)
+    world = tomlkit.parse(owner.read_text(encoding="utf-8-sig"))
+    combat = tomlkit.parse(combat_owner.read_text(encoding="utf-8-sig"))
+    append_scene_actors(world, actors)
+    combat["scenario"]["profiles"]["combat"]["targets"].extend(targets)
+    with staged_toml(owner, world) as map_input, staged_toml(combat_owner, combat) as combat_input:
+        if os.name == "nt":
+            combat_input.rename(combat_output)
+        else:
+            combat_output.hardlink_to(combat_input)
+        try:
+            mapped = {owner: map_input, combat_owner: combat_output}
+            edited = [mapped.get(path, path) for path in config]
+            _, _, original = load_profile(edited)
+            if parse_missions(original["quest"]) != base:
+                raise ValueError("Adding personal combat actors changed an existing quest rule")
+
+            def build(_):
+                """Use the authored rows already checked against the world terrain."""
+                return rows
+
+            report = attach_quests(edited, output, build, "Includes the authored personal combat pack.")
+        except BaseException:
+            if not output.exists():
+                combat_output.unlink()
+            raise
+    return report | {"opponents": len(targets)}, bindings
+
+
+def main():
+    """Compile a checked combat pack in the operator's mounted world."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", action="append", type=Path, required=True)
+    parser.add_argument("--pack", type=Path, required=True)
+    parser.add_argument("--trials", type=Path)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--combat-output", type=Path, required=True)
+    parser.add_argument("--bindings", type=Path)
+    args = parser.parse_args()
+    config = [path.resolve() for path in args.config]
+    output, combat_output = args.output.resolve(), args.combat_output.resolve()
+    path = args.bindings.resolve() if args.bindings is not None else None
+    inputs = {*config, args.pack.resolve()}
+    if args.trials is not None:
+        inputs.add(args.trials.resolve())
+    if {output, combat_output} & inputs:
+        parser.error("Output files must be distinct from the original profiles and packs")
+    if path is not None and (path in {*inputs, output, combat_output} or path.exists()):
+        parser.error("--bindings must be a new file distinct from the pack and launch profiles")
+    if path is not None and not path.parent.is_dir():
+        parser.error("--bindings requires an existing parent directory")
+    with args.pack.open("rb") as stream:
+        policy = tomllib.load(stream)
+    trials = tomllib.loads(args.trials.read_text(encoding="utf-8")) if args.trials else None
+    report, bindings = attach_defeats(config, policy, output, combat_output, trials)
+    if path is not None:
+        with path.open("x", encoding="utf-8") as stream:
+            json.dump(bindings, stream, indent=2)
+            stream.write("\n")
+    print(json.dumps(report))
+
+
+if __name__ == "__main__":
+    main()

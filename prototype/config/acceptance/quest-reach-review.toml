@@ -1,0 +1,12 @@
+# Reviewed movement candidates that still need a separate completion rule.
+# IDs identify technical records in the local catalog. Section names describe the missing behavior.
+[pending]
+escort = [656, 2179, 2419, 2420, 2421, 2422, 2489, 2557, 4106, 4251, 4257, 4292, 4423, 4452, 4606, 4674, 4675, 4681, 4688, 4689, 4695, 4778, 4972]
+combat = [654, 2331, 2532, 3493, 4702, 4719, 4737]
+interaction = [2496, 4558, 4658]
+read = [4118]
+ambiguous = [4950]
+insufficient_movement_evidence = [808, 2738]
+
+# 808 has a movement cue and also requires a script and event trigger.
+# 2738 has an admission contact and lacks a verified completion cue.

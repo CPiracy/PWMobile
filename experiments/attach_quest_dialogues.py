@@ -88,8 +88,22 @@ def build_dialogues(policy, scene):
     return missions, ids
 
 
-def attach_dialogues(config, policy, output):
-    """Write the merged profile only after proving that it preserves all prior runtime quests."""
+def attach_quests(config, output, build_pack, comment):
+    """Write a new launch profile only if its quest rules load unchanged.
+
+    Args:
+        config: Launch documents, beginning with the owner of the authored quest list.
+        output: New launch document beside the quest owner.
+        build_pack: Callable that receives loaded scenes by class and returns quest rows.
+        comment: Source comment identifying the authored addition.
+
+    Returns:
+        Counts of original, added, and loaded missions.
+
+    Raises:
+        FileExistsError: The destination profile is already present.
+        ValueError: The launch paths, quest identities, or resulting rules disagree.
+    """
     owner, *extras = config
     quest_field = ("scenario", "profiles", "quest")
     if output in config or output.parent != owner.parent:
@@ -100,19 +114,18 @@ def attach_dialogues(config, policy, output):
         raise ValueError("Pass the config that defines scenario.profiles.quest first")
     settings, primary, options = load_profile(config)
     before = parse_missions(options["quest"])
-    scene = next(
-        (scene for scene in (primary, *options["extra_scenes"]) if scene.class_id == policy["scene_class"]), None
-    )
-    if scene is None:
-        raise ValueError(f"Dialogue scene {policy['scene_class']} is not loaded")
-    rows, ids = build_dialogues(policy, scene)
+    rows = build_pack({scene.class_id: scene for scene in (primary, *options["extra_scenes"])})
+    ids = {row["mission_id"] for row in rows}
+    parsed = parse_missions(rows)
+    if not ids or len(ids) != len(rows) or parsed.keys() != ids:
+        raise ValueError("Quest pack contains missing, duplicate or invalid missions")
     if overlap := before.keys() & ids:
-        raise ValueError(f"Dialogue missions already present in the base profile: {sorted(overlap)}")
+        raise ValueError(f"Quest pack missions already present in the base profile: {sorted(overlap)}")
     base = read_quest_profile(settings["game_quest"])
     base = base if isinstance(base, list) else [base]
     document = tomlkit.parse(owner.read_text(encoding="utf-8-sig"))
     document["scenario"]["profiles"]["quest"] = toml_values([*base, *rows])
-    document.add(tomlkit.comment("Includes the authored dialogue pack. Rewards are test values."))
+    document.add(tomlkit.comment(comment))
     text = tomlkit.dumps(document)
 
     with NamedTemporaryFile(dir=output.parent, suffix=".toml", delete=False) as stream:
@@ -121,15 +134,39 @@ def attach_dialogues(config, policy, output):
     try:
         _, _, combined = load_profile([staging, *extras])
         after = parse_missions(combined["quest"])
-        if after.keys() != before.keys() | ids or any(after[key] != value for key, value in before.items()):
-            raise ValueError("The merged profile changed an existing mission or omitted an authored mission")
+        if after != (before | parsed):
+            raise ValueError("The merged profile changed or omitted a quest rule")
         if os.name == "nt":
             staging.rename(output)
         else:
             output.hardlink_to(staging)
     finally:
         staging.unlink(missing_ok=True)
-    return {"base": len(before), "added": len(ids), "loaded": len(after), "scene": scene.class_id}
+    return {"base": len(before), "added": len(ids), "loaded": len(after)}
+
+
+def attach_dialogues(config, policy, output):
+    """Write the authored dialogue pack with every existing quest rule intact.
+
+    Args:
+        config: Launch documents starting with the quest owner.
+        policy: Authored dialogue routes, actor bindings, and rewards.
+        output: Destination beside the quest owner.
+
+    Returns:
+        Mission counts and the dialogue scene class.
+    """
+    scene_class = policy["scene_class"]
+
+    def build(scenes):
+        """Resolve the authored pack's single dialogue scene."""
+        if scene_class not in scenes:
+            raise ValueError(f"Dialogue scene {scene_class} is not loaded")
+        rows, _ = build_dialogues(policy, scenes[scene_class])
+        return rows
+
+    report = attach_quests(config, output, build, "Includes the authored dialogue pack. Rewards are test values.")
+    return report | {"scene": scene_class}
 
 
 def main():

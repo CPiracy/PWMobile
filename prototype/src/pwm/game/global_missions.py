@@ -6,6 +6,7 @@ from math import dist
 from time import time
 
 from pwm.config.mission_access import MissionAccess
+from pwm.config.quests import ItemOperationTarget
 from pwm.db import missions as mission_store
 from pwm.db import refinement as refinement_store
 from pwm.db.errors import IntegrityError
@@ -626,6 +627,7 @@ class MissionProfile:
     reach_cultivation: int | None = None
     cultivation_trial_id: int | None = None
     pay_silver: int | None = None
+    item_operation: ItemOperationTarget | None = None
     turn_in_on_defeat: bool = False
     arrival_report: bool = False
     transfer_profession: int | None = None
@@ -791,7 +793,7 @@ class MissionProfile:
         definition = self.area_definition()
         return all(recorded.get(index) == definition for index in range(len(prerequisite.areas)))
 
-    def accept(self, database, role_id, *, now=None, automatic_parent=None):
+    def accept(self, database, role_id, *, now=None, automatic_parent=None, confirmed_item_entry=False):
         """Start an eligible mission and record its optional countdown.
 
         Args:
@@ -799,10 +801,13 @@ class MissionProfile:
             role_id: ID of the affected character.
             now: Start time in seconds, defaulting to the current time.
             automatic_parent: Mission turned in by the transaction that opens an automatic follow-up.
+            confirmed_item_entry: The explicit NPC entry is issuing its items in this transaction.
 
         Returns:
             True if a new mission record was created.
         """
+        if self.item_operation is not None and self.item_operation.has_entry and not confirmed_item_entry:
+            return False
         if (self.arrival_entry is not None or self.temporary_report) and automatic_parent not in self.prerequisites:
             return False
         if (self.read_message or self.personal_level_report) and self.prerequisites != (automatic_parent,):
@@ -942,6 +947,59 @@ class MissionProfile:
         return mission_store.credit_defeat(database, role_id, self.mission_id, self.loot.per_defeat, self.loot.count)
 
 
+def credit_item_operation(
+    database, missions, role_id, *, kind, item_id, count, source_id, operation_id, mission_id=None, scene_class=None
+):
+    """Apply one confirmed item mutation to its active objectives.
+
+    The operation identity is reserved in the same transaction, including when
+    the character has not accepted an otherwise matching quest yet.
+
+    Args:
+        database: Transaction containing the authorised item mutation.
+        missions: Loaded mission profiles keyed by ID.
+        role_id: Character that received or handed over the items.
+        kind: Type of confirmed operation.
+        item_id: Item actually received or handed over.
+        count: Actual item quantity in this operation.
+        source_id: Verified NPC, exchange offer or gathering position identity.
+        operation_id: Server-issued identity stable on replay of the mutation.
+        mission_id: Explicit target quest for an NPC hand-in.
+        scene_class: Actual scene, when relevant to the operation.
+
+    Returns:
+        The changed mission IDs, capped counts and completion flags.
+
+    Raises:
+        ValueError: A caller supplies an invalid amount or operation identity.
+        IntegrityError: A matching active mission could not record the operation.
+    """
+    if not positive_item_integer(count) or not isinstance(operation_id, str) or not 1 <= len(operation_id) <= 128:
+        raise ValueError("Mission item credit requires a positive count and stable operation identity")
+    if kind == "deliver" and mission_id is None:
+        return []
+    candidates = missions.values() if mission_id is None else (missions.get(mission_id),)
+    objectives = [
+        (quest.mission_id, rule.count, 1 if rule.count_by == "operations" else count)
+        for quest in candidates
+        if quest is not None
+        and (rule := quest.item_operation) is not None
+        and (kind, item_id, source_id) == (rule.kind, rule.item_id, rule.source_id)
+        and (rule.scene_class is None or rule.scene_class == scene_class)
+        and (rule.payment is None or mission_id is not None)
+    ]
+    if not objectives or not mission_store.record_item_operation(database, role_id, kind, operation_id):
+        return []
+    changed = []
+    for key, target, award in objectives:
+        if result := mission_store.credit_objective(database, role_id, key, award, target):
+            progress, stage = result
+            changed.append((key, progress, stage == COMPLETED))
+        elif mission_store.mission_stage(database, role_id, key) == ACCEPTED:
+            raise IntegrityError(f"Could not credit item operation for mission {key}")
+    return changed
+
+
 def mission_snapshot(database, missions, role_id, *, scene_class=None):
     """Collect active mission entries and completed flags for the character.
 
@@ -969,7 +1027,7 @@ def mission_snapshot(database, missions, role_id, *, scene_class=None):
 
 
 def validate_mission_rewards(missions, bag, *, delivery="bag"):
-    """Check that every possible mission reward fits an empty backpack.
+    """Validate mission items against the backpack catalogue and capacity.
 
     A profession-specific item is granted together with the fixed rewards.
     Test each alternative separately because a character receives only one.
@@ -982,10 +1040,23 @@ def validate_mission_rewards(missions, bag, *, delivery="bag"):
         delivery: Configured mission reward delivery policy.
 
     Raises:
-        ValueError: A reward item is absent or its grant cannot fit even in an empty backpack.
+        ValueError: A configured item is absent or a single grant or payment cannot fit.
     """
     for mission in missions.values():
-        variants = [mission.items + ((item_id, 1),) for item_id in mission.profession_items.values()] or [mission.items]
+        fixed = mission.items
+        operation = mission.item_operation
+        if operation is not None:
+            item = bag.items.get(operation.item_id) if bag is not None else None
+            if item is None:
+                raise ValueError(f"Mission {mission.mission_id}: objective item {operation.item_id} is missing")
+            if operation.kind == "deliver" and operation.count > item.max_stack * bag.slots:
+                raise ValueError(f"Mission {mission.mission_id}: NPC item operation exceeds the backpack capacity")
+            if operation.payment is not None:
+                payment = bag.items.get(operation.payment.item_id)
+                if payment is None or operation.payment.quantity > payment.max_stack * bag.slots:
+                    raise ValueError(f"Mission {mission.mission_id}: NPC exchange payment is unavailable")
+                fixed += ((operation.item_id, operation.count),)
+        variants = [fixed + ((item_id, 1),) for item_id in mission.profession_items.values()] or [fixed]
         for items in variants:
             quantities = Counter()
             for item_id, quantity in items:
@@ -1008,6 +1079,66 @@ def validate_mission_rewards(missions, bag, *, delivery="bag"):
                         f"Mission reward for mission {mission.mission_id} requires {required_slots} backpack slots, "
                         f"only {bag.slots} configured"
                     )
+
+
+def validate_item_operation_sources(missions, scenes, craft, exchange, combat_targets):
+    """Require each item objective to have a matching live source.
+
+    Args:
+        missions: Parsed quest profiles keyed by ID.
+        scenes: Mounted scenes keyed by class ID.
+        craft: Configured gathering profile or None.
+        exchange: Configured shop exchange profile or None.
+        combat_targets: Verified combat targets keyed by scene and actor.
+
+    Raises:
+        ValueError: A configured item cannot come from its specified operation source.
+    """
+    objectives = [quest for quest in missions.values() if quest.item_operation is not None]
+    if not objectives:
+        return
+    pickup_sources = {
+        (scene.class_id, npc.data_id, reward.item_id)
+        for scene in scenes.values()
+        for npc in scene.npcs
+        if (target := combat_targets.get((scene.class_id, npc.server_id))) is not None
+        for reward in target.victory_drop_options()
+    }
+    for quest in objectives:
+        operation = quest.item_operation
+        if operation.kind == "deliver" or operation.payment is not None:
+            contacts = (quest.turn_in_npc, quest.npc) if operation.has_entry else (quest.turn_in_npc,)
+            valid = all(
+                (scene := scenes.get(contact.scene_class)) is not None
+                and any(
+                    npc.data_id == contact.data_id and scene.reaches_objective(npc.position, contact.area)
+                    for npc in scene.npcs
+                )
+                for contact in contacts
+            )
+        elif operation.kind == "gather":
+            source = craft.source if craft is not None else None
+            valid = (
+                source is not None
+                and (source.pos_id, source.item_id) == (operation.source_id, operation.item_id)
+                and operation.scene_class in (None, source.scene_class)
+            )
+        elif operation.kind == "exchange":
+            offer = exchange.offers.get(operation.source_id) if exchange is not None else None
+            valid = (
+                offer is not None
+                and offer.item_id == operation.item_id
+                and (operation.scene_class is None or operation.scene_class in scenes)
+            )
+        else:
+            valid = any(
+                (npc, item) == (operation.source_id, operation.item_id) and operation.scene_class in (None, scene_class)
+                for scene_class, npc, item in pickup_sources
+            )
+        if not valid:
+            raise ValueError(
+                f"Mission {quest.mission_id}: no matching {operation.kind} source for item {operation.item_id}"
+            )
 
 
 def mount_ride_issues(missions, bag, scenes):
@@ -1287,6 +1418,7 @@ def parse_missions(profile):
                 or mission.mission_id not in target.prerequisites
                 or target.client_accept is not None
                 or target.choice_prerequisite is not None
+                or (target.item_operation is not None and target.item_operation.has_entry)
                 or target.transfers_on_accept
                 or target.area_prerequisite is not None
                 or target.accept_in_arrival
@@ -1954,6 +2086,7 @@ def parse_mission(profile, previous_mission_id):
     complete_on_accept = False
     countdown_seconds = None
     pay_silver = None
+    item_operation = None
     reach_level = None
     reach_cultivation = None
     cultivation_trial_id = None
@@ -2201,6 +2334,23 @@ def parse_mission(profile, previous_mission_id):
             or turn_in_npc.data_id is None
         ):
             raise ValueError("A mission fee requires positive silver, an NPC and no silver reward")
+    elif action.keys() == {"item_operation"}:
+        item_operation = ItemOperationTarget.model_validate(action["item_operation"])
+        if (item_operation.kind == "deliver" or item_operation.payment is not None) and (
+            turn_in_npc is None
+            or turn_in_npc.data_id != item_operation.source_id
+            or item_operation.scene_class not in (None, turn_in_npc.scene_class)
+            or turn_in_on_interaction
+        ):
+            raise ValueError("An NPC item operation requires manual turn-in at the configured recipient")
+        if item_operation.has_entry and (
+            npc is None
+            or can_abandon
+            or start_professions
+            or profile.get("client_accept") is not None
+            or profile.get("choice_prerequisite") is not None
+        ):
+            raise ValueError("An NPC item grant requires a non-abandonable manual quest")
     elif action.keys() == {"countdown_seconds"}:
         countdown_seconds = action["countdown_seconds"]
         if not positive_item_integer(countdown_seconds):
@@ -2570,6 +2720,7 @@ def parse_mission(profile, previous_mission_id):
         reach_cultivation=reach_cultivation,
         cultivation_trial_id=cultivation_trial_id,
         pay_silver=pay_silver,
+        item_operation=item_operation,
         title_id=title_id,
         client_accept=client_accept,
         can_abandon=can_abandon,

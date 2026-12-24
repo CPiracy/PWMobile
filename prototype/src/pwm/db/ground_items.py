@@ -57,6 +57,7 @@ class Drop(Base):
     expires_at: Mapped[float | None] = mapped_column(REAL)
     public_at: Mapped[float | None] = mapped_column(REAL)
     source_guid: Mapped[int | None]
+    source_npc_data_id: Mapped[int | None]
 
 
 class Contribution(Base):
@@ -118,7 +119,11 @@ _SEQUENCE = table("sqlite_sequence", column("name"), column("seq"))
 
 
 def initialize_ground_drops(database):
-    """Upgrade prior saves without assigning a party or deadline to existing objects."""
+    """Upgrade prior ground drops while preserving any unknown source.
+
+    Args:
+        database: Connection used to initialize the world's ground storage.
+    """
     run_ddl(database, GROUND_DROP_SCHEMA)
     columns = table_columns(database, Drop.__tablename__)
     if "party_id" not in columns:
@@ -129,6 +134,8 @@ def initialize_ground_drops(database):
         add_column(database, Drop.public_at)
     if "source_guid" not in columns:
         add_column(database, Drop.source_guid)
+    if "source_npc_data_id" not in columns:
+        add_column(database, Drop.source_npc_data_id)
     run_ddl(database, _DEADLINES)
     run_ddl(database, _PUBLIC)
     run_ddl(database, _SOURCES)
@@ -214,7 +221,20 @@ def newly_public_rooms(database, previous, now):
 
 
 def visible(database, role_id, scene, obj_id, party, now, public):
-    """Limit visible objects by room, life and current party membership."""
+    """Read accessible unexpired objects with their stored origin.
+
+    Args:
+        database: Connection used to read the current drops.
+        role_id: Character viewing or claiming the drops.
+        scene: Scene and instance containing the objects.
+        obj_id: Specific drop object ID, or None to list all eligible drops.
+        party: Select party drops associated with current party membership.
+        now: World clock used to check expiry and public release.
+        public: Include transferable drops released for public pickup.
+
+    Returns:
+        Query result containing the visible objects in ID order.
+    """
     rows = select(
         Drop.obj_id,
         Drop.item_id,
@@ -227,6 +247,7 @@ def visible(database, role_id, scene, obj_id, party, now, public):
         Drop.expires_at,
         Drop.source_guid,
         Drop.public_at,
+        Drop.source_npc_data_id,
         Drop.character_id,
     ).where(
         Drop.scene_class == scene.class_id,
@@ -252,7 +273,16 @@ def next_id(database, floor):
 
 
 def save_drop(database, scene, drop):
-    """Store one validated drop inside the grant transaction."""
+    """Store one validated ground drop and its origin in the grant transaction.
+
+    Args:
+        database: Connection in the transaction placing the drop.
+        scene: Scene and instance containing the drop.
+        drop: Ground object to save.
+
+    Raises:
+        IntegrityError: The drop could not be inserted.
+    """
     x, y, z = drop.position
     row = insert(Drop).values(
         obj_id=drop.obj_id,
@@ -269,6 +299,7 @@ def save_drop(database, scene, drop):
         expires_at=drop.expires_at,
         public_at=drop.public_at,
         source_guid=drop.source_guid,
+        source_npc_data_id=drop.source_npc_data_id,
     )
     change_one(database, row, "Could not save the ground drop")
 

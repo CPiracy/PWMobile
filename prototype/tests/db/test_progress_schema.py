@@ -1,11 +1,10 @@
 """Check legacy craft, exchange and refinement schemas with a plain session."""
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-
 from pwm.db import craft, exchange, refinement
 from pwm.db.accounts import Accounts
 from pwm.db.query import run_ddl, table_columns
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 
 def test_progress_upgrade_is_repeatable(tmp_path):
@@ -20,6 +19,7 @@ def test_progress_upgrade_is_repeatable(tmp_path):
         run_ddl(db, "INSERT INTO lab_item_refinements VALUES (41)")
         craft.initialize_craft(db)
         run_ddl(db, "ALTER TABLE global_gather_depleted DROP COLUMN ready_at")
+        run_ddl(db, "ALTER TABLE global_gather_depleted DROP COLUMN respawn_announced")
         run_ddl(db, "ALTER TABLE global_craft_ranks DROP COLUMN product_drug")
         run_ddl(db, "INSERT INTO global_craft_ranks VALUES(1,2,3,18)")
         run_ddl(db, "INSERT INTO global_gather_depleted VALUES(7,1,71,2)")
@@ -33,4 +33,5 @@ def test_progress_upgrade_is_repeatable(tmp_path):
             assert db.scalar(select(refinement.Refinement.level).filter_by(guid=41)) == 1
             assert "ready_at" in table_columns(db, "global_gather_depleted")
             assert tuple(craft.load_ranks(db, 1)) == (2, 3, None, 18)
-            assert db.execute(select(craft.DepletedSource.ready_at)).one() == (None,)
+            node = craft.DepletedSource
+            assert db.execute(select(node.ready_at, node.respawn_announced)).one() == (None, False)

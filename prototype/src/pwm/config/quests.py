@@ -1,11 +1,22 @@
 """Authored mission fixtures for tests that do not use the full client tables."""
 
-from typing import Annotated
+from typing import Annotated, Literal
 
-from pydantic import AfterValidator, Field, model_validator
+from pydantic import AfterValidator, ConfigDict, Field, model_validator
 
 from pwm.config.base import Model
-from pwm.config.profile_fields import Area, Balance, Count, Distance, Id, IndexKey, ItemAmount, NullMarker, Point
+from pwm.config.profile_fields import (
+    Amount,
+    Area,
+    Balance,
+    Count,
+    Distance,
+    Id,
+    IndexKey,
+    ItemAmount,
+    NullMarker,
+    Point,
+)
 
 MissionId = Annotated[int, Field(gt=0, le=8191)]
 
@@ -302,6 +313,52 @@ class PaySilver(Model):
     pay_silver: Annotated[int, Field(gt=0, lt=2**63)]
 
 
+class ItemOperationTarget(Model):
+    """Match one server-confirmed item operation to an objective."""
+
+    model_config = ConfigDict(frozen=True)
+    kind: Literal["deliver", "exchange", "pickup", "gather"]
+    item_id: Id
+    count: Id
+    source_id: Id
+    scene_class: Id | None = None
+    payment: ItemAmount | None = None
+    entry_fee_silver: Amount | None = None
+    issue_at_accept: bool = False
+    count_by: Literal["items", "operations"] = "items"
+
+    @property
+    def has_entry(self):
+        """Identify a mission that issues its starting items at the acceptance contact."""
+        return self.issue_at_accept or self.entry_fee_silver is not None
+
+    @model_validator(mode="after")
+    def valid_payment(self):
+        """Allow a distinct backpack payment only for an NPC item exchange.
+
+        Returns:
+            The validated operation target.
+
+        Raises:
+            ValueError: Entry terms or counting mode do not apply to the selected operation.
+        """
+        if self.payment is not None and (self.kind != "exchange" or self.payment.item_id == self.item_id):
+            raise ValueError("An NPC exchange requires a distinct payment item")
+        if self.entry_fee_silver is not None and self.payment is None:
+            raise ValueError("An item operation entry fee requires an NPC exchange payment")
+        if self.issue_at_accept and self.kind != "deliver":
+            raise ValueError("Only a delivery can issue the carried item on acceptance")
+        if self.count_by == "operations" and self.kind != "gather":
+            raise ValueError("Only gathering can count repeated actions instead of items")
+        return self
+
+
+class ItemOperation(Model):
+    """Complete an objective by receiving or handing over matching items."""
+
+    item_operation: ItemOperationTarget
+
+
 class ReadMessage(Model):
     """A recipient's explicit acknowledgement of a delivered dialogue."""
 
@@ -361,6 +418,7 @@ class Quest(Model):
         | ReachLevel
         | ReachCultivation
         | PaySilver
+        | ItemOperation
         | RefineGear
         | ChooseBranch
     )

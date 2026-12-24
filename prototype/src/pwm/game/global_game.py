@@ -16,6 +16,7 @@ from pathlib import Path
 from socketserver import BaseRequestHandler, ThreadingTCPServer
 from threading import Condition, Lock, Thread, Timer
 from time import monotonic, time, time_ns
+from uuid import uuid4
 from weakref import WeakValueDictionary
 
 from google.protobuf.message import Message
@@ -28,6 +29,7 @@ from pwm.config.recovery import valid_return
 from pwm.db import chat_energy as energy_store
 from pwm.db import combat as combat_store
 from pwm.db import copy_rewards, floors, visits
+from pwm.db import craft as craft_store
 from pwm.db import errors as storage_errors
 from pwm.db import flight as flight_store
 from pwm.db import friends as friend_store
@@ -366,6 +368,7 @@ from pwm.game.global_inventory import (
     UPDATE_COOLDOWN,
     UPDATE_ITEM,
     USE_ITEM,
+    Stack,
     add_items,
     backpack_sort_request,
     consume_item_stack,
@@ -454,6 +457,7 @@ from pwm.game.global_missions import (
     PickupAttempt,
     area_interaction,
     choice_interaction,
+    credit_item_operation,
     current_copy_event,
     interaction_mission_id,
     mission_is_turned_in,
@@ -472,6 +476,7 @@ from pwm.game.global_missions import (
     validate_arrival_defeat,
     validate_arrival_scene,
     validate_arrival_walk,
+    validate_item_operation_sources,
     validate_mission_rewards,
     validate_pickup_scene,
     validate_public_walk,
@@ -3115,6 +3120,14 @@ class BackpackSort:
 
 
 @dataclass(frozen=True)
+class MissionItemEntry:
+    """Keep the backpack grant and any silver charge from mission acceptance."""
+
+    bag_slots: dict[int, Stack | None]
+    silver_balance: int | None
+
+
+@dataclass(frozen=True)
 class PreparedLoudspeakerChat:
     """Defer bag confirmation, Horn acknowledgment and fanout after commit."""
 
@@ -3335,6 +3348,7 @@ class GameHandler(BaseRequestHandler):
         self.airbus_ride = None
         self.store_trade_sequence = None
         self.craft_sequence = None
+        self.gather_source_visible = False
         self.item_combine_sequence = None
         self.decompose_sequence = None
         self.reward_box_sequence = None
@@ -5398,6 +5412,8 @@ class GameHandler(BaseRequestHandler):
                     first_ack = not self.scene_acknowledged
                     self.scene_acknowledged = True
                     self.role_selection_pending = False
+                    if first_ack:
+                        self.gather_source_visible = False
                     if first_ack and self.server.bag is not None:
                         self.entry_bag_updates = set()
                 record("game_scene_acknowledged", role_id=self.role_id, scene=self.scene.class_id)
@@ -6944,7 +6960,31 @@ class GameHandler(BaseRequestHandler):
             if self.scene.class_id == source.scene_class and source_available(
                 database, source, self.scene.instance, self.server.world.clock()
             ):
-                self.reply(CREATE_GATHER, source.spawn_packet())
+                self.publish_gather_source(source, {self.scene.instance}, available=True)
+
+    def publish_gather_source(self, source, instances, *, available):
+        """Publish a changed gathering node to the current scene entry.
+
+        Args:
+            source: Configured gathering node.
+            instances: Instances whose node availability has changed.
+            available: Whether the node should now be visible.
+        """
+        with self.send_lock:
+            if (
+                not self.scene_acknowledged
+                or self.scene.class_id != source.scene_class
+                or self.scene.instance not in instances
+                or self.account.game_socket is not self.request
+                or not self.server.session_valid(self.account, self.token)
+                or self.gather_source_visible == available
+            ):
+                return
+            message, payload = (
+                (CREATE_GATHER, source.spawn_packet()) if available else (DELETE_GATHER, source.point_packet())
+            )
+            self.write_reply(message, payload, expected_player=self.scene_player)
+            self.gather_source_visible = available
 
     def use_life_skill(self, message, payload, sequence, *, decoded=None):
         """Process a sequenced gathering or crafting request for this role.
@@ -6987,6 +7027,7 @@ class GameHandler(BaseRequestHandler):
                 return
             cost = recipe.vigor
 
+        mission_updates = ()
         with self.server.craft_lock:
             with self.server.world.transaction(write=True) as database:
                 role = owned_role(database, self.account.id, self.role_id)
@@ -7021,6 +7062,18 @@ class GameHandler(BaseRequestHandler):
                     database.rollback()
                     return
                 save_craft_state(database, self.role_id, (vigor - cost, gathered, made))
+                if gather:
+                    mission_updates = credit_item_operation(
+                        database,
+                        self.server.missions,
+                        role["id"],
+                        kind="gather",
+                        item_id=source.item_id,
+                        count=source.quantity,
+                        source_id=source.pos_id,
+                        scene_class=source.scene_class,
+                        operation_id=f"gather:{gathered}",
+                    )
             operation = source if gather else recipe
             record(
                 "game_gathered" if gather else "game_crafted",
@@ -7039,9 +7092,10 @@ class GameHandler(BaseRequestHandler):
                 ),
             )
             if gather:
-                self.server.broadcast_gather_removed(self.scene, source)
+                self.server.broadcast_gather_source(source, {self.scene.instance}, available=False)
             if grant.letters:
                 self.sync_deliveries(grant.letters, grant.now)
+        self.publish_item_mission_progress(mission_updates)
 
     def item_delivery(self, action, source, *, now=None):
         """Start an item grant for one game operation.
@@ -7260,6 +7314,7 @@ class GameHandler(BaseRequestHandler):
         arguments = shop_arguments(EXCHANGE_BUY, payload)
         if arguments is None:
             return
+        offer_id, count = arguments
         exchange = self.server.exchange
         with self.server.world.transaction(write=True) as database:
             now = self.server.world.clock()
@@ -7269,24 +7324,37 @@ class GameHandler(BaseRequestHandler):
                 return
             grant = self.item_delivery("purchase", "Exchange")
             result = exchange.buy(database, role, self.server.bag, *arguments, day, grant=grant)
+            if result is not None:
+                trade, purchased = result
+                mission_updates = credit_item_operation(
+                    database,
+                    self.server.missions,
+                    role["id"],
+                    kind="exchange",
+                    item_id=exchange.offers[offer_id].item_id,
+                    count=count,
+                    source_id=offer_id,
+                    scene_class=role["scene_class"],
+                    operation_id=f"exchange:{day}:{offer_id}:{purchased}",
+                )
         if result is not None:
-            trade, purchased = result
             record(
                 "game_exchange_purchase",
                 role_id=self.role_id,
-                goods_id=arguments[0],
-                count=arguments[1],
+                goods_id=offer_id,
+                count=count,
                 purchased=purchased,
                 slots=list(trade.bag_slots),
             )
             self.publish_bag_slots(trade.bag_slots)
             self.publish_wallet({trade.currency: trade.balance})
             if self.exchange_day == day:
-                self.reply(EXCHANGE_COUNT, exchange_count_message(arguments[0], purchased))
+                self.reply(EXCHANGE_COUNT, exchange_count_message(offer_id, purchased))
             else:
                 self.sync_exchange_count(now)
             if grant.letters:
                 self.sync_deliveries(grant.letters, grant.now)
+            self.publish_item_mission_progress(mission_updates)
 
     def exchange_coins(self, payload, *, decoded=None):
         """Answer an exchange request and publish the committed wallet balances.
@@ -10226,6 +10294,7 @@ class GameHandler(BaseRequestHandler):
         pickup = None
         peers = {}
         positions = None
+        mission_updates = ()
         with self.server.world.transaction(write=True) as database:
             role = owned_role(database, self.account.id, self.role_id)
             if self.scene.random_party_loot:
@@ -10263,10 +10332,25 @@ class GameHandler(BaseRequestHandler):
                         and self.scene_player.room == self.scene_player.assignment
                     ),
                 )
+                if pickup is not None:
+                    owner, _, _, drop, remainder = pickup
+                    count = drop.quantity - (remainder.quantity if remainder is not None else 0)
+                    if drop.source_npc_data_id is not None and count:
+                        mission_updates = credit_item_operation(
+                            database,
+                            self.server.missions,
+                            owner,
+                            kind="pickup",
+                            item_id=drop.item_id,
+                            count=count,
+                            source_id=drop.source_npc_data_id,
+                            scene_class=self.scene.class_id,
+                            operation_id=f"pickup:{drop.obj_id}",
+                        )
         if pickup is None:
             self.reply(PICKUP_RESULT, command_type(PICKUP_RESULT)(f1=obj_id, f2=1))
             return
-        owner, slots, kitbag, party, remainder = pickup
+        owner, slots, kitbag, drop, remainder = pickup
         record(
             "game_bag_drop_picked_up",
             role_id=owner,
@@ -10284,7 +10368,11 @@ class GameHandler(BaseRequestHandler):
             if remainder is not None and not self.server.public_ground_items:
                 peer.write_reply(DROP_ITEM_INFO, remainder.packet(), expected_player=player)
         self.reply(PICKUP_RESULT, command_type(PICKUP_RESULT)(f1=obj_id, f2=0))
-        if party or self.server.public_ground_items:
+        if owner == self.role_id:
+            self.publish_item_mission_progress(mission_updates)
+        else:
+            peer.publish_item_mission_progress(mission_updates, expected_player=player)
+        if drop.party_id is not None or self.server.public_ground_items:
             self.server.refresh_shared_rooms({(self.scene.class_id, self.scene.instance)})
             if remainder is not None and owner == self.role_id and not self.server.public_ground_items:
                 self.reply(DROP_ITEM_INFO, remainder.packet())
@@ -10621,13 +10709,24 @@ class GameHandler(BaseRequestHandler):
             return
         quest = self.server.missions.get(mission_id)
         commit = message == MISSION_COMMIT
+        operation = quest.item_operation if quest is not None else None
+        item_hand_in = (
+            commit and operation is not None and (operation.kind == "deliver" or operation.payment is not None)
+        )
+        item_entry = not commit and operation is not None and operation.has_entry
         result = None
         reason = "mission_not_available"
         contact = None
         if quest is None:
             reason = "mission_not_found"
         elif not self.scene_acknowledged or (
-            (quest.transfers_on_accept or quest.turn_in_on_public_move or quest.accept_in_arrival)
+            (
+                quest.transfers_on_accept
+                or quest.turn_in_on_public_move
+                or quest.accept_in_arrival
+                or item_hand_in
+                or item_entry
+            )
             and self.role_selection_pending
         ):
             reason = "scene_not_ready"
@@ -10665,23 +10764,33 @@ class GameHandler(BaseRequestHandler):
                             role_id=self.role_id,
                             reason=type(error).__name__,
                         )
-                elif not quest.transfers_on_accept:
-                    result = self.server.change_mission(
-                        self.account.id,
-                        self.role_id,
-                        quest,
-                        commit=commit,
-                        contact_scene=self.scene
-                        if quest.turn_in_on_public_move or arrival_accept or quest.remote_arrival_report
-                        else None,
-                    )
                 else:
+                    check_scene = (
+                        quest.turn_in_on_public_move
+                        or arrival_accept
+                        or quest.remote_arrival_report
+                        or quest.transfers_on_accept
+                        or item_hand_in
+                        or item_entry
+                    )
                     try:
                         result = self.server.change_mission(
-                            self.account.id, self.role_id, quest, commit=commit, contact_scene=self.scene
+                            self.account.id,
+                            self.role_id,
+                            quest,
+                            commit=commit,
+                            contact_scene=self.scene if check_scene else None,
                         )
                     except storage_errors.Error as error:
-                        record("game_mission_transfer_failed", role_id=self.role_id, reason=type(error).__name__)
+                        if not (item_hand_in or item_entry or quest.transfers_on_accept):
+                            raise
+                        record(
+                            "game_mission_item_operation_failed"
+                            if item_hand_in or item_entry
+                            else "game_mission_transfer_failed",
+                            role_id=self.role_id,
+                            reason=type(error).__name__,
+                        )
                 if result is not None:
                     source = {}
                     if client_accept:
@@ -10724,11 +10833,17 @@ class GameHandler(BaseRequestHandler):
                 )
                 return
             self.publish_mission_acceptance(quest if result is not None else None)
+            if isinstance(result, MissionItemEntry):
+                self.publish_bag_slots(result.bag_slots)
+                if result.silver_balance is not None:
+                    self.publish_wallet({SILVER_COIN: result.silver_balance})
             return
         if result is None:
             self.reply(MISSION_COMMIT_RESULT, CommitMissionResult(mission_id=mission_id, result=0).SerializeToString())
             return
-        if quest.pay_silver is not None:
+        if item_hand_in:
+            self.publish_item_mission_progress(((mission_id, operation.count, True),))
+        elif quest.pay_silver is not None:
             self.publish_completed_mission(quest.mission_id)
         self.publish_mission_turn_in(quest, result)
 
@@ -11686,6 +11801,23 @@ class GameHandler(BaseRequestHandler):
             profile = self.server.skill_bars.get(role["profession"]) if role is not None else None
             if profile is not None and profile.unlock_mission == mission_id:
                 self.sync_combat_skills(role)
+
+    def publish_item_mission_progress(self, updates, *, expected_player=None):
+        """Publish committed item counts and completed objectives.
+
+        Args:
+            updates: Mission IDs, cumulative counts and completion flags.
+            expected_player: Scene entry still required for a party pickup recipient.
+        """
+        for mission_id, progress, completed in updates:
+            self.reply(MISSION_PARAM, mission_parameter(mission_id, progress), expected_player=expected_player)
+            if completed:
+                if expected_player is None:
+                    self.publish_completed_mission(mission_id)
+                else:
+                    self.reply(
+                        MISSION_STATE, mission_target_state(mission_id, COMPLETED), expected_player=expected_player
+                    )
 
     def sync_achievement_level(self, role, *, snapshot=False):
         """Publish numeric level progress and any configured completion records.
@@ -14901,7 +15033,12 @@ class GlobalGameServer(ThreadingTCPServer):
             self.mail is not None
             or self.new_server_gift
             or self.talismans
-            or any(quest.silver or quest.pay_silver for quest in self.missions.values())
+            or any(
+                quest.silver
+                or quest.pay_silver
+                or (quest.item_operation is not None and quest.item_operation.entry_fee_silver is not None)
+                for quest in self.missions.values()
+            )
             or any(entry.silver for entry in achievement_level_records)
             or (self.daily_sign_in and any(reward.silver for reward in self.daily_sign_in.rewards))
         ):
@@ -15385,6 +15522,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.attacks, self.combat_targets, self.skill_bars = parse_combat(
             combat, self.scenes, self.missions, loot=world.settings.loot
         )
+        validate_item_operation_sources(self.missions, self.scenes, self.craft, self.exchange, self.combat_targets)
         self.relocated_contacts = {}
         for quest in self.missions.values():
             if not (quest.move_recipient or quest.temporary_report):
@@ -15645,21 +15783,19 @@ class GlobalGameServer(ThreadingTCPServer):
             with suppress(OSError):
                 peer.sync_cuju_score(round_id)
 
-    def broadcast_gather_removed(self, scene, source):
+    def broadcast_gather_source(self, source, instances, *, available):
+        """Publish committed node availability while holding the craft lock.
+
+        Args:
+            source: Configured gathering node.
+            instances: Affected instances of the node's scene.
+            available: Whether to announce the node or remove it.
+        """
         with self.connections_lock:
             peers = tuple(self.connections)
         for peer in peers:
-            if (
-                not peer.scene_acknowledged
-                or peer.scene is not scene
-                or peer.account.game_socket is not peer.request
-                or not self.session_valid(peer.account, peer.token)
-            ):
-                continue
-            try:
-                peer.reply(DELETE_GATHER, source.point_packet())
-            except OSError:
-                pass
+            with suppress(OSError):
+                peer.publish_gather_source(source, instances, available=available)
 
     def broadcast_home_update(self, author, owner_id, message, payload):
         """Send committed home state to active guests with current access.
@@ -17255,6 +17391,8 @@ class GlobalGameServer(ThreadingTCPServer):
             self.phoenix_readiness.advance(self)
         if self.shared_targets:
             self.advance_shared_respawns()
+        if self.craft is not None and self.craft.source.respawn_seconds is not None:
+            self.advance_gather_respawns()
         now = monotonic()
         heartbeat_due = now >= self.next_heartbeat
         has_timers = (
@@ -17375,6 +17513,18 @@ class GlobalGameServer(ThreadingTCPServer):
                 except OSError:
                     pass
         self.refresh_shared_rooms(rooms)
+
+    def advance_gather_respawns(self):
+        """Restore elapsed gathering nodes before publishing their availability."""
+        source = self.craft.source
+        try:
+            with self.craft_lock:
+                with self.world.transaction(write=True) as database:
+                    instances = craft_store.restore_due_sources(database, source, self.world.clock())
+                if instances:
+                    self.broadcast_gather_source(source, instances, available=True)
+        except storage_errors.Error as error:
+            record("gather_respawn_failed", error=type(error).__name__)
 
     def advance_shared_respawns(self):
         """Advance shared corpse removals and respawns before notifying observers."""
@@ -18174,6 +18324,7 @@ class GlobalGameServer(ThreadingTCPServer):
                             party_id=party_id,
                             expires_at=self.ground_deadline(),
                             public_at=self.ground_release(reward.item_id),
+                            source_npc_data_id=actor.data_id,
                         )
                         if drop is None:
                             raise storage_errors.IntegrityError("Could not allocate a victory drop object ID")
@@ -20158,6 +20309,31 @@ class GlobalGameServer(ThreadingTCPServer):
             and scene.reaches_objective(point, MissionArea(position, contact.area.radius))
         )
 
+    def item_mission_contact_reached(self, database, role, scene, contact):
+        """Verify the saved position for an NPC item transaction.
+
+        Args:
+            database: Transaction containing the role's current state.
+            role: Stored character accepting or turning in the mission.
+            scene: Live scene acknowledged by the character.
+            contact: Authored NPC at acceptance or turn-in.
+
+        Returns:
+            Whether the character can interact with this contact.
+        """
+        return (
+            scene is not None
+            and contact is not None
+            and role["hp"] > 0
+            and role["scene_class"] == contact.scene_class == scene.class_id
+            and (
+                role["scene_instance"] == scene.instance
+                or (role["scene_instance"] is None and scene is self.scenes.get(contact.scene_class))
+            )
+            and self.permits_room_action(database, role, scene)
+            and scene.reaches_objective(tuple(role[axis] for axis in "xyz"), contact.area)
+        )
+
     def change_mission(
         self,
         account_id,
@@ -20179,9 +20355,9 @@ class GlobalGameServer(ThreadingTCPServer):
     ):
         """Accept a mission or commit one turn-in and its rewards.
 
-        Advance the mission and record its fixed rewards and optional
-        profession-specific item in the same write transaction. An unavailable
-        or failed reward leaves the mission ready to claim.
+        Advance the mission, settle any authored hand-in or barter, and
+        record its rewards in one write transaction. An unavailable or
+        failed reward leaves the hand-in ready.
         Include previously held Fate items when their saved positions become
         available through the mission or its experience award.
 
@@ -20203,8 +20379,9 @@ class GlobalGameServer(ThreadingTCPServer):
             return_handler: Live connection confirming its assignment after a copy return.
 
         Returns:
-            True for acceptance, a role dictionary for immediate scene entry,
-            a tuple of rewards and follow-up data for hand-in, or None on refusal.
+            True for acceptance, an entry receipt when issuing items, a role
+            dictionary for immediate scene entry, a tuple of rewards and
+            follow-up data for hand-in, or None on refusal.
 
         Raises:
             storage_errors.Error: A database operation in the transaction failed.
@@ -20431,6 +20608,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 return None
             if quest.mission_id == self.mount_spirit_mission and role["level"] < spirit.MIN_LEVEL:
                 return None
+            operation = quest.item_operation
             if not commit:
                 if quest.accept_in_arrival and (
                     contact_scene is None
@@ -20463,9 +20641,33 @@ class GlobalGameServer(ThreadingTCPServer):
                     scene = self.scenes.get(role["scene_class"], self.scene)
                     if not copy.admits(database, role) or (copy.events and scene.practice_recovery and role["hp"] == 0):
                         return None
-                if not quest.accept(database, role_id, now=self.world.clock()):
+                item_entry = operation is not None and operation.has_entry
+                balance = None
+                if item_entry:
+                    if not self.item_mission_contact_reached(database, role, contact_scene, quest.npc):
+                        return None
+                    if (fee := operation.entry_fee_silver) is not None:
+                        balance = wallet_balance(database, role_id, SILVER_COIN, self.wallet_defaults[SILVER_COIN])
+                        balance -= fee
+                        if balance < 0:
+                            return None
+                if not quest.accept(database, role_id, now=self.world.clock(), confirmed_item_entry=item_entry):
                     return None
                 self.reset_open_defeat_targets(database, role_id, quest)
+                if item_entry:
+                    payment = operation.payment
+                    item_id, quantity = (
+                        (operation.item_id, operation.count)
+                        if operation.issue_at_accept
+                        else (payment.item_id, payment.quantity)
+                    )
+                    slots = add_items(database, role_id, self.bag, item_id, quantity)
+                    if slots is None:
+                        database.rollback()
+                        return None
+                    if balance is not None:
+                        save_wallet_balance(database, role_id, SILVER_COIN, balance)
+                    return MissionItemEntry(slots, balance)
                 if copy is not None and copy.enter_on_accept and quest.mission_id != self.cultivation_mission:
                     return self.save_copy_position(database, account_id, role, self.scenes[copy.scene_class])
                 if quest.transfers_on_accept:
@@ -20533,14 +20735,55 @@ class GlobalGameServer(ThreadingTCPServer):
                 database, role, quest, reading_handler
             ):
                 return None
+            slots = {}
+            grant = ItemDelivery.for_world(self.world, "reward", "Mission")
+            if operation is not None and (operation.kind == "deliver" or operation.payment is not None):
+                contact = quest.turn_in_npc
+                if (
+                    choice_selection is not None
+                    or not self.item_mission_contact_reached(database, role, contact_scene, contact)
+                    or not quest.prerequisite_met(database, role_id)
+                    or mission_stage(database, role_id, quest.mission_id) != ACCEPTED
+                ):
+                    return None
+                payment = operation.payment
+                spent = spend_material(
+                    database,
+                    role_id,
+                    payment.item_id if payment is not None else operation.item_id,
+                    payment.quantity if payment is not None else operation.count,
+                )
+                if spent is None:
+                    return None
+                slots.update(spent)
+                if payment is not None:
+                    received = grant(database, role_id, self.bag, operation.item_id, operation.count)
+                    if received is None:
+                        database.rollback()
+                        return None
+                    slots.update(received)
+                if not credit_item_operation(
+                    database,
+                    self.missions,
+                    role_id,
+                    kind=operation.kind,
+                    item_id=operation.item_id,
+                    count=operation.count,
+                    source_id=contact.data_id,
+                    scene_class=contact_scene.class_id,
+                    operation_id=uuid4().hex,
+                    mission_id=quest.mission_id,
+                ):
+                    database.rollback()
+                    return None
             if choice_selection is not None:
                 if not mission_store.choose_successor(database, role_id, quest.mission_id, choice_selection):
                     return None
             elif not quest.advance(database, role_id, previous_stage, TURNED_IN):
+                if slots:
+                    database.rollback()
                 return None
             previous_level = role["level"]
-            slots = {}
-            grant = ItemDelivery.for_world(self.world, "reward", "Mission")
             for index, (item_id, quantity) in enumerate(items):
                 updated = grant(database, role_id, self.bag, item_id, quantity)
                 if updated is None:

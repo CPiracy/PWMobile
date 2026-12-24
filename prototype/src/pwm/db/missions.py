@@ -2,7 +2,7 @@
 
 import json
 
-from sqlalchemy import REAL, CheckConstraint, ForeignKey, case, delete, func, select, update
+from sqlalchemy import REAL, CheckConstraint, ForeignKey, String, case, delete, func, select, update
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base, Character
@@ -63,9 +63,20 @@ class AreaReceipt(Base):
     definition: Mapped[str]
 
 
+class ItemOperationReceipt(Base):
+    """Ensure one confirmed item operation can affect a character's quests once."""
+
+    __tablename__ = "global_mission_item_operations"
+
+    character_id: Mapped[int] = mapped_column(ForeignKey(Role.character_id, ondelete="CASCADE"), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(8), primary_key=True)
+    operation_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+
+
 MISSION_SCHEMA = create_table(Progress)
 PICKUP_RECEIPT_SCHEMA = create_table(PickupReceipt)
 AREA_RECEIPT_SCHEMA = create_table(AreaReceipt)
+ITEM_OPERATION_SCHEMA = create_table(ItemOperationReceipt)
 
 
 def initialize_missions(database):
@@ -73,6 +84,7 @@ def initialize_missions(database):
     run_ddl(database, MISSION_SCHEMA)
     run_ddl(database, PICKUP_RECEIPT_SCHEMA)
     run_ddl(database, AREA_RECEIPT_SCHEMA)
+    run_ddl(database, ITEM_OPERATION_SCHEMA)
     columns = table_columns(database, Progress.__tablename__)
     if "loot_count" not in columns:
         add_column(database, Progress.loot_count)
@@ -375,8 +387,48 @@ def record_area_receipt(database, role_id, area_mission_id, target_index, defini
     return execute(database, statement).rowcount == 1
 
 
-def credit_defeat(database, role_id, mission_id, award, total):
-    """Cap a single objective and finish it exactly when the target is met."""
+def record_item_operation(database, role_id, kind, operation_id):
+    """Record the event once in the transaction containing its item mutation.
+
+    Args:
+        database: Transaction containing the validated operation and mission progress.
+        role_id: Character that received or delivered the items.
+        kind: Type of confirmed operation.
+        operation_id: Server-issued identity stable across replay of that operation.
+
+    Returns:
+        True when this is the first record for the character and operation.
+
+    Raises:
+        IntegrityError: A new receipt could not be recorded.
+    """
+    receipt = upsert(database, ItemOperationReceipt).values(character_id=role_id, kind=kind, operation_id=operation_id)
+    fields = ("character_id", "kind", "operation_id")
+    if execute(database, receipt.on_conflict_do_nothing(index_elements=fields)).rowcount == 1:
+        return True
+    duplicate = select(ItemOperationReceipt.operation_id).where(
+        ItemOperationReceipt.character_id == role_id,
+        ItemOperationReceipt.kind == kind,
+        ItemOperationReceipt.operation_id == operation_id,
+    )
+    if execute(database, duplicate).fetchone() is None:
+        raise IntegrityError("Could not record the confirmed mission item operation")
+    return False
+
+
+def credit_objective(database, role_id, mission_id, award, total):
+    """Cap an active quest count and finish it exactly when the target is met.
+
+    Args:
+        database: Transaction containing the qualified game operation.
+        role_id: Character receiving credit.
+        mission_id: Active quest receiving credit.
+        award: Positive amount earned by the operation.
+        total: Configured amount required to complete the objective.
+
+    Returns:
+        New count and stage, or None when the quest is no longer active.
+    """
     credited = Progress.loot_count + award
     statement = (
         update(Progress.__table__)
@@ -388,6 +440,11 @@ def credit_defeat(database, role_id, mission_id, award, total):
         .returning(Progress.loot_count, Progress.stage)
     )
     return execute(database, statement).fetchone()
+
+
+def credit_defeat(database, role_id, mission_id, award, total):
+    """Apply one confirmed defeat using the existing objective counter."""
+    return credit_objective(database, role_id, mission_id, award, total)
 
 
 def mission_arrival(database, role_id, mission_id):

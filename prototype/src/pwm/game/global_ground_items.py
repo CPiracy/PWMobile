@@ -34,6 +34,7 @@ class GroundDrop:
     expires_at: float | None = None
     source_guid: int | None = None
     public_at: float | None = None
+    source_npc_data_id: int | None = None
 
     def packet(self):
         """Place a dropped stack at its current scene position.
@@ -119,8 +120,8 @@ def load_ground_drops(database, role_id, scene, *, obj_id=None, party=False, now
     now = time() if now is None else now
     rows = ground_items.visible(database, role_id, scene, obj_id, party, now, public_profile is not None)
     return [
-        GroundDrop(obj, role_id, item, bool(bound), quantity, (x, y, z), party_id, expires, source, public_at)
-        for obj, item, bound, quantity, x, y, z, party_id, expires, source, public_at, owner in rows
+        GroundDrop(obj, role_id, item, bool(bound), quantity, (x, y, z), party_id, expires, source, public_at, npc)
+        for obj, item, bound, quantity, x, y, z, party_id, expires, source, public_at, npc, owner in rows
         if party or owner == role_id or (public_profile and transferable(public_profile, item))
     ]
 
@@ -138,6 +139,7 @@ def place_ground_drop(
     expires_at=None,
     source_guid=None,
     public_at=None,
+    source_npc_data_id=None,
 ):
     """Persist one personal or party drop in the caller's transaction.
 
@@ -153,6 +155,7 @@ def place_ground_drop(
         expires_at: Optional absolute deadline in world time.
         source_guid: Original stack identifier when dropped from the backpack.
         public_at: Optional start of open pickup for a transferable solo item.
+        source_npc_data_id: Data ID of the defeated creature that dropped the item.
 
     Returns:
         The saved drop, or None if no positive object ID is available.
@@ -166,7 +169,19 @@ def place_ground_drop(
         return None
     if bound or party_id is not None:
         public_at = None
-    drop = GroundDrop(obj_id, role_id, item_id, bound, quantity, position, party_id, expires_at, source_guid, public_at)
+    drop = GroundDrop(
+        obj_id,
+        role_id,
+        item_id,
+        bound,
+        quantity,
+        position,
+        party_id=party_id,
+        expires_at=expires_at,
+        source_guid=source_guid,
+        public_at=public_at,
+        source_npc_data_id=source_npc_data_id,
+    )
     ground_items.save_drop(database, scene, drop)
     return drop
 
@@ -209,9 +224,8 @@ def claim_ground_drop(
         public: Whether this room supports timed sharing.
 
     Returns:
-        The recipient, changed slots, whether they belong to Knapsack and whether the
-        drop belongs to a party, and an optional private remainder. Return
-        None when it cannot be picked up.
+        The recipient, changed slots, whether they belong to Knapsack, the
+        original drop and any private remainder, or None if pickup failed.
 
     Raises:
         IntegrityError: A stack, remainder or source change failed.
@@ -235,7 +249,7 @@ def claim_ground_drop(
         if slots is None:
             return None
         ground_items.remove_drop(database, obj_id)
-        return role_id, slots, False, False, None
+        return role_id, slots, False, drop, None
     picker = role_id
     if drop.party_id is not None and scene.random_party_loot:
         if not positions or picker not in positions:
@@ -266,9 +280,17 @@ def claim_ground_drop(
         slots, excess = result if result is not None else ({}, drop.quantity)
         if excess:
             remainder = place_ground_drop(
-                database, role_id, scene, drop.item_id, drop.bound, excess, position, expires_at=drop.expires_at
+                database,
+                role_id,
+                scene,
+                drop.item_id,
+                drop.bound,
+                excess,
+                position,
+                expires_at=drop.expires_at,
+                source_npc_data_id=drop.source_npc_data_id,
             )
             if remainder is None:
                 raise IntegrityError("Could not reserve the undelivered quantity")
     ground_items.remove_drop(database, obj_id)
-    return role_id, slots, in_kitbag, drop.party_id is not None, remainder
+    return role_id, slots, in_kitbag, drop, remainder

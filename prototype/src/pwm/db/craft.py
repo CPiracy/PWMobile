@@ -29,6 +29,7 @@ class DepletedSource(Base):
     pos_id: Mapped[int] = mapped_column(primary_key=True)
     point_index: Mapped[int] = mapped_column(primary_key=True)
     ready_at: Mapped[float | None] = mapped_column(REAL)
+    respawn_announced: Mapped[bool] = mapped_column(server_default="0")
 
 
 class CraftRanks(Base):
@@ -59,6 +60,8 @@ def initialize_craft(database):
     columns = table_columns(database, "global_gather_depleted")
     if "ready_at" not in columns:
         add_column(database, DepletedSource.ready_at)
+    if "respawn_announced" not in columns:
+        add_column(database, DepletedSource.respawn_announced)
     initialize_craft_ranks(database)
 
 
@@ -136,8 +139,47 @@ def source_available(database, source, instance, now):
     return execute(database, query).fetchone() is None
 
 
+def restore_due_sources(database, source, now):
+    """Mark elapsed node timers announced and return their room instances.
+
+    Keep the last deadline because the next harvest updates its depletion record.
+
+    Args:
+        database: Transaction reserving the respawn announcements.
+        source: Configured gathering node, shared by instances of its scene.
+        now: World clock used to check the persisted deadlines.
+
+    Returns:
+        Instances in which the source has just become available.
+    """
+    node = DepletedSource
+    statement = (
+        update(node.__table__)
+        .where(
+            node.scene_class == source.scene_class,
+            node.pos_id == source.pos_id,
+            node.point_index == source.index,
+            node.ready_at <= now,
+            node.respawn_announced.is_(False),
+        )
+        .values(respawn_announced=True)
+        .returning(node.instance)
+    )
+    return {instance for (instance,) in execute(database, statement)}
+
+
 def deplete_source(database, source, instance, ready_at):
-    """Mark one scene node as harvested, with an optional respawn time."""
+    """Mark one scene node as harvested and allow its next respawn announcement.
+
+    Args:
+        database: Transaction that granted the harvested items.
+        source: Configured gathering node.
+        instance: Instance in which the source was harvested.
+        ready_at: Deadline for the next respawn, or None for permanent depletion.
+
+    Raises:
+        IntegrityError: The depletion or new deadline was not stored.
+    """
     row = upsert(database, DepletedSource).values(
         scene_class=source.scene_class,
         instance=instance,
@@ -152,6 +194,6 @@ def deplete_source(database, source, instance, ready_at):
             DepletedSource.pos_id,
             DepletedSource.point_index,
         ],
-        set_={"ready_at": ready_at},
+        set_={"ready_at": ready_at, "respawn_announced": False},
     )
     change_one(database, statement, "Could not save gather depletion")

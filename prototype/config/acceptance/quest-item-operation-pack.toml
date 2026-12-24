@@ -1,0 +1,98 @@
+# Authored one-time barter chains. The reviewed contact routes are replaced by a public station.
+mission_count = 43
+
+[contact]
+scene_class = 11
+server_id = 2005657
+radius = 0.8
+
+[barter]
+tokens = [70011, 70012, 70013, 70014, 70015, 70016, 70017, 70018, 70019, 70030]
+entry_fee_silver = 1
+experience = 4
+silver = 6
+chains = [
+    [7001, 7002, 7003, 7004, 7005, 7006, 7007, 7008, 7009],
+    [7101, 7102, 7103, 7104, 7105, 7106, 7107, 7108, 7109],
+    [7201, 7202, 7203, 7204, 7205, 7206, 7207, 7208, 7209],
+    [7301, 7302, 7303, 7304, 7305, 7306, 7307, 7308, 7309],
+]
+
+# The catalog confirms the item, creature and required count. The site and drops are authored.
+[[pickups]]
+mission_id = 1802
+prerequisite_id = 1801
+server_id = 50001802
+creature = 2691
+ground_hint = [126.64, 299.48, 72.14]
+item_id = 1028
+count = 1
+experience = 6
+silver = 9
+
+[[pickups]]
+mission_id = 5087
+prerequisite_id = 5086
+server_id = 50005087
+creature = 6170
+ground_hint = [120.64, 299.48, 65.14]
+item_id = 1055
+count = 10
+experience = 9
+silver = 14
+
+[[pickups]]
+mission_id = 7708
+prerequisite_id = 7707
+server_id = 50007708
+creature = 6302
+ground_hint = [120.64, 299.48, 79.14]
+item_id = 1084
+count = 5
+experience = 6
+silver = 9
+
+# The catalog gives the meal's role and predecessor. The recipe output and station recipient are authored.
+[[deliveries]]
+mission_id = 2452
+prerequisite_id = 2451
+recipient = 2006387
+item_id = 6200
+experience = 5
+silver = 8
+
+# These objectives count successful actions. The node, recipe and their costs are verified.
+[gather]
+contact = 2005834
+steps = [
+    { mission_id = 5243, count = 10, experience = 6, silver = 9 },
+    { mission_id = 5244, count = 30, experience = 9, silver = 14 },
+    { mission_id = 5245, count = 50, experience = 12, silver = 18 },
+]
+
+# The allowance, starting ranks and one-second return are authored acceptance settings.
+[gather.craft]
+starting_vigor = 1000
+min_role_level = 1
+gather_level = 50
+cooking_level = 50
+
+[gather.craft.source]
+scene_class = 91
+pos_id = 46
+index = 0
+position = [147, 303.76, 325]
+radius = 3
+item_id = 7105
+quantity = 10
+vigor = 10
+skill_level = 50
+respawn_seconds = 1
+
+[gather.craft.recipe]
+item_id = 6205
+quantity = 50
+material_id = 7105
+material_quantity = 5
+vigor = 5
+skill_level = 50

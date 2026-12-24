@@ -12,7 +12,7 @@ from acceptance_navigation import route_to
 from pwm.config.documents import ConfigFiles
 from pwm.config.scenario import resolve_scenario
 from pwm.config.world import game_options, parse_options, read_quest_profile
-from pwm.game.global_missions import MissionArea, parse_missions
+from pwm.game.global_missions import MissionArea, parse_mission, parse_missions
 
 
 def load_profile(config):
@@ -116,11 +116,16 @@ def attach_quests(config, output, build_pack, comment):
     before = parse_missions(options["quest"])
     rows = build_pack({scene.class_id: scene for scene in (primary, *options["extra_scenes"])})
     ids = {row["mission_id"] for row in rows}
-    parsed = parse_missions(rows)
-    if not ids or len(ids) != len(rows) or parsed.keys() != ids:
+    if not ids or len(ids) != len(rows):
         raise ValueError("Quest pack contains missing, duplicate or invalid missions")
     if overlap := before.keys() & ids:
         raise ValueError(f"Quest pack missions already present in the base profile: {sorted(overlap)}")
+    parsed = {}
+    previous_mission_id = None
+    for row in rows:
+        mission = parse_mission(row, previous_mission_id)
+        parsed[mission.mission_id] = mission
+        previous_mission_id = mission.mission_id
     base = read_quest_profile(settings["game_quest"])
     base = base if isinstance(base, list) else [base]
     document = tomlkit.parse(owner.read_text(encoding="utf-8-sig"))
@@ -134,7 +139,7 @@ def attach_quests(config, output, build_pack, comment):
     try:
         _, _, combined = load_profile([staging, *extras])
         after = parse_missions(combined["quest"])
-        if after != (before | parsed):
+        if after != before | parsed:
             raise ValueError("The merged profile changed or omitted a quest rule")
         if os.name == "nt":
             staging.rename(output)

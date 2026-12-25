@@ -10,6 +10,7 @@ import pytest
 import test_global_game as fixture
 import test_global_practice as practice
 from protocol.fixture_fields import integer
+
 from pwm.config.quests import Quest
 from pwm.db import missions as mission_store
 from pwm.db.wallet import wallet_balance

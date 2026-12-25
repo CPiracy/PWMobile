@@ -8,6 +8,7 @@ from functools import partial
 import test_global_game as fixture
 import test_global_practice as practice
 from protocol.fixture_fields import integer
+
 from pwm.config.inventory import Refinement
 from pwm.config.quests import Quest
 from pwm.game.global_game import Scene, SceneNpc

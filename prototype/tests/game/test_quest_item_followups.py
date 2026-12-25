@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import attach_quest_item_followups as author
 import pytest
+
 from pwm.game.global_game import SceneNpc
 
 

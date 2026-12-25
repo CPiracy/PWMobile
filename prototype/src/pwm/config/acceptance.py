@@ -433,8 +433,10 @@ def acceptance_gaps(
         highest = max(completion_levels.values())
         minimum = trade_cycle.activity.minimum_level
         if highest < minimum:
-            gaps.append(f"Recurring mission family {trade_cycle.statistics_id} requires level {minimum} "
-                        f"but configured progression reaches only level {highest}")
+            gaps.append(
+                f"Recurring mission family {trade_cycle.statistics_id} requires level {minimum} "
+                f"but configured progression reaches only level {highest}"
+            )
     if mission_root is not None:
         gaps.extend(mission_chain_gaps(mission_root, missions, recurring_ids=recurring_ids))
     if not missions:

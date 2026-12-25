@@ -7,6 +7,7 @@ import pytest
 import test_global_game as fixture
 import test_global_practice as practice
 from loopback_client import integer, position
+
 from pwm.game.global_game import Scene
 from pwm.game.navigation import PoleGrid
 

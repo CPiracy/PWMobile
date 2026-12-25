@@ -109,7 +109,13 @@ def initialize_missions(database):
         add_column(database, Progress.arrival_acknowledged)
     if "selected_successor" not in columns:
         add_column(database, Progress.selected_successor)
-    for name in ("reward_item_guid", "refined_item_guid", "verified_refinement_rank", "selected_option", "selected_deltas"):
+    for name in (
+        "reward_item_guid",
+        "refined_item_guid",
+        "verified_refinement_rank",
+        "selected_option",
+        "selected_deltas",
+    ):
         if name not in columns:
             add_column(database, getattr(Progress, name))
 

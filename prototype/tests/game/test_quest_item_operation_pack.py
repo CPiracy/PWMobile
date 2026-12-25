@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import attach_quest_item_operations as author
 import pytest
+
 from pwm.game.global_game import SceneNpc
 from pwm.game.global_missions import parse_mission, parse_missions
 

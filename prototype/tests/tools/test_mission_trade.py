@@ -9,6 +9,7 @@ import pytest
 import test_compile_quest_trade_plan as fixture
 from quest_profile_balance import compare_profiles, profile_balance, target_histories
 from quest_xp_supply import xp_profile_id
+from test_compile_quest_trade_plan import inputs as inputs
 
 from pwm.api.local_world import LocalWorldServer
 from pwm.config.mission_trade_cycle import TradeCycle, TradePrerequisite
@@ -20,7 +21,6 @@ from pwm.game.global_missions import MissionProfile
 from pwm.game.global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance
 from pwm.game.mission_trade import TradeOffice
 from pwm.game.navigation import PoleGrid
-from test_compile_quest_trade_plan import inputs as inputs
 
 ACCOUNT = "courier"
 STATS = {"1:0": {"max_hp": 100, "max_mp": 50, "strength": 1, "dexterity": 1, "vitality": 1, "magic": 1}}
@@ -47,8 +47,9 @@ def test_recurring_budget_separates_rotations_from_one_time_experience(cycle, mi
     cycle.activity.minimum_level = minimum
     quest = MissionProfile(4, 1, None, None, None, 2, None)
     terminal = cycle.variants[0].steps[-1].mission_id
-    ordinary = {mission_id: MissionProfile(4, mission_id, None, None, None, 1, None)
-                for mission_id in cycle.mission_ids}
+    ordinary = {
+        mission_id: MissionProfile(4, mission_id, None, None, None, 1, None) for mission_id in cycle.mission_ids
+    }
     before_followup = MissionProfile(4, 2, None, None, None, 100, terminal)
     gate = TradePrerequisite(family_id=cycle.statistics_id, mission_id=terminal)
     after_followup = MissionProfile(4, 2, None, None, None, 100, None, trade_prerequisite=gate)
@@ -134,12 +135,13 @@ def test_native_trade_accepts_and_reports_rotated_root(tmp_path, cycle):
     from listeners import running_listeners
     from loopback_client import integer, position
     from protocol.fixture_fields import scalar_fields
+    from test_read_message_quest import acknowledge, packets_through_heartbeat, request_result
+
     from pwm.config.models import Settings
     from pwm.game.global_game import MOVE, SYNC_ATTRIBUTES
     from pwm.game.global_missions import MISSION_ACCEPT, MISSION_ACCEPT_RESULT, MISSION_COMMIT, MISSION_COMMIT_RESULT
     from pwm.game.global_shop import WALLET_FIELDS
     from pwm.protocol.global_wire import LOGIN_RESULT
-    from test_read_message_quest import acknowledge, packets_through_heartbeat, request_result
 
     case = wire.GlobalGameTest()
     with serve(tmp_path / "native-trade.db", cycle, settings=Settings()) as office:
@@ -187,6 +189,8 @@ def test_native_trade_resumes_across_configured_world_boundary(tmp_path, cycle):
     from attach_quest_dialogues import load_profile, toml_values
     from listeners import running_listeners
     from loopback_client import integer, position
+    from test_read_message_quest import packets_through_heartbeat, request_result
+
     from pwm.config.documents import ConfigFiles
     from pwm.game.global_game import ENTER_SCENE_OK, MOVE
     from pwm.game.global_missions import (
@@ -198,7 +202,6 @@ def test_native_trade_resumes_across_configured_world_boundary(tmp_path, cycle):
         MissionSyncList,
     )
     from pwm.protocol.global_wire import LOGIN_RESULT
-    from test_read_message_quest import packets_through_heartbeat, request_result
 
     definition = cycle.model_dump()
     definition["policy"]["calendar"] = "world_day"

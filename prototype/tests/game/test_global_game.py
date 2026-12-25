@@ -17846,10 +17846,11 @@ class GlobalGameTest(LoopbackCase):
         """Check native insertion, atomic quest credit, and recovery through TCP."""
         from dataclasses import replace
 
-        from pwm.db.wallet import wallet_balance
-        from pwm.game.global_shop import SILVER_COIN
         from test_global_practice import GlobalPracticeTest
         from test_mission_item_operations_tcp import packets_for
+
+        from pwm.db.wallet import wallet_balance
+        from pwm.game.global_shop import SILVER_COIN
 
         weapon, gem = 830201, 830202
         bag = self.gem_socket_profile(native_role_slot=True, strength_bonus=0, min_level=15, physical_attack_bonus=18)
@@ -17866,7 +17867,9 @@ class GlobalGameTest(LoopbackCase):
             action={"item_operation": {"kind": "socket", "item_id": gem, "source_id": weapon, "count": 1}},
         )
         next_lesson = dict(quest, mission_id=mission_id + 1, prerequisite_id=mission_id, silver=0)
-        serve = partial(self.serve, scene, quest=[quest, next_lesson], bag=bag, starting_stats=EARLY_CONQUEST_STARTING_STATS)
+        serve = partial(
+            self.serve, scene, quest=[quest, next_lesson], bag=bag, starting_stats=EARLY_CONQUEST_STARTING_STATS
+        )
         with serve() as (web, game):
             role = game.create_role("local", "Native Socket", {2: 0, 3: 4, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
             self.assertTrue(game.grant_item("local", role, weapon, 1))

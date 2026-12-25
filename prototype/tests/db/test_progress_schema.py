@@ -1,10 +1,11 @@
 """Check legacy craft, exchange and refinement schemas with a plain session."""
 
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
 from pwm.db import craft, exchange, refinement
 from pwm.db.accounts import Accounts
 from pwm.db.query import run_ddl, table_columns
-from sqlalchemy import select
-from sqlalchemy.orm import Session
 
 
 def test_progress_upgrade_is_repeatable(tmp_path):

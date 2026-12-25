@@ -102,8 +102,7 @@ def test_repair_forecast_reports_verified_source_level_separately():
     package = SimpleNamespace(goals={}, pending=reasons)
     inspection = {
         "missions": [
-            {"mission_id": key, "possible_mode": "manual", "references": {"limit_id": key}}
-            for key in (1, 2, 3, 4)
+            {"mission_id": key, "possible_mode": "manual", "references": {"limit_id": key}} for key in (1, 2, 3, 4)
         ],
     }
 
@@ -117,7 +116,7 @@ def test_repair_forecast_reports_verified_source_level_separately():
         source_limits={1: (1, 4), 2: (2, 9), 3: (17, 1)},
     )
 
-    group, = report["ranked_waves"]
+    (group,) = report["ranked_waves"]
     assert group["ids"] == [1, 2, 3, 4]
     assert group["source_level"] == {"at_or_below_cap": [1], "above_cap": [2], "unknown": [3, 4]}
     assert report["source_level_review"] == {"cap": 4, "matched_limits": 2}

@@ -50,16 +50,18 @@ def test_visit_link_preserves_report_and_requires_checked_delayed_entry():
         "npc": None,
         "turn_in_npc": contact,
         "prerequisite_id": 2315,
-        "action": {"copy_scene": {
-            "scene_class": 83,
-            "min_level": 1,
-            "professions": [4],
-            "excluded_missions": [],
-            "enter_on_accept": False,
-            "entry_area": {"position": contact["position"], "radius": 0.8},
-            "return_position": contact["position"],
-            "events": [{"interaction": {"position": [127.75, 305.03, 92.75], "radius": 0.8}}],
-        }},
+        "action": {
+            "copy_scene": {
+                "scene_class": 83,
+                "min_level": 1,
+                "professions": [4],
+                "excluded_missions": [],
+                "enter_on_accept": False,
+                "entry_area": {"position": contact["position"], "radius": 0.8},
+                "return_position": contact["position"],
+                "events": [{"interaction": {"position": [127.75, 305.03, 92.75], "radius": 0.8}}],
+            }
+        },
     }
     additions = {2316: parse_mission(visit, None)}
     updated, expected = dialogues.link_automatic_followups(installed, before, additions, {2315: 2316}, kind="visit")

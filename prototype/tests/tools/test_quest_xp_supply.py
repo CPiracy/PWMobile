@@ -3,10 +3,11 @@
 from copy import deepcopy
 
 import pytest
+from quest_xp_supply import verify_xp_supply, xp_profile_id
+
 from pwm.db.missions import ACCEPTED, TURNED_IN
 from pwm.game.global_game import Scene
 from pwm.game.global_inventory import BagProfile
-from quest_xp_supply import verify_xp_supply, xp_profile_id
 
 
 def settings():
@@ -224,12 +225,13 @@ def test_tcp_career_produces_independent_replayable_xp_witnesses(tmp_path):
     import test_global_game as fixture
     from loopback_client import integer
     from protocol.fixture_fields import scalar_fields
+    from quest_xp_supply import reward_receipt
+    from test_read_message_quest import acknowledge, packets_through_heartbeat, request_result
+
     from pwm.db.missions import COMPLETED
     from pwm.game.global_game import SceneNpc
     from pwm.game.global_missions import MISSION_ACCEPT, MISSION_ACCEPT_RESULT, MISSION_COMMIT, MISSION_COMMIT_RESULT
     from pwm.game.navigation import PoleGrid
-    from quest_xp_supply import reward_receipt
-    from test_read_message_quest import acknowledge, packets_through_heartbeat, request_result
 
     point = (0.25, 2.5, 0.25)
     cells = struct.pack("<IBBHH", 0, 1, 0, 250, 200) * 2

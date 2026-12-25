@@ -48,20 +48,34 @@ _PAIRS, _OFFERS = Relationship.__table__, TaskOffer.__table__
 _SCHEMA = (
     create_table(Relationship),
     create_table(TaskOffer),
-    create_index(partial_index(
-        "one_open_mentor_per_apprentice", Relationship.apprentice_id,
-        where=Relationship.status != "closed", unique=True,
-    )),
-    create_index(Index(
-        "one_mentor_enrollment_per_mission",
-        TaskOffer.apprentice_id, TaskOffer.mission_id, unique=True,
-        sqlite_where=TaskOffer.status == "enrolled", postgresql_where=TaskOffer.status == "enrolled",
-    )),
-    create_index(Index(
-        "one_open_offer_per_relationship_mission",
-        TaskOffer.relationship_id, TaskOffer.mission_id, unique=True,
-        sqlite_where=TaskOffer.status != "closed", postgresql_where=TaskOffer.status != "closed",
-    )),
+    create_index(
+        partial_index(
+            "one_open_mentor_per_apprentice",
+            Relationship.apprentice_id,
+            where=Relationship.status != "closed",
+            unique=True,
+        )
+    ),
+    create_index(
+        Index(
+            "one_mentor_enrollment_per_mission",
+            TaskOffer.apprentice_id,
+            TaskOffer.mission_id,
+            unique=True,
+            sqlite_where=TaskOffer.status == "enrolled",
+            postgresql_where=TaskOffer.status == "enrolled",
+        )
+    ),
+    create_index(
+        Index(
+            "one_open_offer_per_relationship_mission",
+            TaskOffer.relationship_id,
+            TaskOffer.mission_id,
+            unique=True,
+            sqlite_where=TaskOffer.status != "closed",
+            postgresql_where=TaskOffer.status != "closed",
+        )
+    ),
 )
 
 
@@ -85,20 +99,37 @@ def offer(database, offer_id):
 def invite(database, mentor_id, apprentice_id, request_key):
     """Reserve one pending or active mentorship and reject prior request keys."""
     invitation = upsert(database, Relationship).values(
-        mentor_id=mentor_id, apprentice_id=apprentice_id, request_key=request_key,
+        mentor_id=mentor_id,
+        apprentice_id=apprentice_id,
+        request_key=request_key,
     )
     return execute(database, invitation.on_conflict_do_nothing()).rowcount == 1
 
 
 def change_relationship(database, relationship_id, old, updated):
     """Change an invitation only from the caller's observed state."""
-    changed = execute(database, update(_PAIRS).where(
-        _PAIRS.c.id == relationship_id, _PAIRS.c.status == old,
-    ).values(status=updated)).rowcount == 1
+    changed = (
+        execute(
+            database,
+            update(_PAIRS)
+            .where(
+                _PAIRS.c.id == relationship_id,
+                _PAIRS.c.status == old,
+            )
+            .values(status=updated),
+        ).rowcount
+        == 1
+    )
     if changed and updated == "closed":
-        execute(database, update(_OFFERS).where(
-            _OFFERS.c.relationship_id == relationship_id, _OFFERS.c.status == "offered",
-        ).values(status="closed"))
+        execute(
+            database,
+            update(_OFFERS)
+            .where(
+                _OFFERS.c.relationship_id == relationship_id,
+                _OFFERS.c.status == "offered",
+            )
+            .values(status="closed"),
+        )
     return changed
 
 
@@ -107,24 +138,44 @@ def publish(database, pair, mission_id, request_key):
     if enrolled(database, pair.apprentice_id, mission_id):
         return False
     proposal = upsert(database, TaskOffer).values(
-        relationship_id=pair.id, mentor_id=pair.mentor_id, apprentice_id=pair.apprentice_id,
-        mission_id=mission_id, request_key=request_key,
+        relationship_id=pair.id,
+        mentor_id=pair.mentor_id,
+        apprentice_id=pair.apprentice_id,
+        mission_id=mission_id,
+        request_key=request_key,
     )
     return execute(database, proposal.on_conflict_do_nothing()).rowcount == 1
 
 
 def enroll(database, offer_id):
     """Mark the still open assignment before creating its quest progress."""
-    return execute(database, update(_OFFERS).where(
-        _OFFERS.c.id == offer_id, _OFFERS.c.status == "offered",
-    ).values(status="enrolled")).rowcount == 1
+    return (
+        execute(
+            database,
+            update(_OFFERS)
+            .where(
+                _OFFERS.c.id == offer_id,
+                _OFFERS.c.status == "offered",
+            )
+            .values(status="enrolled"),
+        ).rowcount
+        == 1
+    )
 
 
 def enrolled(database, apprentice_id, mission_id):
     """Check that the apprentice has an enrolled assignment for this quest."""
-    return execute(database, select(_OFFERS.c.id).where(
-        _OFFERS.c.apprentice_id == apprentice_id, _OFFERS.c.mission_id == mission_id, _OFFERS.c.status == "enrolled",
-    )).scalar_one_or_none() is not None
+    return (
+        execute(
+            database,
+            select(_OFFERS.c.id).where(
+                _OFFERS.c.apprentice_id == apprentice_id,
+                _OFFERS.c.mission_id == mission_id,
+                _OFFERS.c.status == "enrolled",
+            ),
+        ).scalar_one_or_none()
+        is not None
+    )
 
 
 def snapshot(database, role_id):
@@ -134,8 +185,13 @@ def snapshot(database, role_id):
         ("relationships", _PAIRS, ("id", "mentor_id", "apprentice_id", "status")),
         ("offers", _OFFERS, ("id", "relationship_id", "mentor_id", "apprentice_id", "mission_id", "status")),
     ):
-        query = select(*(table.c[key] for key in fields)).where(
-            or_(table.c.mentor_id == role_id, table.c.apprentice_id == role_id), table.c.status != "closed",
-        ).order_by(table.c.id)
+        query = (
+            select(*(table.c[key] for key in fields))
+            .where(
+                or_(table.c.mentor_id == role_id, table.c.apprentice_id == role_id),
+                table.c.status != "closed",
+            )
+            .order_by(table.c.id)
+        )
         result[label] = [dict(row) for row in named(database, query)]
     return result

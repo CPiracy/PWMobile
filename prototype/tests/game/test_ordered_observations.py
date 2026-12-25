@@ -6,12 +6,13 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
+from test_global_game import LAB_STARTING_STATS
+
 from pwm.api.local_world import LocalWorldServer
 from pwm.db import missions as mission_store
 from pwm.game.global_game import GameHandler, GlobalGameServer, Scene, SceneNpc
 from pwm.game.global_missions import parse_missions
 from pwm.game.navigation import PoleGrid
-from test_global_game import LAB_STARTING_STATS
 
 
 def definitions():

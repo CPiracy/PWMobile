@@ -12,6 +12,7 @@ import test_arrival_walk_quests as walk_fixture
 import test_global_game as fixture
 from loopback_client import position
 from protocol.fixture_fields import integer
+
 from pwm.config.quests import Quest
 from pwm.db import missions as mission_store
 from pwm.game.global_game import Scene, SceneNpc

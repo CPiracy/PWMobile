@@ -7,6 +7,7 @@ import test_global_game as fixture
 import test_global_practice as practice
 from loopback_client import integer, position
 from protocol.fixture_fields import scalar_fields
+
 from pwm.db import missions as mission_store
 from pwm.db.wallet import wallet_balance
 from pwm.game.global_combat import USE_SKILL

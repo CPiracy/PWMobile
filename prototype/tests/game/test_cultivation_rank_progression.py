@@ -4,13 +4,14 @@ from dataclasses import replace
 from functools import partial
 
 import test_global_game as fixture
+from test_compiled_cultivation_reports import NPC, PARENTS, REPORTS, TRIAL, game_profiles
+
 from pwm.config.acceptance import acceptance_gaps
 from pwm.db.missions import TURNED_IN, mission_stage
 from pwm.db.wallet import wallet_balance
 from pwm.game.global_game import CULTIVATION_TRIAL_ENTER, GlobalGameServer
 from pwm.game.global_shop import SILVER_COIN
 from pwm.protocol.catalog import command_type
-from test_compiled_cultivation_reports import NPC, PARENTS, REPORTS, TRIAL, game_profiles
 
 
 def test_earned_rank_transitions_keep_the_previous_rank_and_survive_restart(tmp_path):

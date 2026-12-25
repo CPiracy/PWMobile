@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import attach_quest_dialogues as dialogues
 import pytest
+
 from pwm.game.global_game import SceneNpc
 from pwm.game.global_missions import MissionArea, parse_missions
 

@@ -8,6 +8,7 @@ from pwm.config import scenes, skills, trade
 from pwm.config.base import Model, Name
 from pwm.config.combat import Combat
 from pwm.config.inventory import Bag
+from pwm.config.mission_trade_cycle import TradeCycle
 from pwm.config.practice import AirBus, Letter, Practice
 from pwm.config.profile_fields import Amount, Count, Id, IdKey, IndexKey, NullMarker, Point, VoucherCode
 from pwm.config.progress import (
@@ -178,6 +179,7 @@ class Profiles(Model):
     quest: (
         Quest | Annotated[list[Quest], Field(min_length=1)] | Name | Annotated[list[Name], Field(min_length=1)] | None
     ) = None
+    mission_trade: TradeCycle | Name | None = None
     combat: Combat | Name | None = None
     bag: Bag | Name | None = None
     item_combine: skills.ItemCombine | Name | None = None
@@ -228,9 +230,12 @@ class Profiles(Model):
         Raises:
             ValueError: Null is ambiguous or would erase a profile.
         """
-        if info.field_name != "vouchers" and value is not None and decode_nulls(value) is None:
+        if info.field_name == "vouchers" or value is None:
+            return value
+        decoded = decode_nulls(value)
+        if decoded is None:
             raise ValueError("A profile cannot be null")
-        return value
+        return decoded if info.field_name == "mission_trade" else value
 
 
 class Scenario(Model):

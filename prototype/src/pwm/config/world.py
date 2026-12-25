@@ -7,6 +7,7 @@ from pathlib import Path
 from pwm.api.local_world import read_account_file
 from pwm.config.base import read_json_profile, read_profile_document
 from pwm.config.mission_catalog import cache_catalog_reads
+from pwm.config.mission_trade_cycle import TradeCycle
 from pwm.config.progress import ChatEnergy
 from pwm.protocol.global_wire import load_send_mask
 from pwm.protocol.registry import load_registry
@@ -91,6 +92,7 @@ def option_parser(*, database=None, api_port=8060, game_port=None, allow_registr
     )
     parser.add_argument("--game-mission-rules", type=Path, help="authored rules for mounted mission continuations")
     parser.add_argument("--game-quest", type=Path, help="JSON file with an authored mission or ordered mission chain")
+    parser.add_argument("--game-mission-trade", type=Path, help="explicit recurring mission trade profile")
     parser.add_argument("--game-combat", type=Path, help="JSON file with local basic attacks and combat targets")
     parser.add_argument("--game-bag", type=Path, help="JSON file with backpack capacity and grantable items")
     parser.add_argument("--game-bag-data", type=Path, help="directory with Global JD item parameter tables")
@@ -657,6 +659,10 @@ def game_options(args, *, report_recovery=False):
     cards = load_object(args.game_card_formations, "--game-card-formations", encoding="utf-8-sig")
     bigworld_chat = load_object(args.game_bigworld_chat, "--game-bigworld-chat", encoding="utf-8-sig")
     chat_energy = load_object(args.game_chat_energy, "--game-chat-energy", encoding="utf-8-sig")
+    mission_trade = None
+    if args.game_mission_trade is not None:
+        profile = load_object(args.game_mission_trade, "--game-mission-trade", encoding="utf-8-sig")
+        mission_trade = TradeCycle.model_validate(profile)
     return scene, dict(
         world_id=args.game_world_id,
         **({"random_names": args.game_random_names} if args.game_random_names else {}),
@@ -668,6 +674,7 @@ def game_options(args, *, report_recovery=False):
         **({"creation_models": creation_models} if creation_models is not None else {}),
         progression=progression,
         quest=quest,
+        **({"mission_trade": mission_trade} if mission_trade is not None else {}),
         starting_stats=starting_stats,
         world_chat_cooldown=args.game_world_chat_cooldown,
         bag=bag,

@@ -182,6 +182,24 @@ def choice_interaction(payload):
     return None
 
 
+def mission_entry(mission_id, state, loot_count=0):
+    """Encode an active mission with one tracked objective.
+
+    Args:
+        mission_id: Mission shown in the character's log.
+        state: Current state of the tracked objective.
+        loot_count: Current number of confirmed objective items.
+
+    Returns:
+        A native mission list entry.
+    """
+    entry = Mission(mission_id=mission_id, target_count=1)
+    entry.targets.add(state=state, parameters=[loot_count, 0, 0, 0, 0])
+    for _ in range(2):
+        entry.targets.add(state=0, parameters=[0] * 5)
+    return entry
+
+
 def mission_target_state(mission_id, state):
     """Encode the state of the first mission target."""
     return MissionTargetState(mission_id=mission_id, target_index=0, state=state).SerializeToString()
@@ -710,11 +728,7 @@ class MissionProfile:
             and destination != scene_class
         ):
             state = WAIT_ENTER_COPY_SCENE
-        entry = Mission(mission_id=self.mission_id, target_count=1)
-        entry.targets.add(state=state, parameters=[loot_count, 0, 0, 0, 0])
-        for _ in range(2):
-            entry.targets.add(state=0, parameters=[0] * 5)
-        return entry
+        return mission_entry(self.mission_id, state, loot_count)
 
     @property
     def speech_visit_key(self):
@@ -1017,7 +1031,7 @@ def credit_item_operation(
     return changed
 
 
-def mission_snapshot(database, missions, role_id, *, scene_class=None):
+def mission_snapshot(database, missions, role_id, *, scene_class=None, extra_entries=()):
     """Collect active mission entries and completed flags for the character.
 
     Args:
@@ -1025,13 +1039,15 @@ def mission_snapshot(database, missions, role_id, *, scene_class=None):
         missions: Active profile indexed by mission ID.
         role_id: ID of the affected character.
         scene_class: Current scene for resolving objective locations, when known.
+        extra_entries: Active entries persisted outside ordinary mission rows.
 
     Returns:
         Serialized mission state for entry or synchronization.
     """
     done_flags = [0] * DONE_FLAG_WORDS
     active = []
-    for mission_id, stage, loot_count in mission_store.snapshot(database, role_id):
+    rows = mission_store.snapshot(database, role_id) if missions else ()
+    for mission_id, stage, loot_count in rows:
         mission = missions.get(mission_id)
         if mission is None:
             continue
@@ -1040,6 +1056,7 @@ def mission_snapshot(database, missions, role_id, *, scene_class=None):
             done_flags[word] |= 1 << bit
         else:
             active.append(mission.entry(stage, loot_count, scene_class=scene_class))
+    active.extend(extra_entries)
     return MissionSyncList(missions=active, done_flag=done_flags).SerializeToString()
 
 

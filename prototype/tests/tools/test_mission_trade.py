@@ -39,7 +39,7 @@ def cycle(inputs):
 
 
 @contextmanager
-def serve(path, cycle, day=0, *, slots=1):
+def serve(path, cycle, day=0, *, slots=1, clock=None, settings=None, quest=None):
     """Open or restart an isolated world on the selected UTC day."""
     header = struct.pack("<4sI4fii", b"POLE", 2, 0.5, 10.0, 0.5, 10.0, 20, 1)
     scene = Scene(
@@ -50,12 +50,23 @@ def serve(path, cycle, day=0, *, slots=1):
         npcs=tuple(SceneNpc(600 + i, 500 + i, p, 1, 1) for i, p in enumerate(POINTS)),
     )
     bag = BagProfile(slots, {k: BagItem(1, True) for k in range(501, 511)})
-    with LocalWorldServer(path, port=0, accounts={ACCOUNT: "x" * 32}) as server:
-        server.clock = lambda: (EPOCH + timedelta(days=day)).timestamp()
-        with GlobalGameServer(
-            server, port=0, scene=scene, send_mask=b"local", bag=bag, starting_stats=STATS, mail=[]
-        ) as game:
-            yield TradeOffice(game, cycle)
+    options = dict(quest=quest, mission_trade=cycle) if settings is not None else {}
+    with LocalWorldServer(path, port=0, accounts={ACCOUNT: "x" * 32}, settings=settings) as server:
+        server.clock = clock or (lambda: (EPOCH + timedelta(days=day)).timestamp())
+        with server.transaction(write=True) as startup_database:
+            game = GlobalGameServer(
+                server,
+                port=0,
+                scene=scene,
+                send_mask=b"local",
+                bag=bag,
+                starting_stats=STATS,
+                mail=[],
+                startup_database=startup_database,
+                **options,
+            )
+        with game:
+            yield game.trade_office if settings is not None else TradeOffice(game, cycle)
 
 
 def status(office, role):
@@ -77,6 +88,201 @@ def walk(office, role, src, dst):
         assert game.save_position(
             ACCOUNT, role, POINTS[i + step], scene=scene, ground_profile=scene.ground_profile, move_from=POINTS[i]
         )
+
+
+def test_native_trade_accepts_and_reports_rotated_root(tmp_path, cycle):
+    """Issue and exchange a daily token through ordinary quest requests."""
+    import test_global_game as wire
+    from listeners import running_listeners
+    from loopback_client import integer, position
+    from protocol.fixture_fields import scalar_fields
+    from test_read_message_quest import acknowledge, packets_through_heartbeat, request_result
+
+    from pwm.config.models import Settings
+    from pwm.game.global_game import MOVE, SYNC_ATTRIBUTES
+    from pwm.game.global_missions import MISSION_ACCEPT, MISSION_ACCEPT_RESULT, MISSION_COMMIT, MISSION_COMMIT_RESULT
+    from pwm.game.global_shop import WALLET_FIELDS
+    from pwm.protocol.global_wire import LOGIN_RESULT
+
+    case = wire.GlobalGameTest()
+    with serve(tmp_path / "native-trade.db", cycle, settings=Settings()) as office:
+        game = office.game
+        game.world.game = game
+        game.send_mask = wire.SERVER_MASK
+        with (
+            running_listeners(game.world, game),
+            case.connect(game, case.ticket(game.world, "x" * 32)[1]) as client,
+        ):
+            case.take(client, LOGIN_RESULT)
+            role = case.create(client, "NativeCourier")
+            case.read_scene(client, role, class_id=4, config={587: 0, 2147: 1})
+            acknowledge(client)
+            root = cycle.variants[0].root_mission_id
+            assert request_result(client, MISSION_ACCEPT, root, MISSION_ACCEPT_RESULT)[2] == 1
+            items, silver, state = status(office, role)
+            assert state.next_mission_id == root and items[0].guid == state.token_guid
+            assert silver == 0
+            assert request_result(client, MISSION_COMMIT, root, MISSION_COMMIT_RESULT)[2] == 0
+            assert status(office, role) == (items, silver, state)
+            client.send(MOVE, position(POINTS[1]))
+            packets_through_heartbeat(client)
+            assert game.role(ACCOUNT, role)["x"] == POINTS[1][0]
+            client.send(MISSION_COMMIT, integer(1, root))
+            packets = packets_through_heartbeat(client)
+            results = [dict(scalar_fields(body)) for opcode, body in packets if opcode == MISSION_COMMIT_RESULT]
+            assert results == [{1: root, 2: 1}]
+            bags = [dict(scalar_fields(body)) for opcode, body in packets if opcode == 10408]
+            assert len(bags) == 1 and bags[0][2] == 0 and dict(scalar_fields(bags[0][3]))[1] == 502
+            currency = WALLET_FIELDS[SILVER_COIN]
+            wallets = [dict(scalar_fields(body)) for opcode, body in packets if opcode == SYNC_ATTRIBUTES]
+            assert [update[currency] for update in wallets if currency in update] == [6]
+            after = status(office, role)
+            assert after[1] == 6 and after[2].next_mission_id == root + 1
+            assert after[0][0].guid == after[2].token_guid != state.token_guid
+            assert request_result(client, MISSION_COMMIT, root, MISSION_COMMIT_RESULT)[2] == 0
+            assert status(office, role) == after
+
+
+def test_native_trade_resumes_across_configured_world_boundary(tmp_path, cycle):
+    """Keep the original attempt across restart, then start the newly selected root."""
+    import test_global_game as wire
+    import tomlkit
+    from attach_quest_dialogues import load_profile, toml_values
+    from listeners import running_listeners
+    from loopback_client import integer, position
+    from test_read_message_quest import packets_through_heartbeat, request_result
+
+    from pwm.config.documents import ConfigFiles
+    from pwm.game.global_game import ENTER_SCENE_OK, MOVE
+    from pwm.game.global_missions import (
+        MISSION_ACCEPT,
+        MISSION_ACCEPT_RESULT,
+        MISSION_COMMIT,
+        MISSION_COMMIT_RESULT,
+        MISSION_LIST,
+        MissionSyncList,
+    )
+    from pwm.protocol.global_wire import LOGIN_RESULT
+
+    definition = cycle.model_dump()
+    definition["policy"]["calendar"] = "world_day"
+    (tmp_path / "send-mask.bin").write_bytes(wire.SERVER_MASK)
+    profile = tmp_path / "paperclip.toml"
+    profile.write_text(
+        tomlkit.dumps(
+            toml_values(
+                {
+                    "game": {"day_start": "04:00"},
+                    "scenario": {
+                        "inputs": {"send_mask_file": "send-mask.bin"},
+                        "profiles": {"scene": {"class_id": 4, "spawn": list(POINTS[0])}, "mission_trade": definition},
+                    },
+                }
+            )
+        ),
+        encoding="utf-8",
+    )
+    settings = ConfigFiles.load([profile]).model
+    _, _, launch = load_profile([profile])
+    cycle = launch["mission_trade"]
+    clock = [EPOCH + timedelta(days=1, hours=3, minutes=59, seconds=59)]
+    case = wire.GlobalGameTest()
+    root = cycle.variants[0].root_mission_id
+    next_root = cycle.variants[1].root_mission_id
+    contact = {"data_id": 500, "position": list(POINTS[0]), "radius": 0.25}
+    ordinary = {
+        "mission_id": 20,
+        "scene_class": 4,
+        "npc": contact,
+        "turn_in_npc": contact,
+        "action": {"complete_on_accept": True},
+        "silver": 3,
+    }
+
+    @contextmanager
+    def connect():
+        """Start the configured server on a shared test database and connect a client."""
+        with serve(
+            tmp_path / "world-calendar.db",
+            cycle,
+            clock=lambda: clock[0].timestamp(),
+            settings=settings,
+            quest=[ordinary],
+        ) as office:
+            game = office.game
+            game.world.game = game
+            game.send_mask = wire.SERVER_MASK
+            with (
+                running_listeners(game.world, game),
+                case.connect(game, case.ticket(game.world, "x" * 32)[1]) as client,
+            ):
+                case.take(client, LOGIN_RESULT)
+                yield office, client
+
+    def move(client, index):
+        """Send a grounded movement and wait until the game applies it."""
+        client.send(MOVE, position(POINTS[index]))
+        packets_through_heartbeat(client)
+
+    with connect() as (office, client):
+        role = case.create(client, "CalendarCourier")
+        case.read_scene(client, role, class_id=4, config={587: 0, 2147: 1})
+        client.send(ENTER_SCENE_OK, integer(1, 1))
+        packets_through_heartbeat(client)
+        assert request_result(client, MISSION_ACCEPT, ordinary["mission_id"], MISSION_ACCEPT_RESULT)[2] == 1
+        assert request_result(client, MISSION_COMMIT, ordinary["mission_id"], MISSION_COMMIT_RESULT)[2] == 1
+        assert request_result(client, MISSION_ACCEPT, next_root, MISSION_ACCEPT_RESULT)[2] == 0
+        assert request_result(client, MISSION_ACCEPT, root, MISSION_ACCEPT_RESULT)[2] == 1
+        assert status(office, role)[2].start_day == EPOCH.date()
+        clock[0] += timedelta(seconds=1)
+        assert request_result(client, MISSION_ACCEPT, next_root, MISSION_ACCEPT_RESULT)[2] == 0
+        move(client, 1)
+        assert request_result(client, MISSION_COMMIT, root, MISSION_COMMIT_RESULT)[2] == 1
+        original = status(office, role)
+
+    with connect() as (office, client):
+        client.send(11271, integer(1, role))
+        case.take(client, 12354)
+        case.read_scene(client, role, class_id=4, config={587: 0, 2147: 1})
+        client.send(ENTER_SCENE_OK, integer(1, 1))
+        packets = packets_through_heartbeat(client)
+        snapshots = [MissionSyncList.FromString(body) for opcode, body in packets if opcode == MISSION_LIST]
+        assert [row.mission_id for row in snapshots[0].missions] == [root + 1]
+        assert snapshots[0].done_flag[0] & (1 << ordinary["mission_id"])
+        assert request_result(client, MISSION_COMMIT, root, MISSION_COMMIT_RESULT)[2] == 0
+        assert status(office, role) == original
+        for index, step in enumerate(cycle.variants[0].steps[1:], 2):
+            for position_index in [index] if index < len(POINTS) else range(8, -1, -1):
+                move(client, position_index)
+            assert request_result(client, MISSION_COMMIT, step.mission_id, MISSION_COMMIT_RESULT)[2] == 1
+        items, silver, state = status(office, role)
+        assert not items and silver == 65 and state.next_mission_id is None and state.start_day == EPOCH.date()
+        assert request_result(client, MISSION_ACCEPT, next_root, MISSION_ACCEPT_RESULT)[2] == 1
+        assert request_result(client, MISSION_ACCEPT, next_root, MISSION_ACCEPT_RESULT)[2] == 0
+        items, silver, state = status(office, role)
+        assert state.start_day == clock[0].date() and state.root_mission_id == next_root
+        assert items[0].guid == state.token_guid and silver == 65
+
+
+def test_native_trade_rejects_ordinary_id_conflict_at_startup(tmp_path, cycle):
+    """Reject the same payable ID in the ordinary and recurring profiles."""
+    from pwm.config.models import Settings
+
+    root = cycle.variants[0].root_mission_id
+    contact = {"data_id": 500, "position": list(POINTS[0]), "radius": 0.25}
+    ordinary = {
+        "mission_id": root,
+        "scene_class": 4,
+        "npc": contact,
+        "turn_in_npc": contact,
+        "action": {"complete_on_accept": True},
+        "silver": 3,
+    }
+    with (
+        pytest.raises(ValueError, match="must not share"),
+        serve(tmp_path / "collision.db", cycle, settings=Settings(), quest=[ordinary]),
+    ):
+        pytest.fail("The server opened conflicting ordinary and recurring missions")
 
 
 @pytest.mark.parametrize("day,root", list(enumerate((31, 51, 71, 91))))

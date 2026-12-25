@@ -3,7 +3,7 @@
 from datetime import date, datetime, timezone
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from pwm.config.base import Model
 from pwm.config.profile_fields import Amount, Area, Balance, Id, ItemAmount
@@ -13,6 +13,7 @@ class TradePolicy(Model):
     """Explicit local decisions for the unknown economy and activity schedule."""
 
     epoch_utc: date
+    calendar: Literal["utc_midnight", "world_day"] = "utc_midnight"
     variant_selection: Literal["daily_rotation"]
     max_daily_starts: Literal[1]
     max_active_chains: Literal[1]
@@ -21,6 +22,27 @@ class TradePolicy(Model):
     final_token: Literal["consume"]
     start_cost_silver: Literal[0]
     payout: Literal["balance_nominal"]
+
+    @field_validator("epoch_utc", mode="before")
+    @classmethod
+    def parse_epoch(cls, value):
+        """Read a canonical JSON date while retaining native TOML dates.
+
+        Args:
+            value: Date from the authored rotation policy.
+
+        Returns:
+            The rotation's date anchor.
+
+        Raises:
+            ValueError: A textual date is invalid or noncanonical.
+        """
+        if isinstance(value, str):
+            epoch = date.fromisoformat(value)
+            if epoch.isoformat() != value:
+                raise ValueError("A trade epoch must be an ISO calendar date")
+            return epoch
+        return value
 
 
 class TradeContact(Area):
@@ -48,8 +70,8 @@ class TradeStep(Model):
     mission_id: Id
     logic_id: Id
     limit_id: Id
-    predecessor_mission_id: Id | None
-    next_mission_id: Id | None
+    predecessor_mission_id: Id | None = None
+    next_mission_id: Id | None = None
     giver: TradeContact
     recipient: TradeContact
     accept_group: Id
@@ -59,7 +81,7 @@ class TradeStep(Model):
     report_lines: list[Id]
     option_lines: list[Id]
     debit: ItemAmount
-    grant: ItemAmount | None
+    grant: ItemAmount | None = None
     payout_name: str
     experience: Balance
     silver: Balance
@@ -183,12 +205,12 @@ class EntryOffer(Model):
     next_mission_id: Id | None = None
 
 
-def entry_offer(plan, role_id, level, now, history=None):
+def entry_offer(plan, role_id, level, now, history=None, *, day=None):
     """Evaluate one role's next candidate without issuing or modifying anything.
 
     A caller must persist the role receipt and token grant atomically before an
     actual admission; a receipt for an open chain always wins over a later day.
-    The fixed UTC calendar makes the selection independent of process restarts.
+    A world calendar may supply its date. The legacy calculation uses UTC.
 
     Args:
         plan: Compiled offline exchange plan.
@@ -196,6 +218,7 @@ def entry_offer(plan, role_id, level, now, history=None):
         level: Current character level.
         now: Explicit timezone-aware datetime from the server clock.
         history: Last persisted chain receipt for the same role, if any.
+        day: Date of the configured world day, or None for the UTC date.
 
     Returns:
         Proposed start, resumed chain or applicable refusal.
@@ -212,7 +235,10 @@ def entry_offer(plan, role_id, level, now, history=None):
         or now.utcoffset() is None
     ):
         raise ValueError("Exchange entries require an exact role, level and timezone-aware clock")
-    day = now.astimezone(timezone.utc).date()
+    if day is None:
+        day = now.astimezone(timezone.utc).date()
+    elif type(day) is not date:
+        raise ValueError("An exchange calendar requires an exact date")
     variants = plan.variants
     if history is not None:
         prior = variants[(history.start_day - plan.policy.epoch_utc).days % len(variants)]

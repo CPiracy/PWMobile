@@ -60,7 +60,7 @@ def test_author_followups_keep_live_operators_and_order(author_world):
     }
     entry = policy(
         quest(13, "pickup", prerequisite_id=12, creature=6003, item_id=601, count=3, ground_hint=[9, 0, 4]),
-        quest(12, "inspect", prerequisite_id=11, position=[3, 0, 4]),
+        quest(12, "inspect", prerequisite_id=11, position=[3, 0, 4], access={"professions": [1]}),
         quest(11, "deliver", prerequisite_id=10, recipient=201, item_id=602, count=1),
         quest(14, "gather", prerequisite_any_of=[11, 12], source_id=46, item_id=500, count=2),
     )
@@ -70,6 +70,7 @@ def test_author_followups_keep_live_operators_and_order(author_world):
     assert delivery["item_operation"]["issue_at_accept"]
     assert delivery["item_operation"]["source_id"] == 31
     assert inspection["requires_interaction"]
+    assert rows[1]["access"] == {"professions": [1]}
     assert pickup["item_operation"]["count"] == 3
     assert gather["item_operation"]["count_by"] == "operations"
     assert [actor.data_id for actor in actors[11]] == [6003]
@@ -118,3 +119,30 @@ def test_followup_pack_accounts_for_every_previously_held_quest():
     assert len(rules) == pack["mission_count"] == len(expected)
     assert Counter(rule["kind"] for rule in rules) == {"pickup": 41, "deliver": 30, "inspect": 6, "gather": 2}
     assert all(rule["semantic"] and rule["experience"] > 0 and rule["silver"] > 0 for rule in rules)
+
+
+def test_survey_pack_keeps_the_starter_inspection_links():
+    """Keep distinct author sites and preserve the early profession branches."""
+    directory = Path(__file__).resolve().parents[2] / "config/acceptance"
+    pack = tomllib.loads((directory / "quest-survey-pack.toml").read_text(encoding="utf-8"))
+    rules = {rule["id"]: rule for rule in pack["quests"]}
+    assert len(rules) == len(pack["quests"]) == pack["mission_count"] == 78
+    assert all(rule["kind"] == "inspect" and rule["semantic"] for rule in rules.values())
+    assert len({(rule["scene_class"], *rule["position"]) for rule in rules.values()}) == len(rules)
+    assert {
+        key: (rule["prerequisite_id"], rule["access"]["professions"][0])
+        for key, rule in rules.items()
+        if "access" in rule
+    } == {
+        141: (140, 12),
+        188: (187, 14),
+        2001: (2000, 4),
+        2005: (2004, 5),
+        2009: (2008, 2),
+        2013: (2012, 3),
+        2017: (2016, 0),
+        2052: (2051, 1),
+        3111: (3110, 6),
+        3115: (3114, 7),
+        3119: (3118, 8),
+    }

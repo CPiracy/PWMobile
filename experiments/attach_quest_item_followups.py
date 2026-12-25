@@ -64,11 +64,13 @@ def build_followups(policy, scenes, prior_scenes, craft=None, *, earlier_pickups
     graph = {}
     for mid, rule in sorted(rules.items()):
         dependencies = parents(rule)
+        access = rule.get("access", {})
         if any(key not in completion for key in dependencies) or (
             dependencies and not any(completion[key] == rule["scene_class"] for key in dependencies)
         ):
             raise ValueError(f"Mission {mid} has no reachable prerequisite on scene {rule['scene_class']}")
-        graph[mid] = tuple(key for key in dependencies if key in rules)
+        ordered = (*dependencies, *access.get("all_of", ()), *access.get("any_of", ()))
+        graph[mid] = tuple(key for key in ordered if key in rules)
 
     radius = policy["contact_radius"]
     objective_radius = policy["objective_radius"]
@@ -163,6 +165,7 @@ def build_followups(policy, scenes, prior_scenes, craft=None, *, earlier_pickups
                     "experience": spec["experience"],
                     "silver": spec["silver"],
                     **prerequisite,
+                    **({"access": spec["access"]} if spec.get("access") else {}),
                 }
             )
     return rows, actors, targets
@@ -227,7 +230,7 @@ def attach_followups(config, policy, output, combat_output):
         combat_output,
         build,
         discardable_items=pickup_items - parcels,
-        ground_seconds=policy["ground_seconds"],
+        ground_seconds=policy["ground_seconds"] if pickup_items else None,
     )
 
 

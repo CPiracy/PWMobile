@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import pytest
 import test_global_game as fixture
+
 from pwm.db import missions as mission_store
 from pwm.db import roles as role_store
 from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
@@ -82,8 +83,13 @@ def test_power_and_recovery_commit_once(followups, hp, damage):
     }
     case = fixture.GlobalGameTest()
     case.setUp()
-    rank = {"rank_id": 1, "level": 11, "camp": -1, "trial_missions": [FIGHT],
-            "public_trials": [{"mission_id": FIGHT, "min_role_level": 3, "professions": [1]}]}
+    rank = {
+        "rank_id": 1,
+        "level": 11,
+        "camp": -1,
+        "trial_missions": [FIGHT],
+        "public_trials": [{"mission_id": FIGHT, "min_role_level": 3, "professions": [1]}],
+    }
     try:
         with (
             patch("pwm.game.global_game.time_ns", return_value=1_000_000_000) as clock,

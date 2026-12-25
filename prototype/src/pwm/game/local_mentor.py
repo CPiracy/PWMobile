@@ -90,12 +90,15 @@ def apply(database, game, policy, account_id, role_id, body=None):
     action = _validate(body)
     if action == "invite":
         apprentice_id = body["apprentice_id"]
-        target_account = database.execute(select(Character.account_id).where(
-            Character.id == apprentice_id,
-        )).scalar_one_or_none()
+        target_account = database.execute(
+            select(Character.account_id).where(
+                Character.id == apprentice_id,
+            )
+        ).scalar_one_or_none()
         require(target_account is not None and target_account != account_id, "mentor_apprentice_unavailable")
         require(
-            owned_role(database, target_account, apprentice_id) is not None and _mentor_eligible(database, policy, role),
+            owned_role(database, target_account, apprentice_id) is not None
+            and _mentor_eligible(database, policy, role),
             "mentor_ineligible",
         )
         require(mentoring.invite(database, role_id, apprentice_id, body["request_key"]), "mentor_invite_unavailable")
@@ -113,7 +116,10 @@ def apply(database, game, policy, account_id, role_id, body=None):
             if action == "consent":
                 require(pair.status == "pending" and role_id == pair.apprentice_id, "mentor_invite_unavailable")
             updated = "active" if action == "consent" else "closed"
-            require(mentoring.change_relationship(database, pair.id, pair.status, updated), "mentor_relationship_unavailable")
+            require(
+                mentoring.change_relationship(database, pair.id, pair.status, updated),
+                "mentor_relationship_unavailable",
+            )
     return mentoring.snapshot(database, role_id)
 
 
@@ -127,12 +133,22 @@ def validate(policy, missions, scenes):
         mission = missions.get(mission_id)
         scene = scenes.get(mission.scene_class) if mission else None
         if (
-            mission is None or mission_id in implicit or mission.npc is None or mission.turn_in_npc is None
-            or mission.start_professions or mission.loot is None or not mission.loot.personal_targets
-            or mission.client_accept or mission.turn_in_on_defeat or mission.abandonable
-            or mission.move_recipient or mission.temporary_report
-            or scene is None or not scene.supports_public_return
-            or mission.npc.scene_class != scene.class_id or mission.turn_in_npc.scene_class != scene.class_id
+            mission is None
+            or mission_id in implicit
+            or mission.npc is None
+            or mission.turn_in_npc is None
+            or mission.start_professions
+            or mission.loot is None
+            or not mission.loot.personal_targets
+            or mission.client_accept
+            or mission.turn_in_on_defeat
+            or mission.abandonable
+            or mission.move_recipient
+            or mission.temporary_report
+            or scene is None
+            or not scene.supports_public_return
+            or mission.npc.scene_class != scene.class_id
+            or mission.turn_in_npc.scene_class != scene.class_id
         ):
             raise ValueError(f"Mentor task {mission_id} requires a public personal battle and one-time hand-in")
     if policy.mentor_prerequisite is not None and (

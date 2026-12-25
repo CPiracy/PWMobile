@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+
 from pwm.config.mission_catalog import cache_catalog_reads, localized_rows, read_mission_links
 
 

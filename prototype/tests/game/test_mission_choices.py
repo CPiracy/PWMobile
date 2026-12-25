@@ -9,10 +9,11 @@ import test_arrival_walk_quests as walk_fixture
 import test_global_game as fixture
 from loopback_client import position
 from protocol.fixture_fields import integer
+from test_mission_pickups import CITY, RECIPIENT, SPAWN, flat_scene
+
 from pwm.db import missions as mission_store
 from pwm.game.global_missions import ACCEPTED, COMPLETED, TURNED_IN, parse_missions
 from pwm.game.global_shop import SILVER_COIN, wallet_balance
-from test_mission_pickups import CITY, RECIPIENT, SPAWN, flat_scene
 
 PRIOR, CHOICE, LEFT, RIGHT = 2914, 2915, 2930, 2931
 
@@ -141,8 +142,9 @@ class MissionChoiceTest(unittest.TestCase):
                         self.choose(client, 1 - index)
                         self.barrier(client)
                         with game.world.transaction() as database:
-                            self.assertEqual(mission_store.selected_choice_outcome(database, role, CHOICE),
-                                             (index, tuple(deltas)))
+                            self.assertEqual(
+                                mission_store.selected_choice_outcome(database, role, CHOICE), (index, tuple(deltas))
+                            )
                         self.assertEqual(self.state(game, role), ([TURNED_IN, ACCEPTED, None], LEFT, 11))
 
     def test_choice_and_rewards_are_atomic_and_immutable_across_restart(self):

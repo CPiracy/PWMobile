@@ -798,7 +798,8 @@ class WorldHandler(BaseHTTPRequestHandler):
                     accepted = next(row for row in result["offers"] if row["id"] == body["offer_id"])
                     with suppress(OSError, storage_errors.Error):
                         peer.publish_mission_acceptance(
-                            game.missions[accepted["mission_id"]], expected_player=player,
+                            game.missions[accepted["mission_id"]],
+                            expected_player=player,
                         )
             self.reply(200, result)
 

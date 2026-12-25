@@ -47,9 +47,14 @@ def test_mentor_consent_and_offers_bind_both_roles_and_survive_restart(tmp_path)
     case.database = tmp_path / "mentor.sqlite3"
     settings = Settings.model_validate({"game": {"mentor": {"mentor_min_level": 1, "missions": [OTHER]}}})
     missions = [quest | {"can_abandon": False} if quest["mission_id"] == OTHER else quest for quest in QUESTS]
-    options = dict(settings=settings, quest=missions, combat=COMBAT, accounts=ACCOUNTS,
-                   starting_stats=fixture.LAB_STARTING_STATS,
-                   game_factory=partial(fixture.GlobalGameServer, scene_players=True))
+    options = dict(
+        settings=settings,
+        quest=missions,
+        combat=COMBAT,
+        accounts=ACCOUNTS,
+        starting_stats=fixture.LAB_STARTING_STATS,
+        game_factory=partial(fixture.GlobalGameServer, scene_players=True),
+    )
     with case.serve(SCENE_PROFILE, **options) as (world, game):
         mentor, apprentice, outsider = [create(game, account) for account in ACCOUNTS]
         owner, student, third = [open_session(world, account) for account in ACCOUNTS]
@@ -73,10 +78,15 @@ def test_mentor_consent_and_offers_bind_both_roles_and_survive_restart(tmp_path)
         assert first != second
         assert board(world, student, apprentice, "consent", relationship_id=second)[0] == 200
         assert board(world, student, apprentice, "consent", relationship_id=second)[0] == 409
-        assert board(world, student, apprentice, "offer", relationship_id=second, mission_id=OTHER,
-                     request_key="foreign")[0] == 409
-        status, offered = board(world, owner, mentor, "offer", relationship_id=second, mission_id=OTHER,
-                                request_key="first-offer")
+        assert (
+            board(world, student, apprentice, "offer", relationship_id=second, mission_id=OTHER, request_key="foreign")[
+                0
+            ]
+            == 409
+        )
+        status, offered = board(
+            world, owner, mentor, "offer", relationship_id=second, mission_id=OTHER, request_key="first-offer"
+        )
         assert status == 200
         stale = offered["offers"][0]["id"]
         assert board(world, owner, mentor, "close", relationship_id=second)[0] == 200
@@ -86,10 +96,13 @@ def test_mentor_consent_and_offers_bind_both_roles_and_survive_restart(tmp_path)
         assert status == 200
         active = created["relationships"][0]["id"]
         assert board(world, student, apprentice, "consent", relationship_id=active)[0] == 200
-        assert board(world, owner, mentor, "offer", relationship_id=active, mission_id=OTHER,
-                     request_key="first-offer")[0] == 409
-        status, offered = board(world, owner, mentor, "offer", relationship_id=active, mission_id=OTHER,
-                                request_key="next-offer")
+        assert (
+            board(world, owner, mentor, "offer", relationship_id=active, mission_id=OTHER, request_key="first-offer")[0]
+            == 409
+        )
+        status, offered = board(
+            world, owner, mentor, "offer", relationship_id=active, mission_id=OTHER, request_key="next-offer"
+        )
         assert status == 200
         offer = offered["offers"][0]["id"]
         assert board(world, third, outsider, "enroll", offer_id=offer)[0] == 409

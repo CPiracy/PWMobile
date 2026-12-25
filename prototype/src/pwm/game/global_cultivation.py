@@ -117,8 +117,10 @@ class CultivationRanks:
             role = role_store.mission_access_role(database, role_id)
             for trial_id, proof in self.public_trials.items():
                 if (
-                    stages.get(trial_id) != mission_store.TURNED_IN or role is None
-                    or role["level"] < proof.min_role_level or role["profession"] not in proof.professions
+                    stages.get(trial_id) != mission_store.TURNED_IN
+                    or role is None
+                    or role["level"] < proof.min_role_level
+                    or role["profession"] not in proof.professions
                 ):
                     stages.pop(trial_id, None)
         return stages
@@ -231,15 +233,15 @@ def parse_public_trials(entries, trial_ids, missions):
     for fields in entries:
         proof = PublicCultivationTrial.model_validate(fields)
         mission_id = proof.mission_id
-        if (
-            mission_id not in trial_ids or mission_id in result
-            or len(proof.professions) != len(set(proof.professions))
-        ):
+        if mission_id not in trial_ids or mission_id in result or len(proof.professions) != len(set(proof.professions)):
             raise ValueError("Invalid public cultivation proof assignment")
         mission = missions[mission_id]
         if (
-            mission.copy_scene is not None or not mission.loot or not mission.loot.personal_targets
-            or mission.loot.count != 1 or mission.turn_in_npc is None
+            mission.copy_scene is not None
+            or not mission.loot
+            or not mission.loot.personal_targets
+            or mission.loot.count != 1
+            or mission.turn_in_npc is None
         ):
             raise ValueError("Public cultivation proof requires a reported solo victory")
         result[mission_id] = proof

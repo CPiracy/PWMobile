@@ -15798,7 +15798,9 @@ class GlobalGameServer(ThreadingTCPServer):
                     or not target.ground.on_surface(route.destination)
                     or not target.accepts_entry_position(route.destination, target.ground_profile)
                 ):
-                    raise ValueError(f"Feitian route {profile.class_id} to {route.destination_scene} requires public ground")
+                    raise ValueError(
+                        f"Feitian route {profile.class_id} to {route.destination_scene} requires public ground"
+                    )
             for portal in profile.mission_portals:
                 if portal.destination_scene is None:
                     continue
@@ -20917,10 +20919,9 @@ class GlobalGameServer(ThreadingTCPServer):
             if self.mentor is not None and quest.mission_id in self.mentor.missions:
                 contact = quest.turn_in_npc if commit else quest.npc
                 public = self.saved_public_scene(database, role)
-                if (
-                    not mentor_store.enrolled(database, role_id, quest.mission_id)
-                    or not self.saved_mission_contact_reached(database, role, public, contact)
-                ):
+                if not mentor_store.enrolled(
+                    database, role_id, quest.mission_id
+                ) or not self.saved_mission_contact_reached(database, role, public, contact):
                     return None
             if not self.temporary_contact_reached(database, role, quest, quest.turn_in_npc if commit else quest.npc):
                 return None
@@ -21304,8 +21305,12 @@ class GlobalGameServer(ThreadingTCPServer):
                     return None
             if choice_selection is not None:
                 if not mission_store.choose_successor(
-                    database, role_id, quest.mission_id, choice_selection,
-                    option=choice_option, deltas=quest.choice_deltas[choice_option],
+                    database,
+                    role_id,
+                    quest.mission_id,
+                    choice_selection,
+                    option=choice_option,
+                    deltas=quest.choice_deltas[choice_option],
                 ):
                     return None
             elif not quest.advance(database, role_id, previous_stage, TURNED_IN):
@@ -22812,8 +22817,14 @@ class GlobalGameServer(ThreadingTCPServer):
             updated = dict(role, **{resource: value})
             if resource == "hp" and value > role["hp"]:
                 progress = credit_item_operation(
-                    database, self.missions, role_id,
-                    kind="heal", item_id=stack.item_id, count=count, source_id=stack.item_id, operation_id=uuid4().hex,
+                    database,
+                    self.missions,
+                    role_id,
+                    kind="heal",
+                    item_id=stack.item_id,
+                    count=count,
+                    source_id=stack.item_id,
+                    operation_id=uuid4().hex,
                     scene_class=role["scene_class"] or self.scene.class_id,
                 )
                 if progress:

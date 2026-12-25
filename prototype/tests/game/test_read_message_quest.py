@@ -8,7 +8,6 @@ import pytest
 import test_global_game as fixture
 from loopback_client import integer, pending_packets, position
 from protocol.fixture_fields import scalar_fields
-
 from pwm.db import missions as mission_store
 from pwm.game.global_game import Scene, SceneNpc
 from pwm.game.global_missions import (
@@ -95,6 +94,7 @@ def test_read_profile_requires_automatic_parent_and_no_contact():
         "combined_action",
         "false_read",
         "integer_read",
+        "nonboolean_recovery",
         "client_accept",
         "unlock",
     ],
@@ -135,6 +135,8 @@ def test_read_profile_rejects_competing_objectives(problem):
         reader["action"]["read_message"] = False
     elif problem == "integer_read":
         reader["action"]["read_message"] = 1
+    elif problem == "nonboolean_recovery":
+        reader["action"]["recover_reading_after_turn_in"] = 1
     elif problem == "client_accept":
         reader["client_accept"] = {"logic_id": 1, "min_level": 1, "profession": 1}
     else:
@@ -214,6 +216,55 @@ def acknowledge(client):
     """Acknowledge the native scene assignment and drain its snapshots."""
     client.send(10276, integer(1, 1))
     packets_through_heartbeat(client)
+
+
+def test_reading_recovers_after_a_report_paid_by_the_previous_profile(tmp_path):
+    """Restore an opted-in reading once without replaying either reward."""
+    source, other = scenes()
+    case = fixture.GlobalGameTest()
+    case.database = tmp_path / "reading-upgrade.sqlite3"
+    parent, reader = profiles()
+    parent |= {"experience": 3, "silver": 5}
+    legacy = {key: value for key, value in parent.items() if key != "auto_accept_next"}
+    options = dict(extra_scenes=(other,), starting_stats=fixture.LAB_STARTING_STATS)
+    with case.serve(source, quest=[legacy], **options) as (web, game):
+        with case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
+            case.take(client, 10003)
+            role = case.create(client, "LegacyReader")
+            case.read_scene(client, role, class_id=CITY)
+            acknowledge(client)
+            assert request_result(client, MISSION_ACCEPT, PRIOR, MISSION_ACCEPT_RESULT)[2] == 1
+            assert request_result(client, MISSION_COMMIT, PRIOR, MISSION_COMMIT_RESULT) == {1: PRIOR, 2: 1}
+            assert saved_stage(web, role) is None
+            assert rewards(web, game, role) == (3, 5)
+        game.save_position("local", role, other.spawn, scene=other, ground_profile=other.ground_profile)
+
+    reader["action"]["recover_reading_after_turn_in"] = True
+    state = integer(1, READ) + integer(2, 0) + integer(3, mission_store.COMPLETED)
+    with case.serve(source, quest=[parent, reader], **options) as (web, game):
+        with case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
+            select(case, client, role, OTHER)
+            acknowledge(client)
+            assert saved_stage(web, role) is None
+        game.save_position("local", role, SPAWN, scene=source, ground_profile=source.ground_profile)
+        with case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
+            select(case, client, role)
+            assert saved_stage(web, role) is None
+            acknowledge(client)
+            assert saved_stage(web, role) == mission_store.ACCEPTED
+            assert rewards(web, game, role) == (3, 5)
+            assert request_result(client, MISSION_COMMIT, PRIOR, MISSION_COMMIT_RESULT) == {1: PRIOR, 2: 0}
+            assert request_result(client, MISSION_COMMIT, READ, MISSION_COMMIT_RESULT) == {1: READ, 2: 0}
+            assert state_updates(client, state, state) == [{1: READ, 2: 0, 3: 2}]
+            assert request_result(client, MISSION_COMMIT, READ, MISSION_COMMIT_RESULT) == {1: READ, 2: 1}
+            assert request_result(client, MISSION_COMMIT, READ, MISSION_COMMIT_RESULT) == {1: READ, 2: 0}
+            assert rewards(web, game, role) == (10, 16)
+        with case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
+            select(case, client, role)
+            acknowledge(client)
+            assert saved_stage(web, role) == mission_store.TURNED_IN
+            assert state_updates(client, state) == []
+            assert rewards(web, game, role) == (10, 16)
 
 
 def test_read_message_requires_explicit_state_and_separate_commit_across_restarts(tmp_path):

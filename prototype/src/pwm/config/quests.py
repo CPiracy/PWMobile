@@ -370,6 +370,7 @@ class ReadMessage(Model):
     """A recipient's explicit acknowledgement of a delivered dialogue."""
 
     read_message: bool
+    recover_reading_after_turn_in: bool = False
 
     @model_validator(mode="after")
     def requires_reading(self):

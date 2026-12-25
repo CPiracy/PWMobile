@@ -641,6 +641,7 @@ class MissionProfile:
     refinement_prerequisite: MissionRefinementPrerequisite | None = None
     profession_items: dict[str, int] = field(default_factory=dict, hash=False)
     read_message: bool = False
+    recover_reading_after_turn_in: bool = False
     personal_level_report: bool = False
     access: MissionAccess | None = None
     public_walk_scene: int | None = None
@@ -802,7 +803,7 @@ class MissionProfile:
             database: Transaction owned by the calling operation.
             role_id: ID of the affected character.
             now: Start time in seconds, defaulting to the current time.
-            automatic_parent: Mission turned in by the transaction that opens an automatic follow-up.
+            automatic_parent: Turned-in mission opening an automatic follow-up or an opted-in reading recovery.
             confirmed_item_entry: The explicit NPC entry is issuing its items in this transaction.
 
         Returns:
@@ -1993,7 +1994,14 @@ def parse_mission(profile, previous_mission_id):
     ):
         raise ValueError("Invalid automatic follow-up ID")
     arrival_objective = isinstance(action, dict) and action.keys() - {"entry_area"} == {"arrival_scene"}
-    read_message = isinstance(action, dict) and action.keys() == {"read_message"} and action["read_message"] is True
+    read_message = (
+        isinstance(action, dict)
+        and action.keys() - {"recover_reading_after_turn_in"} == {"read_message"}
+        and action["read_message"] is True
+    )
+    recover_reading_after_turn_in = action.get("recover_reading_after_turn_in", False) if read_message else False
+    if type(recover_reading_after_turn_in) is not bool:
+        raise ValueError("Reading recovery must be boolean")
     personal_level_report = profile.get("personal_level_report", False)
     if type(personal_level_report) is not bool:
         raise ValueError("A personal level report must be boolean")
@@ -2752,5 +2760,6 @@ def parse_mission(profile, previous_mission_id):
         profession_items=dict(profession_items),
         access=access,
         read_message=read_message,
+        recover_reading_after_turn_in=recover_reading_after_turn_in,
         personal_level_report=personal_level_report,
     )

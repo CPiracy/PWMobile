@@ -12,6 +12,23 @@ from attach_quest_dialogues import attach_quests, contact_point
 from pwm.game.global_missions import MissionArea
 
 
+def reading_quest(reading, scene_class, parent_id):
+    """Build the native explicit confirmation for a delivered note."""
+    action = {"read_message": True}
+    if "recover_reading_after_turn_in" in reading:
+        action["recover_reading_after_turn_in"] = reading["recover_reading_after_turn_in"]
+    return {
+        "mission_id": reading["mission_id"],
+        "scene_class": scene_class,
+        "npc": None,
+        "prerequisite_id": parent_id,
+        "can_abandon": False,
+        "action": action,
+        "experience": reading["experience"],
+        "silver": reading["silver"],
+    }
+
+
 def build_station_quests(policy, scenes):
     """Resolve existing contacts and build native manual quest chains.
 
@@ -74,21 +91,59 @@ def build_station_quests(policy, scenes):
         if parent is None or not parent["action"].get("requires_interaction") or "auto_accept_next" in parent:
             raise ValueError(f"Reading {mid} requires a new inspection with an available follow-up")
         parent["auto_accept_next"] = mid
-        rows.append(
-            {
-                "mission_id": mid,
-                "scene_class": parent["scene_class"],
-                "npc": None,
-                "prerequisite_id": parent["mission_id"],
-                "can_abandon": False,
-                "action": {"read_message": True},
-                "experience": reading["experience"],
-                "silver": reading["silver"],
-            }
-        )
+        rows.append(reading_quest(reading, parent["scene_class"], parent["mission_id"]))
     if len(rows) != policy["mission_count"]:
         raise ValueError("Station pack does not match the declared scope")
     return rows
+
+
+def attach_reading_followups(config, output, readings):
+    """Attach ordered note confirmations to explicitly named public reports.
+
+    Args:
+        config: Existing launch documents in order.
+        output: New launch document beside the quest owner.
+        readings: Author-selected note confirmations with source reports and payouts.
+
+    Returns:
+        Compiled mission counts.
+
+    Raises:
+        ValueError: The source report or its walking approach is unavailable.
+    """
+    links = {reading["prerequisite_id"]: reading["mission_id"] for reading in readings}
+    if len(links) != len(readings):
+        raise ValueError("An installed report can open only one reading")
+
+    def build(scenes, previous):
+        """Validate the parent report against its declared public scene."""
+        rows = []
+        with cache_route_searches():
+            for reading in readings:
+                parent_id = reading["prerequisite_id"]
+                parent = previous.get(parent_id)
+                scene = scenes[reading["scene_class"]]
+                report = parent.turn_in_npc if parent is not None else None
+                if (
+                    not scene.supports_public_return
+                    or not scene.require_ground_contact
+                    or report is None
+                    or report.scene_class != scene.class_id
+                    or report.area is None
+                ):
+                    raise ValueError(f"Reading {reading['mission_id']} requires a mounted public report")
+                route_to(scene, scene.spawn, report.area, dry_only=True)
+                rows.append(reading_quest(reading, scene.class_id, parent_id))
+        return rows
+
+    return attach_quests(
+        config,
+        output,
+        build,
+        "Includes the authored confirmations of delivered notes.",
+        with_previous=True,
+        reading_links=links,
+    )
 
 
 def main():
@@ -100,12 +155,16 @@ def main():
     args = parser.parse_args()
     with args.pack.open("rb") as stream:
         policy = tomllib.load(stream)
-    report = attach_quests(
-        [path.resolve() for path in args.config],
-        args.output.resolve(),
-        lambda scenes: build_station_quests(policy, scenes),
-        "Includes the authored timer, payment, and inspection chains.",
-    )
+    config, output = [path.resolve() for path in args.config], args.output.resolve()
+    if "reading_followups" in policy:
+        report = attach_reading_followups(config, output, policy["reading_followups"])
+    else:
+        report = attach_quests(
+            config,
+            output,
+            lambda scenes: build_station_quests(policy, scenes),
+            "Includes the authored timer, payment, and inspection chains.",
+        )
     print(json.dumps(report))
 
 

@@ -5645,10 +5645,17 @@ class GameHandler(BaseRequestHandler):
                 and self.scene_acknowledged
                 and (
                     not self.mission_list_sent
-                    or (first_ack and (self.server.has_mission_timers or self.server.progression_missions))
+                    or (
+                        first_ack
+                        and (
+                            self.server.has_mission_timers
+                            or self.server.progression_missions
+                            or self.scene.class_id in self.server.reading_recoveries
+                        )
+                    )
                 )
             ):
-                self.sync_missions(send_list=not self.mission_list_sent)
+                self.sync_missions(send_list=not self.mission_list_sent, restore_readings=first_ack)
             if first_ack and role is not None:
                 if self.server.mission_function_unlocks or self.server.heavenfall_tower:
                     self.sync_mission_function_unlocks(role, snapshot=True)
@@ -11162,19 +11169,24 @@ class GameHandler(BaseRequestHandler):
                 ),
             )
 
-    def sync_missions(self, *, send_list=False):
-        """Reconcile due mission timers and optionally refresh the full quest log.
+    def sync_missions(self, *, send_list=False, restore_readings=False):
+        """Reconcile mission progress and optionally refresh the full quest log.
 
         Args:
             send_list: Include the complete snapshot before updating timer parameters.
+            restore_readings: Recover newly configured notes after public scene acknowledgement.
         """
         now = self.server.world.clock()
         completed, active = (), ()
         levels = ()
+        recoverable = self.server.reading_recoveries.get(self.scene.class_id, ()) if restore_readings else ()
+        if recoverable and self.server.active_handler(self.account, self.role_id) is not self:
+            recoverable = ()
+        restored = []
         with self.server.world.transaction(
-            write=self.server.has_mission_timers or bool(self.server.progression_missions)
+            write=self.server.has_mission_timers or bool(self.server.progression_missions or recoverable)
         ) as database:
-            if self.server.progression_missions:
+            if self.server.progression_missions or recoverable:
                 role = owned_role(database, self.account.id, self.role_id)
                 if role is not None:
                     levels = tuple(
@@ -11184,6 +11196,13 @@ class GameHandler(BaseRequestHandler):
                             database, role, self.server.cultivation_report_level(database, self.role_id, mission)
                         )
                     )
+                    for mission in recoverable:
+                        if (
+                            mission_stage(database, self.role_id, mission.mission_id) is None
+                            and self.server.personal_report_context_valid(database, role, mission, self)
+                            and mission.accept(database, self.role_id, now=now, automatic_parent=mission.prerequisites[0])
+                        ):
+                            restored.append(mission)
             if self.server.has_mission_timers:
                 completed, active = mission_timers(
                     database, self.role_id, now, mission_ids=self.server.timed_mission_ids
@@ -11196,6 +11215,9 @@ class GameHandler(BaseRequestHandler):
         if send_list:
             self.reply(MISSION_LIST, snapshot)
             self.mission_list_sent = True
+        else:
+            for mission in restored:
+                self.publish_mission_acceptance(mission)
         for mission_id in levels:
             self.publish_completed_mission(mission_id)
         for mission_id in completed:
@@ -14791,6 +14813,10 @@ class GlobalGameServer(ThreadingTCPServer):
         self.progression_missions = tuple(
             mission for mission in self.missions.values() if mission.progression_objective
         )
+        self.reading_recoveries = {}
+        for mission in self.missions.values():
+            if mission.recover_reading_after_turn_in:
+                self.reading_recoveries.setdefault(mission.scene_class, []).append(mission)
         self.has_story_timers = any(
             mission.copy_scene is not None and mission.copy_scene.time_limit_seconds
             for mission in self.missions.values()

@@ -1,0 +1,64 @@
+# Authored note confirmations after existing local reports.
+
+[[reading_followups]]
+mission_id = 2565
+scene_class = 11
+prerequisite_id = 2552
+experience = 1
+silver = 1
+recover_reading_after_turn_in = true
+semantic = "Read the dispatch supplied at the report"
+
+[[reading_followups]]
+mission_id = 2659
+scene_class = 11
+prerequisite_id = 4986
+experience = 1
+silver = 1
+recover_reading_after_turn_in = true
+semantic = "Read the report clerk's message"
+
+[[reading_followups]]
+mission_id = 4701
+scene_class = 11
+prerequisite_id = 4629
+experience = 1
+silver = 1
+recover_reading_after_turn_in = true
+semantic = "Read the document presented in the briefing"
+
+[[reading_followups]]
+mission_id = 4751
+scene_class = 11
+prerequisite_id = 4735
+experience = 1
+silver = 1
+recover_reading_after_turn_in = true
+semantic = "Read the written follow-up to the inquiry"
+
+[[reading_followups]]
+mission_id = 4837
+scene_class = 11
+prerequisite_id = 4201
+experience = 1
+silver = 1
+recover_reading_after_turn_in = true
+semantic = "Examine the document after handing it over"
+
+[[reading_followups]]
+mission_id = 4851
+scene_class = 11
+prerequisite_id = 4833
+experience = 1
+silver = 1
+recover_reading_after_turn_in = true
+semantic = "Read the filed note from the contact"
+
+[[reading_followups]]
+mission_id = 4901
+scene_class = 11
+prerequisite_id = 4880
+experience = 1
+silver = 1
+recover_reading_after_turn_in = true
+semantic = "Read the record obtained during the inquiry"

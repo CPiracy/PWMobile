@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import tomllib
+from dataclasses import replace
 from math import dist
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -149,7 +150,44 @@ def build_dialogue_followups(policy, scenes, previous):
     return rows
 
 
-def attach_quests(config, output, build_pack, comment, *, with_previous=False):
+def link_reading_followups(rows, previous, additions, links):
+    """Set only the declared empty reading links on installed public quests.
+
+    Args:
+        rows: Explicit authored rows before adding this pack.
+        previous: Effective installed rules before writing.
+        additions: Newly parsed mission rules.
+        links: Existing parent IDs mapped to the new reading objectives.
+
+    Returns:
+        Updated source rows and the exact expected installed rules.
+
+    Raises:
+        ValueError: A parent cannot open the requested new reading.
+    """
+    explicit = {row["mission_id"] for row in rows}
+    expected = dict(previous)
+    for parent_id, child_id in links.items():
+        parent, child = previous.get(parent_id), additions.get(child_id)
+        if (
+            parent_id not in explicit
+            or parent is None
+            or parent.auto_accept_next is not None
+            or parent.turn_in_npc is None
+            or parent.turn_in_npc.scene_class != parent.scene_class
+            or child is None
+            or not child.read_message
+            or child.scene_class != parent.scene_class
+            or child.prerequisites != (parent_id,)
+        ):
+            raise ValueError(f"Mission {parent_id} needs an empty reading follow-up to {child_id}")
+        expected[parent_id] = replace(parent, auto_accept_next=child_id)
+    return [
+        row | {"auto_accept_next": links[row["mission_id"]]} if row["mission_id"] in links else row for row in rows
+    ], expected
+
+
+def attach_quests(config, output, build_pack, comment, *, with_previous=False, reading_links=None):
     """Write a new launch profile only if its quest rules load unchanged.
 
     Args:
@@ -158,6 +196,7 @@ def attach_quests(config, output, build_pack, comment, *, with_previous=False):
         build_pack: Callable that receives loaded scenes by class and returns quest rows.
         comment: Source comment identifying the authored addition.
         with_previous: Pass the effective existing mission rules as a second builder argument.
+        reading_links: Optional explicit links from installed reports to new readings.
 
     Returns:
         Counts of original, added, and loaded missions.
@@ -191,6 +230,8 @@ def attach_quests(config, output, build_pack, comment, *, with_previous=False):
         previous_mission_id = mission.mission_id
     base = read_quest_profile(settings["game_quest"])
     base = base if isinstance(base, list) else [base]
+    if reading_links is not None:
+        base, before = link_reading_followups(base, before, parsed, reading_links)
     document = tomlkit.parse(owner.read_text(encoding="utf-8-sig"))
     document["scenario"]["profiles"]["quest"] = toml_values([*base, *rows])
     document.add(tomlkit.comment(comment))

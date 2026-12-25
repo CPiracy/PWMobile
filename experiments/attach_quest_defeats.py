@@ -392,11 +392,11 @@ def append_scene_actors(doc, actors):
 
 
 def attach_refinement_followups(policy, rows, prior, scenes, bag):
-    """Issue fresh refinement supplies before the new starter lesson opens.
+    """Issue fresh refinement supplies before a starter lesson opens.
 
     Args:
-        policy: Authored material, weapons and links to the starter cultivation trials.
-        rows: Newly generated quest rows, including the cultivation trials.
+        policy: Authored material, profession weapons and preparation quests.
+        rows: Editable preparation quests followed by their refinement lessons.
         prior: Existing missions indexed by ID.
         scenes: Mounted scenes indexed by class ID.
         bag: Mounted inventory and refinement settings.
@@ -412,8 +412,12 @@ def attach_refinement_followups(policy, rows, prior, scenes, bag):
         or rule.material_id != material
         or policy["min_level"] != rule.min_level
         or any(
-            key not in rule.eligible_item_ids or not bag.items[key].bound or bag.items[key].max_stack != 1
-            for key in weapons.values()
+            key not in rule.eligible_item_ids
+            or not bag.items[key].bound
+            or bag.items[key].max_stack != 1
+            or key not in bag.equipment
+            or bag.equipment[key].profession not in (-1, int(profession))
+            for profession, key in weapons.items()
         )
     ):
         raise ValueError("The starter refinement supplies must use the mounted first-rank material and equipment")
@@ -436,8 +440,8 @@ def attach_refinement_followups(policy, rows, prior, scenes, bag):
         ):
             raise ValueError(f"Refinement follow-up {key} requires a new quest and matching public mentor")
         scene = scenes[grant["scene_class"]]
-        professions = grant["action"]["copy_scene"]["professions"]
-        awards = {str(profession): weapons[str(profession)] for profession in professions}
+        copy = grant["action"].get("copy_scene")
+        awards = {str(job): weapons[str(job)] for job in copy["professions"]} if copy else weapons
         trainer = next(npc for npc in scene.npcs if npc.data_id == mentor.npc.data_id and npc.force == 1)
         recipient = next(npc for npc in scene.npcs if npc.data_id == spec["report_npc"] and npc.force == 1)
         with cache_route_searches():

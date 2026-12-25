@@ -18,7 +18,10 @@ _CATALOG_CACHE = ContextVar("catalog_cache", default=None)
 
 @contextmanager
 def cache_catalog_reads():
-    """Scope validated source reuse to one cumulative compiler invocation."""
+    """Share validated source reads within a world load or compile operation."""
+    if _CATALOG_CACHE.get() is not None:
+        yield
+        return
     token = _CATALOG_CACHE.set({})
     try:
         yield
@@ -122,6 +125,22 @@ def progress_counts(root, keys):
     return {key: totals for key, totals in result.items() if totals != []}
 
 
+def _integer_record(key, values, columns, path, label, line, *, first, extra):
+    """Validate requested cells and recognize the optional description row."""
+    if extra or None in values:
+        raise ValueError(f"Invalid {label} in {path}:{line}")
+    if first and all(value.strip() and not value.strip().lstrip("+-").isdecimal() for value in (key, *values)):
+        return False
+    if not key.isdecimal():
+        raise ValueError(f"Invalid {label} in {path}:{line}")
+    for name, value in zip(columns, values):
+        try:
+            int(value)
+        except ValueError:
+            raise ValueError(f"Invalid {label} field {name} in {path}:{line}") from None
+    return True
+
+
 def integer_rows(reader, path, label, columns):
     """Validate all requested integer cells before any row filters run.
 
@@ -142,20 +161,43 @@ def integer_rows(reader, path, label, columns):
         key = row["Id"] or ""
         if key.startswith("#"):
             continue
-        if None in row or any(row[name] is None for name in columns):
-            raise ValueError(f"Invalid {label} in {path}:{reader.line_num}")
-        if first:
+        values = tuple(row[name] for name in columns)
+        if _integer_record(key, values, columns, path, label, reader.line_num, first=first, extra=None in row):
+            yield row
+        first = False
+
+
+def _localized_records(reader, headers, columns, keys, path, table, *, numeric):
+    """Yield only the requested cells without building full dictionaries for unrelated rows."""
+    id_index = headers.index("Id")
+    indexes = tuple(headers.index(column) for column in columns)
+    expected_width = len(headers)
+    first = True
+    for record in reader:
+        if not record:
+            continue
+        width = len(record)
+        key = record[id_index] if id_index < width else ""
+        if numeric and key.startswith("#"):
+            continue
+        if numeric:
+            cells = tuple(record[index] if index < width else None for index in indexes)
+            valid = _integer_record(
+                key, cells, columns, path, table, reader.line_num, first=first, extra=width > expected_width
+            )
             first = False
-            if all(row[name].strip() and not row[name].strip().lstrip("+-").isdecimal() for name in ("Id", *columns)):
+            if not valid:
                 continue
         if not key.isdecimal():
-            raise ValueError(f"Invalid {label} in {path}:{reader.line_num}")
-        for name in columns:
-            try:
-                int(row[name])
-            except ValueError:
-                raise ValueError(f"Invalid {label} field {name} in {path}:{reader.line_num}") from None
-        yield row
+            continue
+        identifier = int(key)
+        if keys is not None and identifier not in keys:
+            continue
+        if width > expected_width:
+            raise ValueError(f"Extra {table} fields in {path}:{reader.line_num}")
+        if not numeric:
+            cells = tuple(record[index] if index < width else None for index in indexes)
+        yield identifier, cells
 
 
 @_cached_localized
@@ -177,12 +219,13 @@ def localized_rows(root, table, keys, columns, *, optional=False, integers=False
     Raises:
         ValueError: A row, column or localized copy is inconsistent.
     """
+    columns = tuple(columns)
     result = None
     for path in sorted((root / "UpdateResPackage/ResData").glob(f"*/Table/{table}_JD.txt")):
         rows = {}
         with path.open(encoding="utf-8-sig", newline="") as stream:
-            reader = csv.DictReader(stream, delimiter="\t")
-            headers = reader.fieldnames or []
+            reader = csv.reader(stream, delimiter="\t")
+            headers = next(reader, ())
             if optional and not any(name in headers for name in columns):
                 if result:
                     raise ValueError(f"Inconsistent {table} columns in {path}")
@@ -190,19 +233,15 @@ def localized_rows(root, table, keys, columns, *, optional=False, integers=False
                 continue
             if any(headers.count(name) != 1 for name in ("Id", *columns)):
                 raise ValueError(f"Missing or duplicate {table} columns in {path}")
-            records = integer_rows(reader, path, table, columns) if integers or canonical_integers else reader
-            for row in records:
-                key = row.get("Id")
-                if not key or not key.isdecimal() or (keys is not None and int(key) not in keys):
-                    continue
-                if None in row:
-                    raise ValueError(f"Extra {table} fields in {path}:{reader.line_num}")
-                values = {column: row.get(column) for column in columns}
+            records = _localized_records(
+                reader, headers, columns, keys, path, table, numeric=integers or canonical_integers
+            )
+            for key, cells in records:
                 if canonical_integers:
-                    values = {column: str(int(value)) for column, value in values.items()}
-                if int(key) in rows or (not all(values.values()) and (not optional or any(values.values()))):
+                    cells = tuple(str(int(value)) for value in cells)
+                if key in rows or (not all(cells) and (not optional or any(cells))):
                     raise ValueError(f"Invalid {table} row {key} in {path}")
-                rows[int(key)] = values
+                rows[key] = dict(zip(columns, cells))
         if (not optional and keys is not None and rows.keys() != keys) or (result is not None and rows != result):
             raise ValueError(f"Missing or inconsistent {table} records in {path}")
         result = rows

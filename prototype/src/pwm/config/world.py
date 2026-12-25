@@ -6,6 +6,7 @@ from pathlib import Path
 
 from pwm.api.local_world import read_account_file
 from pwm.config.base import read_json_profile, read_profile_document
+from pwm.config.mission_catalog import cache_catalog_reads
 from pwm.config.progress import ChatEnergy
 from pwm.protocol.global_wire import load_send_mask
 from pwm.protocol.registry import load_registry
@@ -468,6 +469,7 @@ def scenario_scene(source, *, grids=None):
     return load_scene(source, grids=grids) if isinstance(source, Path) else parse_scene(source, grids=grids)
 
 
+@cache_catalog_reads()
 def game_options(args, *, report_recovery=False):
     """Load the entry scene and selected game profiles.
 

@@ -2,10 +2,6 @@
 
 import pytest
 from compile_quest_access import GatePolicy
-from pwm.config.mission_access import MissionAccess
-from pwm.config.quests import ItemOperationTarget
-from pwm.game.global_inventory import parse_bag
-from pwm.game.global_missions import MissionClientAccept, MissionCopyScene, MissionProfile
 from quest_profile_balance import compare_profiles, path_resources, profile_balance, target_histories
 from quest_xp_budget import (
     admission_evidence,
@@ -21,6 +17,11 @@ from quest_xp_budget import (
     runtime_gate,
     summarize,
 )
+
+from pwm.config.mission_access import MissionAccess
+from pwm.config.quests import ItemOperationTarget
+from pwm.game.global_inventory import parse_bag
+from pwm.game.global_missions import MissionClientAccept, MissionCopyScene, MissionProfile
 
 
 @pytest.mark.parametrize(("job", "cap", "xp", "level"), [(0, 3, 35, 3), (0, 1, 23, 1), (1, 3, 0, 1)])
@@ -59,6 +60,59 @@ def test_positive_history_allows_alternatives_and_never_uses_its_own_award():
     }
     bound = live_progression_bound(missions, {1: 0, 2: 10, 3: 20}, 0, 3)
     assert bound == {"missions": [1, 3, 4], "experience": 18, "level": 2}
+
+
+def test_large_terminal_choice_group_keeps_alternatives_without_pooling_payouts():
+    """Use one payout per branch across a batch larger than the old enumeration cap."""
+    missions = {}
+    for key in range(1, 193, 3):
+        missions[key] = MissionProfile(1, key, None, None, None, 1, None, choice=(key + 1, key + 2))
+        missions[key + 1] = MissionProfile(1, key + 1, None, None, None, 2, key, choice_prerequisite=key)
+        missions[key + 2] = MissionProfile(1, key + 2, None, None, None, 3, key, choice_prerequisite=key)
+
+    result = live_progression_bound(missions, {1: 0}, 0, 1, include_candidates=True)
+
+    assert result["experience"] == 256
+    assert len(result["missions"]) == 128
+    assert result["candidate_missions"] == list(range(1, 193))
+    assert "search_limited" not in result
+
+
+def test_a_choice_keeps_a_higher_level_alternative_open_until_other_experience_is_earned():
+    """Let another independent branch supply XP before choosing the later reward."""
+    missions = {
+        1: MissionProfile(1, 1, None, None, None, 0, None, choice=(2, 3)),
+        2: MissionProfile(1, 2, None, None, None, 6, 1, choice_prerequisite=1),
+        3: MissionProfile(1, 3, None, None, None, 25, 1, choice_prerequisite=1, access=MissionAccess(min_level=2)),
+        4: MissionProfile(1, 4, None, None, None, 0, None, choice=(5, 6)),
+        5: MissionProfile(1, 5, None, None, None, 10, 4, choice_prerequisite=4),
+        6: MissionProfile(1, 6, None, None, None, 2, 4, choice_prerequisite=4),
+        7: MissionProfile(1, 7, None, None, None, 1, 6),
+    }
+
+    result = live_progression_bound(missions, {1: 0, 2: 10}, 0, 2, include_candidates=True)
+
+    assert result == {"experience": 35, "level": 2, "missions": [1, 3, 4, 5], "candidate_missions": list(missions)}
+
+
+def test_partial_choice_search_does_not_report_unvisited_paths_as_lost(monkeypatch):
+    """Expose remaining search work without claiming the profile lost quests or XP."""
+    monkeypatch.setattr("quest_xp_budget.MAX_QUEST_BRANCH_STATES", 1)
+    missions = {
+        1: MissionProfile(1, 1, None, None, None, 0, None, choice=(2, 3)),
+        2: MissionProfile(1, 2, None, None, None, 2, 1, choice_prerequisite=1),
+        3: MissionProfile(1, 3, None, None, None, 4, 1, choice_prerequisite=1),
+        4: MissionProfile(1, 4, None, None, None, 1, 2),
+    }
+    partial = live_progression_bound(missions, {1: 0}, 0, 1, include_candidates=True)
+    complete = {"experience": 4, "missions": [1, 3], "level": 1, "candidate_missions": list(missions)}
+    before = {"mission_ids": list(missions), "models": {"0:0": {"quest_xp_bound": complete}}}
+    after = {"mission_ids": list(missions), "models": {"0:0": {"quest_xp_bound": partial}}}
+
+    assert partial["search_limited"]
+    assert partial["candidate_missions"] == [1]
+    assert compare_profiles(before, after)["models"]["0:0"]["lost_candidates"] is None
+    assert compare_profiles(before, after)["models"]["0:0"]["experience_delta"] is None
 
 
 @pytest.mark.parametrize(

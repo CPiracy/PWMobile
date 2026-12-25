@@ -43,6 +43,10 @@ CHECKS = {
         "saved_batch",
         "Verify the required stage and level against the source objective and progression table.",
     ),
+    "recurring_attempt_unverified": (
+        "loaded_recurrence",
+        "Verify the prerequisite against a settled step of the role's recurring attempt.",
+    ),
     "unsupported_event": (
         "catalog_and_saved_batch",
         "Identify the triggering and completion events and verify a source for both.",
@@ -113,6 +117,7 @@ def build_ledger(
     confirmed=(),
     level_cap=None,
     cultivation_available=None,
+    recurring_ids=(),
     waves=(),
 ):
     """Join the effective launch snapshot and historical diagnostics by mission ID.
@@ -126,6 +131,7 @@ def build_ledger(
         confirmed: IDs in validated historical turn-in receipts.
         level_cap: Upper bound from the active progression rules, when supplied.
         cultivation_available: Whether the profile configures a cultivation trial, if checked.
+        recurring_ids: Configured rotation steps, without presuming completion in any history.
         waves: Optional comma-separated objective families to project together.
 
     Returns:
@@ -135,14 +141,18 @@ def build_ledger(
         ValueError: The inspection does not match the mounted catalog or a wave is unknown.
     """
     configured, confirmed = set(configured), set(confirmed)
+    recurring = set(recurring_ids)
+    if configured & recurring:
+        raise ValueError("An exchange must not share a payable ordinary mission")
     client = {mission_id for mission_id, (client_only, _, _) in catalog.items() if client_only}
     server = catalog.keys() - client
     existing = server & configured
-    missing = server - configured
+    mounted = configured | recurring
+    missing = server - mounted
     records = {row["mission_id"]: row for row in inspection["missions"]}
     if records.keys() != missing or len(records) != len(inspection["missions"]) or not set(starts) <= missing:
         raise ValueError("The missing-mission inspection does not match the effective profile")
-    graph = summarize_graph(catalog, missing, configured)
+    graph = summarize_graph(catalog, missing, mounted)
     pending, unavailable, details = {}, set(), []
     by_goal = defaultdict(set)
     for mission_id, record in sorted(records.items()):
@@ -155,7 +165,9 @@ def build_ledger(
             "offer": None,
             "dependency": {"parents": [], "fields": {}, "blocked": None, "automatic_sibling": None},
         }
-        client_steps, server_parents = pending_gate(row, client, existing)
+        client_steps, unconfirmed_parents = pending_gate(row, client, existing)
+        recurring_parents = unconfirmed_parents & recurring
+        server_parents = unconfirmed_parents - recurring
         progression = progression_blocker(kind, goal, level_cap, cultivation_available)
         if saved is None or progression is not None or row["dependency"]["fields"].get("client_steps"):
             unavailable.add(mission_id)
@@ -167,6 +179,8 @@ def build_ledger(
             blocker = "client_bridge_unverified"
         elif server_parents:
             blocker = "missing_server_predecessor"
+        elif recurring_parents:
+            blocker = "recurring_attempt_unverified"
         elif row["dependency"]["blocked"]:
             blocker = "unverified_admission"
         elif record["possible_mode"].startswith(("unsupported", "unknown")):
@@ -188,6 +202,7 @@ def build_ledger(
                 "saved_dependency": row["dependency"],
                 "unverified_client_steps": sorted(client_steps),
                 "missing_server_parents": sorted(server_parents),
+                "unverified_recurring_parents": sorted(recurring_parents),
             }
         )
 
@@ -208,10 +223,11 @@ def build_ledger(
         "coverage": {
             "catalog_rows": len(catalog),
             "server_rows": len(server),
-            "configured": len(configured),
-            "server_configured": len(existing),
-            "client_only_configured_ids": sorted(client & configured),
-            "outside_catalog_configured_ids": sorted(configured - catalog.keys()),
+            "configured": len(mounted),
+            "server_configured": len(server & mounted),
+            "recurring_server_configured": len(server & recurring),
+            "client_only_configured_ids": sorted(client & mounted),
+            "outside_catalog_configured_ids": sorted(mounted - catalog.keys()),
             "server_missing": len(missing),
             "starting_missing_ids": sorted(starts),
             "additional_missing": len(missing - set(starts)),
@@ -221,8 +237,8 @@ def build_ledger(
         },
         "confirmation": {
             "scope": "validated_historical_turn_ins",
-            "currently_configured_ids": sorted(confirmed & existing),
-            "outside_current_profile_ids": sorted(confirmed - existing),
+            "currently_configured_ids": sorted(confirmed & server & mounted),
+            "outside_current_profile_ids": sorted(confirmed - (server & mounted)),
         },
         "first_blockers": dict(Counter(row["first_blocker"] for row in details).most_common()),
         "missions": details,
@@ -248,8 +264,10 @@ def main():
         missions = parse_missions(options["quest"])
         package = read_package(args.package)
         catalog = read_mission_links(args.cdn_root)
-        inspection = missing_missions(args.cdn_root, catalog, missions, include_references=True)
-        _, _, starts = starting_chain_frontiers(catalog, missions)
+        cycle = options.get("mission_trade")
+        recurring_ids = cycle.mission_ids if cycle is not None else set()
+        inspection = missing_missions(args.cdn_root, catalog, missions.keys() | recurring_ids, include_references=True)
+        _, _, starts = starting_chain_frontiers(catalog, missions, recurring_ids=recurring_ids)
         receipts = read_json_profile(args.receipts) if args.receipts else None
         confirmed = world_ids(package, receipts) if receipts is not None else set()
         automatic, manual = progression_rules(options.get("progression"))
@@ -263,6 +281,7 @@ def main():
             confirmed=confirmed,
             level_cap=level_cap,
             cultivation_available=bool(options.get("cultivation")),
+            recurring_ids=recurring_ids,
             waves=args.wave,
         )
         if receipts is not None:

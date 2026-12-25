@@ -7,10 +7,27 @@ import pytest
 from skills_examples import SKILLS
 from trade_examples import TRADE, mission_trade_example
 
+from pwm.config.acceptance import acceptance_gaps
 from pwm.config.convert import convert_legacy
 from pwm.config.documents import ConfigFiles
+from pwm.config.mission_trade_cycle import TradeCycle
 from pwm.config.scenario import Profiles, argument_name, resolve_scenario
 from pwm.config.world import game_options, parse_options, world_options
+from pwm.game.global_game import Scene
+
+
+@pytest.mark.parametrize("minimum", [1, 25])
+def test_recurring_quest_admission_reports_a_level_beyond_the_world(minimum):
+    """Keep a structurally loaded rotation separate from fresh-role admission."""
+    options = mission_trade_example()
+    options["activity"]["minimum_level"] = minimum
+    cycle = TradeCycle.model_validate(options)
+    scene = Scene(11, (0, 0, 0), start_professions=(1,))
+
+    gaps = acceptance_gaps(scene, {"mission_trade": cycle})
+
+    expected = f"Recurring mission family 1 requires level {minimum} but configured progression reaches only level 1"
+    assert (expected in gaps) is (minimum > 1)
 
 
 def test_all_inline_profiles_match_original_loader(tmp_path, monkeypatch):

@@ -28,6 +28,7 @@ from pwm.game.global_game import (
 )
 from pwm.game.global_inventory import parse_bag
 from pwm.game.global_missions import (
+    MAX_MISSION_ID,
     has_prerequisite_route,
     mount_ride_issues,
     parse_missions,
@@ -300,6 +301,7 @@ def acceptance_gaps(
                     f"(automatic progression stops at level {level})"
                 )
     gaps.extend(fresh_mission_admission_gaps(missions, no_first_transition & level_professions, registered))
+    trade_cycle = options.get("mission_trade")
     thresholds = {}
     for key, mission in missions.items():
         minimum = mission.access.min_level if mission.access else 1
@@ -307,8 +309,8 @@ def acceptance_gaps(
             thresholds[key] = ("objective", mission.reach_level)
         elif minimum > 1:
             thresholds[key] = ("admission", minimum)
-    if thresholds:
-        completion_levels = {}
+    completion_levels = {}
+    if thresholds or trade_cycle is not None:
         for profession, level in through_level.items():
             if gate is not None:
                 if level == gate.max_auto_level:
@@ -317,6 +319,7 @@ def acceptance_gaps(
                 while level in transitions and (automatic is None or level < automatic.server_level):
                     level += 1
             completion_levels[profession] = level
+    if thresholds:
         order = {key: index for index, key in enumerate(missions)}
         for key, (kind, threshold) in thresholds.items():
             for profession, level in sorted(completion_levels.items()):
@@ -421,8 +424,19 @@ def acceptance_gaps(
     if missing := professions - {profession for profession, _ in stats}:
         gaps.append("--game-starting-stats: missing professions " + ", ".join(map(str, sorted(missing))))
 
+    recurring_ids = trade_cycle.mission_ids if trade_cycle is not None else set()
+    if recurring_ids & missions.keys():
+        raise ValueError("An exchange must not share a payable ordinary mission")
+    if any(key > MAX_MISSION_ID for key in recurring_ids):
+        raise ValueError("A trade mission ID must fit the native quest commands")
+    if trade_cycle is not None and completion_levels:
+        highest = max(completion_levels.values())
+        minimum = trade_cycle.activity.minimum_level
+        if highest < minimum:
+            gaps.append(f"Recurring mission family {trade_cycle.statistics_id} requires level {minimum} "
+                        f"but configured progression reaches only level {highest}")
     if mission_root is not None:
-        gaps.extend(mission_chain_gaps(mission_root, missions))
+        gaps.extend(mission_chain_gaps(mission_root, missions, recurring_ids=recurring_ids))
     if not missions:
         gaps.append("--game-quest: supply authored missions")
     mission_professions = {profession for mission in missions.values() for profession in mission.start_professions}
@@ -608,7 +622,7 @@ def acceptance_gaps(
     return gaps
 
 
-def starting_chain_frontiers(catalog, missions, *, by_profession=False, configured_routes=False):
+def starting_chain_frontiers(catalog, missions, *, by_profession=False, configured_routes=False, recurring_ids=()):
     """Trace the first structural gaps for each authored starting mission.
 
     Traverse all published positive successor links in breadth-first order,
@@ -625,6 +639,7 @@ def starting_chain_frontiers(catalog, missions, *, by_profession=False, configur
         missions: Resolved server missions indexed by ID.
         by_profession: Apply known profession restrictions along each path.
         configured_routes: Also identify unavailable authored prerequisite routes per profession.
+        recurring_ids: Configured rotation steps, without presuming per-role availability.
 
     Returns:
         Per-start counts and up to ten shortest path examples, plus the
@@ -663,7 +678,7 @@ def starting_chain_frontiers(catalog, missions, *, by_profession=False, configur
             if key not in catalog:
                 kind = "catalog_row"
                 missing_rows.add(key)
-            elif not catalog[key][0] and key not in missions:
+            elif not catalog[key][0] and key not in missions and key not in recurring_ids:
                 kind = "server_mission"
                 missing_profiles.add(key)
             elif (
@@ -760,7 +775,7 @@ def continuation_modes(root, catalog, candidates):
     return modes
 
 
-def candidate_coverage(root, catalog, candidates, missions):
+def candidate_coverage(root, catalog, candidates, missions, *, recurring_ids=()):
     """Compare direct predecessor links for authored missions and potential continuations.
 
     A link does not establish admission. Count an item only once even if
@@ -771,12 +786,14 @@ def candidate_coverage(root, catalog, candidates, missions):
         catalog: Validated mission links.
         candidates: Unconfigured missions with known action types.
         missions: Resolved missions by ID.
+        recurring_ids: Quest IDs in configured rotations.
 
     Returns:
         Counts and bounded examples grouped by trigger mode.
     """
     modes = continuation_modes(root, catalog, candidates)
     configured_ids = catalog.keys() & missions.keys()
+    present = missions.keys() | recurring_ids
     parents = {key: set(links) for key, links in predecessor_links(catalog, candidates | configured_ids).items()}
     differences = []
     difference_count = 0
@@ -797,7 +814,7 @@ def candidate_coverage(root, catalog, candidates, missions):
         sample = examples.setdefault(mode, [])
         if len(sample) < 10:
             sample.append(key)
-        configured = parents[key] & missions.keys()
+        configured = parents[key] & present
         state = "configured" if configured else "unconfigured" if parents[key] else "none"
         counts.setdefault(mode, Counter())[state] += 1
         if configured and len(direct.setdefault(mode, [])) < 10:
@@ -812,19 +829,19 @@ def candidate_coverage(root, catalog, candidates, missions):
     }
 
 
-def side_chain_frontier(catalog, missions, starting_gaps):
+def side_chain_frontier(catalog, configured_ids, starting_gaps):
     """Find the first unconfigured server steps beyond the starting branches.
 
     Args:
         catalog: Validated mission links indexed by mission ID.
-        missions: Configured server missions including independent side quests.
+        configured_ids: Configured quest IDs including independent side quests.
         starting_gaps: Missing steps already reported on starting branches.
 
     Returns:
         Count and bounded shortest catalog paths from configured missions,
         including intermediate client-only steps. Links do not prove admission.
     """
-    pending = deque(sorted(catalog.keys() & missions.keys()))
+    pending = deque(sorted(catalog.keys() & configured_ids))
     previous = dict.fromkeys(pending)
     examples = []
     count = 0
@@ -846,7 +863,7 @@ def side_chain_frontier(catalog, missions, starting_gaps):
     return count, examples
 
 
-def mission_chain_gaps(root, missions):
+def mission_chain_gaps(root, missions, *, recurring_ids=()):
     """Identify broken starting branches and unconfigured server missions.
 
     Client-only links need no server entry but can lead back to a server task.
@@ -855,6 +872,7 @@ def mission_chain_gaps(root, missions):
     Args:
         root: Mounted CDN directory used for the starting missions.
         missions: Resolved server missions indexed by ID.
+        recurring_ids: Validated rotation steps with separate per-role admission.
 
     Returns:
         Diagnostics for absent source rows and missing server profiles.
@@ -866,10 +884,11 @@ def mission_chain_gaps(root, missions):
     catalog = read_mission_links(root)
     client = {key for key, (client_only, _, _) in catalog.items() if client_only}
     server = catalog.keys() - client
+    configured_ids = missions.keys() | recurring_ids
     missing_targets = {target for _, links, _ in catalog.values() for target in links.values()} - catalog.keys()
-    outside = missions.keys() - catalog.keys()
-    configured_client = client.intersection(missions)
-    missing = server.difference(missions)
+    outside = configured_ids - catalog.keys()
+    configured_client = client & configured_ids
+    missing = server - configured_ids
     missing_by_type = Counter(catalog[key][2] for key in missing)
     server_types = {pair for pairs in SERVER_ACTION_TYPES.values() for pair in pairs}
     continuation_types = Counter()
@@ -881,21 +900,24 @@ def mission_chain_gaps(root, missions):
         else:
             continuation_types["unsupported"] += count
     candidates = {key for key in missing if catalog[key][2] in server_types}
-    frontiers, missing_rows, missing_profiles = starting_chain_frontiers(catalog, missions)
-    side_count, side_paths = side_chain_frontier(catalog, missions, missing_profiles)
-    profession_frontiers, _, _ = starting_chain_frontiers(catalog, missions, by_profession=True)
+    frontiers, missing_rows, missing_profiles = starting_chain_frontiers(catalog, missions, recurring_ids=recurring_ids)
+    side_count, side_paths = side_chain_frontier(catalog, configured_ids, missing_profiles)
+    profession_frontiers, _, _ = starting_chain_frontiers(
+        catalog, missions, by_profession=True, recurring_ids=recurring_ids
+    )
     configured_route_frontiers, _, _ = starting_chain_frontiers(
-        catalog, missions, by_profession=True, configured_routes=True
+        catalog, missions, by_profession=True, configured_routes=True, recurring_ids=recurring_ids
     )
     record(
         "acceptance_mission_coverage",
         catalog_rows=len(catalog),
         missing_link_targets=len(missing_targets),
         client_only=len(client),
-        server_configured=len(server.intersection(missions)),
+        server_configured=len(server & configured_ids),
+        recurring_server_configured=len(server.intersection(recurring_ids)),
         server_missing=len(missing),
         missing_server_continuation_types=continuation_types,
-        **candidate_coverage(root, catalog, candidates, missions),
+        **candidate_coverage(root, catalog, candidates, missions, recurring_ids=recurring_ids),
         server_missing_by_type=[
             {"mis_type": mis_type, "logic_type": logic_type, "count": count}
             for (mis_type, logic_type), count in sorted(missing_by_type.items())
@@ -911,14 +933,14 @@ def mission_chain_gaps(root, missions):
         starting_chain_configured_route_frontiers=configured_route_frontiers,
     )
     gaps = [
-        f"CDN starting chains ({len(missions)} configured, {len(catalog)} catalog rows): missing {kind}: "
+        f"CDN starting chains ({len(configured_ids)} configured, {len(catalog)} catalog rows): missing {kind}: "
         + ", ".join(map(str, sorted(keys)))
         for kind, keys in (("catalog rows", missing_rows), ("server missions", missing_profiles))
         if keys
     ]
     for kind, additional in (
         ("catalog rows", missing_targets - missing_rows),
-        ("server missions", server.difference(missions, missing_profiles)),
+        ("server missions", missing - missing_profiles),
     ):
         if additional:
             sample = ", ".join(map(str, sorted(additional)[:10]))

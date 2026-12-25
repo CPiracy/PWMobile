@@ -65,3 +65,31 @@ def test_current_ledger_retains_unknown_client_bridges_and_separates_passage():
         6: "above_current_level_cap",
         7: "cultivation_trial_missing",
     }
+
+
+def test_current_ledger_counts_rotations_without_assuming_the_role_settled_them():
+    """Use an ordinary alternative without conflating mounted and completed trades."""
+    catalog = {
+        1: (False, {"NextMisID0": 11, "NextMisID1": 12}, (3, 3)),
+        2: (False, {"NextMisID0": 12}, (3, 3)),
+        11: (False, {}, (3, 3)),
+        12: (False, {}, (3, 3)),
+    }
+    package = SimpleNamespace(
+        pending={
+            11: pending("speak", "pending_parent", parents=(1,), offer={}),
+            12: pending("speak", "pending_parent", parents=(1, 2), alternative=True, offer={}),
+        },
+        goals={},
+    )
+    inspection = {"missions": [{"mission_id": key, "possible_mode": "manual"} for key in (11, 12)]}
+
+    report = build_ledger(catalog, {2}, (), inspection, package, recurring_ids={1})
+
+    assert report["coverage"]["server_configured"] == 2
+    assert report["coverage"]["recurring_server_configured"] == 1
+    assert report["coverage"]["server_missing"] == 2
+    assert report["forecast"]["baseline"] == [12]
+    assert report["missions"][0]["first_blocker"] == "recurring_attempt_unverified"
+    assert report["missions"][0]["unverified_recurring_parents"] == [1]
+    assert report["missions"][1]["unverified_recurring_parents"] == []

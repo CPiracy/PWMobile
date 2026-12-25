@@ -2,17 +2,51 @@
 
 import argparse
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
-from quest_batch_report import read_package
-
 from pwm.config.mission_catalog import positive_closure, read_mission_links
+from quest_batch_report import read_package
 
 DEPENDENCY_REASONS = {"pending_parent", "pending_automatic", "nonlinear_dependency", "cyclic_dependency"}
 
 
-def forecast_unlocks(pending, existing):
+def combined_repairs(groups, project):
+    """Measure separate and joint repairs without duplicating reachable missions.
+
+    Args:
+        groups: Named mission sets whose action and admission are being repaired.
+        project: Function projecting the effect of an action and admission repair.
+
+    Returns:
+        Ranked groups, shared downstream effects, and joint-only unlocks.
+    """
+    results = []
+    counts = Counter()
+    for name, ids in groups.items():
+        projection = project(ids, ids)
+        reached = set(projection["ids"])
+        counts.update(reached)
+        results.append(
+            {
+                "name": name,
+                **projection,
+                "direct_ids": sorted(reached & ids),
+                "downstream_ids": sorted(reached - ids),
+            }
+        )
+    all_ids = set().union(*groups.values())
+    combined = project(all_ids, all_ids)
+    return {
+        "groups": sorted(results, key=lambda group: (-group["count"], group["name"])),
+        "independent_ids": sorted(counts),
+        "shared_ids": sorted(mission_id for mission_id, count in counts.items() if count > 1),
+        "joint_only_ids": sorted(set(combined["ids"]) - counts.keys()),
+        "combined": combined,
+    }
+
+
+def forecast_unlocks(pending, existing, *, repair_groups=None, unavailable=()):
     """Measure optimistic repairs of observed gates while retaining graph constraints.
 
     A saved candidate offer is action evidence only when the reported refusal is
@@ -23,16 +57,22 @@ def forecast_unlocks(pending, existing):
     Args:
         pending: Batch diagnostics for exactly the pending server mission IDs.
         existing: Server mission IDs actually configured in the saved package.
+        repair_groups: Optional named pending ID sets to assess separately and together.
+        unavailable: Pending IDs whose blockers remain outside every projected repair.
 
     Returns:
         Baseline, independent gate counts, counterfactual repair groups and IDs.
 
     Raises:
-        ValueError: Existing and pending identity sets overlap.
+        ValueError: Identity sets overlap or a repair references a nonpending mission.
     """
     existing = set(existing)
     if existing & pending.keys():
         raise ValueError("Existing and pending mission IDs overlap")
+    unavailable = set(unavailable)
+    repair_groups = {name: set(ids) for name, ids in (repair_groups or {}).items()}
+    if (set().union(*repair_groups.values()) | unavailable) - pending.keys():
+        raise ValueError("A repair group or unavailable mission is outside the pending set")
     incoming, alternatives = {}, {}
     goals, actions, routes = defaultdict(set), defaultdict(set), defaultdict(set)
     evidence = {"ready": 0, "unverified": 0, "refused_after_offer": 0}
@@ -62,7 +102,7 @@ def forecast_unlocks(pending, existing):
 
     def closure(action_repairs, route_repairs):
         """Return the reachable subset with the two sets of gates relaxed."""
-        blocked = (action_blocked - action_repairs) | (route_blocked - route_repairs)
+        blocked = (action_blocked - action_repairs) | (route_blocked - route_repairs) | unavailable
         return positive_closure(incoming, alternatives, existing=existing, blocked=blocked) & pending.keys()
 
     baseline = closure(set(), set())
@@ -90,7 +130,7 @@ def forecast_unlocks(pending, existing):
         if result["count"]:
             single[key] = result
     all_ids = set(pending)
-    return {
+    result = {
         "scope": "counterfactual_structural_review_before_validation",
         "pending": len(pending),
         "existing": len(existing),
@@ -105,6 +145,9 @@ def forecast_unlocks(pending, existing):
         "route_repairs": {reason: project(set(), ids) for reason, ids in sorted(routes.items())},
         "single_mission_repairs": dict(sorted(single.items(), key=lambda item: (-item[1]["count"], item[0]))),
     }
+    if repair_groups:
+        result["combined_repairs"] = combined_repairs(repair_groups, project)
+    return result
 
 
 def forecast_package(directory, root):

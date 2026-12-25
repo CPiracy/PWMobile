@@ -75,3 +75,37 @@ def test_alternative_sibling_remains_mandatory_even_if_it_is_an_alternative():
         {10},
     )
     assert report["all_repairs"]["both"]["ids"] == []
+
+
+def test_joint_repairs_count_shared_alternatives_once_and_find_joint_dependents():
+    """Keep overlap and genuine joint unlocks distinct even when totals coincide."""
+    rows = {
+        1: pending("speak", "unsupported"),
+        2: pending("defeat", "unsupported"),
+        3: pending("reach", "pending_parent", parents=(1, 2), alternative=True, offer={}),
+        4: pending("inspect", "pending_parent", parents=(1, 2), offer={}),
+    }
+
+    together = forecast_unlocks(rows, set(), repair_groups={"station": {1}, "combat": {2}})["combined_repairs"]
+
+    assert [group["name"] for group in together["groups"]] == ["combat", "station"]
+    assert together["groups"][0]["direct_ids"] == [2]
+    assert together["groups"][1]["downstream_ids"] == [3]
+    assert together["independent_ids"] == [1, 2, 3]
+    assert together["shared_ids"] == [3]
+    assert together["joint_only_ids"] == [4]
+    assert together["combined"]["ids"] == [1, 2, 3, 4]
+
+
+def test_fixed_unavailable_route_remains_closed_in_all_repair_scenarios():
+    """Planning an action or an entrance cannot replace required runtime evidence."""
+    rows = {
+        1: pending("speak", "unsupported"),
+        2: pending("defeat", "pending_parent", parents=(1,), offer={}),
+        3: pending("reach", "pending_parent", parents=(1, 90), alternative=True, offer={}),
+    }
+    report = forecast_unlocks(rows, {90}, repair_groups={"story": {1, 2}}, unavailable={1})
+
+    assert report["baseline"] == [3]
+    assert report["all_repairs"]["both"]["ids"] == []
+    assert report["combined_repairs"]["combined"]["ids"] == []

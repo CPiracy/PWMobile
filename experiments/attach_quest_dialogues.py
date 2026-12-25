@@ -12,6 +12,7 @@ from tempfile import NamedTemporaryFile
 import tomlkit
 from acceptance_navigation import cache_route_searches, route_to
 from pwm.config.documents import ConfigFiles
+from pwm.config.mission_catalog import cache_catalog_reads
 from pwm.config.scenario import resolve_scenario
 from pwm.config.world import game_options, parse_options, read_quest_profile
 from pwm.game.global_missions import MissionArea, parse_mission, parse_missions
@@ -187,6 +188,7 @@ def link_reading_followups(rows, previous, additions, links):
     ], expected
 
 
+@cache_catalog_reads()
 def attach_quests(config, output, build_pack, comment, *, with_previous=False, reading_links=None):
     """Write a new launch profile only if its quest rules load unchanged.
 

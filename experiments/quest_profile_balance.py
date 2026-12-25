@@ -9,6 +9,7 @@ from pathlib import Path
 
 from attach_quest_dialogues import load_profile
 from pwm.config.mission_access import MissionAccess
+from pwm.config.mission_catalog import cache_catalog_reads
 from pwm.game.global_inventory import parse_bag
 from pwm.game.global_missions import parse_missions
 from quest_access_paths import plan_history, prove
@@ -220,6 +221,7 @@ def read_balance(paths, targets=()):
     return result
 
 
+@cache_catalog_reads()
 def main(argv=None):
     """Print the composed profile audit and, optionally, the difference to an earlier profile."""
     parser = argparse.ArgumentParser(description=__doc__)

@@ -16,6 +16,7 @@ import tomlkit
 from acceptance_navigation import cache_route_searches, dry_step, route_to
 from attach_quest_dialogues import attach_quests, contact_point, load_profile
 from pwm.config.documents import ConfigFiles
+from pwm.config.mission_catalog import cache_catalog_reads
 from pwm.game.global_game import SceneNpc, parse_cultivation
 from pwm.game.global_missions import MissionArea, parse_missions
 from pwm.game.navigation import wire_height
@@ -402,6 +403,7 @@ def staged_toml(path, content):
         staging.unlink(missing_ok=True)
 
 
+@cache_catalog_reads()
 def attach_defeats(config, policy, output, combat_output, trials=None, *, clears=None):
     """Create a validated map and combat pair without modifying either base profile."""
     owner = config[0]

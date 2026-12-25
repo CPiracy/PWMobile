@@ -12,7 +12,7 @@ import test_arrival_walk_quests as walk_fixture
 import test_global_game as fixture
 from loopback_client import position
 from protocol.fixture_fields import integer
-
+from pwm.config.quests import Quest
 from pwm.db import missions as mission_store
 from pwm.game.global_game import Scene, SceneNpc
 from pwm.game.global_missions import ACCEPTED, COMPLETED, TURNED_IN, parse_missions, validate_transfer_scene
@@ -169,6 +169,13 @@ def public_delivery():
             "silver": 11,
         },
     ]
+
+
+def test_inline_public_delivery_keeps_the_transfer():
+    """Pass the existing public handoff through the inline quest model."""
+    typed = [Quest.model_validate(row).model_dump(exclude_none=True) for row in public_delivery()]
+    delivery = parse_missions(typed)[FIRST_BRANCH]
+    assert delivery.public_transfer and delivery.npc.scene_class == SOURCE and delivery.scene_class == CITY
 
 
 @pytest.mark.parametrize("problem", ("not_boolean", "local", "automatic", "private", "unrelated", "profession"))

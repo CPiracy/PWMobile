@@ -13,6 +13,7 @@
   "test_fate_buyback::test_repurchase_keeps_rank_until_the_guid_leaves_the_buyback_history": {"11596": {"f1": 0, "f2": 1099511627776}, "12393": {"f1": 37, "f2": 1099511627776}},
   "test_fate_companion_deployment::test_deploy_requires_earned_companion_and_scales_each_complete_preset_group": {"12723": {"f1": 1}},
   "test_fate_quest_rewards::test_native_fate_actions_require_level_and_spend_the_selected_material_stack": {"10134": {"f1": 1, "f2": 1, "f3": 1, "f4": 1}, "11331": {"f1": 1, "f2": [1], "f3": [1]}},
+  "test_feitian_routes::test_feitian_checks_request_ground_and_persists_arrival": {"12687": {"f1": 9402}},
   "test_global_artifact_sync::test_war_drum_sync_spends_scroll_and_silver_once": {"11520": {"f1": 1, "f2": 1}},
   "test_global_artifact_upgrade::test_equipment_applies_only_the_active_bonus_and_restores_it_once": {"12503": {"f1": 1}, "12688": {"f1": 1}},
   "test_global_game::test_achievement_overflow_mails_only_the_remainder_and_survives_restart": {"12191": {"f1": 1}},

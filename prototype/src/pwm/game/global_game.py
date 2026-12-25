@@ -5915,6 +5915,7 @@ class GameHandler(BaseRequestHandler):
         """
         scene = expected_player.scene if expected_player is not None else self.scene
         role_id = expected_player.role["id"] if expected_player is not None else self.role_id
+        reply_options = {} if expected_player is None else {"expected_player": expected_player}
         health = {}
         inactive_battles = set()
         if self.server.combat_targets:
@@ -5930,14 +5931,14 @@ class GameHandler(BaseRequestHandler):
                 continue
             target = self.server.combat_targets.get((scene.class_id, npc.server_id))
             if target is None:
-                self.reply(CREATE_NPC, npc_message(self.personal_contact(npc)), expected_player=expected_player)
+                self.reply(CREATE_NPC, npc_message(self.personal_contact(npc)), **reply_options)
             elif (
                 target.shared_respawn_ms is None
                 and target.requires_mission not in inactive_battles
                 and target.available(health)
                 and (hp := min(target.hp, health.get(npc.server_id, target.hp))) > 0
             ):
-                self.reply(CREATE_NPC, npc_message(npc, hp=hp, max_hp=target.hp), expected_player=expected_player)
+                self.reply(CREATE_NPC, npc_message(npc, hp=hp, max_hp=target.hp), **reply_options)
 
     def sync_shared_targets_locked(self, occupied_ids):
         """Publish the latest shared targets for the acknowledged scene.
@@ -11129,11 +11130,12 @@ class GameHandler(BaseRequestHandler):
 
     def publish_mission_acceptance(self, quest, *, include_state=False, entering_copy=False, expected_player=None):
         scene = expected_player.scene if expected_player is not None else self.scene
+        reply_options = {} if expected_player is None else {"expected_player": expected_player}
         scene_class = quest.copy_scene.scene_class if entering_copy else scene.class_id
         result = AcceptMissionResult(result=int(quest is not None))
         if quest is not None:
             result.mission.CopyFrom(quest.entry(ACCEPTED, scene_class=scene_class))
-        self.reply(MISSION_ACCEPT_RESULT, result.SerializeToString(), expected_player=expected_player)
+        self.reply(MISSION_ACCEPT_RESULT, result.SerializeToString(), **reply_options)
         if quest is not None and (quest.move_recipient or quest.temporary_report):
             self.refresh_recipient(quest)
         if (
@@ -11148,7 +11150,7 @@ class GameHandler(BaseRequestHandler):
                 if (target := self.server.combat_targets.get((scene.class_id, actor.server_id))) is not None
                 and target.requires_mission == quest.mission_id
             }
-            self.publish_scene_npcs(npc_ids=targets, expected_player=expected_player)
+            self.publish_scene_npcs(npc_ids=targets, **reply_options)
         if quest is not None and (
             include_state
             or entering_copy
@@ -11160,7 +11162,7 @@ class GameHandler(BaseRequestHandler):
             or quest.accept_in_arrival
             or quest.start_professions
         ):
-            self.reply(MISSION_STATE, mission_target_state(quest.mission_id, ACCEPTED), expected_player=expected_player)
+            self.reply(MISSION_STATE, mission_target_state(quest.mission_id, ACCEPTED), **reply_options)
         if entering_copy:
             self.reply(MISSION_STATE, mission_target_state(quest.mission_id, WAIT_ENTER_COPY_SCENE))
         elif quest is not None and quest.complete_on_accept:

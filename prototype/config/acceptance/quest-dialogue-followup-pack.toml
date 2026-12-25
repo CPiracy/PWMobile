@@ -1,0 +1,242 @@
+# Authored conversations with local contacts and test payouts.
+contact_radius = 0.8
+
+[[reports]]
+mission_id = 773
+scene_class = 11
+giver = 2006387
+recipient = 2005841
+prerequisites = [769]
+experience = 2
+silver = 3
+semantic = "Hear a guide's recollection"
+original_min_level = 1
+original_predecessors = [770]
+
+[[reports]]
+mission_id = 2234
+scene_class = 11
+giver = 2006387
+recipient = 2005841
+prerequisites = [2233]
+experience = 2
+silver = 3
+semantic = "Consult the custodian after gathering a sample"
+original_min_level = 79
+original_predecessors = [2233]
+
+[[reports]]
+mission_id = 2241
+scene_class = 11
+giver = 2005841
+recipient = 2006387
+prerequisites = [2240]
+experience = 2
+silver = 3
+semantic = "Ask about the second recovered sample"
+original_min_level = 79
+original_predecessors = [2240]
+
+[[reports]]
+mission_id = 3420
+scene_class = 11
+giver = 2006387
+recipient = 2005841
+prerequisites = [3418]
+experience = 2
+silver = 3
+semantic = "Consult a scholar about the field findings"
+original_min_level = 215
+original_predecessors = [3419]
+
+[[reports]]
+mission_id = 3448
+scene_class = 11
+giver = 2005841
+recipient = 2006387
+prerequisites = [3447]
+experience = 2
+silver = 3
+semantic = "Listen to the defence briefing"
+original_min_level = 208
+original_predecessors = [3447]
+
+[[reports]]
+mission_id = 3471
+scene_class = 11
+giver = 2006387
+recipient = 2005841
+prerequisites = [3470]
+experience = 1
+silver = 1
+semantic = "Hear the findings of the investigation"
+original_min_level = 119
+original_predecessors = [3470]
+
+[[reports]]
+mission_id = 4105
+scene_class = 11
+giver = 2005841
+recipient = 2006387
+prerequisites = [4104]
+experience = 1
+silver = 1
+semantic = "Listen to the guide's account"
+original_min_level = 230
+original_predecessors = [4104]
+
+[[reports]]
+mission_id = 4267
+scene_class = 11
+giver = 2006387
+recipient = 2005841
+prerequisites = [4266]
+experience = 2
+silver = 3
+semantic = "Interview the first witness"
+original_min_level = 200
+original_predecessors = [4266]
+
+[[reports]]
+mission_id = 4269
+scene_class = 11
+giver = 2005657
+recipient = 2006387
+prerequisites = [4267]
+experience = 2
+silver = 3
+semantic = "Discuss the witness's answer with an adviser"
+original_min_level = 200
+original_predecessors = [4268]
+
+[[reports]]
+mission_id = 4271
+scene_class = 11
+giver = 2005841
+recipient = 2005657
+prerequisites = [4269]
+experience = 2
+silver = 3
+semantic = "Hear the final interpretation of the testimony"
+original_min_level = 200
+original_predecessors = [4270]
+
+[[reports]]
+mission_id = 4353
+scene_class = 11
+giver = 2006387
+recipient = 2005841
+prerequisites = [4352]
+experience = 2
+silver = 3
+semantic = "Hear the report from the previous engagement"
+original_min_level = 245
+original_predecessors = [4352]
+
+[[reports]]
+mission_id = 4711
+scene_class = 592
+giver = 2022501
+recipient = 2022503
+prerequisites = [4710]
+experience = 2
+silver = 3
+semantic = "Discuss the visitor's account"
+original_min_level = 460
+original_predecessors = [4710]
+
+[[reports]]
+mission_id = 4732
+scene_class = 11
+giver = 2005841
+recipient = 2006387
+prerequisites = [4730, 4731]
+experience = 1
+silver = 1
+semantic = "Review either acceptable witness statement"
+original_min_level = 460
+original_predecessors = [4730, 4731]
+
+[[reports]]
+mission_id = 4755
+scene_class = 11
+giver = 2006387
+recipient = 2005841
+prerequisites = [4754]
+experience = 2
+silver = 3
+semantic = "Hear the results of the previous inquiry"
+original_min_level = 489
+original_predecessors = [4754]
+
+[[reports]]
+mission_id = 4766
+scene_class = 592
+giver = 2022502
+recipient = 2022503
+prerequisites = [4764]
+experience = 2
+silver = 3
+semantic = "Consult the station representative"
+original_min_level = 489
+original_predecessors = [4765]
+
+[[reports]]
+mission_id = 4769
+scene_class = 38
+giver = 2005670
+recipient = 2005669
+prerequisites = [4768]
+experience = 2
+silver = 3
+semantic = "Hear the local contact's account"
+original_min_level = 489
+original_predecessors = [4768]
+
+[[reports]]
+mission_id = 4822
+scene_class = 11
+giver = 2006387
+recipient = 2005841
+prerequisites = [4823]
+experience = 2
+silver = 3
+semantic = "Hear the custodian's explanation after the sword handoff"
+original_min_level = 509
+original_predecessors = [4821]
+
+[[reports]]
+mission_id = 4853
+scene_class = 592
+giver = 2022501
+recipient = 2022503
+prerequisites = [4852]
+experience = 1
+silver = 1
+semantic = "Hear a local inquiry at the station"
+original_min_level = 529
+original_predecessors = [4852]
+
+[[reports]]
+mission_id = 4855
+scene_class = 38
+giver = 2005669
+recipient = 2005670
+prerequisites = [4883]
+experience = 1
+silver = 1
+semantic = "Listen to the elder's eyewitness report"
+original_min_level = 529
+original_predecessors = [4883]
+
+[[reports]]
+mission_id = 4916
+scene_class = 38
+giver = 2005670
+recipient = 2005669
+prerequisites = [4915]
+experience = 2
+silver = 3
+semantic = "Ask the specialist about the recent observations"
+original_min_level = 549
+original_predecessors = [4915]

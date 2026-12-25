@@ -4,11 +4,12 @@ import argparse
 import json
 import os
 import tomllib
+from math import dist
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 import tomlkit
-from acceptance_navigation import route_to
+from acceptance_navigation import cache_route_searches, route_to
 from pwm.config.documents import ConfigFiles
 from pwm.config.scenario import resolve_scenario
 from pwm.config.world import game_options, parse_options, read_quest_profile
@@ -88,7 +89,67 @@ def build_dialogues(policy, scene):
     return missions, ids
 
 
-def attach_quests(config, output, build_pack, comment):
+def build_dialogue_followups(policy, scenes, previous):
+    """Resolve explicit conversations in the same public world as their prerequisites.
+
+    Args:
+        policy: Authored public reports, actors, prerequisites, and payouts.
+        scenes: Mounted scenes indexed by class.
+        previous: Effective mission rules before adding the report pack.
+
+    Returns:
+        Ordered native mission definitions.
+
+    Raises:
+        ValueError: A contact, prerequisite, or its walking approach is invalid.
+    """
+    radius = policy["contact_radius"]
+    known = dict(previous)
+    rows = []
+    with cache_route_searches():
+        for rule in policy["reports"]:
+            mission_id, scene_class = rule["mission_id"], rule["scene_class"]
+            scene = scenes[scene_class]
+            if mission_id in known or not scene.supports_public_return or not scene.require_ground_contact:
+                raise ValueError(f"Dialogue follow-up {mission_id} requires a new quest in a public ground scene")
+            parents = rule["prerequisites"]
+            if not isinstance(parents, list) or not parents:
+                raise ValueError(f"Dialogue follow-up {mission_id} needs a mounted public prerequisite")
+            actors = {npc.server_id: npc for npc in scene.npcs if npc.force == 1}
+            giver, recipient = (actors.get(rule[role]) for role in ("giver", "recipient"))
+            if (
+                giver is None
+                or recipient is None
+                or giver.data_id == recipient.data_id
+                or dist(giver.position, recipient.position) <= radius * 2
+            ):
+                raise ValueError(f"Dialogue follow-up {mission_id} needs distinct reachable public contacts")
+            start = contact_point(scene, scene.spawn, giver, radius)
+            route_to(scene, start, MissionArea(recipient.position, radius), require_step=True, dry_only=True)
+            for parent_id in parents:
+                parent = known.get(parent_id)
+                contact = parent.turn_in_npc if parent is not None else None
+                if contact is None or contact.scene_class != scene_class or contact.area is None:
+                    raise ValueError(f"Dialogue follow-up {mission_id} needs a mounted public prerequisite")
+                path = route_to(scene, scene.spawn, contact.area, dry_only=True)
+                contact_point(scene, path[-1] if path else scene.spawn, giver, radius)
+            prerequisite = {"prerequisite_id": parents[0]} if len(parents) == 1 else {"prerequisite_any_of": parents}
+            row = {
+                "mission_id": mission_id,
+                "scene_class": scene_class,
+                "npc": {"data_id": giver.data_id, "position": list(giver.position), "radius": radius},
+                "turn_in_npc": {"data_id": recipient.data_id, "position": list(recipient.position), "radius": radius},
+                "action": {"speak": True},
+                "experience": rule["experience"],
+                "silver": rule["silver"],
+                **prerequisite,
+            }
+            known[mission_id] = parse_mission(row, None)
+            rows.append(row)
+    return rows
+
+
+def attach_quests(config, output, build_pack, comment, *, with_previous=False):
     """Write a new launch profile only if its quest rules load unchanged.
 
     Args:
@@ -96,6 +157,7 @@ def attach_quests(config, output, build_pack, comment):
         output: New launch document beside the quest owner.
         build_pack: Callable that receives loaded scenes by class and returns quest rows.
         comment: Source comment identifying the authored addition.
+        with_previous: Pass the effective existing mission rules as a second builder argument.
 
     Returns:
         Counts of original, added, and loaded missions.
@@ -114,7 +176,8 @@ def attach_quests(config, output, build_pack, comment):
         raise ValueError("Pass the config that defines scenario.profiles.quest first")
     settings, primary, options = load_profile(config)
     before = parse_missions(options["quest"])
-    rows = build_pack({scene.class_id: scene for scene in (primary, *options["extra_scenes"])})
+    scenes = {scene.class_id: scene for scene in (primary, *options["extra_scenes"])}
+    rows = build_pack(scenes, before) if with_previous else build_pack(scenes)
     ids = {row["mission_id"] for row in rows}
     if not ids or len(ids) != len(rows):
         raise ValueError("Quest pack contains missing, duplicate or invalid missions")
@@ -159,8 +222,22 @@ def attach_dialogues(config, policy, output):
         output: Destination beside the quest owner.
 
     Returns:
-        Mission counts and the dialogue scene class.
+        Mission counts and the dialogue scene class or classes.
     """
+    if "reports" in policy:
+
+        def build_followups(scenes, previous):
+            """Resolve explicit report chains with mounted prerequisites."""
+            return build_dialogue_followups(policy, scenes, previous)
+
+        report = attach_quests(
+            config,
+            output,
+            build_followups,
+            "Includes authored dialogue follow-ups on public maps.",
+            with_previous=True,
+        )
+        return report | {"scenes": sorted({row["scene_class"] for row in policy["reports"]})}
     scene_class = policy["scene_class"]
 
     def build(scenes):

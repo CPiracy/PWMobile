@@ -1,0 +1,1070 @@
+# Independently authored one-time local battles. Catalog levels and contacts are review evidence.
+mission_count = 87
+actor_base = 53000000
+slots_per_trial = 3
+
+[admission_evidence]
+catalog_gate = [2245, 2275, 1970]
+catalog_levels = [19, 29]
+first_local_victory = 2111
+
+[[arenas]]
+room = 188
+contact = 2005657
+
+[[arenas]]
+room = 394
+contact = 2005662
+
+[[held]]
+id = 3308
+reason = "The catalog describes a puzzle and a clue interaction. A combat clear does not verify its solution."
+
+[[trials]]
+id = 1970
+room = 188
+predecessors = [2111]
+opponents = [6289, 6003]
+opponent_hp = 20
+experience = 10
+silver = 15
+catalog_level = 29
+catalog_logic = 17
+catalog_completion_contact = [34, 9007]
+
+[[trials]]
+id = 1971
+room = 188
+predecessors = [1970]
+opponents = [6003, 6006]
+opponent_hp = 23
+experience = 11
+silver = 17
+catalog_level = 39
+catalog_logic = 17
+catalog_completion_contact = [34, 9007]
+
+[[trials]]
+id = 1972
+room = 188
+predecessors = [1971]
+opponents = [6006, 6292]
+opponent_hp = 26
+experience = 12
+silver = 19
+catalog_level = 49
+catalog_logic = 17
+catalog_completion_contact = [92, 9041]
+
+[[trials]]
+id = 1973
+room = 188
+predecessors = [1972]
+opponents = [6292, 6289, 6003]
+opponent_hp = 29
+experience = 13
+silver = 21
+catalog_level = 59
+catalog_logic = 17
+catalog_completion_contact = [92, 9041]
+
+[[trials]]
+id = 1974
+room = 188
+predecessors = [1973]
+opponents = [6289, 6003, 6006]
+opponent_hp = 32
+experience = 14
+silver = 23
+catalog_level = 69
+catalog_logic = 17
+catalog_completion_contact = [92, 9065]
+
+[[trials]]
+id = 2203
+room = 188
+predecessors = [2296]
+opponents = [6003, 6005]
+opponent_hp = 24
+experience = 10
+silver = 14
+catalog_level = 209
+catalog_logic = 17
+catalog_completion_contact = [4, 9070]
+
+[[trials]]
+id = 2205
+room = 394
+predecessors = [2298]
+opponents = [6010, 6011]
+opponent_hp = 24
+experience = 10
+silver = 14
+catalog_level = 209
+catalog_logic = 17
+catalog_completion_contact = [4, 9073]
+
+[[trials]]
+id = 2207
+room = 188
+predecessors = [2203]
+opponents = [6005, 6006, 6007]
+opponent_hp = 29
+experience = 11
+silver = 15
+catalog_level = 219
+catalog_logic = 17
+catalog_completion_contact = [4, 9070]
+
+[[trials]]
+id = 2209
+room = 394
+predecessors = [2205]
+opponents = [6011, 6012, 6013]
+opponent_hp = 29
+experience = 11
+silver = 15
+catalog_level = 219
+catalog_logic = 17
+catalog_completion_contact = [4, 9073]
+
+[[trials]]
+id = 2223
+room = 188
+predecessors = [2237]
+opponents = [6006, 6007, 6003]
+opponent_hp = 29
+experience = 11
+silver = 15
+catalog_level = 89
+catalog_logic = 17
+catalog_completion_contact = [4, 9070]
+
+[[trials]]
+id = 2230
+room = 394
+predecessors = [2244]
+opponents = [6012, 6013, 6010]
+opponent_hp = 29
+experience = 11
+silver = 15
+catalog_level = 89
+catalog_logic = 17
+catalog_completion_contact = [4, 9073]
+
+[[trials]]
+id = 2237
+room = 188
+predecessors = [1974]
+opponents = [6005, 6006]
+opponent_hp = 24
+experience = 10
+silver = 14
+catalog_level = 79
+catalog_logic = 17
+catalog_completion_contact = [4, 9070]
+
+[[trials]]
+id = 2244
+room = 394
+predecessors = [183, 1986]
+opponents = [6011, 6012]
+opponent_hp = 24
+experience = 10
+silver = 14
+catalog_level = 79
+catalog_logic = 17
+catalog_completion_contact = [4, 9073]
+
+[[trials]]
+id = 2256
+room = 188
+predecessors = [2223]
+opponents = [6007, 6003]
+opponent_hp = 24
+experience = 10
+silver = 14
+catalog_level = 99
+catalog_logic = 17
+catalog_completion_contact = [4, 9070]
+
+[[trials]]
+id = 2258
+room = 394
+predecessors = [2230]
+opponents = [6013, 6010]
+opponent_hp = 24
+experience = 10
+silver = 14
+catalog_level = 99
+catalog_logic = 17
+catalog_completion_contact = [4, 9073]
+
+[[trials]]
+id = 2260
+room = 188
+predecessors = [2256]
+opponents = [6003, 6005]
+opponent_hp = 24
+experience = 10
+silver = 14
+catalog_level = 109
+catalog_logic = 17
+catalog_completion_contact = [4, 9070]
+
+[[trials]]
+id = 2262
+room = 394
+predecessors = [2258]
+opponents = [6010, 6011]
+opponent_hp = 24
+experience = 10
+silver = 14
+catalog_level = 109
+catalog_logic = 17
+catalog_completion_contact = [4, 9073]
+
+[[trials]]
+id = 2264
+room = 188
+predecessors = [2260]
+opponents = [6005, 6006, 6007]
+opponent_hp = 29
+experience = 11
+silver = 15
+catalog_level = 119
+catalog_logic = 17
+catalog_completion_contact = [4, 9070]
+
+[[trials]]
+id = 2266
+room = 394
+predecessors = [2262]
+opponents = [6011, 6012, 6013]
+opponent_hp = 29
+experience = 11
+silver = 15
+catalog_level = 119
+catalog_logic = 17
+catalog_completion_contact = [4, 9073]
+
+[[trials]]
+id = 2292
+room = 188
+predecessors = [2264]
+opponents = [6006, 6007, 6003]
+opponent_hp = 29
+experience = 11
+silver = 15
+catalog_level = 179
+catalog_logic = 17
+catalog_completion_contact = [4, 9070]
+
+[[trials]]
+id = 2294
+room = 394
+predecessors = [2266]
+opponents = [6012, 6013, 6010]
+opponent_hp = 29
+experience = 11
+silver = 15
+catalog_level = 179
+catalog_logic = 17
+catalog_completion_contact = [4, 9073]
+
+[[trials]]
+id = 2296
+room = 188
+predecessors = [2292]
+opponents = [6007, 6003, 6005]
+opponent_hp = 29
+experience = 11
+silver = 15
+catalog_level = 199
+catalog_logic = 17
+catalog_completion_contact = [4, 9070]
+
+[[trials]]
+id = 2298
+room = 394
+predecessors = [2294]
+opponents = [6013, 6010, 6011]
+opponent_hp = 29
+experience = 11
+silver = 15
+catalog_level = 199
+catalog_logic = 17
+catalog_completion_contact = [4, 9073]
+
+[[trials]]
+id = 2462
+room = 188
+predecessors = [1970]
+opponents = [6007, 6292]
+opponent_hp = 26
+experience = 10
+silver = 15
+catalog_level = 1
+catalog_logic = 7
+catalog_completion_contact = [-1, -1]
+
+[[trials]]
+id = 3279
+room = 188
+predecessors = [1971]
+opponents = [6006, 6011]
+opponent_hp = 24
+experience = 10
+silver = 15
+catalog_level = 115
+catalog_logic = 13
+catalog_completion_contact = [-1, -1]
+ordered = true
+
+[[trials]]
+id = 3280
+room = 188
+predecessors = [3279]
+opponents = [6011, 6289]
+opponent_hp = 27
+experience = 11
+silver = 17
+catalog_level = 115
+catalog_logic = 13
+catalog_completion_contact = [-1, -1]
+ordered = true
+
+[[trials]]
+id = 3281
+room = 188
+predecessors = [3280]
+opponents = [6289, 6005, 6006]
+opponent_hp = 30
+experience = 12
+silver = 19
+catalog_level = 115
+catalog_logic = 13
+catalog_completion_contact = [-1, -1]
+ordered = true
+
+[[trials]]
+id = 3282
+room = 188
+predecessors = [3281]
+opponents = [6005, 6006, 6011]
+opponent_hp = 33
+experience = 13
+silver = 21
+catalog_level = 115
+catalog_logic = 13
+catalog_completion_contact = [-1, -1]
+ordered = true
+
+[[trials]]
+id = 4211
+room = 188
+predecessors = [4210]
+opponents = [6012, 6289]
+opponent_hp = 28
+experience = 11
+silver = 16
+catalog_level = 179
+catalog_logic = 7
+catalog_completion_contact = [6, 6825]
+
+[[trials]]
+id = 4214
+room = 188
+predecessors = [4211]
+opponents = [6006, 6012, 6289]
+opponent_hp = 32
+experience = 13
+silver = 19
+catalog_level = 179
+catalog_logic = 7
+catalog_completion_contact = [6, 5727]
+ordered = true
+
+[[trials]]
+id = 5130
+room = 188
+predecessors = [2207]
+opponents = [6006, 6007]
+opponent_hp = 28
+experience = 11
+silver = 16
+catalog_level = 229
+catalog_logic = 17
+catalog_completion_contact = [4, 9070]
+
+[[trials]]
+id = 5132
+room = 394
+predecessors = [2209]
+opponents = [6012, 6013]
+opponent_hp = 28
+experience = 11
+silver = 16
+catalog_level = 229
+catalog_logic = 17
+catalog_completion_contact = [4, 9073]
+
+[[trials]]
+id = 5134
+room = 188
+predecessors = [5130]
+opponents = [6007, 6003, 6005]
+opponent_hp = 33
+experience = 12
+silver = 17
+catalog_level = 239
+catalog_logic = 17
+catalog_completion_contact = [4, 9070]
+
+[[trials]]
+id = 5136
+room = 394
+predecessors = [5132]
+opponents = [6013, 6010, 6011]
+opponent_hp = 33
+experience = 12
+silver = 17
+catalog_level = 239
+catalog_logic = 17
+catalog_completion_contact = [4, 9073]
+
+[[trials]]
+id = 5138
+room = 188
+predecessors = [5134]
+opponents = [6003, 6005]
+opponent_hp = 28
+experience = 11
+silver = 16
+catalog_level = 249
+catalog_logic = 17
+catalog_completion_contact = [4, 9070]
+
+[[trials]]
+id = 5140
+room = 394
+predecessors = [5136]
+opponents = [6010, 6011]
+opponent_hp = 28
+experience = 11
+silver = 16
+catalog_level = 249
+catalog_logic = 17
+catalog_completion_contact = [4, 9073]
+
+[[trials]]
+id = 5142
+room = 188
+predecessors = [5138]
+opponents = [6005, 6006, 6007]
+opponent_hp = 33
+experience = 12
+silver = 17
+catalog_level = 259
+catalog_logic = 17
+catalog_completion_contact = [4, 9070]
+
+[[trials]]
+id = 5144
+room = 394
+predecessors = [5140]
+opponents = [6011, 6012, 6013]
+opponent_hp = 33
+experience = 12
+silver = 17
+catalog_level = 259
+catalog_logic = 17
+catalog_completion_contact = [4, 9073]
+
+[[trials]]
+id = 5146
+room = 188
+predecessors = [5142]
+opponents = [6006, 6007]
+opponent_hp = 28
+experience = 11
+silver = 16
+catalog_level = 319
+catalog_logic = 17
+catalog_completion_contact = [4, 9070]
+
+[[trials]]
+id = 5148
+room = 394
+predecessors = [5144]
+opponents = [6012, 6013]
+opponent_hp = 28
+experience = 11
+silver = 16
+catalog_level = 319
+catalog_logic = 17
+catalog_completion_contact = [4, 9073]
+
+[[trials]]
+id = 5150
+room = 188
+predecessors = [5146]
+opponents = [6007, 6003, 6005]
+opponent_hp = 33
+experience = 12
+silver = 17
+catalog_level = 329
+catalog_logic = 17
+catalog_completion_contact = [4, 9070]
+
+[[trials]]
+id = 5152
+room = 394
+predecessors = [5148]
+opponents = [6013, 6010, 6011]
+opponent_hp = 33
+experience = 12
+silver = 17
+catalog_level = 329
+catalog_logic = 17
+catalog_completion_contact = [4, 9073]
+
+[[trials]]
+id = 5154
+room = 188
+predecessors = [5150]
+opponents = [6003, 6005, 6006]
+opponent_hp = 33
+experience = 12
+silver = 17
+catalog_level = 339
+catalog_logic = 17
+catalog_completion_contact = [4, 9070]
+
+[[trials]]
+id = 5156
+room = 394
+predecessors = [5152]
+opponents = [6010, 6011, 6012]
+opponent_hp = 33
+experience = 12
+silver = 17
+catalog_level = 339
+catalog_logic = 17
+catalog_completion_contact = [4, 9073]
+
+[[trials]]
+id = 5158
+room = 188
+predecessors = [5154]
+opponents = [6005, 6006, 6007]
+opponent_hp = 33
+experience = 12
+silver = 17
+catalog_level = 349
+catalog_logic = 17
+catalog_completion_contact = [4, 9070]
+
+[[trials]]
+id = 5160
+room = 394
+predecessors = [5156]
+opponents = [6011, 6012, 6013]
+opponent_hp = 33
+experience = 12
+silver = 17
+catalog_level = 349
+catalog_logic = 17
+catalog_completion_contact = [4, 9073]
+
+[[trials]]
+id = 5162
+room = 188
+predecessors = [5158]
+opponents = [6006, 6007, 6003]
+opponent_hp = 33
+experience = 12
+silver = 17
+catalog_level = 359
+catalog_logic = 17
+catalog_completion_contact = [4, 9070]
+
+[[trials]]
+id = 5164
+room = 394
+predecessors = [5160]
+opponents = [6012, 6013, 6010]
+opponent_hp = 33
+experience = 12
+silver = 17
+catalog_level = 359
+catalog_logic = 17
+catalog_completion_contact = [4, 9073]
+
+[[trials]]
+id = 5166
+room = 188
+predecessors = [5162]
+opponents = [6007, 6003, 6005]
+opponent_hp = 37
+experience = 13
+silver = 19
+catalog_level = 369
+catalog_logic = 17
+catalog_completion_contact = [4, 9070]
+
+[[trials]]
+id = 5168
+room = 394
+predecessors = [5164]
+opponents = [6013, 6010, 6011]
+opponent_hp = 37
+experience = 13
+silver = 19
+catalog_level = 369
+catalog_logic = 17
+catalog_completion_contact = [4, 9073]
+
+[[trials]]
+id = 5170
+room = 188
+predecessors = [5166]
+opponents = [6003, 6005, 6006]
+opponent_hp = 37
+experience = 13
+silver = 19
+catalog_level = 379
+catalog_logic = 17
+catalog_completion_contact = [4, 9070]
+
+[[trials]]
+id = 5172
+room = 394
+predecessors = [5168]
+opponents = [6010, 6011, 6012]
+opponent_hp = 37
+experience = 13
+silver = 19
+catalog_level = 379
+catalog_logic = 17
+catalog_completion_contact = [4, 9073]
+
+[[trials]]
+id = 5174
+room = 188
+predecessors = [5170]
+opponents = [6005, 6006]
+opponent_hp = 32
+experience = 12
+silver = 18
+catalog_level = 389
+catalog_logic = 13
+catalog_completion_contact = [4, 9070]
+
+[[trials]]
+id = 5176
+room = 394
+predecessors = [5172]
+opponents = [6011, 6012]
+opponent_hp = 32
+experience = 12
+silver = 18
+catalog_level = 389
+catalog_logic = 13
+catalog_completion_contact = [4, 9073]
+
+[[trials]]
+id = 5178
+room = 188
+predecessors = [5174]
+opponents = [6006, 6007]
+opponent_hp = 32
+experience = 12
+silver = 18
+catalog_level = 399
+catalog_logic = 13
+catalog_completion_contact = [4, 9070]
+
+[[trials]]
+id = 5180
+room = 394
+predecessors = [5176]
+opponents = [6012, 6013]
+opponent_hp = 32
+experience = 12
+silver = 18
+catalog_level = 399
+catalog_logic = 13
+catalog_completion_contact = [4, 9073]
+
+[[trials]]
+id = 5182
+room = 188
+predecessors = [5178]
+opponents = [6007, 6003]
+opponent_hp = 32
+experience = 12
+silver = 18
+catalog_level = 409
+catalog_logic = 13
+catalog_completion_contact = [4, 9070]
+
+[[trials]]
+id = 5184
+room = 394
+predecessors = [5180]
+opponents = [6013, 6010]
+opponent_hp = 32
+experience = 12
+silver = 18
+catalog_level = 409
+catalog_logic = 13
+catalog_completion_contact = [4, 9073]
+
+[[trials]]
+id = 5186
+room = 188
+predecessors = [5182]
+opponents = [6003, 6005]
+opponent_hp = 32
+experience = 12
+silver = 18
+catalog_level = 419
+catalog_logic = 13
+catalog_completion_contact = [4, 9070]
+
+[[trials]]
+id = 5188
+room = 394
+predecessors = [5184]
+opponents = [6010, 6011]
+opponent_hp = 32
+experience = 12
+silver = 18
+catalog_level = 419
+catalog_logic = 13
+catalog_completion_contact = [4, 9073]
+
+[[trials]]
+id = 5190
+room = 188
+predecessors = [5186]
+opponents = [6005, 6006]
+opponent_hp = 32
+experience = 12
+silver = 18
+catalog_level = 479
+catalog_logic = 13
+catalog_completion_contact = [4, 9070]
+
+[[trials]]
+id = 5192
+room = 394
+predecessors = [5188]
+opponents = [6011, 6012]
+opponent_hp = 32
+experience = 12
+silver = 18
+catalog_level = 479
+catalog_logic = 13
+catalog_completion_contact = [4, 9073]
+
+[[trials]]
+id = 5194
+room = 188
+predecessors = [5190]
+opponents = [6006, 6007]
+opponent_hp = 32
+experience = 12
+silver = 18
+catalog_level = 489
+catalog_logic = 13
+catalog_completion_contact = [4, 9070]
+
+[[trials]]
+id = 5196
+room = 394
+predecessors = [5192]
+opponents = [6012, 6013]
+opponent_hp = 32
+experience = 12
+silver = 18
+catalog_level = 489
+catalog_logic = 13
+catalog_completion_contact = [4, 9073]
+
+[[trials]]
+id = 5198
+room = 188
+predecessors = [5194]
+opponents = [6007, 6003]
+opponent_hp = 32
+experience = 12
+silver = 18
+catalog_level = 499
+catalog_logic = 13
+catalog_completion_contact = [4, 9070]
+
+[[trials]]
+id = 5300
+room = 394
+predecessors = [5196]
+opponents = [6013, 6010]
+opponent_hp = 32
+experience = 12
+silver = 18
+catalog_level = 499
+catalog_logic = 13
+catalog_completion_contact = [4, 9073]
+
+[[trials]]
+id = 5302
+room = 188
+predecessors = [5198]
+opponents = [6003, 6005]
+opponent_hp = 36
+experience = 13
+silver = 20
+catalog_level = 509
+catalog_logic = 13
+catalog_completion_contact = [4, 9070]
+
+[[trials]]
+id = 5304
+room = 394
+predecessors = [5300]
+opponents = [6010, 6011]
+opponent_hp = 36
+experience = 13
+silver = 20
+catalog_level = 509
+catalog_logic = 13
+catalog_completion_contact = [4, 9073]
+
+[[trials]]
+id = 5306
+room = 188
+predecessors = [5302]
+opponents = [6005, 6006]
+opponent_hp = 36
+experience = 13
+silver = 20
+catalog_level = 519
+catalog_logic = 13
+catalog_completion_contact = [4, 9070]
+
+[[trials]]
+id = 5308
+room = 394
+predecessors = [5304]
+opponents = [6011, 6012]
+opponent_hp = 36
+experience = 13
+silver = 20
+catalog_level = 519
+catalog_logic = 13
+catalog_completion_contact = [4, 9073]
+
+[[trials]]
+id = 5310
+room = 188
+predecessors = [5306]
+opponents = [6006, 6007]
+opponent_hp = 36
+experience = 13
+silver = 20
+catalog_level = 529
+catalog_logic = 13
+catalog_completion_contact = [4, 9070]
+
+[[trials]]
+id = 5312
+room = 394
+predecessors = [5308]
+opponents = [6012, 6013]
+opponent_hp = 36
+experience = 13
+silver = 20
+catalog_level = 529
+catalog_logic = 13
+catalog_completion_contact = [4, 9073]
+
+[[trials]]
+id = 5314
+room = 188
+predecessors = [5310]
+opponents = [6007, 6003]
+opponent_hp = 36
+experience = 13
+silver = 20
+catalog_level = 539
+catalog_logic = 13
+catalog_completion_contact = [4, 9070]
+
+[[trials]]
+id = 5316
+room = 394
+predecessors = [5312]
+opponents = [6013, 6010]
+opponent_hp = 36
+experience = 13
+silver = 20
+catalog_level = 539
+catalog_logic = 13
+catalog_completion_contact = [4, 9073]
+
+[[trials]]
+id = 5318
+room = 188
+predecessors = [5314]
+opponents = [6003, 6005]
+opponent_hp = 36
+experience = 13
+silver = 20
+catalog_level = 549
+catalog_logic = 13
+catalog_completion_contact = [4, 9070]
+
+[[trials]]
+id = 5320
+room = 394
+predecessors = [5316]
+opponents = [6010, 6011]
+opponent_hp = 36
+experience = 13
+silver = 20
+catalog_level = 549
+catalog_logic = 13
+catalog_completion_contact = [4, 9073]
+
+[[trials]]
+id = 5322
+room = 188
+predecessors = [5318]
+opponents = [6005, 6006]
+opponent_hp = 36
+experience = 13
+silver = 20
+catalog_level = 559
+catalog_logic = 13
+catalog_completion_contact = [4, 9070]
+
+[[trials]]
+id = 5324
+room = 394
+predecessors = [5320]
+opponents = [6011, 6012]
+opponent_hp = 36
+experience = 13
+silver = 20
+catalog_level = 559
+catalog_logic = 13
+catalog_completion_contact = [4, 9073]
+
+[[trials]]
+id = 5326
+room = 188
+predecessors = [5322]
+opponents = [6006, 6007]
+opponent_hp = 36
+experience = 13
+silver = 20
+catalog_level = 569
+catalog_logic = 13
+catalog_completion_contact = [4, 9070]
+
+[[trials]]
+id = 5328
+room = 394
+predecessors = [5324]
+opponents = [6012, 6013]
+opponent_hp = 36
+experience = 13
+silver = 20
+catalog_level = 569
+catalog_logic = 13
+catalog_completion_contact = [4, 9073]
+
+[[trials]]
+id = 5330
+room = 188
+predecessors = [5326]
+opponents = [6007, 6003]
+opponent_hp = 36
+experience = 13
+silver = 20
+catalog_level = 579
+catalog_logic = 13
+catalog_completion_contact = [4, 9070]
+
+[[trials]]
+id = 5332
+room = 394
+predecessors = [5328]
+opponents = [6013, 6010]
+opponent_hp = 36
+experience = 13
+silver = 20
+catalog_level = 579
+catalog_logic = 13
+catalog_completion_contact = [4, 9073]
+
+[[trials]]
+id = 5334
+room = 188
+predecessors = [5330]
+opponents = [6003, 6005]
+opponent_hp = 36
+experience = 13
+silver = 20
+catalog_level = 589
+catalog_logic = 13
+catalog_completion_contact = [4, 9070]
+
+[[trials]]
+id = 5336
+room = 394
+predecessors = [5332]
+opponents = [6010, 6011]
+opponent_hp = 36
+experience = 13
+silver = 20
+catalog_level = 589
+catalog_logic = 13
+catalog_completion_contact = [4, 9073]
+
+[[trials]]
+id = 5338
+room = 188
+predecessors = [5334]
+opponents = [6005, 6006]
+opponent_hp = 40
+experience = 14
+silver = 22
+catalog_level = 599
+catalog_logic = 13
+catalog_completion_contact = [4, 9070]
+
+[[trials]]
+id = 5340
+room = 394
+predecessors = [5336]
+opponents = [6011, 6012]
+opponent_hp = 40
+experience = 14
+silver = 22
+catalog_level = 599
+catalog_logic = 13
+catalog_completion_contact = [4, 9073]
+
+[[trials]]
+id = 7322
+room = 394
+predecessors = [7604]
+opponents = [6010, 6011, 6013]
+opponent_hp = 26
+experience = 12
+silver = 18
+catalog_level = 30
+catalog_logic = 13
+catalog_completion_contact = [6, 2527]

@@ -7,6 +7,7 @@ import tomllib
 from collections import defaultdict
 from contextlib import contextmanager
 from dataclasses import asdict
+from graphlib import TopologicalSorter
 from math import dist, hypot
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -233,6 +234,121 @@ def trial_points(room, count):
     raise ValueError("Not enough separate dry combat positions in the mounted room")
 
 
+def build_clear_trials(policy, scenes, prior_missions):
+    """Compile personal clears on shared room terrain with unique actor identities.
+
+    Args:
+        policy: Arenas, mission deposits, dependencies, and authored encounters.
+        scenes: Mounted scene profiles keyed by class ID.
+        prior_missions: Existing mission rules to preserve and link.
+
+    Returns:
+        Native quests, actors grouped by destination, and combat targets.
+
+    Raises:
+        ValueError: A dependency, contact, room, or opponent allocation is incompatible.
+    """
+    entries = policy["trials"]
+    rules = {row["id"]: row for row in entries}
+    if len(rules) != len(entries) or len(rules) != policy["mission_count"] or rules.keys() & prior_missions.keys():
+        raise ValueError("The personal clear IDs must be new, unique and match the declared scope")
+    arenas = {arena["room"]: arena for arena in policy["arenas"]}
+    if len(arenas) != len(policy["arenas"]) or set(arenas) != {rule["room"] for rule in entries}:
+        raise ValueError("Every personal clear must use one declared arena")
+    dependencies = {row["id"]: tuple(row.get("predecessors", ())) for row in entries}
+    graph = {key: tuple(mid for mid in prior if mid in rules) for key, prior in dependencies.items()}
+    missions, actors, targets = [], defaultdict(list), []
+    occupied = {npc.server_id for scene in scenes.values() for npc in scene.npcs}
+    contacts, positions = {}, {}
+    with cache_route_searches():
+        for key, spec in arenas.items():
+            room = scenes[key]
+            source = scenes[room.exit_to]
+            resident = [
+                quest.copy_scene
+                for quest in prior_missions.values()
+                if quest.copy_scene is not None and quest.copy_scene.scene_class == key
+            ]
+            if (
+                not source.start_professions
+                or not source.supports_public_return
+                or any(copy.events or not copy.defeat_targets for copy in resident)
+                or room.arrival_only
+                or room.requires_solo_admission
+                or room.ground is None
+            ):
+                raise ValueError(f"Room {key} cannot host private combat trials")
+            giver = next((npc for npc in source.npcs if npc.server_id == spec["contact"] and npc.force == 1), None)
+            if giver is None:
+                raise ValueError(f"Room {key} requires a peaceful public contact")
+            exits = {source.spawn, room.exit_position or source.spawn}
+            exits.update(copy.return_position for copy in resident if copy.return_position is not None)
+            for entry in exits:
+                contact_point(source, entry, giver, CONTACT_RADIUS)
+            contacts[key] = (source, giver)
+            positions[key] = tuple(
+                trial_points(room, max(len(row["opponents"]) for row in entries if row["room"] == key))
+            )
+
+        for mid in TopologicalSorter(graph).static_order():
+            row = rules[mid]
+            key = row["room"]
+            scene, giver = contacts[key]
+            for parent in dependencies[mid]:
+                if parent in rules and rules[parent]["room"] == key:
+                    continue
+                prior = prior_missions.get(parent)
+                if prior is None or prior.turn_in_npc is None or prior.turn_in_npc.scene_class != scene.class_id:
+                    raise ValueError(f"Mission {mid} has no local route from prerequisite {parent}")
+                contact_point(scene, prior.turn_in_npc.area.position, giver, CONTACT_RADIUS)
+            opponents = row["opponents"]
+            if not 1 <= len(opponents) <= policy["slots_per_trial"]:
+                raise ValueError(f"Mission {mid} has an invalid number of trial opponents")
+            ids = [policy["actor_base"] + mid * policy["slots_per_trial"] + offset for offset in range(len(opponents))]
+            if occupied.intersection(ids):
+                raise ValueError(f"Trial {mid} overlaps a mounted combat actor")
+            occupied.update(ids)
+            for index, (server_id, data_id) in enumerate(zip(ids, opponents, strict=True)):
+                actors[key].append(SceneNpc(server_id, data_id, positions[key][index], 1, 2))
+                targets.append(
+                    {
+                        "scene_class": key,
+                        "server_id": server_id,
+                        "hp": row["opponent_hp"],
+                        "requires_mission": mid,
+                        **({"requires_defeated": [ids[index - 1]]} if row.get("ordered") and index else {}),
+                    }
+                )
+            contact = {"data_id": giver.data_id, "position": list(giver.position), "radius": CONTACT_RADIUS}
+            prior = dependencies[mid]
+            admission = (
+                {"prerequisite_any_of": list(prior)}
+                if len(prior) > 1
+                else {"prerequisite_id": prior[0] if prior else None}
+            )
+            missions.append(
+                {
+                    "mission_id": mid,
+                    "scene_class": scene.class_id,
+                    **admission,
+                    "npc": contact,
+                    "turn_in_npc": contact,
+                    "action": {
+                        "copy_scene": {
+                            "scene_class": key,
+                            "min_level": 1,
+                            "professions": list(scene.start_professions),
+                            "excluded_missions": [],
+                            "defeat_targets": ids,
+                        }
+                    },
+                    "experience": row["experience"],
+                    "silver": row["silver"],
+                }
+            )
+    return missions, actors, targets
+
+
 def append_scene_actors(doc, actors):
     """Write new actor definitions only into existing inline scene profiles."""
     profiles = doc["scenario"]["profiles"]
@@ -258,7 +374,7 @@ def staged_toml(path, content):
         staging.unlink(missing_ok=True)
 
 
-def attach_defeats(config, policy, output, combat_output, trials=None):
+def attach_defeats(config, policy, output, combat_output, trials=None, *, clears=None):
     """Create a validated map and combat pair without modifying either base profile."""
     owner = config[0]
     combat_owner = ConfigFiles.load(config).owners[COMBAT_OWNER]
@@ -273,7 +389,11 @@ def attach_defeats(config, policy, output, combat_output, trials=None):
     _, primary, options = load_profile(config)
     base = parse_missions(options["quest"])
     scenes = {scene.class_id: scene for scene in (primary, *options["extra_scenes"])}
-    rows, actors, targets, bindings = build_encounters(policy, scenes)
+    if clears is None:
+        rows, actors, targets, bindings = build_encounters(policy, scenes)
+    else:
+        rows, actors, targets = build_clear_trials(clears, scenes, base)
+        bindings = []
     if trials is not None:
         trial_rows, trial_actors, trial_targets = build_trials(trials, scenes, base)
         if actors.keys() & trial_actors.keys():
@@ -283,6 +403,10 @@ def attach_defeats(config, policy, output, combat_output, trials=None):
         targets.extend(trial_targets)
     world = tomlkit.parse(owner.read_text(encoding="utf-8-sig"))
     combat = tomlkit.parse(combat_owner.read_text(encoding="utf-8-sig"))
+    if clears is not None:
+        for scene in world["scenario"]["profiles"]["extra_scene"]:
+            if isinstance(scene, dict) and scene["class_id"] in actors:
+                scene["personal_copy"] = True
     append_scene_actors(world, actors)
     combat["scenario"]["profiles"]["combat"]["targets"].extend(targets)
     with staged_toml(owner, world) as map_input, staged_toml(combat_owner, combat) as combat_input:
@@ -313,7 +437,9 @@ def main():
     """Compile a checked combat pack in the operator's mounted world."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", action="append", type=Path, required=True)
-    parser.add_argument("--pack", type=Path, required=True)
+    packs = parser.add_mutually_exclusive_group(required=True)
+    packs.add_argument("--pack", type=Path)
+    packs.add_argument("--clears", type=Path)
     parser.add_argument("--trials", type=Path)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--combat-output", type=Path, required=True)
@@ -322,7 +448,7 @@ def main():
     config = [path.resolve() for path in args.config]
     output, combat_output = args.output.resolve(), args.combat_output.resolve()
     path = args.bindings.resolve() if args.bindings is not None else None
-    inputs = {*config, args.pack.resolve()}
+    inputs = {*config, (args.pack or args.clears).resolve()}
     if args.trials is not None:
         inputs.add(args.trials.resolve())
     if {output, combat_output} & inputs:
@@ -331,10 +457,14 @@ def main():
         parser.error("--bindings must be a new file distinct from the pack and launch profiles")
     if path is not None and not path.parent.is_dir():
         parser.error("--bindings requires an existing parent directory")
-    with args.pack.open("rb") as stream:
+    if args.clears is not None and (args.trials is not None or path is not None):
+        parser.error("--clears uses a self-contained trial and contact pack")
+    with (args.pack or args.clears).open("rb") as stream:
         policy = tomllib.load(stream)
     trials = tomllib.loads(args.trials.read_text(encoding="utf-8")) if args.trials else None
-    report, bindings = attach_defeats(config, policy, output, combat_output, trials)
+    report, bindings = attach_defeats(
+        config, policy, output, combat_output, trials, clears=policy if args.clears else None
+    )
     if path is not None:
         with path.open("x", encoding="utf-8") as stream:
             json.dump(bindings, stream, indent=2)

@@ -1805,6 +1805,7 @@ class Scene:
     require_ground_contact: bool = False
     exit_to: int | None = None
     arrival_only: bool = field(default=False, kw_only=True)
+    personal_copy: bool = field(default=False, kw_only=True)
     npcs: tuple[SceneNpc, ...] = ()
     environment_id: int | None = None
     mount_min_level: int | None = None
@@ -1899,6 +1900,21 @@ class Scene:
             raise ValueError("A private arrival scene requires checked ground, an exit and no other admission")
         if self.extra_lines and not self.supports_public_lines:
             raise ValueError("Additional lines require an open scene")
+        if (
+            type(self.personal_copy) is not bool
+            or self.personal_copy
+            and (
+                self.exit_to in (None, self.class_id)
+                or not self.require_ground_contact
+                or self.arrival_only
+                or self.copy_progress
+                or self.copy_deadline is not None
+                or self.solo_floor is not None
+                or self.abyssal_start
+                or self.heavenfall_start
+            )
+        ):
+            raise ValueError("A personal copy requires a checked ground scene and an ordinary return")
         if not isinstance(self.scene_activation, (list, tuple)) or any(
             type(value) is not int or not 0 <= value < 2**31 for value in self.scene_activation
         ):
@@ -2899,7 +2915,12 @@ class ScenePlayer:
     @property
     def room(self):
         """Include the owner when routing visibility in a private instance."""
-        if self.scene.solo_floor is not None or self.scene.abyssal_start or self.scene.heavenfall_start:
+        if (
+            self.scene.personal_copy
+            or self.scene.solo_floor is not None
+            or self.scene.abyssal_start
+            or self.scene.heavenfall_start
+        ):
             return (*self.assignment, self.role["id"])
         return self.assignment
 
@@ -15319,6 +15340,18 @@ class GlobalGameServer(ThreadingTCPServer):
         self.arrival_report_quests = {}
         self.copy_event_quests = {}
         self.copy_battle_missions = {}
+        personal_copy_missions = {
+            quest.mission_id
+            for quest in self.missions.values()
+            if quest.copy_scene is not None
+            and (room := self.scenes.get(quest.copy_scene.scene_class)) is not None
+            and room.personal_copy
+        }
+        if personal_copy_missions and any(
+            quest.auto_accept_next in personal_copy_missions or personal_copy_missions.intersection(quest.choice or ())
+            for quest in self.missions.values()
+        ):
+            raise ValueError("A personal copy cannot be accepted by turning in another mission")
         self.open_defeat_actors = {}
         self.copy_leave_positions = {}
         for profile in profiles:
@@ -15618,6 +15651,8 @@ class GlobalGameServer(ThreadingTCPServer):
                     raise ValueError("A private arrival combat target requires its exact defeat mission")
             if target.shared_respawn_ms is None:
                 continue
+            if self.scenes[scene_class].personal_copy:
+                raise ValueError("A personal copy requires role-owned combat targets")
             if not self.scene_players or scene_class in self.copy_event_quests:
                 raise ValueError("Shared combat targets require an authored scene with scene observers and no script")
             for drop in target.victory_drop_options():
@@ -20640,6 +20675,15 @@ class GlobalGameServer(ThreadingTCPServer):
                 if copy is not None:
                     scene = self.scenes.get(role["scene_class"], self.scene)
                     if not copy.admits(database, role) or (copy.events and scene.practice_recovery and role["hp"] == 0):
+                        return None
+                    room = self.scenes[copy.scene_class]
+                    if (
+                        room.personal_copy
+                        and ACCEPTED
+                        in mission_store.access_stages(
+                            database, role_id, self.copy_battle_missions.get(room.class_id, ())
+                        ).values()
+                    ):
                         return None
                 item_entry = operation is not None and operation.has_entry
                 balance = None

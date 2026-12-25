@@ -1725,6 +1725,8 @@ def register_copy_route(quest, scenes, scripted_quests, leave_positions):
         raise ValueError("A solo challenge cannot start a scripted mission copy")
     if destination.extra_lines or destination.arrival_only:
         raise ValueError("A mission copy cannot have public lines or use a private arrival scene")
+    if destination.personal_copy and (copy.events or not copy.defeat_targets or quest.start_professions):
+        raise ValueError("A personal copy requires a separately accepted battle without scripted events")
     if destination.practice_recovery:
         raise ValueError("Practice recovery cannot be used in a mission copy")
     if destination.practice_flight is not None:

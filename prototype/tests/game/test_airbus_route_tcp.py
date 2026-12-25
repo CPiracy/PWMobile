@@ -11,7 +11,7 @@ from loopback_client import assert_game_config, integer, position
 from protocol.fixture_fields import scalar_fields
 from test_public_walk_quests import scene_profile
 
-from pwm.game.global_game import GlobalGameServer
+from pwm.game.global_game import GlobalGameServer, SceneNpc
 
 LINE = 4
 TERMINAL = 2**64 - 1
@@ -75,14 +75,33 @@ class AirBusRouteTCPTest(fixture.LoopbackCase):
         self.assertEqual(wire_coordinates(dict(scalar_fields(player[1])), 3), coordinates)
 
     @contextmanager
-    def single_boundary_route(self):
+    def single_boundary_route(self, *, arriving_report=False):
         """Board and commit a one-boundary trip without landing.
+
+        Args:
+            arriving_report: Include a speaking mission that is granted only after arrival.
 
         Yields:
             The listener launcher, configurable route, web server, rider socket and rider ID.
         """
         origin = replace(scene_profile(False), npcs=())
         destination = replace(origin, class_id=42, instance=17)
+        quests = fixture.LAB_QUEST
+        if arriving_report:
+            endpoint = (2.25, 4.0, 0.25)
+            destination = replace(destination, npcs=(SceneNpc(60019, 601, endpoint, 1, 0),))
+            quests = [
+                fixture.LAB_QUEST,
+                {
+                    "scene_class": destination.class_id,
+                    "mission_id": 702,
+                    "npc": {"data_id": 601, "position": list(endpoint), "radius": 0.25},
+                    "prerequisite_id": 701,
+                    "airbus_prerequisite": LINE,
+                    "action": {"speak": True},
+                    "silver": 7,
+                },
+            ]
         route = {
             "line_id": LINE,
             "scene_class": origin.class_id,
@@ -108,7 +127,7 @@ class AirBusRouteTCPTest(fixture.LoopbackCase):
             self.serve,
             origin,
             extra_scenes=(destination,),
-            quest=fixture.LAB_QUEST,
+            quest=quests,
             starting_stats=fixture.LAB_STARTING_STATS,
             game_factory=partial(GlobalGameServer, airbus=[route]),
         )
@@ -208,6 +227,70 @@ class AirBusRouteTCPTest(fixture.LoopbackCase):
             report(client, TERMINAL, finish, line=TERMINAL)
             self.assertEqual(self.replies(client), [])
             self.assertEqual(self.durable_travel(web, role), landed)
+
+    def test_only_the_committed_landing_opens_the_terminal_report(self):
+        """Award the report after landing and pay its dialogue hand-in once."""
+        finish = (2.25, 4.0, 0.25)
+        with self.single_boundary_route(arriving_report=True) as (serve, _, web, client, role):
+            client.send(11257, integer(1, 702))
+            self.assertEqual(self.take(client, 10482), {2: 0})
+            with closing(web.connect()) as database:
+                self.assertIsNone(
+                    database.execute("SELECT stage FROM global_missions WHERE mission_id = 702").fetchone()
+                )
+
+            web.clock = lambda: 102.0
+            report(client, 5, finish)
+            with closing(web.connect()) as database:
+                database.execute("""
+                    CREATE TRIGGER skip_airbus_report BEFORE INSERT ON global_missions
+                    WHEN NEW.mission_id = 702
+                    BEGIN SELECT RAISE(IGNORE); END;
+                """)
+                try:
+                    report(client, TERMINAL, finish, line=TERMINAL)
+                    self.assertEqual(self.replies(client), [])
+                    self.assertEqual(self.durable_travel(web, role), ((42, 17, 0.75, 4.0, 0.25), 1, []))
+                    self.assertIsNone(
+                        database.execute("SELECT stage FROM global_missions WHERE mission_id = 702").fetchone()
+                    )
+                finally:
+                    database.execute("DROP TRIGGER skip_airbus_report")
+
+            report(client, TERMINAL, finish, line=TERMINAL)
+            self.take(client, 11348)
+            self.take(client, 10049)
+            self.assertIn(1, self.take(client, 10482))
+            self.replies(client)
+            with closing(web.connect()) as database:
+                self.assertEqual(
+                    database.execute("SELECT stage FROM global_missions WHERE mission_id = 702").fetchone()[0], 1
+                )
+
+            client.send(10254, integer(1, 702) + integer(3, 3) + integer(4, 60019))
+            self.assertEqual(self.take(client, 11827), {1: 702, 2: 0, 3: 2})
+            client.send(12895, integer(1, 702))
+            self.assertEqual(self.take(client, 12550), {1: 702, 2: 1})
+            self.replies(client)
+            client.send(12895, integer(1, 702))
+            self.assertEqual(self.take(client, 12550), {1: 702, 2: 0})
+            self.assertEqual(self.durable_travel(web, role), ((42, 17, *finish), None, [(LINE, 42)]))
+
+        with serve() as (web, game):
+            visitor = game.create_role("second", "WalkingVisitor", {2: 0, 3: 1}, [42, 131])["id"]
+            scene = game.scenes[42]
+            self.assertIsNotNone(
+                game.save_position("second", visitor, finish, scene=scene, ground_profile=scene.ground_profile)
+            )
+            with closing(web.connect()) as database:
+                database.execute(
+                    "INSERT INTO global_missions (character_id, mission_id, stage) VALUES (?, 701, 3)", (visitor,)
+                )
+            with self.connect(game, self.ticket(web, fixture.OTHER_KEY)[1]) as client:
+                self.assert_grounded_login(client, visitor, scene, finish)
+                client.send(11257, integer(1, 702))
+                self.assertEqual(self.take(client, 10482), {2: 0})
+                self.assertEqual(self.durable_travel(web, visitor), ((42, 17, *finish), None, []))
 
     def test_changed_or_removed_route_discards_the_incompatible_checkpoint(self):
         """Reenter at the safe point when the airborne itinerary no longer applies."""

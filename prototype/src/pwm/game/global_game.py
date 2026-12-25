@@ -10861,6 +10861,7 @@ class GameHandler(BaseRequestHandler):
             return
         quest = self.server.missions.get(mission_id)
         commit = message == MISSION_COMMIT
+        checked_report = quest is not None and (quest.choice_alternative or quest.airbus_prerequisite is not None)
         operation = quest.item_operation if quest is not None else None
         item_hand_in = (
             commit and operation is not None and (operation.kind == "deliver" or operation.payment is not None)
@@ -10871,19 +10872,32 @@ class GameHandler(BaseRequestHandler):
         contact = None
         if quest is None:
             reason = "mission_not_found"
-        elif not self.scene_acknowledged or (
-            (
-                quest.transfers_on_accept
-                or quest.turn_in_on_public_move
-                or quest.accept_in_arrival
-                or item_hand_in
-                or item_entry
+        elif (
+            not self.scene_acknowledged
+            or (
+                (
+                    quest.transfers_on_accept
+                    or quest.turn_in_on_public_move
+                    or quest.accept_in_arrival
+                    or item_hand_in
+                    or item_entry
+                )
+                and self.role_selection_pending
             )
-            and self.role_selection_pending
+            or (
+                checked_report
+                and (
+                    self.role_selection_pending
+                    or self.airbus_ride is not None
+                    or self.server.active_handler(self.account, self.role_id) is not self
+                )
+            )
         ):
             reason = "scene_not_ready"
         else:
             npc = quest.turn_in_npc if commit else quest.npc
+            if commit and quest.choice_alternative:
+                npc = self.server.choice_report_contact(quest, self.role_id)
             near_npc = (
                 npc is not None
                 and self.scene.class_id == npc.scene_class
@@ -10924,6 +10938,7 @@ class GameHandler(BaseRequestHandler):
                         or quest.transfers_on_accept
                         or item_hand_in
                         or item_entry
+                        or checked_report
                     )
                     try:
                         result = self.server.change_mission(
@@ -11616,6 +11631,14 @@ class GameHandler(BaseRequestHandler):
             not self.scene_acknowledged
             or self.role_id is None
             or (quest.transfers_on_accept and self.role_selection_pending)
+            or (
+                (quest.choice_alternative or quest.airbus_prerequisite is not None)
+                and (
+                    self.role_selection_pending
+                    or self.airbus_ride is not None
+                    or self.server.active_handler(self.account, self.role_id) is not self
+                )
+            )
         ):
             diagnose_request(self.server, MISSION_OPERATE_NPC, "scene_not_ready")
             return
@@ -11623,22 +11646,34 @@ class GameHandler(BaseRequestHandler):
         if actor is not None:
             actor = self.personal_contact(actor)
         contact = quest.turn_in_npc if quest.speak else quest.npc
+        action, scene_class = quest.action, quest.scene_class
+        if quest.choice_alternative:
+            contact = self.server.choice_report_contact(quest, self.role_id)
+            action, scene_class = contact.area, contact.scene_class
         if (
-            quest.scene_class != self.scene.class_id
+            scene_class != self.scene.class_id
             or actor is None
             or actor.data_id != contact.data_id
-            or actor.position[::2] != quest.action.position[::2]
-            or not self.scene.reaches_objective(actor.position, quest.action)
+            or actor.position[::2] != action.position[::2]
+            or not self.scene.reaches_objective(actor.position, action)
         ):
             diagnose_request(self.server, MISSION_OPERATE_NPC, "wrong_contact")
             return
-        if not contact.area.contains(self.position) or not quest.action.contains(self.position):
+        if not contact.area.contains(self.position) or not action.contains(self.position):
             diagnose_request(self.server, MISSION_OPERATE_NPC, "out_of_range")
             return
-        if not self.scene.reaches_objective(self.position, quest.action):
+        if not self.scene.reaches_objective(self.position, action):
             diagnose_request(self.server, MISSION_OPERATE_NPC, "path_blocked")
             return
         with self.server.world.transaction(write=True) as database:
+            if quest.choice_alternative or quest.airbus_prerequisite is not None:
+                role = owned_role(database, self.account.id, self.role_id)
+                if (
+                    quest.choice_alternative
+                    and contact != self.server.choice_report_contact(quest, self.role_id, database=database)
+                ) or not self.server.saved_mission_contact_reached(database, role, self.scene, contact):
+                    diagnose_request(self.server, MISSION_OPERATE_NPC, "wrong_contact")
+                    return
             if quest.transfers_on_accept:
                 role = owned_role(database, self.account.id, self.role_id)
                 if not self.server.transfer_contact_reached(database, role, quest, self.scene, commit=True):
@@ -13893,7 +13928,8 @@ class GameHandler(BaseRequestHandler):
         ):
             endpoint = arrival.area.position
             try:
-                if not self.server.land_airbus(self.account.id, self.role_id, self.scene, ride):
+                reports = self.server.land_airbus(self.account.id, self.role_id, self.scene, ride)
+                if reports is None:
                     return
             except storage_errors.Error as error:
                 record("game_airbus_arrival_write_rejected", role_id=self.role_id, reason=type(error).__name__)
@@ -13905,6 +13941,11 @@ class GameHandler(BaseRequestHandler):
             self.reply(AIRBUS_DATA, airbus_message(self.role_id, -1, endpoint))
             self.send_position_correction()
             self.publish_scene_movement()
+            for quest in reports:
+                record(
+                    "game_mission_accepted", role_id=self.role_id, mission_id=quest.mission_id, airbus_line=ride.line_id
+                )
+                self.publish_mission_acceptance(quest, include_state=True)
             record(
                 "game_airbus_arrived",
                 role_id=self.role_id,
@@ -15892,6 +15933,14 @@ class GlobalGameServer(ThreadingTCPServer):
             for point in points
             if point.resume_key is not None
         }
+        terminals = {(line, point.transfers[-1].scene_class) for _, line, point in self.resumable_airbus.values()}
+        self.airbus_reports = {}
+        for quest in self.missions.values():
+            if quest.airbus_prerequisite is not None:
+                terminal = quest.airbus_prerequisite, quest.scene_class
+                if terminal not in terminals:
+                    raise ValueError(f"Mission {quest.mission_id} requires a resumable AirBus line at its terminal")
+                self.airbus_reports.setdefault(terminal, []).append(quest)
         self.tournament_lottery = None
         if tournament_lottery is not None:
             if (
@@ -19283,7 +19332,7 @@ class GlobalGameServer(ThreadingTCPServer):
         return None
 
     def land_airbus(self, account_id, role_id, scene, ride):
-        """Commit the terminal position and receipt before announcing arrival.
+        """Commit the terminal position, receipt and any newly available reports.
 
         Args:
             account_id: Expected owner of the moving character.
@@ -19292,32 +19341,34 @@ class GlobalGameServer(ThreadingTCPServer):
             ride: Itinerary whose terminal report was validated by the handler.
 
         Returns:
-            Whether this trip was authorized and committed.
+            Newly accepted reports, or None if the arrival could not be committed.
 
         Raises:
             storage_errors.Error: The location or terminal receipt failed to commit.
         """
         endpoint = ride.arrival.area.position
         if ride.transfer is not None:
-            return False
+            return None
         if ride.attempt is None:
-            return (
-                self.save_position(account_id, role_id, endpoint, scene=scene, ground_profile=scene.ground_profile)
-                is not None
-            )
+            saved = self.save_position(account_id, role_id, endpoint, scene=scene, ground_profile=scene.ground_profile)
+            return () if saved is not None else None
         with self.world.transaction(write=True) as database:
             role = owned_role(database, account_id, role_id)
             if not self.airbus_passenger_at(role, scene, ride) or not airbus_store.discard(
                 database, role_id, ride.attempt, ride.leg
             ):
-                return False
+                return None
             if (
                 role_store.update_role_position(database, account_id, role_id, endpoint, scene, scene.ground_profile)
                 != 1
             ):
                 raise storage_errors.IntegrityError("Could not save the AirBus landing position")
             airbus_store.complete(database, role_id, ride.line_id, scene.class_id)
-        return True
+            return tuple(
+                quest
+                for quest in self.airbus_reports.get((ride.line_id, scene.class_id), ())
+                if quest.accept(database, role_id, now=self.world.clock(), require_record=True)
+            )
 
     def persist_scene_entry(
         self,
@@ -20793,6 +20844,22 @@ class GlobalGameServer(ThreadingTCPServer):
             and quest.choice_successors_clear(database, role["id"])
         )
 
+    def choice_report_contact(self, quest, role_id, *, database=None):
+        """Resolve a speaking successor's contact using the committed branch selection.
+
+        Args:
+            quest: Validated speaking successor with a declared alternative choice route.
+            role_id: Character submitting the report.
+            database: Optional existing transaction when validating a state change.
+
+        Returns:
+            The parent choice's contact for a selected successor, or its ordinary contact.
+        """
+        with self.world.transaction() if database is None else nullcontext(database) as database:
+            if mission_store.selected_successor(database, role_id, quest.choice_prerequisite) == quest.mission_id:
+                return self.missions[quest.choice_prerequisite].turn_in_npc
+        return quest.turn_in_npc
+
     def private_arrival_role(self, database, role, quest, scene):
         """Require an owned private journey and a valid persisted ground position.
 
@@ -20975,7 +21042,8 @@ class GlobalGameServer(ThreadingTCPServer):
             Whether the character can interact with this contact.
         """
         return (
-            scene is not None
+            role is not None
+            and scene is not None
             and contact is not None
             and role["hp"] > 0
             and role["scene_class"] == contact.scene_class == scene.class_id
@@ -21092,6 +21160,14 @@ class GlobalGameServer(ThreadingTCPServer):
             role = owned_role(database, account_id, role_id)
             if role is None:
                 return None
+            if quest.choice_alternative or quest.airbus_prerequisite is not None:
+                contact = quest.turn_in_npc if commit else quest.npc
+                if commit and quest.choice_alternative:
+                    contact = self.choice_report_contact(quest, role_id, database=database)
+                if not self.saved_mission_contact_reached(
+                    database, role, contact_scene, contact
+                ) or not quest.prerequisite_met(database, role_id):
+                    return None
             if self.mentor is not None and quest.mission_id in self.mentor.missions:
                 contact = quest.turn_in_npc if commit else quest.npc
                 public = self.saved_public_scene(database, role)

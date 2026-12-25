@@ -171,6 +171,42 @@ def test_verified_supply_prefers_a_real_history_never_the_union():
     assert result["professions"]["1"]["level_proved_for_all_models"] is None
 
 
+@pytest.mark.parametrize("route", ["legacy", "left", "right", "late_choice", "unselected_sibling"])
+def test_supply_replays_either_legacy_chain_or_one_selected_alternative(route):
+    """Keep receipts for both entry methods and reject a history combining their payouts."""
+    primary, profile = Scene(6, (0, 0, 0)), settings()
+    contact = profile["quest"][0]["npc"]
+    profile["quest"][2].update(choice_alternative=True, prerequisite_id=1, npc=contact)
+    profile["quest"][3].update(choice_alternative=True, prerequisite_id=3, npc=contact)
+    left, right = histories(primary, profile)
+    start = left["receipts"][0]
+    legacy_left = receipt(3, (2, 0), (3, 0), {"1": TURNED_IN, "3": TURNED_IN})
+    legacy_right = receipt(4, (3, 0), (3, 2), {"1": TURNED_IN, "3": TURNED_IN, "4": TURNED_IN})
+    if route == "legacy":
+        proof = left | {"receipts": [start, legacy_left, legacy_right], "final": [3, 2]}
+    elif route == "late_choice":
+        answer = receipt(2, (3, 0), (3, 0), {"1": TURNED_IN, "2": TURNED_IN, "3": TURNED_IN, "4": ACCEPTED}, 4)
+        stop = receipt(4, (3, 0), (3, 2), {"1": TURNED_IN, "2": TURNED_IN, "3": TURNED_IN, "4": TURNED_IN})
+        proof = left | {"receipts": [start, legacy_left, answer, stop], "final": [3, 2]}
+    elif route == "unselected_sibling":
+        proof = left | {
+            "receipts": [
+                *left["receipts"][:3],
+                receipt(4, (3, 0), (3, 2), {"1": TURNED_IN, "2": TURNED_IN, "3": TURNED_IN, "4": TURNED_IN}),
+            ],
+            "final": [3, 2],
+        }
+    else:
+        proof = left if route == "left" else right
+
+    if route in ("late_choice", "unselected_sibling"):
+        with pytest.raises(ValueError, match="was not admitted"):
+            verify_xp_supply(primary, profile, SOURCE, [proof])
+        return
+    result = verify_xp_supply(primary, profile, SOURCE, [proof])["models"]["1:0"]
+    assert result["missions"] == {"legacy": [1, 3, 4], "left": [1, 2, 3, 5], "right": [1, 2, 4]}[route]
+
+
 @pytest.mark.parametrize(
     "problem",
     ["seeded", "duplicate", "other_choice", "early_gate", "missing_receipt", "exclusion", "after", "stale", "final"],

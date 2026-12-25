@@ -1,5 +1,7 @@
 """Verify disjoint one-time experience budgets and admission-only projections."""
 
+from dataclasses import replace
+
 import pytest
 from compile_quest_access import GatePolicy
 from quest_profile_balance import compare_profiles, path_resources, profile_balance, target_histories
@@ -93,6 +95,47 @@ def test_a_choice_keeps_a_higher_level_alternative_open_until_other_experience_i
     result = live_progression_bound(missions, {1: 0, 2: 10}, 0, 2, include_candidates=True)
 
     assert result == {"experience": 35, "level": 2, "missions": [1, 3, 4, 5], "candidate_missions": list(missions)}
+
+
+@pytest.fixture
+def alternative_choice_missions():
+    """Provide a legacy chain and three distinct possible continuations."""
+    return {
+        1: MissionProfile(1, 1, None, None, None, 1, None),
+        2: MissionProfile(1, 2, None, None, None, 10, 1, choice=(3, 4), start_professions=(1,)),
+        3: MissionProfile(1, 3, None, None, None, 4, 1, choice_prerequisite=2, choice_alternative=True),
+        4: MissionProfile(1, 4, None, None, None, 6, 3, choice_prerequisite=2, choice_alternative=True),
+        5: MissionProfile(1, 5, None, None, None, 3, 3, access=MissionAccess(all_of=(2,))),
+        6: MissionProfile(1, 6, None, None, None, 8, 4, access=MissionAccess(all_of=(2,))),
+        7: MissionProfile(1, 7, None, None, None, 9, 4, access=MissionAccess(all_of=(3,))),
+    }
+
+
+@pytest.mark.parametrize(
+    ("profession", "menu_level", "best", "experience", "candidates"),
+    [
+        (1, 1, [1, 2, 4, 6], 25, [1, 2, 3, 4, 5, 6, 7]),
+        (1, 2, [1, 3, 4, 7], 20, [1, 3, 4, 7]),
+        (2, 1, [1, 3, 4, 7], 20, [1, 3, 4, 7]),
+    ],
+)
+def test_xp_budget_keeps_legacy_and_both_alternative_choice_paths(
+    alternative_choice_missions, profession, menu_level, best, experience, candidates
+):
+    """Keep separate XP histories when the new choice is open, unaffordable or unavailable."""
+    missions = alternative_choice_missions
+    missions[2] = replace(missions[2], access=MissionAccess(min_level=menu_level))
+    result = live_progression_bound(missions, {1: 0, 2: 5}, profession, 2, include_candidates=True)
+    assert (result["missions"], result["experience"], result["candidate_missions"]) == (best, experience, candidates)
+
+
+def test_profile_history_retains_legacy_chain_before_optional_choice(alternative_choice_missions):
+    """Keep both old siblings reachable in order for a role unable to start the new choice."""
+    levels = {"2:0": {"quest_xp_bound": {"level": 1}, "experience_thresholds": {1: 0}}}
+    rows = target_histories(alternative_choice_missions, levels, (3, 4, 7))["models"]["2:0"]
+    assert rows[3]["turn_ins"] == [1, 3]
+    assert rows[4]["turn_ins"] == [1, 3, 4]
+    assert rows[7]["turn_ins"] == [1, 3, 4, 7]
 
 
 def test_partial_choice_search_does_not_report_unvisited_paths_as_lost(monkeypatch):
@@ -219,6 +262,14 @@ def test_path_resources_prices_entry_before_payout_and_counts_fixed_grants_once(
     assert budget["items"] == {32: 1}
     assert budget["backpack"] == {"slots": 4, "minimum_peak_slots_if_retained": 4}
     assert budget["unpriced_actions"] == {3: "gather"}
+
+
+def test_path_resources_marks_the_airbus_receipt_as_external():
+    """Keep the configured reward while reporting the unverified travel prerequisite."""
+    report = MissionProfile(1, 386, None, None, None, 2, None, airbus_prerequisite=4)
+    budget = path_resources([report], 1, None)
+    assert budget["experience"] == 2
+    assert budget["unpriced_actions"] == {386: "airbus_requires_terminal_receipt"}
 
 
 def test_catalog_curve_exact_boundaries():

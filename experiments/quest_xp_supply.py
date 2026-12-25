@@ -176,6 +176,17 @@ def mission_numeric_gate(mission):
 def _eligible(mission, role, stages, selections, cultivation):
     """Check stored mission admission and earned thresholds for this one receipt."""
     minimum, jobs = mission_numeric_gate(mission)
+    owner = mission.choice_prerequisite
+    predecessor_met = not mission.prerequisites or any(stages.get(key) == TURNED_IN for key in mission.prerequisites)
+    if owner is not None:
+        if mission.choice_alternative:
+            predecessor_met = (
+                selections[owner] == mission.mission_id
+                if owner in selections
+                else (owner not in stages and predecessor_met)
+            )
+        else:
+            predecessor_met = predecessor_met and selections.get(owner) == mission.mission_id
     rank_met = True
     if mission.reach_cultivation is not None:
         if isinstance(cultivation, CultivationRanks):
@@ -190,11 +201,10 @@ def _eligible(mission, role, stages, selections, cultivation):
     return (
         role["level"] >= minimum
         and (jobs is None or role["profession"] in jobs)
-        and (not mission.prerequisites or any(stages.get(key) == TURNED_IN for key in mission.prerequisites))
+        and predecessor_met
         and (mission.trade_prerequisite is None or stages.get(mission.trade_prerequisite.mission_id) == TURNED_IN)
         and not any(key in stages for key in mission.excluded_missions)
         and (mission.access is None or not mission.access.reasons(role, stages))
-        and (mission.choice_prerequisite is None or selections.get(mission.choice_prerequisite) == mission.mission_id)
         and rank_met
     )
 
@@ -232,7 +242,11 @@ def _verify_history(witness, model, initial, missions, rules, cap, cultivation):
             raise ValueError("Unexpected observed choice")
         newly_accepted = {mission.auto_accept_next, choice} - previous.keys()
         prior = {k: stage for k, stage in observed.items() if k != key and k not in newly_accepted}
-        if not _eligible(mission, role, prior, selections, cultivation):
+        branches = mission.choice or ()
+        already_started = any(missions[branch].choice_alternative for branch in branches) and any(
+            branch in prior for branch in branches
+        )
+        if already_started or not _eligible(mission, role, prior, selections, cultivation):
             raise ValueError(f"Mission {key} was not admitted by the earned history")
         if choice is not None:
             selections[key] = choice

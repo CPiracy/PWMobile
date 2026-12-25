@@ -1,0 +1,72 @@
+# The lower contact has a checked walking approach from the preceding reports.
+[boarding]
+line_id = 4
+scene_class = 592
+npc_data_id = 9823
+position = [145.55, 300.83, 159.88]
+radius = 2.0
+create_mission = 5635
+remove_mission = 720
+
+# Store dry positions. The compiler reads airborne checkpoints and indices from AirPath.
+[[transfers]]
+scene_class = 213
+position = [113.75, 299.26, 45.25]
+radius = 2.0
+min_travel_ms = 3000
+
+[[transfers]]
+scene_class = 93
+position = [6.4, 253.73, 209.5]
+radius = 2.0
+min_travel_ms = 5400
+
+[arrival]
+position = [73.78, 300.04, 60.60]
+radius = 2.0
+min_travel_ms = 7000
+
+# The terminal receipt opens this report before the hand-in dialogue.
+[report]
+mission_id = 386
+npc_id = 2189
+silver = 150
+skill_soul = 30
+items = [{ item_id = 2080, quantity = 1 }]
+
+[choice]
+npc_id = 2484
+minimum_level = 1
+experience = 206
+silver = 140
+skill_soul = 20
+left_deltas = [0, 0, 0, 3, 0, 0]
+right_deltas = [3, 0, 0, 0, 0, 0]
+
+[[branches]]
+profession = 9
+source_report = 5637
+mission_id = 720
+left = 721
+right = 722
+
+[[branches]]
+profession = 10
+source_report = 5640
+mission_id = 726
+left = 727
+right = 728
+
+[[branches]]
+profession = 11
+source_report = 5644
+mission_id = 732
+left = 733
+right = 734
+
+[[branches]]
+profession = 13
+source_report = 5645
+mission_id = 738
+left = 739
+right = 740

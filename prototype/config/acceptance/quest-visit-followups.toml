@@ -1,0 +1,14 @@
+[[visits]]
+id = 2316
+prerequisite_id = 2315
+source_scene = 11
+room_scene = 83
+contact = 2005657
+catalog_terrain = true
+auto_accept = true
+spawn = [124.75, 305.0, 92.75]
+objective = [127.75, 305.03, 92.75]
+min_level = 1
+move_speed = 3.6
+experience = 5
+silver = 8

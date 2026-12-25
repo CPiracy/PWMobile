@@ -1,0 +1,8 @@
+[[reading_followups]]
+mission_id = 7365
+scene_class = 91
+prerequisite_id = 7364
+experience = 1
+silver = 1
+recover_reading_after_turn_in = true
+semantic = "Confirm the written briefing produced after the field report"

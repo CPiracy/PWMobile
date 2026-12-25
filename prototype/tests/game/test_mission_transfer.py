@@ -3,6 +3,7 @@
 import sqlite3
 import struct
 import unittest
+from contextlib import closing
 from copy import deepcopy
 from dataclasses import replace
 
@@ -261,18 +262,18 @@ class MissionTransferTest(unittest.TestCase):
                 self.assertEqual(self.reply(client, 10482), {2: 0})
                 client.send(13032, position(REPORT_POINT))
                 self.barrier(client)
-                with sqlite3.connect(self.database) as database:
+                with closing(sqlite3.connect(self.database)) as database, database:
                     database.execute(
                         "UPDATE global_roles SET scene_instance = ? WHERE character_id = ?", (role + 1, role)
                     )
                 client.send(11257, integer(1, FIRST_BRANCH))
                 self.assertEqual(self.reply(client, 10482), {2: 0})
-                with sqlite3.connect(self.database) as database:
+                with closing(sqlite3.connect(self.database)) as database, database:
                     database.execute("UPDATE global_roles SET scene_instance = ? WHERE character_id = ?", (role, role))
                     database.execute("UPDATE global_role_stats SET hp = 0 WHERE character_id = ?", (role,))
                 client.send(11257, integer(1, FIRST_BRANCH))
                 self.assertEqual(self.reply(client, 10482), {2: 0})
-                with sqlite3.connect(self.database) as database:
+                with closing(sqlite3.connect(self.database)) as database, database:
                     database.execute("UPDATE global_role_stats SET hp = max_hp WHERE character_id = ?", (role,))
                     database.execute(
                         "CREATE TRIGGER reject_transfer BEFORE UPDATE OF scene_class ON global_roles "
@@ -282,7 +283,7 @@ class MissionTransferTest(unittest.TestCase):
                 self.assertEqual(self.reply(client, 10482), {2: 0})
                 self.assertIsNone(self.stage(game, role, FIRST_BRANCH))
                 self.assertEqual(game.role("local", role)["scene_class"], PRIVATE)
-                with sqlite3.connect(self.database) as database:
+                with closing(sqlite3.connect(self.database)) as database, database:
                     database.execute("DROP TRIGGER reject_transfer")
 
                 client.send(11257, integer(1, FIRST_BRANCH))
@@ -316,12 +317,12 @@ class MissionTransferTest(unittest.TestCase):
                 self.assertEqual(self.stage(game, role, FIRST_BRANCH), ACCEPTED)
                 client.send(10254, speech(6004))
                 self.assertEqual(self.reply(client, 11827), {1: FIRST_BRANCH, 2: 0, 3: COMPLETED})
-                with sqlite3.connect(self.database) as database:
+                with closing(sqlite3.connect(self.database)) as database, database:
                     database.execute("UPDATE global_roles SET x = ? WHERE character_id = ?", (CITY_SPAWN[0], role))
                 client.send(12895, integer(1, FIRST_BRANCH))
                 self.assertEqual(self.reply(client, 12550), {1: FIRST_BRANCH, 2: 0})
                 self.assertEqual(self.stage(game, role, FIRST_BRANCH), COMPLETED)
-                with sqlite3.connect(self.database) as database:
+                with closing(sqlite3.connect(self.database)) as database, database:
                     database.execute("UPDATE global_roles SET x = ? WHERE character_id = ?", (RECIPIENT[0], role))
                 client.send(12895, integer(1, FIRST_BRANCH))
                 self.assertEqual(self.reply(client, 12550), {1: FIRST_BRANCH, 2: 1})

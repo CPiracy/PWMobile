@@ -233,6 +233,10 @@ def test_manual_area_beside_an_automatic_branch(batch_world, monkeypatch, capsys
                 row[header.index("LogicType")] = "8"
         table.write_text("\n".join("\t".join(row) for row in [header, *rows]) + "\n")
         table = table.with_name("MisDictionary_JD.txt")
+        locale = table.parent.parent.name.upper()
+        if locale in ("CN", "EN"):
+            extend_fields(table, {"TraceText0": ""})
+            set_field(table, 7132, "TraceText0", "升到1级" if locale == "CN" else "Reach Lv. 1")
         header, *rows = [line.split("\t") for line in table.read_text().splitlines()]
         for row in rows:
             if row[0] == "7131":

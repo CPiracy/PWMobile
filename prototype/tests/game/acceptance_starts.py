@@ -1288,9 +1288,6 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             mission.mission_id,
         )
         with select_role(state) as client:
-            if mission.npc is not None:
-                saved = walk_area(client, state, scene, saved, mission.npc.area)
-            before, balance = game.role(account, role), holdings(role, mission)
             automatically_accepted = False
             if mission.prerequisites:
                 with web.transaction() as database:
@@ -1313,6 +1310,9 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                         ), state
             else:
                 assert state[4] is None and mission.mission_id in independent
+            if mission.npc is not None and not automatically_accepted:
+                saved = walk_area(client, state, scene, saved, mission.npc.area)
+            before, balance = game.role(account, role), holdings(role, mission)
             if automatically_accepted or (
                 mission.npc is None and mission.client_accept is None and not mission.accept_in_arrival
             ):
@@ -1331,6 +1331,8 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                 )
                 stage = mission_store.COMPLETED if ready else mission_store.ACCEPTED
                 check_saved_mission(client, mission.mission_id, stage)
+                if mission.npc is not None:
+                    saved = walk_area(client, state, scene, saved, mission.npc.area)
                 client.send(11257, integer(1, mission.mission_id))
                 assert wait_for(client, 10482) == {2: 0}, state
                 client.send(MISSION_ABANDON, integer(1, mission.mission_id))

@@ -429,6 +429,11 @@ def parse_area_prerequisite(config):
         or not 1 <= len(areas) <= 3
     ):
         raise ValueError("Invalid area prerequisite mission, scene or target count")
+    return AreaPrerequisite(mission_id, scene_class, parse_area_targets(areas))
+
+
+def parse_area_targets(areas):
+    """Parse distinct grounded targets and optional durations in their authored order."""
     result = []
     for entry in areas:
         if not isinstance(entry, dict) or entry.keys() - {"seconds"} != {"position", "radius"}:
@@ -440,7 +445,7 @@ def parse_area_prerequisite(config):
         if any(dist(area.position, prior.position) <= area.radius + prior.radius for prior in result):
             raise ValueError("Area prerequisite targets must not overlap")
         result.append(AreaTarget(area.position, area.radius, seconds))
-    return AreaPrerequisite(mission_id, scene_class, tuple(result))
+    return tuple(result)
 
 
 @dataclass(frozen=True)
@@ -642,6 +647,7 @@ class MissionProfile:
     profession_items: dict[str, int] = field(default_factory=dict, hash=False)
     read_message: bool = False
     recover_reading_after_turn_in: bool = False
+    observe_sequence: tuple[AreaTarget, ...] = ()
     personal_level_report: bool = False
     access: MissionAccess | None = None
     public_walk_scene: int | None = None
@@ -2110,6 +2116,7 @@ def parse_mission(profile, previous_mission_id):
     item_operation = None
     reach_level = None
     reach_cultivation = None
+    observe_sequence = ()
     cultivation_trial_id = None
     mount_ride = None
     refine_gear = None
@@ -2376,6 +2383,23 @@ def parse_mission(profile, previous_mission_id):
         countdown_seconds = action["countdown_seconds"]
         if not positive_item_integer(countdown_seconds):
             raise ValueError("A mission countdown requires a positive duration in seconds")
+    elif action.keys() == {"observe_sequence"}:
+        areas = action["observe_sequence"]
+        if (
+            not isinstance(areas, list)
+            or not 2 <= len(areas) <= 3
+            or can_abandon
+            or npc is None
+            or npc.data_id is None
+            or npc.scene_class != scene_class
+            or turn_in_npc is None
+            or turn_in_npc.data_id is None
+            or turn_in_npc.scene_class != scene_class
+        ):
+            raise ValueError("An observation sequence requires local contacts, two or three stages and no abandonment")
+        observe_sequence = parse_area_targets(areas)
+        if any(not area.seconds for area in observe_sequence):
+            raise ValueError("Every observation stage requires a positive duration")
     elif action.keys() == {"next_world_reset"} and action["next_world_reset"] is True:
         wait_for_world_reset = True
     else:
@@ -2761,5 +2785,6 @@ def parse_mission(profile, previous_mission_id):
         access=access,
         read_message=read_message,
         recover_reading_after_turn_in=recover_reading_after_turn_in,
+        observe_sequence=observe_sequence,
         personal_level_report=personal_level_report,
     )

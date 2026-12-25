@@ -130,6 +130,11 @@ def mission_stage(database, role_id, mission_id):
     return _read(database, Progress.stage, _key(role_id, mission_id))
 
 
+def active_objective_count(database, role_id, mission_id):
+    """Read the saved phase of an active objective, or None when it is inactive."""
+    return _read(database, Progress.loot_count, _active(role_id, mission_id))
+
+
 def accept(database, role_id, mission_id, stage, deadline):
     """Reject duplicate acceptance without changing the saved objective or timer."""
     row = upsert(database, Progress).values(
@@ -416,7 +421,7 @@ def record_item_operation(database, role_id, kind, operation_id):
     return False
 
 
-def credit_objective(database, role_id, mission_id, award, total):
+def credit_objective(database, role_id, mission_id, award, total, *, expected_count=None):
     """Cap an active quest count and finish it exactly when the target is met.
 
     Args:
@@ -425,9 +430,10 @@ def credit_objective(database, role_id, mission_id, award, total):
         mission_id: Active quest receiving credit.
         award: Positive amount earned by the operation.
         total: Configured amount required to complete the objective.
+        expected_count: Required prior count when crediting an ordered stage.
 
     Returns:
-        New count and stage, or None when the quest is no longer active.
+        New count and stage, or None when the expected active stage no longer matches.
     """
     credited = Progress.loot_count + award
     statement = (
@@ -439,6 +445,8 @@ def credit_objective(database, role_id, mission_id, award, total):
         )
         .returning(Progress.loot_count, Progress.stage)
     )
+    if expected_count is not None:
+        statement = statement.where(Progress.loot_count == expected_count)
     return execute(database, statement).fetchone()
 
 

@@ -387,6 +387,18 @@ class ReadMessage(Model):
         return self
 
 
+class ObservationStop(Area):
+    """A grounded position requiring a positive stay before the next stage."""
+
+    seconds: Annotated[int | float, Field(gt=0, lt=2**31)]
+
+
+class ObserveSequence(Model):
+    """Two or more public viewpoints visited in order."""
+
+    observe_sequence: Annotated[list[ObservationStop], Field(min_length=2, max_length=3)]
+
+
 class Immediate(Model):
     """Objective completed at acceptance."""
 
@@ -421,6 +433,7 @@ class Quest(Model):
         | WaitForWorldReset
         | Speak
         | ReadMessage
+        | ObserveSequence
         | Immediate
         | Arrival
         | MountRide

@@ -683,6 +683,18 @@ provisional rules. Checked source values and test balance decisions should
 remain identifiable. Full catalog acceptance still reports every missing
 server mission independently of the selected rules.
 
+### Require ordered observations on a public map
+
+Use `action.observe_sequence` for two or three distinct grounded areas on the
+same public map as the acceptance and report NPCs. Each area needs `position`,
+`radius`, and a positive `seconds` duration. Give the mission a manual report
+and keep `can_abandon` disabled.
+
+A checked ordinary movement step starts the current stage. A heartbeat confirms
+it once the configured duration has elapsed at the same saved position. Movement
+or a scene change clears an unfinished wait. The quest snapshot includes the
+number of confirmed stages, and the final stage enables the normal NPC report.
+
 ### Check the source of quest loot
 
 For each `action.loot` objective, `--check-acceptance-profile` looks for

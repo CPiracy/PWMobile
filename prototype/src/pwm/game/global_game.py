@@ -3347,6 +3347,7 @@ class GameHandler(BaseRequestHandler):
         self.mission_function_ids = set()
         self.area_attempt = None
         self.pickup_attempt = None
+        self.observation_attempts = ()
         self.achievement_level_seen = None
         self.fate_level_seen = None
         self.next_mission_deadline = None
@@ -4438,6 +4439,12 @@ class GameHandler(BaseRequestHandler):
             releasing the account lock, or None.
         """
         if message == HEARTBEAT:
+            if self.observation_attempts:
+                try:
+                    self.finish_observations()
+                except storage_errors.OperationalError as error:
+                    if not write_contention(error, include_locked=False):
+                        raise
             self.reply(HEARTBEAT_RESULT, b"")
             return
         payload = transform(body, self.nonce) if is_crypto_packet(message) else body
@@ -11739,6 +11746,68 @@ class GameHandler(BaseRequestHandler):
         else:
             diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
 
+    def begin_observations(self):
+        """Start the next eligible observation after a validated public walk."""
+        scene, point = self.scene, self.position
+        nearby = [
+            (quest, index, area)
+            for quest in self.server.observation_quests.get(scene.class_id, ())
+            for index, area in enumerate(quest.observe_sequence)
+            if area.contains(point, inclusive=False)
+        ]
+        if not nearby:
+            return
+        now = self.server.world.clock()
+        with self.server.world.transaction() as database:
+            role = owned_role(database, self.account.id, self.role_id)
+            if role is None or tuple(role[axis] for axis in "xyz") != point:
+                return
+            self.observation_attempts = tuple(
+                (quest, index, point, now + area.seconds)
+                for quest, index, area in nearby
+                if mission_store.active_objective_count(database, self.role_id, quest.mission_id) == index
+                and self.server.public_walk_contact(database, role, quest, scene, area, inclusive=False)
+            )
+
+    def finish_observations(self):
+        """Credit due stationary observations once for the current accepted phase."""
+        if (
+            not self.scene_acknowledged
+            or self.role_selection_pending
+            or self.role_id is None
+            or self.practice_aircraft is not None
+            or self.airbus_ride is not None
+            or self.copy_mount is not None
+            or self.jump_attempt is not None
+            or self.server.active_handler(self.account, self.role_id) is not self
+        ):
+            self.observation_attempts = ()
+            return
+        now = self.server.world.clock()
+        due = [attempt for attempt in self.observation_attempts if attempt[3] <= now]
+        if not due:
+            return
+        progress = []
+        with self.server.world.transaction(write=True) as database:
+            role = owned_role(database, self.account.id, self.role_id)
+            if role is not None and tuple(role[axis] for axis in "xyz") == self.position:
+                for quest, index, point, _ in due:
+                    area = quest.observe_sequence[index]
+                    if point != self.position or not self.server.public_walk_contact(
+                        database, role, quest, self.scene, area, inclusive=False
+                    ):
+                        continue
+                    result = mission_store.credit_objective(
+                        database, self.role_id, quest.mission_id, 1, len(quest.observe_sequence), expected_count=index
+                    )
+                    if result is not None:
+                        progress.append((quest.mission_id, *result))
+        self.observation_attempts = tuple(attempt for attempt in self.observation_attempts if attempt[3] > now)
+        for mission_id, observed, stage in progress:
+            self.reply(MISSION_PARAM, mission_parameter(mission_id, observed))
+            if stage == COMPLETED:
+                self.publish_completed_mission(mission_id)
+
     def confirm_read_message(self, quest):
         """Record an explicit local dialogue acknowledgement without granting its reward.
 
@@ -13955,6 +14024,7 @@ class GameHandler(BaseRequestHandler):
                     self.reply(MISSION_STATE, copy_state)
         self.area_attempt = None
         self.pickup_attempt = None
+        self.observation_attempts = ()
         self.role_id = role["id"]
         self.scene = scene
         self.position = position
@@ -14416,6 +14486,17 @@ class GameHandler(BaseRequestHandler):
                 if slide is not None:
                     position, allowed = slide, True
         moved = position != self.position
+        public_walk = (
+            landing is None
+            and attempt is None
+            and slide is None
+            and self.scene_acknowledged
+            and not self.role_selection_pending
+            and moved
+            and fields.get(5, 0) == 0
+            and self.practice_aircraft is None
+            and self.airbus_ride is None
+        )
         completed = None
         try:
             if allowed:
@@ -14428,17 +14509,7 @@ class GameHandler(BaseRequestHandler):
                     mission_progress=landing is None and self.scene_acknowledged and moved,
                     move_from=self.position if landing is None else None,
                     maze_walk=landing is None and self.scene_acknowledged and moved and fields.get(5, 0) == 0,
-                    public_walk=(
-                        landing is None
-                        and attempt is None
-                        and slide is None
-                        and self.scene_acknowledged
-                        and not self.role_selection_pending
-                        and moved
-                        and fields.get(5, 0) == 0
-                        and self.practice_aircraft is None
-                        and self.airbus_ride is None
-                    ),
+                    public_walk=public_walk,
                 )
         except storage_errors.OperationalError as error:
             if not write_contention(error, include_locked=False):
@@ -14483,9 +14554,16 @@ class GameHandler(BaseRequestHandler):
         if moved:
             self.area_attempt = None
             self.pickup_attempt = None
+            self.observation_attempts = ()
         if moved and self.pending_cast is not None and isinstance(self.pending_cast[0], RecoveryCast):
             self.publish_cast_break(self.clear_pending_cast())
         self.position = position
+        if public_walk and scene.class_id in self.server.observation_quests:
+            try:
+                self.begin_observations()
+            except storage_errors.OperationalError as error:
+                if not write_contention(error, include_locked=False):
+                    raise
         if slide is not None:
             correction = self.send_position_correction()
             record(
@@ -15366,6 +15444,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 raise ValueError(f"Scene {profile.class_id} jump landing: {issue}")
         self.choice_quests = {}
         self.area_quests = {}
+        self.observation_quests = {}
         self.pickup_quests = {}
         self.arrival_quests = {}
         self.return_quests = {}
@@ -15394,6 +15473,20 @@ class GlobalGameServer(ThreadingTCPServer):
                 profile.validate_exit(self.scenes[profile.exit_to])
                 self.copy_leave_positions[profile.class_id] = profile.exit_position
         for quest in self.missions.values():
+            if quest.observe_sequence:
+                scene = self.scenes.get(quest.scene_class)
+                if (
+                    scene is None
+                    or not scene.supports_public_return
+                    or not scene.require_ground_contact
+                    or scene.arrival_only
+                    or any(
+                        not scene.accepts_entry_position(area.position, scene.ground_profile)
+                        for area in quest.observe_sequence
+                    )
+                ):
+                    raise ValueError(f"Mission {quest.mission_id} observation stages require a grounded public scene")
+                self.observation_quests.setdefault(scene.class_id, []).append(quest)
             if quest.read_message or quest.personal_level_report:
                 reading_scene = self.scenes.get(quest.scene_class)
                 if (

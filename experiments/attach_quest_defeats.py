@@ -438,7 +438,8 @@ def attach_refinement_followups(policy, rows, prior, scenes, bag, *, creation_mo
         raise ValueError("The starter refinement supplies must use the mounted first-rank material and equipment")
     authored = {row["mission_id"]: row for row in rows}
     for spec in policy["quests"]:
-        key, grant, mentor = spec["id"], authored.get(spec["grant"]), prior.get(spec["lesson"])
+        key, grant, lesson = spec["id"], authored.get(spec["grant"]), spec.get("lesson")
+        mentor = prior.get(lesson)
         if (
             key in prior
             or key in authored
@@ -446,22 +447,28 @@ def attach_refinement_followups(policy, rows, prior, scenes, bag, *, creation_mo
             or grant.get("auto_accept_next") is not None
             or grant.get("items")
             or grant.get("profession_items")
-            or mentor is None
+            or grant.get("turn_in_npc", {}).get("data_id") != spec["report_npc"]
+        ):
+            raise ValueError(f"Refinement follow-up {key} requires a new quest and matching public mentor")
+        if lesson is not None and (
+            mentor is None
             or mentor.refine_gear is None
             or mentor.npc is None
             or mentor.npc != mentor.turn_in_npc
             or mentor.scene_class != grant["scene_class"]
-            or grant["npc"]["data_id"] != spec["report_npc"]
         ):
-            raise ValueError(f"Refinement follow-up {key} requires a new quest and matching public mentor")
+            raise ValueError(f"Refinement follow-up {key} requires a mounted same-scene workshop")
         scene = scenes[grant["scene_class"]]
         copy = grant["action"].get("copy_scene")
         awards = {str(job): weapons[str(job)] for job in copy["professions"]} if copy else weapons
-        trainer = next(npc for npc in scene.npcs if npc.data_id == mentor.npc.data_id and npc.force == 1)
-        recipient = next(npc for npc in scene.npcs if npc.data_id == spec["report_npc"] and npc.force == 1)
+        report = grant["turn_in_npc"]
+        trainer_id = mentor.npc.data_id if mentor else report["data_id"]
+        trainer_radius = mentor.npc.area.radius if mentor else report["radius"]
+        trainer = next(npc for npc in scene.npcs if npc.data_id == trainer_id and npc.force == 1)
+        recipient = next(npc for npc in scene.npcs if npc.data_id == report["data_id"] and npc.force == 1)
         with cache_route_searches():
-            path = contact_point(scene, recipient.position, trainer, mentor.npc.area.radius)
-            contact_point(scene, path, recipient, grant["npc"]["radius"])
+            path = contact_point(scene, recipient.position, trainer, trainer_radius)
+            contact_point(scene, path, recipient, report["radius"])
         grant.update(
             auto_accept_next=key,
             items=[{"item_id": material, "quantity": rule.material_quantity}],
@@ -471,7 +478,7 @@ def attach_refinement_followups(policy, rows, prior, scenes, bag, *, creation_mo
             "mission_id": key,
             "scene_class": scene.class_id,
             "prerequisite_id": grant["mission_id"],
-            "npc": {"data_id": trainer.data_id, "position": list(trainer.position), "radius": mentor.npc.area.radius},
+            "npc": {"data_id": trainer.data_id, "position": list(trainer.position), "radius": trainer_radius},
             "turn_in_npc": grant["turn_in_npc"],
             "can_abandon": False,
             "action": {

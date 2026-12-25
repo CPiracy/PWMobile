@@ -24,13 +24,13 @@ COMBAT_OWNER = ("scenario", "profiles", "combat", "targets")
 CONTACT_RADIUS = 0.8
 
 
-def build_encounters(policy, scenes, prior_missions):
+def build_encounters(policy, scenes, prior_missions=None):
     """Produce quests, personal actors and combat rules for dry encounter sites.
 
     Args:
         policy: Reward, admission and placement rules for the encounters.
         scenes: Mounted scenes by class.
-        prior_missions: Existing mission rules that may lead to the encounters.
+        prior_missions: Installed missions for an optional local prerequisite.
 
     Returns:
         Native quests, actors grouped by scene, combat rules and placement details.
@@ -68,10 +68,12 @@ def build_encounters(policy, scenes, prior_missions):
             start = contact_point(scene, scene.spawn, giver, CONTACT_RADIUS)
             parent_id = row.get("prerequisite_id")
             if parent_id is not None:
-                parent = prior_missions.get(parent_id)
-                if parent is None or parent.turn_in_npc is None or parent.turn_in_npc.scene_class != scene.class_id:
-                    raise ValueError(f"Mission {mid} has no local route from prerequisite {parent_id}")
-                contact_point(scene, parent.turn_in_npc.area.position, giver, CONTACT_RADIUS)
+                parent = (prior_missions or {}).get(parent_id)
+                report = parent.turn_in_npc if parent is not None else None
+                if report is None or report.scene_class != scene.class_id or report.area is None:
+                    raise ValueError(f"Mission {mid} needs a mounted public prerequisite {parent_id}")
+                prior_path = route_to(scene, scene.spawn, report.area, dry_only=True)
+                contact_point(scene, prior_path[-1] if prior_path else scene.spawn, giver, CONTACT_RADIUS)
             anchor = tuple(row["anchor"])
             area = MissionArea(anchor, 0.6)
             path = route_to(scene, start, area, require_step=True, dry_only=True)

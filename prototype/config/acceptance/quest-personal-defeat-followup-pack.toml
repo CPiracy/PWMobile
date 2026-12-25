@@ -1,0 +1,44 @@
+# Authored local follow-ups with exact opponent IDs and defeat counts.
+mission_count = 3
+slots_per_mission = 32
+actor_base = 49900000
+opponent_hp = 40
+opponent_level = 1
+spawn_radius = 4.5
+spawn_spacing = 1.35
+
+[[encounters]]
+mission_id = 463
+scene_class = 38
+contact = 2005669
+opponent = 5450
+count = 4
+prerequisite_id = 462
+original_target_scene = 93
+experience = 6
+silver = 9
+anchor = [295.58, 299.61, 112.55]
+
+[[encounters]]
+mission_id = 1862
+scene_class = 11
+contact = 2005657
+opponent = 6227
+count = 8
+prerequisite_id = 1861
+original_target_scene = 34
+experience = 9
+silver = 14
+anchor = [110.64, 299.48, 73.14]
+
+[[encounters]]
+mission_id = 7342
+scene_class = 11
+contact = 2005657
+opponent = 6307
+count = 10
+prerequisite_id = 7341
+original_target_scene = 92
+experience = 9
+silver = 14
+anchor = [100.64, 299.67, 72.14]

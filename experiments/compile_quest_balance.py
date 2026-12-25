@@ -217,7 +217,7 @@ def offer_action(goal, offer=None):
             - {"refine_gear", "client_steps", "script_id", "event_id", "correct_contact_height"}
         ):
             raise ValueError("A workshop requires a single supported rank and contact")
-        return {"refine_gear": offer.refine_gear.model_dump()}
+        return {"refine_gear": offer.refine_gear.model_dump(exclude_defaults=True)}
     if offer and offer.turn_in_on_interaction:
         if (
             goal.kind != "reach"

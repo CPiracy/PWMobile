@@ -1,0 +1,88 @@
+# Second-day reports after the race-specific first reports in v7. The source
+# prerequisites are client-only. The local reports keep each race's admission
+# and require the preceding authored server receipt at the same contact.
+mission_count = 6
+
+# Source 5544, race 2. Keep the report behind the first race 2 confirmation.
+[[chains]]
+scene_class = 11
+contact = 2005657
+contact_radius = 0.8
+prerequisite_id = 5549
+
+[[chains.steps]]
+mission_id = 5552
+experience = 0
+silver = 2
+action = { next_world_reset = true }
+access = { professions = [0, 1, 6, 14] }
+
+# Source 5546, race 1.
+[[chains]]
+scene_class = 11
+contact = 2005657
+contact_radius = 0.8
+prerequisite_id = 5550
+
+[[chains.steps]]
+mission_id = 5553
+experience = 0
+silver = 2
+action = { next_world_reset = true }
+access = { professions = [2, 3, 8] }
+
+# Source 5548, race 0.
+[[chains]]
+scene_class = 11
+contact = 2005657
+contact_radius = 0.8
+prerequisite_id = 5551
+
+[[chains.steps]]
+mission_id = 5554
+experience = 0
+silver = 2
+action = { next_world_reset = true }
+access = { professions = [4, 5, 7, 12] }
+
+# Source 5672, race 3.
+[[chains]]
+scene_class = 11
+contact = 2005657
+contact_radius = 0.8
+prerequisite_id = 5663
+
+[[chains.steps]]
+mission_id = 5673
+experience = 0
+silver = 2
+action = { next_world_reset = true }
+access = { professions = [9, 10, 11, 13] }
+
+# The source preceding 2921 is client-only 2920 after transport step 2919.
+# In v7 the next-day report follows the earlier confirmed branch at the same
+# contact. Transport practice remains an independent objective in the catalog.
+[[chains]]
+scene_class = 11
+contact = 2005904
+contact_radius = 2.0
+prerequisite_id = 2930
+
+[[chains.steps]]
+mission_id = 2921
+experience = 0
+silver = 2
+action = { next_world_reset = true }
+
+# The other branch leads to source 2927 after transport step 2926.
+[[chains]]
+scene_class = 11
+contact = 2005904
+contact_radius = 2.0
+prerequisite_id = 2931
+
+[[chains.steps]]
+mission_id = 2928
+experience = 0
+silver = 2
+action = { next_world_reset = true }

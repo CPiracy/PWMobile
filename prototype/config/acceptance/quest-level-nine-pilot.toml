@@ -1,0 +1,36 @@
+[progression]
+profession = 4
+rank_trial = 338
+refinement_report = 1959
+rank_value = 11
+city = 11
+starter_guidance = 2273
+guidance_prerequisite = 2002
+rank_report = 2274
+title = 151
+excluded_guidance = [2269, 2271]
+required_level = 9
+
+[[rewards]]
+mission = 2346
+experience = 250
+silver = 500
+requires = [1959]
+
+[[rewards]]
+mission = 2347
+experience = 650
+silver = 1000
+requires = [2346, 1959]
+
+[[rewards]]
+mission = 2001
+experience = 630
+silver = 1100
+requires = [2347, 1959]
+
+[[rewards]]
+mission = 2002
+experience = 1500
+silver = 1900
+requires = [2001, 1959]

@@ -122,6 +122,10 @@ To add the eleven further assignments 5201–5211, build
 `config/acceptance/quest-mentor-defeats.toml` on top of the pilot map and combat
 files and select `config/acceptance/mentor-defeats-world.toml` for the board.
 
+To offer the authored 5220–5233 assignments as well, stack
+`config/acceptance/quest-mentor-unlisted-defeats.toml` on those map and combat
+files and select `config/acceptance/mentor-unlisted-world.toml` for the board.
+
 ## Authored integration examples
 
 The self-contained synthetic authored example composes two documents and

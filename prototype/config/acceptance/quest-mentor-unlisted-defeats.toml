@@ -1,0 +1,147 @@
+actor_base = 54720000
+slots_per_mission = 4
+spawn_radius = 2.5
+spawn_spacing = 0.5
+opponent_level = 4
+opponent_hp = 40
+mission_count = 14
+
+[[encounters]]
+mission_id = 5220
+scene_class = 11
+contact = 2005657
+opponent = 20444
+count = 1
+experience = 6
+silver = 10
+anchor = [107.64, 299.48, 72.14]
+
+[[encounters]]
+mission_id = 5221
+scene_class = 11
+contact = 2005657
+opponent = 28554
+count = 1
+experience = 6
+silver = 10
+anchor = [107.64, 299.48, 72.14]
+
+[[encounters]]
+mission_id = 5222
+scene_class = 11
+contact = 2005657
+opponent = 16146
+count = 1
+experience = 6
+silver = 10
+anchor = [107.64, 299.48, 72.14]
+
+[[encounters]]
+mission_id = 5223
+scene_class = 11
+contact = 2005657
+opponent = 2715
+count = 1
+experience = 6
+silver = 10
+anchor = [107.64, 299.48, 72.14]
+
+[[encounters]]
+mission_id = 5224
+scene_class = 11
+contact = 2005657
+opponent = 5035
+count = 1
+experience = 6
+silver = 10
+anchor = [107.64, 299.48, 72.14]
+
+[[encounters]]
+mission_id = 5225
+scene_class = 38
+contact = 2005670
+opponent = 5135
+count = 1
+experience = 6
+silver = 10
+anchor = [240.60000610351562, 299.42999267578125, 163.30999755859375]
+
+[[encounters]]
+mission_id = 5226
+scene_class = 91
+contact = 2005662
+opponent = 15034
+count = 1
+experience = 6
+silver = 10
+anchor = [118.52999877929688, 306.1700134277344, 361.5299987792969]
+
+[[encounters]]
+mission_id = 5227
+scene_class = 38
+contact = 2005670
+opponent = 16346
+count = 1
+experience = 6
+silver = 10
+anchor = [240.60000610351562, 299.42999267578125, 163.30999755859375]
+
+[[encounters]]
+mission_id = 5228
+scene_class = 38
+contact = 2005670
+opponent = 16446
+count = 1
+experience = 6
+silver = 10
+anchor = [240.60000610351562, 299.42999267578125, 163.30999755859375]
+
+[[encounters]]
+mission_id = 5229
+scene_class = 38
+contact = 2005670
+opponent = 16183
+count = 1
+experience = 6
+silver = 10
+anchor = [240.60000610351562, 299.42999267578125, 163.30999755859375]
+
+[[encounters]]
+mission_id = 5230
+scene_class = 38
+contact = 2005670
+opponent = 16483
+count = 1
+experience = 6
+silver = 10
+anchor = [240.60000610351562, 299.42999267578125, 163.30999755859375]
+
+[[encounters]]
+mission_id = 5231
+scene_class = 91
+contact = 2005662
+opponent = 16683
+count = 1
+experience = 6
+silver = 10
+anchor = [118.52999877929688, 306.1700134277344, 361.5299987792969]
+
+[[encounters]]
+mission_id = 5232
+scene_class = 91
+contact = 2005662
+opponent = 16704
+count = 1
+experience = 6
+silver = 10
+anchor = [118.52999877929688, 306.1700134277344, 361.5299987792969]
+
+[[encounters]]
+mission_id = 5233
+scene_class = 91
+contact = 2005662
+opponent = 16533
+count = 1
+experience = 6
+silver = 10
+anchor = [118.52999877929688, 306.1700134277344, 361.5299987792969]

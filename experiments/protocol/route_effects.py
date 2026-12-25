@@ -136,6 +136,7 @@ REPLIES = {
     12597: (10076, lambda m: list(m.f2) == [1] and list(m.f3) == [False]),
     12604: (12638, lambda m: list(m.f1) == [1] and list(m.f2) == [2]),
     12639: (10152, lambda m: (m.f1, m.f2, m.f4, m.f5) == (4, 1, 8, 23)),
+    12687: (10954, lambda m: m.f1 == 9402 and (m.f6, m.f7, m.f8) == (1.25, 2.5, 0.25)),
     12688: (12432, lambda m: m.f5 == 65 and m.f14 == 266),
     12692: (10954, lambda m: m.f1 == 9012),
     12720: (11665, lambda m: len(m.f5) == 2 and len(set(m.f5)) == 2),

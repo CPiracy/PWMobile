@@ -12,9 +12,6 @@ from audit_mission_limits import compare_base, fields_positive, load_tables, mou
 from build_global_quest_reward_profile import fixed_rewards
 from compile_quest_access import GatePolicy, compile_gate, load_races
 from compile_quest_balance import BalancePlan
-from quest_progression_routes import level_capacity
-from quest_xp_supply import level_costs, read_xp_witnesses, verify_xp_supply
-
 from pwm.config.base import read_json_profile, read_profile_document
 from pwm.config.documents import ConfigFiles
 from pwm.config.mission_catalog import predecessor_links, read_mission_links
@@ -22,6 +19,8 @@ from pwm.config.scenario import resolve_scenario
 from pwm.config.world import game_options, parse_options
 from pwm.db.missions import TURNED_IN
 from pwm.game.global_missions import parse_missions
+from quest_progression_routes import level_capacity
+from quest_xp_supply import level_costs, mission_numeric_gate, read_xp_witnesses, verify_xp_supply
 
 CAPS = (4, 59, 120, 165, 260, 599, 799)
 
@@ -34,7 +33,7 @@ def level_for_budget(amount, costs):
     return {"level": level, "remainder": amount - costs[level], "catalog_ceiling": level == max(costs)}
 
 
-def live_progression_bound(missions, costs, profession, ceiling):
+def live_progression_bound(missions, costs, profession, ceiling, *, include_candidates=False):
     """Bound one profession's quest XP without crediting its next level in advance.
 
     Every round starts with XP from earlier rounds. Each explicit choice is
@@ -47,6 +46,7 @@ def live_progression_bound(missions, costs, profession, ceiling):
         costs: Cumulative reference thresholds indexed by level.
         profession: Fixed profession of a new level-one role.
         ceiling: Maximum level allowed in this comparison.
+        include_candidates: Include the union of possible IDs across the choices.
 
     Returns:
         Highest once-only XP and its supporting candidate IDs and level.
@@ -59,23 +59,19 @@ def live_progression_bound(missions, costs, profession, ceiling):
         raise ValueError("Too many explicit branches for an exhaustive XP comparison")
     eligible = []
     for key, mission in sorted(missions.items()):
-        jobs = [mission.start_professions]
-        if mission.transfer_profession is not None:
-            jobs.append((mission.transfer_profession,))
-        for entry in (mission.client_accept, mission.copy_scene):
-            if entry is not None:
-                jobs.append(entry.allowed_professions)
-        if all(not restricted or profession in restricted for restricted in jobs):
-            eligible.append((key, mission))
+        minimum, jobs = mission_numeric_gate(mission)
+        if jobs is None or profession in jobs:
+            eligible.append((key, mission, minimum))
     best = None
+    candidates = set()
     for selected in product(*choices):
         experience, stages = 0, {}
         while True:
             level = min(ceiling, level_for_budget(experience, costs)["level"])
             role = {"profession": profession, "level": level}
             ready = []
-            for key, mission in eligible:
-                if key in stages or (mission.reach_level or 1) > level:
+            for key, mission, minimum in eligible:
+                if key in stages or minimum > level:
                     continue
                 if mission.choice_prerequisite is not None and (
                     mission.choice_prerequisite not in stages or key not in selected
@@ -91,7 +87,11 @@ def live_progression_bound(missions, costs, profession, ceiling):
             stages.update(dict.fromkeys(ready, TURNED_IN))
             experience += sum(missions[key].experience for key in ready)
         if best is None or experience > best["experience"]:
-            best = dict(experience=experience, missions=sorted(stages), level=level)
+            best = {"experience": experience, "missions": sorted(stages), "level": level}
+        if include_candidates:
+            candidates.update(stages)
+    if include_candidates:
+        best["candidate_missions"] = sorted(candidates)
     return best
 
 
@@ -250,19 +250,15 @@ def admission_evidence(key, base, mounted, limit, catalog, races, incoming, poli
 
 def runtime_gate(mission):
     """Record configured role and level filters independently of the source audit."""
-    jobs = set(mission.start_professions)
-    access = mission.access
-    if access and access.professions:
-        requested = set(access.professions)
-        if jobs and not jobs & requested:
-            return {"verified": False, "blocked": ["profession_conflict"]}
-        jobs = jobs & requested if jobs else requested
+    minimum, eligible = mission_numeric_gate(mission)
+    if eligible is not None and not eligible:
+        return {"verified": False, "blocked": ["profession_conflict"]}
     return {
         "verified": True,
         "blocked": [],
         "access": {
-            "min_level": max(access.min_level if access else 1, mission.reach_level or 1),
-            "professions": sorted(jobs),
+            "min_level": minimum,
+            "professions": sorted(eligible or ()),
         },
     }
 

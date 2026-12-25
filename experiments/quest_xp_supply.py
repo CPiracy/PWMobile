@@ -142,16 +142,30 @@ def _stages(value):
     return {int(key): stage for key, stage in value.items()}
 
 
-def _eligible(mission, role, stages, selections, cultivation):
-    """Check stored mission admission and earned thresholds for this one receipt."""
+def mission_numeric_gate(mission):
+    """Return the minimum level and intersected professions for one configured quest.
+
+    An unrestricted role group is None. An empty set means conflicting
+    restrictions, so no profession can satisfy the gate.
+    """
     jobs = [mission.start_professions]
+    minimum = mission.reach_level or 1
+    if mission.access is not None:
+        jobs.append(mission.access.professions)
+        minimum = max(minimum, mission.access.min_level)
     if mission.transfer_profession is not None:
         jobs.append((mission.transfer_profession,))
-    minimum = mission.reach_level or 1
     for profile in (mission.copy_scene, mission.client_accept):
-        if profile:
+        if profile is not None:
             minimum = max(minimum, profile.min_level)
             jobs.append(profile.allowed_professions)
+    groups = [set(group) for group in jobs if group]
+    return minimum, set.intersection(*groups) if groups else None
+
+
+def _eligible(mission, role, stages, selections, cultivation):
+    """Check stored mission admission and earned thresholds for this one receipt."""
+    minimum, jobs = mission_numeric_gate(mission)
     rank_met = mission.reach_cultivation is None or (
         cultivation
         and mission.reach_cultivation == cultivation["target_level"]
@@ -160,7 +174,7 @@ def _eligible(mission, role, stages, selections, cultivation):
     )
     return (
         role["level"] >= minimum
-        and all(not allowed or role["profession"] in allowed for allowed in jobs)
+        and (jobs is None or role["profession"] in jobs)
         and (not mission.prerequisites or any(stages.get(key) == TURNED_IN for key in mission.prerequisites))
         and not any(key in stages for key in mission.excluded_missions)
         and (mission.access is None or not mission.access.reasons(role, stages))

@@ -1,9 +1,10 @@
 """Verify disjoint one-time experience budgets and admission-only projections."""
 
-from types import SimpleNamespace
-
 import pytest
 from compile_quest_access import GatePolicy
+from pwm.config.mission_access import MissionAccess
+from pwm.game.global_missions import MissionClientAccept, MissionCopyScene, MissionProfile
+from quest_profile_balance import compare_profiles, profile_balance, target_histories
 from quest_xp_budget import (
     admission_evidence,
     authored_projections,
@@ -18,9 +19,6 @@ from quest_xp_budget import (
     runtime_gate,
     summarize,
 )
-
-from pwm.config.mission_access import MissionAccess
-from pwm.game.global_missions import MissionProfile
 
 
 @pytest.mark.parametrize(("job", "cap", "xp", "level"), [(0, 3, 35, 3), (0, 1, 23, 1), (1, 3, 0, 1)])
@@ -59,6 +57,81 @@ def test_positive_history_allows_alternatives_and_never_uses_its_own_award():
     }
     bound = live_progression_bound(missions, {1: 0, 2: 10, 3: 20}, 0, 3)
     assert bound == {"missions": [1, 3, 4], "experience": 18, "level": 2}
+
+
+@pytest.mark.parametrize(
+    ("gate", "admission"),
+    [("client_accept", MissionClientAccept(1, 2, 0)), ("copy_scene", MissionCopyScene(4, 2, 0, ()))],
+)
+@pytest.mark.parametrize("starter_xp", [9, 10])
+def test_quest_requires_the_client_or_instance_level_before_reward(gate, admission, starter_xp):
+    """The objective's own payout cannot pay for admission to that objective."""
+    missions = {
+        1: MissionProfile(1, 1, None, None, None, starter_xp, None),
+        2: MissionProfile(1, 2, None, None, None, 100, 1, **{gate: admission}),
+    }
+    result = live_progression_bound(missions, {1: 0, 2: 10, 3: 50}, 0, 3)
+    assert result["missions"] == ([1, 2] if starter_xp == 10 else [1])
+    assert result["experience"] == (110 if starter_xp == 10 else 9)
+
+
+def test_profile_comparison_keeps_both_choice_paths_and_uses_authored_progression():
+    """Detect a lost path even when another choice still gives the highest XP."""
+    missions = {
+        1: MissionProfile(1, 1, None, None, None, 4, None, choice=(2, 3)),
+        2: MissionProfile(1, 2, None, None, None, 20, 1, choice_prerequisite=1),
+        3: MissionProfile(1, 3, None, None, None, 5, 1, choice_prerequisite=1),
+        4: MissionProfile(1, 4, None, None, None, 1, 3, access=MissionAccess(min_level=2)),
+    }
+    stats = {"max_hp": 10, "max_mp": 10, "strength": 1, "dexterity": 1, "vitality": 1, "magic": 1}
+    settings = {
+        "progression": {"1": {"exp_required": 9, "stat_increases": {}}},
+        "starting_stats": {"1:0": stats},
+        "creation_models": {(1, 0), (1, 1)},
+    }
+    before = profile_balance(missions, settings)
+    updated = missions | {3: MissionProfile(1, 3, None, None, None, 4, 1, choice_prerequisite=1)}
+    after = profile_balance(updated, settings)
+    bound = before["models"]["1:0"]["quest_xp_bound"]
+    assert bound == {"missions": [1, 2], "experience": 24, "level": 2, "candidate_missions": [1, 2, 3, 4]}
+    assert before["models"]["1:1"]["quest_xp_bound"] is None
+    result = compare_profiles(before, after)
+    assert result["models"]["1:0"]["lost_candidates"] == [4]
+    assert result["models"]["1:0"]["experience_delta"] == 0
+    assert result["models"]["1:1"]["experience_delta"] is None
+
+
+def test_mounted_witness_requires_independent_alternatives_and_exclusive_choice():
+    """Two independent prerequisite groups must both be fulfilled by the same role."""
+    missions = {
+        1: MissionProfile(1, 1, None, None, None, 0, None, start_professions=(1,)),
+        2: MissionProfile(1, 2, None, None, None, 0, None, start_professions=(2,)),
+        3: MissionProfile(2, 3, None, None, None, 0, 1),
+        4: MissionProfile(2, 4, None, None, None, 0, 1),
+        5: MissionProfile(
+            2,
+            5,
+            None,
+            None,
+            None,
+            0,
+            None,
+            prerequisite_any_of=(1, 2),
+            access=MissionAccess(any_of=(3, 4), excluded=(4,)),
+            client_accept=MissionClientAccept(15, 1, 1),
+        ),
+        10: MissionProfile(1, 10, None, None, None, 0, 1, choice=(11, 12)),
+        11: MissionProfile(1, 11, None, None, None, 0, 10, choice_prerequisite=10),
+        12: MissionProfile(1, 12, None, None, None, 0, 10, choice_prerequisite=10),
+        13: MissionProfile(1, 13, None, None, None, 0, 10, access=MissionAccess(all_of=(11, 12))),
+    }
+    levels = {"1:0": {"quest_xp_bound": {"level": 1}, "experience_thresholds": {1: 0}}}
+    rows = target_histories(missions, levels, (5, 13, 99))["models"]["1:0"]
+    assert rows[5]["turn_ins"] == [1, 3, 5]
+    assert rows[5]["scene_classes"] == [1, 2, 2]
+    assert rows[5]["client_accepts"] == {5: 15}
+    assert rows[13]["reason"] == "cycle_or_exclusion"
+    assert rows[99]["reason"] == "not_configured"
 
 
 def test_catalog_curve_exact_boundaries():
@@ -200,12 +273,26 @@ def test_source_admission_review_preserves_local_resolution_and_conflict():
 
 def test_runtime_numeric_filter_preserves_actual_role_and_target_level():
     """Configured admission is independent of the source and still filters by role."""
-    mission = SimpleNamespace(
-        start_professions=(1, 2), reach_level=10, access=SimpleNamespace(professions=(2, 3), min_level=4)
+    mission = MissionProfile(
+        1,
+        2,
+        None,
+        None,
+        None,
+        0,
+        None,
+        start_professions=(1, 2),
+        reach_level=10,
+        access=MissionAccess(professions=(2, 3), min_level=4),
+        client_accept=MissionClientAccept(1, 12, 2),
     )
-    assert runtime_gate(mission)["access"] == {"min_level": 10, "professions": [2]}
-    mission.access.professions = (3,)
-    assert not runtime_gate(mission)["verified"]
+    assert runtime_gate(mission)["access"] == {"min_level": 12, "professions": [2]}
+    assert runtime_gate(
+        MissionProfile(1, 3, None, None, None, 0, None, start_professions=(1,), transfer_profession=2)
+    ) == {
+        "verified": False,
+        "blocked": ["profession_conflict"],
+    }
 
 
 def test_full_budget_scope_keeps_four_disjoint_groups_and_model_bounds():

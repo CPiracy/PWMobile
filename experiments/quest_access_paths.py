@@ -4,13 +4,13 @@ import argparse
 import json
 from collections import Counter, defaultdict, deque
 from dataclasses import dataclass
+from itertools import product
 from pathlib import Path
-
-from quest_batch_report import read_package
 
 from pwm.config.base import read_json_profile
 from pwm.config.mission_access import MissionAccess
 from pwm.db.missions import TURNED_IN
+from quest_batch_report import read_package
 
 
 @dataclass(frozen=True)
@@ -22,7 +22,7 @@ class History:
     missing: tuple[int, ...] = ()
 
 
-def plan_history(gates, target, profession, level, *, limit=4096):
+def plan_history(gates, target, profession, level, *, limit=4096, additional_choices=None):
     """Find a short feasible order by choosing the last remaining turn-in first.
 
     A suffix forbids its own IDs and everything excluded by its steps. An OR
@@ -35,6 +35,7 @@ def plan_history(gates, target, profession, level, *, limit=4096):
         profession: One fixed character profession.
         level: Fixed hypothetical character level, without automatic XP gain.
         limit: Maximum distinct search states per target and profession.
+        additional_choices: Other independent OR groups keyed by mission ID.
 
     Returns:
         An ordered witness or the reason the search stopped. An unknown
@@ -42,6 +43,7 @@ def plan_history(gates, target, profession, level, *, limit=4096):
     """
     queue = deque([(frozenset({target}), frozenset(), ())])
     seen, missing, refused = set(), set(), set()
+    additional_choices = additional_choices or {}
     while queue:
         required, forbidden, suffix = queue.popleft()
         if not required:
@@ -66,8 +68,11 @@ def plan_history(gates, target, profession, level, *, limit=4096):
                 continue
             blocked = forbidden.union(gate.excluded, (key,))
             parents = (required - {key}).union(gate.all_of)
-            for alternative in gate.any_of or (None,):
-                needed = parents if alternative is None else parents.union((alternative,))
+            choices = additional_choices.get(key, ())
+            if gate.any_of:
+                choices = (gate.any_of, *choices)
+            for selection in product(*choices):
+                needed = parents.union(selection)
                 if needed & blocked:
                     refused.add("cycle_or_exclusion")
                 else:
@@ -76,13 +81,14 @@ def plan_history(gates, target, profession, level, *, limit=4096):
     return History(reason=reason, missing=tuple(sorted(missing)))
 
 
-def prove(gates, steps, profession):
+def prove(gates, steps, profession, *, additional_choices=None):
     """Replay the proposed order through the server condition evaluator.
 
     Args:
         gates: Conditions used to generate the order.
         steps: Unique candidate turn-ins in chronological order.
         profession: One profession throughout the sequence.
+        additional_choices: Other independent OR groups keyed by mission ID.
 
     Returns:
         Highest admission threshold for this particular path.
@@ -92,8 +98,13 @@ def prove(gates, steps, profession):
     """
     role = {"profession": profession, "level": max(gates[key].min_level for key in steps)}
     history = {}
+    additional_choices = additional_choices or {}
     for key in steps:
-        if key in history or gates[key].reasons(role, history):
+        if (
+            key in history
+            or gates[key].reasons(role, history)
+            or any(not any(parent in history for parent in choices) for choices in additional_choices.get(key, ()))
+        ):
             raise ValueError(f"Access witness rejected at {key} for profession {profession}")
         history[key] = TURNED_IN
     return role["level"]

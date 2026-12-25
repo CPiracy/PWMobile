@@ -16,7 +16,6 @@ from audit_mission_limits import (
 )
 from compile_quest_access import EXTRA_FIELDS, GROUPS, valid_slots
 from compile_quest_balance import BalancePlan
-
 from pwm.config.base import read_json_profile, read_profile_document
 from pwm.config.documents import ConfigFiles
 from pwm.config.mission_catalog import (
@@ -132,6 +131,7 @@ def _model_capacity(profession, initial, automatic, manual, gate):
         return {"maximum": 1, "unconditional_level": 1, "reason": "starting_stats_missing"}
     role = dict(initial, level=1)
     unconditional, experience = 1, 0
+    thresholds = {1: 0}
     reason = "transition_missing"
     conditional = False
     while True:
@@ -154,6 +154,7 @@ def _model_capacity(profession, initial, automatic, manual, gate):
             break
         role = updated
         experience += rule[0]
+        thresholds[role["level"]] = experience
         if conditional:
             reason = "manual_gate_unverified"
             break
@@ -162,6 +163,7 @@ def _model_capacity(profession, initial, automatic, manual, gate):
         "maximum": role["level"],
         "unconditional_level": unconditional,
         "experience_to_maximum": experience,
+        "experience_thresholds": thresholds,
         "reason": reason,
     }
 

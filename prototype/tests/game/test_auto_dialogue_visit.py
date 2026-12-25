@@ -1,7 +1,8 @@
-"""Check an automatically accepted dialogue with a durable waypoint prerequisite."""
+"""Check dialogues with a durable waypoint prerequisite."""
 
 from dataclasses import replace
 
+import pytest
 import test_global_game as fixture
 from acceptance_starts import wait_for
 from loopback_client import integer, position
@@ -12,7 +13,8 @@ from pwm.db import missions as mission_store
 from pwm.game.global_game import SceneNpc
 
 
-def test_auto_dialogue_requires_visited_waypoint_across_restarts(tmp_path):
+@pytest.mark.parametrize("manual", [False, True])
+def test_dialogue_requires_visited_waypoint_across_restarts(tmp_path, manual):
     """Require a fresh route after the parent and preserve the visit across reconnection."""
     scene = flat_scene(6)
     point = scene.spawn
@@ -20,11 +22,17 @@ def test_auto_dialogue_requires_visited_waypoint_across_restarts(tmp_path):
     scene = replace(scene, npcs=(SceneNpc(123, 42, point, 1, 0),))
     npc = {"data_id": 42, "position": list(point), "radius": 0.5}
     quests = [
-        dict(scene_class=11, mission_id=731, npc=npc, action={"complete_on_accept": True}, auto_accept_next=732),
+        dict(
+            scene_class=11,
+            mission_id=731,
+            npc=npc,
+            action={"complete_on_accept": True},
+            **({} if manual else {"auto_accept_next": 732}),
+        ),
         dict(
             scene_class=11,
             mission_id=732,
-            npc=None,
+            npc=npc if manual else None,
             turn_in_npc=npc,
             prerequisite_id=731,
             action={"speak": True, "visit_before_speech": {"position": list(waypoint), "radius": 0.25}},
@@ -50,6 +58,11 @@ def test_auto_dialogue_requires_visited_waypoint_across_restarts(tmp_path):
             wait_for(client, 10482)
             client.send(12895, integer(1, 731))
             assert wait_for(client, 12550) == {1: 731, 2: 1}
+            if manual:
+                client.send(13032, position(waypoint))
+                client.send(13032, position(point))
+                client.send(11257, integer(1, 732))
+                assert wait_for(client, 10482)[2] == 1
             assert not dialogue_updates(client, message)
             with web.transaction() as db:
                 assert mission_store.mission_stage(db, role, 732) == mission_store.ACCEPTED

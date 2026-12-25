@@ -1,0 +1,41 @@
+scene_class = 592
+previous_report = 5635
+training_contact_mission = 5622
+
+# Local training encounter. The catalog identifies the opponent; placement and rewards are authored here.
+[battle]
+mission_id = 5636
+opponent_server_id = 55005636
+opponent_id = 6292
+opponent_position = [148.25, 301.06, 150.25]
+hp = 45
+experience = 5
+silver = 8
+
+# Reachable section of the lower trail for the shared route marker.
+[stop]
+server_id = 2029823
+data_id = 9823
+position = [145.55, 300.83, 159.88]
+radius = 1.0
+
+# Reports retain the catalog's profession restrictions and branch exclusions.
+[[reports]]
+id = 5637
+profession = 9
+excluded = [5640]
+
+[[reports]]
+id = 5640
+profession = 10
+excluded = [5637]
+
+[[reports]]
+id = 5644
+profession = 11
+excluded = [5637, 5640]
+
+[[reports]]
+id = 5645
+profession = 13
+excluded = [5637, 5640]

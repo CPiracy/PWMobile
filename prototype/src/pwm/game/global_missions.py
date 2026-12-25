@@ -2412,12 +2412,13 @@ def parse_mission(profile, previous_mission_id):
         if "visit_before_speech" in action:
             visit = action["visit_before_speech"]
             if (
-                npc is not None
-                or not prerequisites
+                not prerequisites
+                or npc is not None
+                and npc.scene_class != scene_class
                 or not isinstance(visit, dict)
                 or visit.keys() != {"position", "radius"}
             ):
-                raise ValueError("A speaking waypoint requires an automatic prerequisite and a valid area")
+                raise ValueError("A speaking waypoint requires a local route after a prerequisite and a valid area")
             visit_before_speech = parse_area(visit["position"], visit["radius"])
     elif action.keys() == {"choose_branch"}:
         branches = ChoiceBranches.model_validate(action["choose_branch"])

@@ -7,11 +7,11 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 import test_compile_quest_trade_plan as fixture
-from quest_profile_balance import compare_profiles, profile_balance
+from quest_profile_balance import compare_profiles, profile_balance, target_histories
 from quest_xp_supply import xp_profile_id
 
 from pwm.api.local_world import LocalWorldServer
-from pwm.config.mission_trade_cycle import TradeCycle
+from pwm.config.mission_trade_cycle import TradeCycle, TradePrerequisite
 from pwm.db import mission_periods
 from pwm.db.wallet import wallet_balance
 from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
@@ -46,12 +46,17 @@ def test_recurring_budget_separates_rotations_from_one_time_experience(cycle, mi
     """Keep moved quest IDs and their independent admission visible in profile comparisons."""
     cycle.activity.minimum_level = minimum
     quest = MissionProfile(4, 1, None, None, None, 2, None)
+    terminal = cycle.variants[0].steps[-1].mission_id
     ordinary = {mission_id: MissionProfile(4, mission_id, None, None, None, 1, None)
                 for mission_id in cycle.mission_ids}
+    before_followup = MissionProfile(4, 2, None, None, None, 100, terminal)
+    gate = TradePrerequisite(family_id=cycle.statistics_id, mission_id=terminal)
+    after_followup = MissionProfile(4, 2, None, None, None, 100, None, trade_prerequisite=gate)
     settings = {"starting_stats": STATS}
     recurring = settings | {"mission_trade": cycle}
-    before = profile_balance(ordinary | {1: quest}, settings)
-    after = profile_balance({1: quest}, recurring)
+    before = profile_balance(ordinary | {1: quest, 2: before_followup}, settings)
+    current = {1: quest, 2: after_followup}
+    after = profile_balance(current, recurring)
     budget = after["recurring_trade"]
 
     assert after["models"]["1:0"]["quest_xp_bound"]["experience"] == 2
@@ -62,6 +67,8 @@ def test_recurring_budget_separates_rotations_from_one_time_experience(cycle, mi
     assert budget["consecutive_completed_days"] == 4
     assert budget["full_rotation_experience"] == 164
     assert budget["full_rotation_silver"] == 248
+    followup = target_histories(current, after["models"], (2,))["models"]["1:0"][2]
+    assert followup == {"reason": "unresolved_parent", "unresolved_parents": [terminal]}
     comparison = compare_profiles(before, after)
     assert comparison["removed_missions"] == comparison["added_missions"] == []
     assert comparison["moved_to_recurring"] == sorted(cycle.mission_ids)

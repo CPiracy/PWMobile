@@ -333,7 +333,7 @@ class ItemOperationTarget(Model):
     """Match one server-confirmed item operation to an objective."""
 
     model_config = ConfigDict(frozen=True)
-    kind: Literal["deliver", "exchange", "pickup", "gather", "heal"]
+    kind: Literal["deliver", "exchange", "pickup", "gather", "heal", "socket"]
     item_id: Id
     count: Id
     source_id: Id
@@ -369,6 +369,8 @@ class ItemOperationTarget(Model):
             raise ValueError("A recovery injury requires a restorative item issued on acceptance")
         if self.kind == "heal" and (self.item_id != self.source_id or self.scene_class is None):
             raise ValueError("A recovery must identify its restorative item and scene")
+        if self.kind == "socket" and (self.count != 1 or self.item_id == self.source_id):
+            raise ValueError("A socket objective requires one gem and its distinct equipment item")
         if self.count_by == "operations" and self.kind != "gather":
             raise ValueError("Only gathering can count repeated actions instead of items")
         return self

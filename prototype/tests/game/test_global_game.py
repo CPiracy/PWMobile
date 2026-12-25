@@ -17843,13 +17843,30 @@ class GlobalGameTest(LoopbackCase):
                 self.assertEqual(self.gem_socket_strength(web, role, token, client), 7)
 
     def test_native_socket_uses_role_slot_and_spends_one_crimson_stone(self):
-        """Check Socket admission, material use and recovered role slot via game TCP."""
+        """Check native insertion, atomic quest credit, and recovery through TCP."""
         from dataclasses import replace
+
+        from pwm.db.wallet import wallet_balance
+        from pwm.game.global_shop import SILVER_COIN
+        from test_global_practice import GlobalPracticeTest
+        from test_mission_item_operations_tcp import packets_for
 
         weapon, gem = 830201, 830202
         bag = self.gem_socket_profile(native_role_slot=True, strength_bonus=0, min_level=15, physical_attack_bonus=18)
         bag = replace(bag, physical_attack_base=(100, 100))
-        serve = partial(self.serve, bag=bag, starting_stats=EARLY_CONQUEST_STARTING_STATS)
+        mission_id = LAB_QUEST["mission_id"]
+        contact = {"data_id": 602, "position": list(SPAWN), "radius": 1}
+        scene = Scene(11, SPAWN, npcs=(SceneNpc(600, 602, SPAWN, 1, 0),))
+        quest = dict(
+            LAB_QUEST,
+            scene_class=11,
+            npc=contact,
+            turn_in_npc=contact,
+            silver=7,
+            action={"item_operation": {"kind": "socket", "item_id": gem, "source_id": weapon, "count": 1}},
+        )
+        next_lesson = dict(quest, mission_id=mission_id + 1, prerequisite_id=mission_id, silver=0)
+        serve = partial(self.serve, scene, quest=[quest, next_lesson], bag=bag, starting_stats=EARLY_CONQUEST_STARTING_STATS)
         with serve() as (web, game):
             role = game.create_role("local", "Native Socket", {2: 0, 3: 4, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
             self.assertTrue(game.grant_item("local", role, weapon, 1))
@@ -17869,51 +17886,68 @@ class GlobalGameTest(LoopbackCase):
                     assert_game_config(self, client, {587: 0, 242: 1, 243: 15})
                     self.assertEqual(self.take(client, 10356, repeated=True), filled if reentry else empty)
                     self.read_scene(client, role, 15, include_config=False)
+                    replies = partial(GlobalPracticeTest.replies, self, client)
                     client.send(10276, integer(1, 1))
-                    self.take(client, 11606)
-                    stacks = [dict(scalar_fields(self.take(client, 10408)[3])) for _ in range(2)]
-                    self.assertEqual(self.take(client, 12432)[39], 118 if reentry else 100)
+                    entered = replies()
+                    self.assertTrue(packets_for(entered, 11606))
+                    stacks = [dict(scalar_fields(slot[3])) for slot in packets_for(entered, 10408)]
+                    self.assertIn(118 if reentry else 100, [attrs.get(39) for attrs in packets_for(entered, 12432)])
                     gem_stack = next(stack for stack in stacks if stack[1] == gem)
                     gem_guid = gem_stack[2]
                     expected = {1: gem, 2: gem_guid, 3: 1, 4: 1 if reentry else 2}
                     self.assertEqual(gem_stack, expected)
                     if reentry:
+                        client.send(12895, integer(1, mission_id))
+                        self.assertEqual(packets_for(replies(), 12550), [{1: mission_id, 2: 0}])
+                        client.send(11257, integer(1, next_lesson["mission_id"]))
+                        (refused,) = packets_for(replies(), 10482)
+                        self.assertEqual(refused[2], 0)
+                        with web.transaction() as database:
+                            self.assertEqual(wallet_balance(database, role, SILVER_COIN, 0), 7)
                         continue
+                    client.send(11257, integer(1, mission_id))
+                    (accepted,) = packets_for(replies(), 10482)
+                    self.assert_mission_entry(accepted[1], mission_id, 1)
                     weapon_guid = next(stack[2] for stack in stacks if stack[1] == weapon)
                     client.send(11816, integer(1, weapon_guid))
-                    self.take(client, 10408)
-                    self.take(client, 10408)
-                    self.take(client, 12432)
+                    self.assertEqual(len(packets_for(replies(), 10408)), 2)
                     order = integer(1, 1) + integer(2, 0) + integer(3, gem_guid)
+                    client.send(10163, integer(1, 1) + integer(2, 0) + integer(3, weapon_guid))
+                    self.assertFalse(packets_for(replies(), 11525))
                     with closing(web.connect()) as database, database:
                         database.execute("UPDATE global_role_stats SET level = 14 WHERE character_id = ?", (role,))
                     client.send(10163, order)
                     self.flush_commands(client)
                     with closing(web.connect()) as database, database:
                         database.execute("UPDATE global_role_stats SET level = 15 WHERE character_id = ?", (role,))
-                        database.execute("""
-                            CREATE TRIGGER reject_native_gem BEFORE INSERT ON lab_role_gem_slots
-                            BEGIN SELECT RAISE(IGNORE); END
-                        """)
+                    for mutation in ("INSERT ON lab_role_gem_slots", "UPDATE ON global_missions"):
+                        with closing(web.connect()) as database, database:
+                            database.execute(f"""
+                                CREATE TRIGGER reject_native_gem BEFORE {mutation}
+                                BEGIN SELECT RAISE(IGNORE); END
+                            """)
+                        client.send(10163, order)
+                        self.flush_commands(client)
+                        with closing(web.connect()) as database, database:
+                            quantity = database.execute(
+                                "SELECT quantity FROM global_bag WHERE guid = ?", (gem_guid,)
+                            ).fetchone()[0]
+                            self.assertEqual(quantity, 2)
+                            self.assertIsNone(database.execute("SELECT 1 FROM lab_role_gem_slots").fetchone())
+                            database.execute("DROP TRIGGER reject_native_gem")
                     client.send(10163, order)
-                    self.flush_commands(client)
-                    with closing(web.connect()) as database, database:
-                        self.assertEqual(
-                            database.execute("SELECT quantity FROM global_bag WHERE guid = ?", (gem_guid,)).fetchone()[
-                                0
-                            ],
-                            2,
-                        )
-                        self.assertIsNone(database.execute("SELECT 1 FROM lab_role_gem_slots").fetchone())
-                        database.execute("DROP TRIGGER reject_native_gem")
-                    client.send(10163, order)
-                    spent = self.take(client, 10408)
+                    installed = replies()
+                    (spent,) = packets_for(installed, 10408)
                     self.assertEqual(dict(scalar_fields(spent[3])), expected | {4: 1})
-                    self.assertEqual(self.take(client, 10356, repeated=True), filled)
-                    self.assertEqual(self.take(client, 12432)[39], 118)
-                    self.assertEqual(self.take(client, 11732), {1: 1})
+                    (slots,) = [list(scalar_fields(body)) for opcode, body in installed if opcode == 10356]
+                    self.assertEqual(slots, filled)
+                    self.assertIn(118, [attrs.get(39) for attrs in packets_for(installed, 12432)])
+                    self.assertEqual(packets_for(installed, 11732), [{1: 1}])
+                    self.assertEqual(packets_for(installed, 11525), [{1: mission_id, 2: 0, 3: 0, 4: 1}])
                     client.send(10163, order)
                     self.flush_commands(client)
+                    client.send(12895, integer(1, mission_id))
+                    self.assertEqual(packets_for(replies(), 12550), [{1: mission_id, 2: 1}])
 
     def test_authored_gem_socket_attack_updates_private_stats(self):
         """Publish saved socket attack only for the equipped weapon."""

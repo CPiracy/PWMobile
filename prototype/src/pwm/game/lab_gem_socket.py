@@ -51,6 +51,26 @@ def role_gem_slots(database, role_id):
     return slots.SerializeToString()
 
 
+def role_socket_available(database, role, rule):
+    """Check that the configured character slot can still receive a new gem.
+
+    The character can equip an eligible weapon later.
+
+    Args:
+        database: Transaction containing current role slots.
+        role: Saved character attributes.
+        rule: Opt-in weapon socket profile.
+
+    Returns:
+        Whether the role meets the eligibility rules and its slot is empty.
+    """
+    return (
+        role["profession"] == BLADEMASTER
+        and role["level"] >= rule.min_level
+        and gem_sockets.role_gem(database, role["id"]) is None
+    )
+
+
 def inlay_role_gem(database, role, rule, gem_guid):
     """Consume one bound stone and fill the character's empty weapon slot.
 
@@ -66,12 +86,10 @@ def inlay_role_gem(database, role, rule, gem_guid):
     Raises:
         IntegrityError: A required inventory or role slot write was suppressed.
     """
-    if role["profession"] != BLADEMASTER or role["level"] < rule.min_level:
+    if not role_socket_available(database, role, rule):
         return {}
     role_id = role["id"]
-    if gem_sockets.role_gem(database, role_id) is not None or not gem_sockets.wears_item(
-        database, role_id, rule.item_id, WEAPON_GEM_SLOT
-    ):
+    if not gem_sockets.wears_item(database, role_id, rule.item_id, WEAPON_GEM_SLOT):
         return {}
     source = owned_bag_stack(database, role_id, gem_guid)
     if source is None or not source[1].bound or source[1].item_id != rule.gem_id:

@@ -8846,9 +8846,21 @@ class GameHandler(BaseRequestHandler):
                 role = owned_role(database, self.account.id, self.role_id)
                 if role is None:
                     return
-                changes = lab_gem_socket.inlay_role_gem(database, role, self.server.gem_socket, gem_guid)
+                rule = self.server.gem_socket
+                changes = lab_gem_socket.inlay_role_gem(database, role, rule, gem_guid)
                 if not changes:
                     return
+                updates = credit_item_operation(
+                    database,
+                    self.server.missions,
+                    self.role_id,
+                    kind="socket",
+                    item_id=rule.gem_id,
+                    count=1,
+                    source_id=rule.item_id,
+                    scene_class=role["scene_class"],
+                    operation_id=f"role:{lab_gem_socket.WEAPON_GEM_SLOT}",
+                )
                 slots = lab_gem_socket.role_gem_slots(database, self.role_id)
         except storage_errors.Error:
             record("game_role_gem_write_rejected", role_id=self.role_id)
@@ -8860,6 +8872,7 @@ class GameHandler(BaseRequestHandler):
             lab_gem_socket.OPERATE_GEM_RESULT,
             command_type(lab_gem_socket.OPERATE_GEM_RESULT)(f1=lab_gem_socket.INLAY_GEM),
         )
+        self.publish_item_mission_progress(updates)
         record("game_role_gem_inlaid", role_id=self.role_id, gem_guid=gem_guid, gem_slot=lab_gem_socket.WEAPON_GEM_SLOT)
 
     def equip_artifact(self, payload, *, decoded=None):
@@ -20981,6 +20994,13 @@ class GlobalGameServer(ThreadingTCPServer):
             if not commit:
                 if not quest.refinement_ready(database, role, self.bag):
                     return None
+                if (
+                    self.native_role_socket
+                    and quest.item_operation is not None
+                    and quest.item_operation.kind == "socket"
+                    and not lab_gem_socket.role_socket_available(database, role, self.gem_socket)
+                ):
+                    return None
                 if quest.accept_in_arrival and (
                     contact_scene is None
                     or not contact_scene.arrival_only
@@ -22202,11 +22222,24 @@ class GlobalGameServer(ThreadingTCPServer):
                 equipment_slot=self.bag.equipment[self.gem_socket.item_id].slot,
                 role_level=role["level"],
             )
+            if changes:
+                updates = credit_item_operation(
+                    database,
+                    self.missions,
+                    role_id,
+                    kind="socket",
+                    item_id=self.gem_socket.gem_id,
+                    count=1,
+                    source_id=self.gem_socket.item_id,
+                    scene_class=role["scene_class"],
+                    operation_id=f"item:{guid}",
+                )
         if changes and (handler := self.active_handler(account, role_id)) is not None:
             with suppress(OSError):
                 handler.publish_bag_slots(changes)
                 if self.has_fixed_weapon_attack and self.gem_socket.physical_attack_bonus:
                     handler.sync_attributes(role)
+                handler.publish_item_mission_progress(updates)
         return state
 
     def shared_storage_state(self, account, role_id, *, transfer=None, guild=False):

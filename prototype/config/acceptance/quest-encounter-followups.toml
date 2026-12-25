@@ -1,0 +1,128 @@
+actor_base = 54710000
+slots_per_mission = 16
+spawn_radius = 2.5
+spawn_spacing = 0.5
+opponent_level = 4
+opponent_hp = 25
+mission_count = 11
+
+[[encounters]]
+mission_id = 537
+scene_class = 11
+contact = 2005657
+opponent = 6170
+count = 4
+experience = 9
+silver = 14
+prerequisite_id = 521
+anchor = [107.64, 299.48, 72.14]
+
+[[encounters]]
+mission_id = 662
+scene_class = 11
+contact = 2005657
+opponent = 6013
+count = 5
+experience = 10
+silver = 16
+prerequisite_id = 661
+anchor = [107.64, 299.48, 72.14]
+
+[[encounters]]
+mission_id = 690
+scene_class = 38
+contact = 2005670
+opponent = 6009
+count = 10
+experience = 14
+silver = 22
+prerequisite_id = 689
+anchor = [240.60000610351562, 299.42999267578125, 163.30999755859375]
+
+[[encounters]]
+mission_id = 791
+scene_class = 11
+contact = 2006387
+opponent = 5561
+count = 8
+experience = 13
+silver = 20
+prerequisite_id = 790
+anchor = [107.64, 299.48, 72.14]
+
+[[encounters]]
+mission_id = 794
+scene_class = 38
+contact = 2005669
+opponent = 6029
+count = 10
+experience = 14
+silver = 22
+prerequisite_id = 776
+anchor = [294.7699890136719, 299.3800048828125, 120.74000549316406]
+
+[[encounters]]
+mission_id = 1828
+scene_class = 11
+contact = 2005657
+opponent = 9029
+count = 1
+experience = 7
+silver = 11
+prerequisite_id = 1827
+anchor = [107.64, 299.48, 72.14]
+
+[[encounters]]
+mission_id = 1832
+scene_class = 11
+contact = 2005657
+opponent = 9029
+count = 1
+experience = 7
+silver = 11
+prerequisite_id = 1831
+anchor = [107.64, 299.48, 72.14]
+
+[[encounters]]
+mission_id = 7553
+scene_class = 11
+contact = 2006387
+opponent = 15198
+count = 1
+experience = 7
+silver = 11
+prerequisite_id = 7552
+anchor = [107.64, 299.48, 72.14]
+
+[[encounters]]
+mission_id = 7576
+scene_class = 11
+contact = 2006387
+opponent = 15203
+count = 1
+experience = 7
+silver = 11
+prerequisite_id = 7575
+anchor = [107.64, 299.48, 72.14]
+
+[[encounters]]
+mission_id = 7603
+scene_class = 91
+contact = 2005662
+opponent = 15164
+count = 1
+experience = 7
+silver = 11
+prerequisite_id = 7602
+anchor = [118.52999877929688, 306.1700134277344, 361.5299987792969]
+
+[[encounters]]
+mission_id = 7667
+scene_class = 11
+contact = 2005841
+opponent = 15185
+count = 1
+experience = 7
+silver = 11
+prerequisite_id = 7666
+anchor = [107.64, 299.48, 72.14]

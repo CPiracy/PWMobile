@@ -1,0 +1,66 @@
+# Independently authored battles checked against the mounted v7 world.
+actor_base = 53900000
+slots_per_mission = 2
+spawn_radius = 1.5
+spawn_spacing = 0.5
+opponent_level = 1
+opponent_hp = 20
+mission_count = 4
+
+[[encounters]]
+mission_id = 401
+scene_class = 38
+contact = 2005669
+opponent = 6003
+count = 2
+experience = 10
+silver = 16
+semantic = "Defeat the role's assigned field opponents and return for a safety debrief."
+evidence_copy = 94
+evidence_admission = [463, 462]
+prerequisite_id = 462
+anchor = [284.28590477448734, 299.29, 106.72037086855468]
+
+[[encounters]]
+mission_id = 752
+scene_class = 38
+contact = 2005669
+opponent = 6289
+count = 1
+experience = 8
+silver = 13
+semantic = "Defeat the role's assigned field opponents and return for a safety debrief."
+evidence_copy = 173
+evidence_admission = [751]
+prerequisite_id = 751
+anchor = [283.08, 299.25, 115.8801270189222]
+
+[[encounters]]
+mission_id = 1813
+scene_class = 38
+contact = 2005669
+opponent = 6003
+count = 2
+experience = 10
+silver = 16
+semantic = "Defeat the role's assigned field opponents and return for a safety debrief."
+evidence_copy = 151
+evidence_admission = [1812]
+prerequisite_id = 1812
+anchor = [289.11553390593247, 299.22, 108.014466094067]
+
+[[encounters]]
+mission_id = 5615
+scene_class = 592
+contact = 2022504
+opponent = 6292
+count = 2
+experience = 10
+silver = 16
+semantic = "Complete two assigned field bouts after the workshop tune-up, then return to the workshop contact."
+evidence_copy = 609
+evidence_admission = [5614]
+professions = [9, 10, 11, 13]
+evidence_script = 4733
+prerequisite_id = 5613
+anchor = [253.91962913144536, 308.01, 99.58590477448742]

@@ -24,8 +24,20 @@ COMBAT_OWNER = ("scenario", "profiles", "combat", "targets")
 CONTACT_RADIUS = 0.8
 
 
-def build_encounters(policy, scenes):
-    """Produce quests, personal actors and combat rules for verified dry encounter sites."""
+def build_encounters(policy, scenes, prior_missions):
+    """Produce quests, personal actors and combat rules for dry encounter sites.
+
+    Args:
+        policy: Reward, admission and placement rules for the encounters.
+        scenes: Mounted scenes by class.
+        prior_missions: Existing mission rules that may lead to the encounters.
+
+    Returns:
+        Native quests, actors grouped by scene, combat rules and placement details.
+
+    Raises:
+        ValueError: A contact, prerequisite or encounter placement is unavailable.
+    """
     missions, targets, bindings = [], [], []
     actors = defaultdict(list)
     slots = policy["slots_per_mission"]
@@ -54,6 +66,12 @@ def build_encounters(policy, scenes):
             if not 1 <= count <= slots:
                 raise ValueError(f"Mission {mid} exceeds its allocation of personal opponents")
             start = contact_point(scene, scene.spawn, giver, CONTACT_RADIUS)
+            parent_id = row.get("prerequisite_id")
+            if parent_id is not None:
+                parent = prior_missions.get(parent_id)
+                if parent is None or parent.turn_in_npc is None or parent.turn_in_npc.scene_class != scene.class_id:
+                    raise ValueError(f"Mission {mid} has no local route from prerequisite {parent_id}")
+                contact_point(scene, parent.turn_in_npc.area.position, giver, CONTACT_RADIUS)
             anchor = tuple(row["anchor"])
             area = MissionArea(anchor, 0.6)
             path = route_to(scene, start, area, require_step=True, dry_only=True)
@@ -96,7 +114,8 @@ def build_encounters(policy, scenes):
                     "scene_class": scene.class_id,
                     "npc": contact,
                     "turn_in_npc": contact,
-                    "prerequisite_id": None,
+                    "prerequisite_id": parent_id,
+                    **({"access": {"professions": row["professions"]}} if "professions" in row else {}),
                     "experience": row["experience"],
                     "silver": row["silver"],
                     "action": {
@@ -201,12 +220,13 @@ def build_trials(policy, scenes, prior_missions):
     return missions, {room.class_id: actors}, targets
 
 
-def trial_points(room, count):
+def trial_points(room, count, *, reusable=()):
     """Find separate, reachable positions for the authored trial opponents.
 
     Args:
         room: Mounted combat room with a ground profile.
         count: Required number of distinct positions.
+        reusable: Actor IDs from other trials in an already isolated room.
 
     Returns:
         An iterator over the checked positions around the entry.
@@ -215,7 +235,7 @@ def trial_points(room, count):
         ValueError: The fixed offsets cannot fit all opponents.
     """
     x, y, z = room.spawn
-    occupied = [room.spawn, *(npc.position for npc in room.npcs)]
+    occupied = [room.spawn, *(npc.position for npc in room.npcs if npc.server_id not in reusable)]
     points = []
     for distance in (2.5, 3.5, 4.5):
         for dx, dz in ((distance, 0), (0, distance), (-distance, 0), (0, -distance)):
@@ -286,8 +306,11 @@ def build_clear_trials(policy, scenes, prior_missions):
             for entry in exits:
                 contact_point(source, entry, giver, CONTACT_RADIUS)
             contacts[key] = (source, giver)
+            reusable = {target for copy in resident for target in copy.defeat_targets} if room.personal_copy else ()
             positions[key] = tuple(
-                trial_points(room, max(len(row["opponents"]) for row in entries if row["room"] == key))
+                trial_points(
+                    room, max(len(row["opponents"]) for row in entries if row["room"] == key), reusable=reusable
+                )
             )
 
         for mid in TopologicalSorter(graph).static_order():
@@ -326,6 +349,9 @@ def build_clear_trials(policy, scenes, prior_missions):
                 if len(prior) > 1
                 else {"prerequisite_id": prior[0] if prior else None}
             )
+            professions = row.get("professions", list(scene.start_professions))
+            if "professions" in row:
+                admission["access"] = {"professions": professions}
             missions.append(
                 {
                     "mission_id": mid,
@@ -337,7 +363,7 @@ def build_clear_trials(policy, scenes, prior_missions):
                         "copy_scene": {
                             "scene_class": key,
                             "min_level": 1,
-                            "professions": list(scene.start_professions),
+                            "professions": professions,
                             "excluded_missions": [],
                             "defeat_targets": ids,
                         }
@@ -390,7 +416,7 @@ def attach_defeats(config, policy, output, combat_output, trials=None, *, clears
     base = parse_missions(options["quest"])
     scenes = {scene.class_id: scene for scene in (primary, *options["extra_scenes"])}
     if clears is None:
-        rows, actors, targets, bindings = build_encounters(policy, scenes)
+        rows, actors, targets, bindings = build_encounters(policy, scenes, base)
     else:
         rows, actors, targets = build_clear_trials(clears, scenes, base)
         bindings = []

@@ -1,0 +1,550 @@
+# Independently authored battles checked against the mounted v7 world.
+actor_base = 53600000
+slots_per_trial = 2
+mission_count = 39
+
+[[arenas]]
+room = 188
+contact = 2005657
+
+[[arenas]]
+room = 394
+contact = 2005662
+
+[[trials]]
+id = 142
+room = 188
+opponents = [6006]
+opponent_hp = 16
+experience = 6
+silver = 9
+evidence_copy = 162
+evidence_target = 9100
+evidence_admission = [143]
+semantic = "Win the assigned practice bout after filing the route report, then return to the instructor."
+professions = [12]
+predecessors = [141]
+catalog_level = 9
+
+[[trials]]
+id = 190
+room = 188
+opponents = [6006]
+opponent_hp = 16
+experience = 6
+silver = 9
+evidence_copy = 161
+evidence_target = 9100
+evidence_admission = [189]
+semantic = "Win the assigned practice bout after filing the route report, then return to the instructor."
+professions = [14]
+predecessors = [188]
+catalog_level = 9
+
+[[trials]]
+id = 759
+room = 188
+opponents = [6292, 6289]
+opponent_hp = 20
+experience = 10
+silver = 16
+evidence_copy = 174
+evidence_target = 5771
+evidence_admission = [758]
+semantic = "Clear the assigned practice group and report whether the approach is safe."
+predecessors = [758]
+
+[[trials]]
+id = 762
+room = 188
+opponents = [6006, 6292]
+opponent_hp = 20
+experience = 10
+silver = 16
+evidence_copy = 176
+evidence_target = 5557
+evidence_admission = [797]
+semantic = "Clear the assigned practice group and report whether the approach is safe."
+predecessors = [797]
+
+[[trials]]
+id = 787
+room = 188
+opponents = [6292]
+opponent_hp = 24
+experience = 8
+silver = 13
+evidence_copy = 180
+evidence_target = 5772
+evidence_admission = [786]
+semantic = "Finish a private patrol rehearsal and report the result to the local station."
+predecessors = [786]
+
+[[trials]]
+id = 964
+room = 188
+opponents = [6289]
+opponent_hp = 24
+experience = 8
+silver = 13
+evidence_copy = 12
+evidence_target = 5853
+evidence_admission = [963]
+semantic = "Finish a private patrol rehearsal and report the result to the local station."
+predecessors = [963]
+
+[[trials]]
+id = 1806
+room = 188
+opponents = [6006, 6292]
+opponent_hp = 20
+experience = 10
+silver = 16
+evidence_copy = 150
+evidence_target = 6213
+evidence_admission = [1805]
+semantic = "Clear the assigned practice group and report whether the approach is safe."
+predecessors = [1805]
+
+[[trials]]
+id = 1827
+room = 188
+opponents = [6292, 6289]
+opponent_hp = 20
+experience = 10
+silver = 16
+evidence_copy = 152
+evidence_target = 6216
+evidence_admission = [1826]
+semantic = "Clear the assigned practice group and report whether the approach is safe."
+predecessors = [1826]
+
+[[trials]]
+id = 1831
+room = 188
+opponents = [6292]
+opponent_hp = 24
+experience = 8
+silver = 13
+evidence_copy = 153
+evidence_target = 6215
+evidence_admission = [1830]
+semantic = "Finish a private patrol rehearsal and report the result to the local station."
+predecessors = [1830]
+
+[[trials]]
+id = 1855
+room = 188
+opponents = [6292]
+opponent_hp = 24
+experience = 8
+silver = 13
+evidence_copy = 155
+evidence_target = 6218
+evidence_admission = [1854]
+semantic = "Finish a private patrol rehearsal and report the result to the local station."
+predecessors = [1852]
+
+[[trials]]
+id = 1858
+room = 188
+opponents = [6006]
+opponent_hp = 24
+experience = 8
+silver = 13
+evidence_copy = 156
+evidence_target = 6218
+evidence_admission = [1857]
+semantic = "Finish a private patrol rehearsal and report the result to the local station."
+predecessors = [1856]
+
+[[trials]]
+id = 1866
+room = 188
+opponents = [6006, 6292]
+opponent_hp = 20
+experience = 10
+silver = 16
+evidence_copy = 157
+evidence_target = 6219
+evidence_admission = [1865]
+semantic = "Clear the assigned practice group and report whether the approach is safe."
+predecessors = [1864]
+
+[[trials]]
+id = 2002
+room = 188
+opponents = [6006]
+opponent_hp = 16
+experience = 6
+silver = 9
+evidence_copy = 162
+evidence_target = 9100
+evidence_admission = [2003]
+semantic = "Win the assigned practice bout after filing the route report, then return to the instructor."
+professions = [4]
+predecessors = [2001]
+catalog_level = 9
+
+[[trials]]
+id = 2006
+room = 188
+opponents = [6006]
+opponent_hp = 16
+experience = 6
+silver = 9
+evidence_copy = 162
+evidence_target = 9100
+evidence_admission = [2007]
+semantic = "Win the assigned practice bout after filing the route report, then return to the instructor."
+professions = [5]
+predecessors = [2005]
+catalog_level = 9
+
+[[trials]]
+id = 2010
+room = 188
+opponents = [6006]
+opponent_hp = 16
+experience = 6
+silver = 9
+evidence_copy = 160
+evidence_target = 9100
+evidence_admission = [2011]
+semantic = "Win the assigned practice bout after filing the route report, then return to the instructor."
+professions = [2]
+predecessors = [2009]
+catalog_level = 9
+
+[[trials]]
+id = 2014
+room = 188
+opponents = [6006]
+opponent_hp = 16
+experience = 6
+silver = 9
+evidence_copy = 160
+evidence_target = 9100
+evidence_admission = [2015]
+semantic = "Win the assigned practice bout after filing the route report, then return to the instructor."
+professions = [3]
+predecessors = [2013]
+catalog_level = 9
+
+[[trials]]
+id = 2018
+room = 188
+opponents = [6006]
+opponent_hp = 16
+experience = 6
+silver = 9
+evidence_copy = 161
+evidence_target = 9100
+evidence_admission = [2019]
+semantic = "Win the assigned practice bout after filing the route report, then return to the instructor."
+professions = [0]
+predecessors = [2017]
+catalog_level = 9
+
+[[trials]]
+id = 2053
+room = 188
+opponents = [6003]
+opponent_hp = 16
+experience = 6
+silver = 9
+evidence_copy = 161
+evidence_target = 9100
+evidence_admission = [2054]
+semantic = "Win the assigned practice bout after filing the route report, then return to the instructor."
+professions = [1]
+predecessors = [2052]
+catalog_level = 9
+
+[[trials]]
+id = 2219
+room = 188
+opponents = [6292, 6289]
+opponent_hp = 28
+experience = 10
+silver = 16
+evidence_copy = 229
+evidence_target = 9113
+evidence_admission = [2218]
+semantic = "Clear the assigned practice group and report whether the approach is safe."
+predecessors = [2218]
+catalog_level = 89
+
+[[trials]]
+id = 2226
+room = 188
+opponents = [6006, 6292]
+opponent_hp = 20
+experience = 10
+silver = 16
+evidence_copy = 230
+evidence_target = 9112
+evidence_admission = [2225]
+semantic = "Clear the assigned practice group and report whether the approach is safe."
+predecessors = [2225]
+catalog_level = 89
+
+[[trials]]
+id = 2369
+room = 188
+opponents = [6003, 6006]
+opponent_hp = 28
+experience = 10
+silver = 16
+evidence_copy = 287
+evidence_target = 8497
+evidence_admission = [2368]
+semantic = "Clear the assigned practice group and report whether the approach is safe."
+predecessors = [2368]
+catalog_level = 85
+
+[[trials]]
+id = 2503
+room = 188
+opponents = [6292]
+opponent_hp = 24
+experience = 8
+silver = 13
+evidence_copy = 417
+evidence_target = 6732
+evidence_admission = [2502]
+semantic = "Finish a private patrol rehearsal and report the result to the local station."
+predecessors = [2502]
+catalog_level = 79
+
+[[trials]]
+id = 2761
+room = 394
+opponents = [6003]
+opponent_hp = 24
+experience = 8
+silver = 13
+evidence_copy = 1259
+evidence_target = 8055
+evidence_admission = []
+semantic = "Finish a private patrol rehearsal and report the result to the local station."
+catalog_level = 38
+
+[[trials]]
+id = 2765
+room = 188
+opponents = [6003, 6006]
+opponent_hp = 28
+experience = 10
+silver = 16
+evidence_copy = 1261
+evidence_target = 8059
+evidence_admission = [2764]
+semantic = "Clear the assigned practice group and report whether the approach is safe."
+predecessors = [2764]
+
+[[trials]]
+id = 2779
+room = 188
+opponents = [6292]
+opponent_hp = 24
+experience = 8
+silver = 13
+evidence_copy = 246
+evidence_target = 8034
+evidence_admission = [2778]
+semantic = "Finish a private patrol rehearsal and report the result to the local station."
+predecessors = [2777]
+
+[[trials]]
+id = 3113
+room = 188
+opponents = [6003]
+opponent_hp = 16
+experience = 6
+silver = 9
+evidence_copy = 161
+evidence_target = 9100
+evidence_admission = [3112]
+semantic = "Win the assigned practice bout after filing the route report, then return to the instructor."
+professions = [6]
+predecessors = [3111]
+catalog_level = 9
+
+[[trials]]
+id = 3116
+room = 188
+opponents = [6289]
+opponent_hp = 16
+experience = 6
+silver = 9
+evidence_copy = 162
+evidence_target = 9100
+evidence_admission = [3117]
+semantic = "Win the assigned practice bout after filing the route report, then return to the instructor."
+professions = [7]
+predecessors = [3115]
+catalog_level = 9
+
+[[trials]]
+id = 3120
+room = 188
+opponents = [6289]
+opponent_hp = 16
+experience = 6
+silver = 9
+evidence_copy = 160
+evidence_target = 9100
+evidence_admission = [3121]
+semantic = "Win the assigned practice bout after filing the route report, then return to the instructor."
+professions = [8]
+predecessors = [3119]
+catalog_level = 9
+
+[[trials]]
+id = 3233
+room = 188
+opponents = [6003, 6006]
+opponent_hp = 28
+experience = 10
+silver = 16
+evidence_copy = 327
+evidence_target = 6408
+evidence_admission = [3232]
+semantic = "Clear the assigned practice group and report whether the approach is safe."
+predecessors = [3232]
+catalog_level = 100
+
+[[trials]]
+id = 3346
+room = 188
+opponents = [6006]
+opponent_hp = 24
+experience = 8
+silver = 13
+evidence_copy = 382
+evidence_target = 6579
+evidence_admission = [3343]
+semantic = "Finish a private patrol rehearsal and report the result to the local station."
+predecessors = [3338]
+catalog_level = 185
+
+[[trials]]
+id = 3347
+room = 188
+opponents = [6292, 6289]
+opponent_hp = 28
+experience = 10
+silver = 16
+evidence_copy = 382
+evidence_target = 6579
+evidence_admission = [3344]
+semantic = "Clear the assigned practice group and report whether the approach is safe."
+predecessors = [3341]
+catalog_level = 185
+
+[[trials]]
+id = 3348
+room = 188
+opponents = [6289, 6003]
+opponent_hp = 20
+experience = 10
+silver = 16
+evidence_copy = 382
+evidence_target = 6579
+evidence_admission = [3345]
+semantic = "Clear the assigned practice group and report whether the approach is safe."
+predecessors = [3342]
+catalog_level = 185
+
+[[trials]]
+id = 5011
+room = 188
+opponents = [6292]
+opponent_hp = 24
+experience = 8
+silver = 13
+evidence_copy = 167
+evidence_target = 6246
+evidence_admission = [5010]
+semantic = "Finish a private patrol rehearsal and report the result to the local station."
+predecessors = [5009]
+
+[[trials]]
+id = 5027
+room = 188
+opponents = [6292, 6289]
+opponent_hp = 28
+experience = 10
+silver = 16
+evidence_copy = 196
+evidence_target = 6248
+evidence_admission = [5026]
+semantic = "Clear the assigned practice group and report whether the approach is safe."
+predecessors = [5025]
+
+[[trials]]
+id = 5029
+room = 188
+opponents = [6003]
+opponent_hp = 24
+experience = 8
+silver = 13
+evidence_copy = 197
+evidence_target = 6249
+evidence_admission = [5028]
+semantic = "Finish a private patrol rehearsal and report the result to the local station."
+predecessors = [5028]
+
+[[trials]]
+id = 5577
+room = 188
+opponents = [6003, 6006]
+opponent_hp = 20
+experience = 10
+silver = 16
+evidence_copy = 380
+evidence_target = 3548
+evidence_admission = [5576]
+semantic = "Clear the assigned practice group and report whether the approach is safe."
+predecessors = [5576]
+catalog_level = 79
+
+[[trials]]
+id = 7340
+room = 188
+opponents = [6289, 6003]
+opponent_hp = 28
+experience = 10
+silver = 16
+evidence_copy = 192
+evidence_target = 6308
+evidence_admission = [7338]
+semantic = "Clear the assigned practice group and report whether the approach is safe."
+predecessors = [7338]
+
+[[trials]]
+id = 7354
+room = 394
+opponents = [6006]
+opponent_hp = 24
+experience = 8
+silver = 13
+evidence_copy = 194
+evidence_target = 6311
+evidence_admission = [7353]
+semantic = "Finish a private patrol rehearsal and report the result to the local station."
+predecessors = [7353]
+
+[[trials]]
+id = 7357
+room = 188
+opponents = [6003]
+opponent_hp = 24
+experience = 8
+silver = 13
+evidence_copy = 195
+evidence_target = 6313
+evidence_admission = [7356]
+semantic = "Finish a private patrol rehearsal and report the result to the local station."
+predecessors = [7356]

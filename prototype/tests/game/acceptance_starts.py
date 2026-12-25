@@ -1465,7 +1465,8 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
         client.send(LEAVE_COPY_SCENE)
         for _ in range(2):
             assert wait_for(client, MISSION_STATE) == {1: mission.mission_id, 2: 0, 3: 3}, state
-        point = copy_assignment(client, state, source, copy.return_position)
+        return_position = game.copy_leave_positions.get(destination.class_id, destination.exit_position) or source.spawn
+        point = copy_assignment(client, state, source, return_position)
         with web.transaction() as database:
             assert mission_store.mission_stage(database, role, mission.mission_id) == mission_store.ACCEPTED
         if mission.npc is not None:
@@ -1527,7 +1528,8 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             assert wait_for(client, 12550) == {1: mission.mission_id, 2: 0}, state
             return copy.return_position, deadline
         assert wait_for(client, MISSION_STATE) == {1: mission.mission_id, 2: 0, 3: 2}, state
-        return copy_assignment(client, state, source, copy.return_position), None
+        return_position = copy.return_position or game.copy_leave_positions.get(destination.class_id, source.spawn)
+        return copy_assignment(client, state, source, return_position), None
 
     def script_heartbeat(client):
         """Drain expected story and scene updates before confirming the saved phase."""

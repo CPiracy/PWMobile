@@ -11698,6 +11698,7 @@ class GameHandler(BaseRequestHandler):
                 commit=True,
                 contact_scene=self.scene,
                 choice_selection=quest.choice[index],
+                choice_option=index,
                 choice_position=self.position,
             )
         except storage_errors.Error as error:
@@ -11711,6 +11712,7 @@ class GameHandler(BaseRequestHandler):
             role_id=self.role_id,
             mission_id=quest.mission_id,
             successor_id=quest.choice[index],
+            selected_option=index,
         )
         self.publish_mission_turn_in(quest, result)
 
@@ -20678,6 +20680,7 @@ class GlobalGameServer(ThreadingTCPServer):
         database=None,
         contact_scene=None,
         choice_selection=None,
+        choice_option=None,
         choice_position=None,
         reading_handler=None,
         return_handler=None,
@@ -20703,6 +20706,7 @@ class GlobalGameServer(ThreadingTCPServer):
             database: Optional existing write transaction for a checked movement, mount transition or defeat.
             contact_scene: Acknowledged live scene for a checked contact or transfer.
             choice_selection: Explicit successor selected for a branch-choice mission.
+            choice_option: Native option index, required when successors are shared.
             choice_position: Live position used to recheck the selected branch contact.
             reading_handler: Authenticated connection submitting an explicit personal mission commit.
             return_handler: Live connection confirming its assignment after a copy return.
@@ -20815,7 +20819,15 @@ class GlobalGameServer(ThreadingTCPServer):
                     database, role, quest, contact_scene, choice_position, choice_selection
                 ):
                     return None
-            elif choice_selection is not None:
+                if choice_option is None and quest.choice[0] != quest.choice[1]:
+                    choice_option = quest.choice.index(choice_selection)
+                if (
+                    type(choice_option) is not int
+                    or choice_option not in (0, 1)
+                    or quest.choice[choice_option] != choice_selection
+                ):
+                    return None
+            elif choice_selection is not None or choice_option is not None:
                 return None
             if (
                 quest.turn_in_on_public_move
@@ -21129,7 +21141,10 @@ class GlobalGameServer(ThreadingTCPServer):
                     database.rollback()
                     return None
             if choice_selection is not None:
-                if not mission_store.choose_successor(database, role_id, quest.mission_id, choice_selection):
+                if not mission_store.choose_successor(
+                    database, role_id, quest.mission_id, choice_selection,
+                    option=choice_option, deltas=quest.choice_deltas[choice_option],
+                ):
                     return None
             elif not quest.advance(database, role_id, previous_stage, TURNED_IN):
                 if slots:

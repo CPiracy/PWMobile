@@ -7,7 +7,7 @@ from time import time
 
 from pwm.config.mission_access import MissionAccess
 from pwm.config.mission_trade_cycle import TradePrerequisite
-from pwm.config.quests import ItemOperationTarget
+from pwm.config.quests import ChoiceBranches, ItemOperationTarget
 from pwm.db import mission_periods
 from pwm.db import missions as mission_store
 from pwm.db import refinement as refinement_store
@@ -663,6 +663,7 @@ class MissionProfile:
     area_prerequisite: AreaPrerequisite | None = None
     choice: tuple[int, int] | None = None
     choice_prerequisite: int | None = None
+    choice_deltas: tuple[tuple[int, ...], tuple[int, ...]] = ((), ())
     refine_gear: MissionRefineGear | None = None
     refinement_prerequisite: MissionRefinementPrerequisite | None = None
     profession_items: dict[str, int] = field(default_factory=dict, hash=False)
@@ -2216,6 +2217,7 @@ def parse_mission(profile, previous_mission_id):
     destination_on_arrival = None
     arrival_entry = None
     choice = None
+    choice_deltas = ((), ())
     if arrival_objective:
         destination_on_arrival = action["arrival_scene"]
         if "entry_area" in action:
@@ -2392,13 +2394,9 @@ def parse_mission(profile, previous_mission_id):
                 raise ValueError("A speaking waypoint requires an automatic prerequisite and a valid area")
             visit_before_speech = parse_area(visit["position"], visit["radius"])
     elif action.keys() == {"choose_branch"}:
-        values = action["choose_branch"]
+        branches = ChoiceBranches.model_validate(action["choose_branch"])
         if (
-            not isinstance(values, dict)
-            or values.keys() != {"left_mission_id", "right_mission_id"}
-            or any(type(value) is not int or not 1 <= value <= MAX_MISSION_ID for value in values.values())
-            or len(set(values.values())) != 2
-            or mission_id in values.values()
+            mission_id in branches.successors
             or npc is None
             or npc != turn_in_npc
             or npc.scene_class != scene_class
@@ -2407,8 +2405,9 @@ def parse_mission(profile, previous_mission_id):
             or turn_in_on_interaction
             or "pickup_prerequisite" in profile
         ):
-            raise ValueError("A local branch choice requires two distinct successors and one manual NPC contact")
-        choice = values["left_mission_id"], values["right_mission_id"]
+            raise ValueError("A local branch choice requires configured successors and one manual NPC contact")
+        choice = branches.successors
+        choice_deltas = tuple(branches.left_deltas or ()), tuple(branches.right_deltas or ())
     elif action.keys() == {"refine_gear"}:
         values = action["refine_gear"]
         if (
@@ -2854,6 +2853,7 @@ def parse_mission(profile, previous_mission_id):
         area_prerequisite=area_prerequisite,
         choice=choice,
         choice_prerequisite=choice_prerequisite,
+        choice_deltas=choice_deltas,
         silver=silver,
         skill_soul=skill_soul,
         loot=loot,

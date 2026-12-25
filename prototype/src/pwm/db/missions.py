@@ -32,6 +32,8 @@ class Progress(Base):
     arrival_scene: Mapped[int | None]
     arrival_origin: Mapped[str | None]
     selected_successor: Mapped[int | None] = mapped_column(CheckConstraint("selected_successor BETWEEN 1 AND 8191"))
+    selected_option: Mapped[int | None] = mapped_column(CheckConstraint("selected_option BETWEEN 0 AND 1"))
+    selected_deltas: Mapped[str | None]
     reward_item_guid: Mapped[int | None] = mapped_column(CheckConstraint("reward_item_guid > 0"))
     refined_item_guid: Mapped[int | None] = mapped_column(CheckConstraint("refined_item_guid > 0"))
     verified_refinement_rank: Mapped[int | None] = mapped_column(CheckConstraint("verified_refinement_rank > 0"))
@@ -104,7 +106,7 @@ def initialize_missions(database):
         add_column(database, Progress.arrival_origin)
     if "selected_successor" not in columns:
         add_column(database, Progress.selected_successor)
-    for name in ("reward_item_guid", "refined_item_guid", "verified_refinement_rank"):
+    for name in ("reward_item_guid", "refined_item_guid", "verified_refinement_rank", "selected_option", "selected_deltas"):
         if name not in columns:
             add_column(database, getattr(Progress, name))
 
@@ -290,10 +292,32 @@ def selected_successor(database, role_id, mission_id):
     return _read(database, Progress.selected_successor, _key(role_id, mission_id))
 
 
-def choose_successor(database, role_id, mission_id, successor_id):
-    """Record the first branch selection and turn-in in one conditional transition."""
+def selected_choice_outcome(database, role_id, mission_id):
+    """Read the committed option and its authored deltas, if recorded by this profile."""
+    cols = Progress.selected_option, Progress.selected_deltas
+    row = execute(database, select(*cols).where(_key(role_id, mission_id))).fetchone()
+    return (row[0], tuple(json.loads(row[1]))) if row is not None and row[0] is not None else None
+
+
+def choose_successor(database, role_id, mission_id, successor_id, *, option=None, deltas=()):
+    """Record the first answer, its effect and turn-in in one conditional transition.
+
+    Args:
+        database: Transaction containing the accepted mission and all rewards.
+        role_id: Character submitting the choice.
+        mission_id: Mission being turned in.
+        successor_id: Configured mission selected by the answer.
+        option: Zero-based answer index, or None for a legacy caller.
+        deltas: Authored choice effects already validated by the profile loader.
+
+    Returns:
+        Whether the active mission advanced with this choice.
+    """
     statement = update(Progress.__table__).where(_active(role_id, mission_id), Progress.selected_successor.is_(None))
-    return execute(database, statement.values(stage=TURNED_IN, selected_successor=successor_id)).rowcount == 1
+    values = {"stage": TURNED_IN, "selected_successor": successor_id}
+    if option is not None:
+        values.update(selected_option=option, selected_deltas=json.dumps(deltas, separators=(",", ":")))
+    return execute(database, statement.values(**values)).rowcount == 1
 
 
 def record_dialogue_visit(database, role_id, mission_id, visit_key):

@@ -204,7 +204,7 @@ def offer_action(goal, offer=None):
             or offer.model_fields_set - {"choose_branch", "correct_contact_height"}
         ):
             raise ValueError("A branch choice requires exactly two explicit successors")
-        return {"choose_branch": offer.choose_branch.model_dump()}
+        return {"choose_branch": offer.choose_branch.model_dump(exclude_defaults=True)}
     if offer and offer.refine_gear:
         if (
             goal.kind != "refine_gear"

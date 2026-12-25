@@ -123,6 +123,7 @@ class SceneProfile(Model):
     wedding_scene_class: int | NullMarker | None = None
     wedding_booking_guest_id: int | NullMarker | None = None
     mission_portal: scenes.Portal | list[scenes.Portal] | NullMarker | None = None
+    feitian_routes: list[scenes.FeitianRoute] | None = None
     home_function_upgrade: scenes.Upgrade | NullMarker | None = None
     home_stats: scenes.HomeStats | NullMarker | None = None
     home_furniture_id: int | NullMarker | None = None

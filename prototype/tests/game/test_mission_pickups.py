@@ -3,6 +3,7 @@
 import sqlite3
 import struct
 import unittest
+from contextlib import closing
 from copy import deepcopy
 from dataclasses import replace
 
@@ -262,14 +263,14 @@ class MissionPickupTest(unittest.TestCase):
                 self.assertEqual(self.state(game, role), (ACCEPTED, {298}))
                 self.send_pickup(client, 0, ACCEPTED)
                 now[0] += 1
-                with sqlite3.connect(self.database) as database:
+                with closing(sqlite3.connect(self.database)) as database, database:
                     database.execute(
                         "CREATE TRIGGER reject_pickup BEFORE INSERT ON global_mission_pickups "
                         "BEGIN SELECT RAISE(ABORT, 'pickup rejected'); END"
                     )
                 self.send_pickup(client, 0, COMPLETED)
                 self.assertEqual(self.state(game, role), (ACCEPTED, {298}))
-                with sqlite3.connect(self.database) as database:
+                with closing(sqlite3.connect(self.database)) as database, database:
                     database.execute("DROP TRIGGER reject_pickup")
                 self.send_pickup(client, 0, COMPLETED)
                 self.assertEqual(self.state(game, role), (ACCEPTED, {298}))

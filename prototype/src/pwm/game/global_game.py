@@ -11748,6 +11748,8 @@ class GameHandler(BaseRequestHandler):
 
     def begin_observations(self):
         """Start the next eligible observation after a validated public walk."""
+        if self.observation_attempts:
+            return
         scene, point = self.scene, self.position
         nearby = [
             (quest, index, area)

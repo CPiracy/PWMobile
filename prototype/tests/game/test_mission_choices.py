@@ -103,6 +103,57 @@ class MissionChoiceTest(unittest.TestCase):
         client.send(13032, position(point))
         self.barrier(client)
 
+    def test_choice_adds_a_contact_without_replacing_the_ordinary_mission_route(self):
+        """Keep the old path playable and deliver a chosen successor at the menu contact."""
+        quests = profiles()
+        for child in quests[2:]:
+            old_contact = quests[0]["npc"]
+            child.update(npc=old_contact, turn_in_npc=old_contact, prerequisite_id=PRIOR, choice_alternative=True)
+
+        def finish(client, mission, actor):
+            """Report a speaking objective and claim its reward at the same actor."""
+            client.send(10254, integer(1, mission) + integer(3, 3) + integer(4, actor))
+            self.assertEqual(self.reply(client, 11827), {1: mission, 2: 0, 3: COMPLETED})
+            client.send(12895, integer(1, mission))
+            self.assertEqual(self.reply(client, 12550), {1: mission, 2: 1})
+
+        with self.serve(flat_scene(), quest=quests, starting_stats=fixture.LAB_STARTING_STATS) as (web, game):
+            for using_choice in (False, True):
+                with self.subTest(using_choice=using_choice):
+                    with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                        self.take(client, 10003)
+                        role = self.create(client, "MenuContact" if using_choice else "OldContact")
+                        self.assignment(client, role, CITY)
+                        client.send(11257, integer(1, PRIOR))
+                        self.assert_mission_entry(self.reply(client, 10482)[1], PRIOR, ACCEPTED)
+                        client.send(12895, integer(1, PRIOR))
+                        self.assertEqual(self.reply(client, 12550), {1: PRIOR, 2: 1})
+                        if using_choice:
+                            self.move(client, RECIPIENT)
+                            client.send(11257, integer(1, CHOICE))
+                            self.assert_mission_entry(self.reply(client, 10482)[1], CHOICE, ACCEPTED)
+                            self.choose(client, 1)
+                            self.reply(client, 11827)
+                            self.assert_mission_entry(self.reply(client, 10482)[1], RIGHT, ACCEPTED)
+                            self.assertEqual(self.reply(client, 12550), {1: CHOICE, 2: 1})
+                            self.move(client, SPAWN)
+                            client.send(11257, integer(1, LEFT))
+                            self.assertEqual(self.reply(client, 10482), {2: 0})
+                            client.send(10254, integer(1, RIGHT) + integer(3, 3) + integer(4, 6002))
+                            self.barrier(client)
+                            self.assertEqual(self.state(game, role), ([TURNED_IN, None, ACCEPTED], RIGHT, 11))
+                            self.move(client, RECIPIENT)
+                            finish(client, RIGHT, 6003)
+                            self.assertEqual(self.state(game, role), ([TURNED_IN, None, TURNED_IN], RIGHT, 13))
+                        else:
+                            client.send(11257, integer(1, LEFT))
+                            self.assert_mission_entry(self.reply(client, 10482)[1], LEFT, ACCEPTED)
+                            finish(client, LEFT, 6002)
+                            self.move(client, RECIPIENT)
+                            client.send(11257, integer(1, CHOICE))
+                            self.assertEqual(self.reply(client, 10482), {2: 0})
+                            self.assertEqual(self.state(game, role), ([None, TURNED_IN, None], None, 2))
+
     def test_choice_effect_survives_a_shared_successor_and_reconnect(self):
         """Store the chosen option even when both answers open the same quest."""
         quests = profiles()[:-1]

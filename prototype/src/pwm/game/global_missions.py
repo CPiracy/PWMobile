@@ -8,6 +8,7 @@ from time import time
 from pwm.config.mission_access import MissionAccess
 from pwm.config.mission_trade_cycle import TradePrerequisite
 from pwm.config.quests import ChoiceBranches, ItemOperationTarget
+from pwm.db import airbus as airbus_store
 from pwm.db import mission_periods
 from pwm.db import missions as mission_store
 from pwm.db import refinement as refinement_store
@@ -663,6 +664,7 @@ class MissionProfile:
     area_prerequisite: AreaPrerequisite | None = None
     choice: tuple[int, int] | None = None
     choice_prerequisite: int | None = None
+    choice_alternative: bool = False
     choice_deltas: tuple[tuple[int, ...], tuple[int, ...]] = ((), ())
     refine_gear: MissionRefineGear | None = None
     refinement_prerequisite: MissionRefinementPrerequisite | None = None
@@ -678,6 +680,7 @@ class MissionProfile:
     temporary_report: bool = False
     wait_for_world_reset: bool = False
     trade_prerequisite: TradePrerequisite | None = None
+    airbus_prerequisite: int | None = None
 
     @property
     def arrival_contact(self):
@@ -774,6 +777,8 @@ class MissionProfile:
         from the recurring family's journal after a profile switch.
         A successor already started before its choice was configured keeps
         that admission while there is no recorded choice for its parent.
+        A choice alternative also retains its ordinary predecessor and contact
+        until the player starts the declaring choice.
 
         Args:
             database: Connection holding the current mission state.
@@ -786,6 +791,10 @@ class MissionProfile:
         if (trade := self.trade_prerequisite) is not None and not (
             mission_is_turned_in(database, role_id, trade.mission_id)
             or mission_periods.has_paid_step(database, role_id, trade.family_id, trade.mission_id)
+        ):
+            return False
+        if self.airbus_prerequisite is not None and not airbus_store.arrived(
+            database, role_id, self.airbus_prerequisite, self.scene_class
         ):
             return False
         if self.refinement_prerequisite is not None and not self.refinement_prerequisite.met(
@@ -805,9 +814,14 @@ class MissionProfile:
             return False
         if self.choice_prerequisite is not None:
             selected = mission_store.selected_successor(database, role_id, self.choice_prerequisite)
-            if selected is None and mission_stage(database, role_id, self.mission_id) is not None:
+            if self.choice_alternative:
+                if selected is not None:
+                    return selected == self.mission_id
+                if mission_stage(database, role_id, self.choice_prerequisite) is not None:
+                    return False
+            elif selected is None and mission_stage(database, role_id, self.mission_id) is not None:
                 return True
-            if selected != self.mission_id:
+            elif selected != self.mission_id:
                 return False
         return not prerequisites or any(mission_is_turned_in(database, role_id, key) for key in prerequisites)
 
@@ -844,7 +858,9 @@ class MissionProfile:
         definition = self.area_definition()
         return all(recorded.get(index) == definition for index in range(len(prerequisite.areas)))
 
-    def accept(self, database, role_id, *, now=None, automatic_parent=None, confirmed_item_entry=False):
+    def accept(
+        self, database, role_id, *, now=None, automatic_parent=None, confirmed_item_entry=False, require_record=False
+    ):
         """Start an eligible mission and record its optional countdown.
 
         Args:
@@ -853,9 +869,13 @@ class MissionProfile:
             now: Start time in seconds, defaulting to the current time.
             automatic_parent: Turned-in mission opening an automatic follow-up or an opted-in reading recovery.
             confirmed_item_entry: The explicit NPC entry is issuing its items in this transaction.
+            require_record: Roll back the enclosing action if eligible progress could not be stored.
 
         Returns:
             True if a new mission record was created.
+
+        Raises:
+            IntegrityError: A required new mission record was not stored.
         """
         if self.item_operation is not None and self.item_operation.has_entry and not confirmed_item_entry:
             return False
@@ -876,7 +896,10 @@ class MissionProfile:
             deadline = (
                 next_world_reset(accepted_at) if self.wait_for_world_reset else accepted_at + self.countdown_seconds
             )
-        return mission_store.accept(database, role_id, self.mission_id, stage, deadline)
+        accepted = mission_store.accept(database, role_id, self.mission_id, stage, deadline)
+        if require_record and not accepted and mission_stage(database, role_id, self.mission_id) is None:
+            raise IntegrityError(f"Could not record acceptance for mission {self.mission_id}")
+        return accepted
 
     @property
     def timed_objective(self):
@@ -1419,7 +1442,9 @@ def parse_missions(profile):
         raise ValueError("An unlocked function must have one mission prerequisite")
     transfer_branches, local_ids = set(), set()
     for mission in missions.values():
-        if mission.access is not None and (mission.start_professions or mission.choice_prerequisite is not None):
+        if mission.access is not None and (
+            mission.start_professions or (mission.choice_prerequisite is not None and not mission.choice_alternative)
+        ):
             raise ValueError("Mission access is not supported on starting or automatic choice missions")
         if target := mission.refine_gear:
             if target.require_inputs and mission.start_professions:
@@ -1503,15 +1528,20 @@ def parse_missions(profile):
                 if (
                     successor is None
                     or successor.choice_prerequisite != mission.mission_id
-                    or successor.prerequisites != (mission.mission_id,)
-                    or successor.npc is not None
-                    or successor.turn_in_npc != mission.turn_in_npc
                     or not successor.speak
                     or successor.abandonable
                     or successor.visit_before_speech is not None
                     or successor.pickup_prerequisite is not None
+                    or (
+                        not successor.choice_alternative
+                        and (
+                            successor.prerequisites != (mission.mission_id,)
+                            or successor.npc is not None
+                            or successor.turn_in_npc != mission.turn_in_npc
+                        )
+                    )
                 ):
-                    raise ValueError("A mission choice requires two exclusive automatic speaking successors at its NPC")
+                    raise ValueError("A mission choice requires exclusive speaking successors at its contact")
         if mission.choice_prerequisite is not None:
             parent = missions.get(mission.choice_prerequisite)
             if parent is None or parent.choice is None or mission.mission_id not in parent.choice:
@@ -1544,7 +1574,7 @@ def parse_missions(profile):
                 target is None
                 or mission.mission_id not in target.prerequisites
                 or target.client_accept is not None
-                or target.choice_prerequisite is not None
+                or (target.choice_prerequisite is not None and not target.choice_alternative)
                 or (target.item_operation is not None and target.item_operation.has_entry)
                 or target.transfers_on_accept
                 or target.area_prerequisite is not None
@@ -2052,6 +2082,7 @@ def parse_mission(profile, previous_mission_id):
         "prerequisite_id",
         "prerequisite_any_of",
         "trade_prerequisite",
+        "airbus_prerequisite",
         "excluded_missions",
         "auto_accept_next",
         "start_professions",
@@ -2075,6 +2106,7 @@ def parse_mission(profile, previous_mission_id):
         "area_prerequisite",
         "refinement_prerequisite",
         "choice_prerequisite",
+        "choice_alternative",
         "enter_scene_on_turn_in",
         "personal_level_report",
     }
@@ -2824,15 +2856,42 @@ def parse_mission(profile, previous_mission_id):
             raise ValueError("A refinement prerequisite requires one manual mission after its lesson")
         refinement_prerequisite = MissionRefinementPrerequisite(**value)
     choice_prerequisite = profile.get("choice_prerequisite")
+    choice_alternative = profile.get("choice_alternative", False)
+    if type(choice_alternative) is not bool or (
+        choice_alternative
+        and (
+            choice_prerequisite is None
+            or action != {"speak": True}
+            or npc is None
+            or npc.scene_class != scene_class
+            or npc.data_id is None
+            or turn_in_npc.scene_class != scene_class
+            or turn_in_npc.data_id is None
+            or choice_prerequisite in prerequisites
+        )
+    ):
+        raise ValueError("A choice alternative requires its ordinary local speaking route")
     if "choice_prerequisite" in profile and (
         type(choice_prerequisite) is not int
-        or prerequisites != (choice_prerequisite,)
+        or not 1 <= choice_prerequisite <= MAX_MISSION_ID
+        or (not choice_alternative and (prerequisites != (choice_prerequisite,) or npc is not None))
         or not speak
-        or npc is not None
         or client_accept is not None
         or can_abandon
     ):
-        raise ValueError("A selected successor requires one choice prerequisite and automatic delivery")
+        raise ValueError("A selected successor requires one valid choice and a speaking objective")
+    airbus_prerequisite = profile.get("airbus_prerequisite")
+    if "airbus_prerequisite" in profile and (
+        type(airbus_prerequisite) is not int
+        or not 0 <= airbus_prerequisite < 2**31
+        or action != {"speak": True}
+        or npc is None
+        or npc != turn_in_npc
+        or npc.scene_class != scene_class
+        or npc.data_id is None
+        or choice_prerequisite is not None
+    ):
+        raise ValueError("An AirBus prerequisite requires a local speaking report at the terminal scene")
     if type(experience) is not int or not 0 <= experience <= MAX_EXPERIENCE:
         raise ValueError("Invalid mission experience award")
     if type(silver) is not int or not 0 <= silver <= MAX_BALANCE:
@@ -2897,6 +2956,7 @@ def parse_mission(profile, previous_mission_id):
         area_prerequisite=area_prerequisite,
         choice=choice,
         choice_prerequisite=choice_prerequisite,
+        choice_alternative=choice_alternative,
         choice_deltas=choice_deltas,
         silver=silver,
         skill_soul=skill_soul,
@@ -2927,6 +2987,7 @@ def parse_mission(profile, previous_mission_id):
         profession_items=dict(profession_items),
         access=access,
         trade_prerequisite=trade,
+        airbus_prerequisite=airbus_prerequisite,
         read_message=read_message,
         recover_reading_after_turn_in=recover_reading_after_turn_in,
         observe_sequence=observe_sequence,

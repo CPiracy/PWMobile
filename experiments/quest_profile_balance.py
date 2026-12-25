@@ -137,7 +137,7 @@ def compare_profiles(previous, current):
 
 
 def profile_gates(missions):
-    """Project mounted positive and negative history conditions into the path planner."""
+    """Project mounted history conditions, using the ordinary path for optional choices."""
     gates, alternatives, conflicts = {}, {}, set()
     for key, mission in missions.items():
         minimum, jobs = mission_numeric_gate(mission)
@@ -150,7 +150,7 @@ def profile_gates(missions):
             required.add(mission.trade_prerequisite.mission_id)
         if mission.copy_scene is not None:
             excluded.update(mission.copy_scene.excluded_missions)
-        if mission.choice_prerequisite is not None:
+        if mission.choice_prerequisite is not None and not mission.choice_alternative:
             required.add(mission.choice_prerequisite)
             excluded.update(set(missions[mission.choice_prerequisite].choice or ()) - {key})
         gates[key] = MissionAccess(
@@ -183,6 +183,8 @@ def path_resources(path, profession, bag):
             action["pay_silver"] = mission.pay_silver
         if mission.refine_gear is not None:
             unpriced[key] = "refinement_requires_operation_evidence"
+        if mission.airbus_prerequisite is not None:
+            unpriced[key] = "airbus_requires_terminal_receipt"
         rules[key] = {"action": action}
         prices[key] = {
             "experience": mission.experience,

@@ -469,10 +469,12 @@ class Quest(Model):
     prerequisite_id: MissionId | NullMarker | None = None
     prerequisite_any_of: list[MissionId] | None = None
     trade_prerequisite: TradePrerequisite | None = None
+    airbus_prerequisite: Count | None = None
     access: dict[str, int | list[int]] | None = None
     excluded_missions: DistinctMissionIds | None = None
     auto_accept_next: MissionId | NullMarker | None = None
     choice_prerequisite: MissionId | None = None
+    choice_alternative: bool | None = None
     start_professions: list[Count] | None = None
     title_id: Id | NullMarker | None = None
     client_accept: ClientAccept | None = None

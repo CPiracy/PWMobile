@@ -49,6 +49,8 @@ def budget_choices(eligible):
     When two terminal alternatives have identical gates, completing the more
     valuable one preserves every downstream opportunity in the XP model. The
     other still belongs to the union of possible quests once either is reached.
+    A choice with ordinary routes reserves a separate option for skipping the
+    choice and keeping those routes available.
 
     Args:
         eligible: Profession-compatible mission and minimum level pairs by ID.
@@ -70,7 +72,9 @@ def budget_choices(eligible):
         if not mission.choice:
             continue
         options = tuple(dict.fromkeys(child for child in mission.choice if child in eligible))
-        if len(options) == 1:
+        if any(eligible[child][0].choice_alternative for child in options):
+            branches[key] = (None, *options)
+        elif len(options) == 1:
             selected[key] = options[0]
         elif len(options) == 2:
             left_id, right_id = options
@@ -93,6 +97,10 @@ def budget_choices(eligible):
 def settle_budget(eligible, chosen, branches, costs, profession, ceiling):
     """Apply positive quest conditions until another reachable choice is needed.
 
+    Until a group with ordinary routes has a decision, defer both the menu and
+    its ordinary successors. Each resulting history can then use one menu
+    answer or the ordinary routes without combining their rewards.
+
     Args:
         eligible: Profession-compatible mission and minimum level pairs by ID.
         chosen: Already selected branches keyed by the choice mission ID.
@@ -104,6 +112,7 @@ def settle_budget(eligible, chosen, branches, costs, profession, ceiling):
     Returns:
         The saturated budget and the first choice that could advance this state.
     """
+    optional_choices = {key for key, options in branches.items() if None in options}
     experience, stages = 0, {}
     while True:
         level = min(ceiling, level_for_budget(experience, costs)["level"])
@@ -112,16 +121,32 @@ def settle_budget(eligible, chosen, branches, costs, profession, ceiling):
         for key, (mission, minimum) in eligible.items():
             if key in stages or minimum > level:
                 continue
-            owner = mission.choice_prerequisite
-            if owner is not None and (owner not in stages or (owner in chosen and chosen[owner] != key)):
+            if key in optional_choices and key in chosen and chosen[key] is None:
                 continue
-            if mission.prerequisites and not any(parent in stages for parent in mission.prerequisites):
+            owner = mission.choice_prerequisite
+            selected_alternative = mission.choice_alternative and chosen.get(owner) is not None
+            ordinary_route = mission.choice_alternative and not selected_alternative
+            if (
+                owner is not None
+                and not ordinary_route
+                and (owner not in stages or (owner in chosen and chosen[owner] != key))
+            ):
+                continue
+            if (
+                not selected_alternative
+                and mission.prerequisites
+                and not any(parent in stages for parent in mission.prerequisites)
+            ):
                 continue
             if mission.trade_prerequisite is not None and mission.trade_prerequisite.mission_id not in stages:
                 continue
             if mission.access and set(mission.access.reasons(role, stages)) - {"excluded"}:
                 continue
-            if owner is None or owner in chosen:
+            optional_choice = key if key in optional_choices else owner
+            if optional_choice in optional_choices and optional_choice not in chosen:
+                if decision is None:
+                    decision = optional_choice
+            elif owner is None or owner in chosen or ordinary_route:
                 ready.append(key)
             elif owner in branches and decision is None:
                 decision = owner

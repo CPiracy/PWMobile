@@ -93,3 +93,32 @@ def test_current_ledger_counts_rotations_without_assuming_the_role_settled_them(
     assert report["missions"][0]["first_blocker"] == "recurring_attempt_unverified"
     assert report["missions"][0]["unverified_recurring_parents"] == [1]
     assert report["missions"][1]["unverified_recurring_parents"] == []
+
+
+def test_repair_forecast_reports_verified_source_level_separately():
+    """Keep author forecasts intact while finding their known ordinary level gates."""
+    catalog = {key: (False, {}, (3, 3)) for key in (1, 2, 3, 4, 100)}
+    reasons = {key: pending("speak", "unverified_dialogue", parents=(100,)) for key in (1, 2, 3, 4)}
+    package = SimpleNamespace(goals={}, pending=reasons)
+    inspection = {
+        "missions": [
+            {"mission_id": key, "possible_mode": "manual", "references": {"limit_id": key}}
+            for key in (1, 2, 3, 4)
+        ],
+    }
+
+    report = build_ledger(
+        catalog,
+        {100},
+        {1},
+        inspection,
+        package,
+        level_cap=4,
+        source_limits={1: (1, 4), 2: (2, 9), 3: (17, 1)},
+    )
+
+    group, = report["ranked_waves"]
+    assert group["ids"] == [1, 2, 3, 4]
+    assert group["source_level"] == {"at_or_below_cap": [1], "above_cap": [2], "unknown": [3, 4]}
+    assert report["source_level_review"] == {"cap": 4, "matched_limits": 2}
+    assert [row["source_minimum_level"] for row in report["missions"]] == [4, 9, None, None]

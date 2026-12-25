@@ -1,0 +1,17 @@
+actor_base = 54720000
+slots_per_mission = 4
+spawn_radius = 2.5
+spawn_spacing = 0.5
+opponent_level = 4
+opponent_hp = 25
+mission_count = 1
+
+[[encounters]]
+mission_id = 5200
+scene_class = 11
+contact = 2005657
+opponent = 4112
+count = 1
+experience = 5
+silver = 8
+anchor = [107.64, 299.48, 72.14]

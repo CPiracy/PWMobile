@@ -1,0 +1,4 @@
+[game.mentor]
+mentor_min_level = 4
+mentor_prerequisite = 338
+missions = [5200]

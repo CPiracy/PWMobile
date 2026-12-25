@@ -87,6 +87,39 @@ uv run --locked pwm --config local.toml --config game.toml --check-acceptance-pr
 The check covers starter routes, health and mana profiles, starting quests,
 inventory, dye materials, mount skins, and Riverside market access.
 
+## Local apprenticeship pilot
+
+The optional `[game.mentor]` configuration gives two local accounts a shared
+board. Each account authenticates as usual and uses an owned role. Read the
+board with `GET /characters/{id}/mentor` and send actions as JSON to the same
+path with POST. Each successful action returns the updated relationships and
+offers visible to that role.
+
+| Action | Role and required fields |
+|---|---|
+| `invite` | Eligible mentor, with `apprentice_id` and a new `request_key`. |
+| `consent` | Invited apprentice, with `relationship_id`. |
+| `offer` | Active mentor, with `relationship_id`, configured `mission_id`, and a new `request_key`. |
+| `enroll` | Assigned apprentice at the mission contact, with `offer_id`. |
+| `close` | Either participant, with `relationship_id`. |
+
+Use different accounts for the two roles. Closing a relationship cancels its
+pending offers. An enrolled apprentice can finish the accepted mission after
+the relationship closes, through the ordinary personal battle and hand-in.
+Reusing a request key for the same action returns a conflict. An apprentice
+can have one pending or active relationship at a time.
+
+The authored v7 example builds `config/acceptance/quest-mentor-pilot.toml` with
+`experiments/attach_quest_defeats.py --pack`. Mount the resulting map and combat
+files together with `config/acceptance/mentor-pilot-world.toml`. Its mentor must
+reach ordinary level 4 and turn in advancement 338. The apprentice can start
+5200 at level 1. Relationship and offer actions use the loopback API. The game
+connection uses its existing personal battle and quest packets. Profiles with
+`scene_players` update the learner's online scene on enrollment. The quest
+log also restores enrollment on entry.
+
+## Authored integration examples
+
 The self-contained synthetic authored example composes two documents and
 requires no mounted resource directory. Use a disposable mask and database
 path for its read-only check:

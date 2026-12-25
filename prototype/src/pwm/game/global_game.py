@@ -19181,10 +19181,14 @@ class GlobalGameServer(ThreadingTCPServer):
                     ]
                     if returning:
                         current = owned_role(database, account_id, role["id"])
+                        private_scene = (
+                            previous if previous.instance == role["id"] else replace(previous, instance=role["id"])
+                        )
                         if (
                             current is None
-                            or (current["scene_class"], current["scene_instance"]) != (previous.class_id, role["id"])
-                            or not previous.accepts_saved_position(
+                            or (current["scene_class"], current["scene_instance"])
+                            != (private_scene.class_id, private_scene.instance)
+                            or not private_scene.accepts_saved_position(
                                 tuple(current[axis] for axis in "xyz"), current["ground_profile"]
                             )
                         ):

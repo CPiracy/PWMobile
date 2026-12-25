@@ -1,0 +1,18 @@
+actor_base = 54700000
+slots_per_mission = 8
+spawn_radius = 1.5
+spawn_spacing = 0.5
+opponent_level = 1
+opponent_hp = 25
+mission_count = 1
+
+[[encounters]]
+mission_id = 454
+scene_class = 11
+contact = 2005657
+opponent = 5431
+count = 4
+experience = 12
+silver = 18
+prerequisite_any_of = [453, 959]
+anchor = [107.64, 299.48, 72.14]

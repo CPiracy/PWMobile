@@ -1,5 +1,10 @@
 """Require a checked private battle with its own single opponent and report."""
 
+import tomllib
+from pathlib import Path
+from types import SimpleNamespace
+
+import attach_quest_defeats as authored_encounters
 import pytest
 import quest_encounters as encounters
 from compile_authored_mission_rules import bind_rule
@@ -9,6 +14,8 @@ from prepare_quest_world import WorldPlan, prepare_combat_profile
 from quest_batch_routes import Route
 
 from pwm.config.mission_rules import Rule
+from pwm.game.global_game import SceneNpc
+from pwm.game.global_missions import MissionArea
 
 
 def contacts(**changes):
@@ -52,6 +59,41 @@ def contacts(**changes):
 GATE = {"min_level": 3, "professions": [1, 4], "any_of": [73]}
 ROUTE = Route("direct", parents=(73,))
 PLAN = {"hp": 42, "move_speed": 4, "actors": {"81": 3221}}
+
+
+def test_public_encounter_retains_both_mounted_predecessors(monkeypatch):
+    """Check both report approaches and preserve either valid admission in the result."""
+    pack = Path(__file__).parents[2] / "config/acceptance/quest-refinement-field-encounter.toml"
+    policy = tomllib.loads(pack.read_text(encoding="utf-8"))
+    contact = SceneNpc(2005657, 5657, (120.64, 299.48, 72.14), 20, 1)
+    scene = SimpleNamespace(
+        class_id=11,
+        npcs=(contact,),
+        spawn=contact.position,
+        move_speed=4,
+        supports_public_return=True,
+        require_ground_contact=True,
+        ground=SimpleNamespace(resolve_entry=lambda point: point),
+    )
+    reports = {453: (120.64, 299.48, 72.14), 959: (120.64, 299.48, 70.0)}
+    prior = {
+        key: SimpleNamespace(turn_in_npc=SimpleNamespace(scene_class=11, area=MissionArea(point, 0.8)))
+        for key, point in reports.items()
+    }
+    checked = []
+
+    def route(_scene, _origin, area, **_options):
+        """Record each requested route endpoint while isolating terrain resolution."""
+        checked.append(area.position)
+        return [area.position]
+
+    monkeypatch.setattr(authored_encounters, "contact_point", lambda *_: contact.position)
+    monkeypatch.setattr(authored_encounters, "route_to", route)
+    monkeypatch.setattr(authored_encounters, "dry_step", lambda *_: True)
+    rows, _, targets, _ = authored_encounters.build_encounters(policy, {11: scene}, prior)
+    assert rows[0]["prerequisite_any_of"] == [453, 959]
+    assert set(reports.values()) <= set(checked)
+    assert len(targets) == 4
 
 
 @pytest.mark.parametrize(

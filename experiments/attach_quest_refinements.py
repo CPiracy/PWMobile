@@ -53,9 +53,6 @@ def attach_refinements(config, policy, output):
     elif source == "public":
         if any(before[key].copy_scene or before[key].turn_in_npc is None for key in grants):
             raise ValueError("Public supplies require mounted preparation quests with a local recipient")
-        models = options.get("creation_models")
-        if not models or {str(job) for job, _ in models} - policy["weapons"].keys():
-            raise ValueError("Public supplies must include one compatible weapon per playable profession")
     else:
         raise ValueError("Refinement source must be 'cultivation' or 'public'")
     raw = read_quest_profile(settings["game_quest"])
@@ -65,7 +62,9 @@ def attach_refinements(config, policy, output):
         raise ValueError("The refinement grant rows must belong to the editable quest owner")
     scenes = {scene.class_id: scene for scene in (primary, *options["extra_scenes"])}
     before_count = len(changed)
-    attach_refinement_followups(policy, changed, before, scenes, options["bag"])
+    attach_refinement_followups(
+        policy, changed, before, scenes, options["bag"], creation_models=options.get("creation_models")
+    )
     revised, added = changed[:before_count], changed[before_count:]
     expected = (
         before

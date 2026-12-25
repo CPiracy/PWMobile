@@ -327,7 +327,7 @@ class ItemOperationTarget(Model):
     """Match one server-confirmed item operation to an objective."""
 
     model_config = ConfigDict(frozen=True)
-    kind: Literal["deliver", "exchange", "pickup", "gather"]
+    kind: Literal["deliver", "exchange", "pickup", "gather", "heal"]
     item_id: Id
     count: Id
     source_id: Id
@@ -335,6 +335,7 @@ class ItemOperationTarget(Model):
     payment: ItemAmount | None = None
     entry_fee_silver: Amount | None = None
     issue_at_accept: bool = False
+    entry_injury: Id | None = None
     count_by: Literal["items", "operations"] = "items"
 
     @property
@@ -343,8 +344,8 @@ class ItemOperationTarget(Model):
         return self.issue_at_accept or self.entry_fee_silver is not None
 
     @model_validator(mode="after")
-    def valid_payment(self):
-        """Allow a distinct backpack payment only for an NPC item exchange.
+    def valid_operation(self):
+        """Validate the entry, payment and counting terms for this operation.
 
         Returns:
             The validated operation target.
@@ -356,15 +357,19 @@ class ItemOperationTarget(Model):
             raise ValueError("An NPC exchange requires a distinct payment item")
         if self.entry_fee_silver is not None and self.payment is None:
             raise ValueError("An item operation entry fee requires an NPC exchange payment")
-        if self.issue_at_accept and self.kind != "deliver":
-            raise ValueError("Only a delivery can issue the carried item on acceptance")
+        if self.issue_at_accept and self.kind not in ("deliver", "heal"):
+            raise ValueError("Only a delivery or recovery can issue its item on acceptance")
+        if self.entry_injury is not None and (self.kind != "heal" or not self.issue_at_accept):
+            raise ValueError("A recovery injury requires a restorative item issued on acceptance")
+        if self.kind == "heal" and (self.item_id != self.source_id or self.scene_class is None):
+            raise ValueError("A recovery must identify its restorative item and scene")
         if self.count_by == "operations" and self.kind != "gather":
             raise ValueError("Only gathering can count repeated actions instead of items")
         return self
 
 
 class ItemOperation(Model):
-    """Complete an objective by receiving or handing over matching items."""
+    """Complete an objective through a server-confirmed item operation."""
 
     item_operation: ItemOperationTarget
 

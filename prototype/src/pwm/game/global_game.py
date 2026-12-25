@@ -3148,10 +3148,11 @@ class BackpackSort:
 
 @dataclass(frozen=True)
 class MissionItemEntry:
-    """Keep the backpack grant and any silver charge from mission acceptance."""
+    """Keep the backpack grant and any resource updates from mission acceptance."""
 
     bag_slots: dict[int, Stack | None]
     silver_balance: int | None
+    changed_role: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -10729,6 +10730,8 @@ class GameHandler(BaseRequestHandler):
         else:
             self.sync_attributes(role)
             self.reply(UPDATE_COOLDOWN, cooldown_message(item.cooldown_id, item.cooldown_ms))
+        if updates := role.get("item_mission_progress"):
+            self.publish_item_mission_progress(updates)
 
     def trade_mission_request(self, office, mission_id, *, commit):
         """Accept or settle a daily exchange at its configured public contact.
@@ -10927,6 +10930,8 @@ class GameHandler(BaseRequestHandler):
                 self.publish_bag_slots(result.bag_slots)
                 if result.silver_balance is not None:
                     self.publish_wallet({SILVER_COIN: result.silver_balance})
+                if result.changed_role is not None:
+                    self.sync_attributes(result.changed_role)
             return
         if result is None:
             self.reply(MISSION_COMMIT_RESULT, CommitMissionResult(mission_id=mission_id, result=0).SerializeToString())
@@ -15751,7 +15756,9 @@ class GlobalGameServer(ThreadingTCPServer):
         self.attacks, self.combat_targets, self.skill_bars = parse_combat(
             combat, self.scenes, self.missions, loot=world.settings.loot
         )
-        validate_item_operation_sources(self.missions, self.scenes, self.craft, self.exchange, self.combat_targets)
+        validate_item_operation_sources(
+            self.missions, self.scenes, self.craft, self.exchange, self.combat_targets, bag=self.bag
+        )
         self.relocated_contacts = {}
         for quest in self.missions.values():
             if not (quest.move_recipient or quest.temporary_report):
@@ -18281,6 +18288,8 @@ class GlobalGameServer(ThreadingTCPServer):
         Scripted copies limit combat to actors in the role's saved event.
         Resolve outward skill IDs using the saved rank in the same transaction.
         Read the personal guild training rank there for opted-in basic damage.
+        A powered personal challenge saves its charging hits and finisher in
+        this transaction as well.
 
         Args:
             account_id: Account expected to own the attacker.
@@ -18352,11 +18361,6 @@ class GlobalGameServer(ThreadingTCPServer):
                     return None
                 if ranks.get(canonical_id) == 2:
                     effect = bar.practice_upgrades[canonical_id].effect
-            if completing is not None and effect != completing.effect:
-                return None
-            cost = effect.mana_cost
-            if cost and (role["mp"] is None or role["mp"] < cost):
-                return None
             position = tuple(role[axis] for axis in "xyz")
             health = self.target_health(database, role_id, scene)
             if (match := self.practice_battles.get(scene.class_id)) is not None:
@@ -18421,6 +18425,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 """
                 if actor.server_id == blocked_score_target:
                     return 0
+                target = self.combat_targets.get((scene.class_id, actor.server_id))
+                if actor.server_id != primary_actor_id and target is not None and target.power_combo is not None:
+                    return 0
                 if actor.server_id in shared:
                     roster = self.copy_rosters.get(scene.class_id)
                     if roster is not None and role_id not in roster:
@@ -18431,6 +18438,18 @@ class GlobalGameServer(ThreadingTCPServer):
 
             hp = available_health(npc)
             if not hp:
+                return None
+            target = self.combat_targets[scene.class_id, primary_actor_id]
+            next_phase = None
+            if target.power_combo is not None:
+                phase = mission_store.current_copy_event(database, role_id, target.requires_mission)
+                if phase is None or (strike := target.power_combo.strike(attack, skill_id, effect, phase, hp)) is None:
+                    return None
+                effect, next_phase = strike
+            if completing is not None and effect != completing.effect:
+                return None
+            cost = effect.mana_cost
+            if cost and (role["mp"] is None or role["mp"] < cost):
                 return None
             direction = tuple(
                 (end - start) / distance if distance else 0.0 for start, end in zip(position, npc.position)
@@ -18473,6 +18492,8 @@ class GlobalGameServer(ThreadingTCPServer):
             )
             if not impacts:
                 return None
+            if next_phase is not None:
+                mission_store.save_event(database, role_id, target.requires_mission, next_phase)
             if practice_target is not None:
                 remaining = next((hp for actor, hp, _ in reversed(impacts) if actor.server_id == practice_target), None)
                 if remaining is not None:
@@ -20974,6 +20995,8 @@ class GlobalGameServer(ThreadingTCPServer):
                         balance -= fee
                         if balance < 0:
                             return None
+                    if operation.entry_injury is not None and (not role["hp"] or role["max_hp"] <= 1):
+                        return None
                 if not quest.accept(database, role_id, now=self.world.clock(), confirmed_item_entry=item_entry):
                     return None
                 self.reset_open_defeat_targets(database, role_id, quest)
@@ -20990,7 +21013,13 @@ class GlobalGameServer(ThreadingTCPServer):
                         return None
                     if balance is not None:
                         save_wallet_balance(database, role_id, SILVER_COIN, balance)
-                    return MissionItemEntry(slots, balance)
+                    changed_role = None
+                    if (injury := operation.entry_injury) is not None:
+                        hp = min(role["hp"], max(1, role["max_hp"] - injury))
+                        if hp != role["hp"]:
+                            role_store.save_stats(database, role_id, hp=hp)
+                            changed_role = dict(role, hp=hp)
+                    return MissionItemEntry(slots, balance, changed_role)
                 if copy is not None and copy.enter_on_accept and quest.mission_id != self.cultivation_mission:
                     return self.save_copy_position(database, account_id, role, self.scenes[copy.scene_class])
                 if quest.transfers_on_accept:
@@ -22392,6 +22421,7 @@ class GlobalGameServer(ThreadingTCPServer):
 
         An opted-in aerogear reward registers wardrobe ownership before the
         item is removed. Catch failure at commit so the same use can be retried.
+        Credit a recovery objective only when its item raises saved health.
 
         Args:
             account_id: Account expected to own the current role.
@@ -22589,7 +22619,16 @@ class GlobalGameServer(ThreadingTCPServer):
                 save_craft_contribution(database, role_id, value)
             else:
                 role_store.save_stats(database, role_id, **{resource: value})
-            return dict(role, **{resource: value}), slots, item, {}
+            updated = dict(role, **{resource: value})
+            if resource == "hp" and value > role["hp"]:
+                progress = credit_item_operation(
+                    database, self.missions, role_id,
+                    kind="heal", item_id=stack.item_id, count=count, source_id=stack.item_id, operation_id=uuid4().hex,
+                    scene_class=role["scene_class"] or self.scene.class_id,
+                )
+                if progress:
+                    updated["item_mission_progress"] = progress
+            return updated, slots, item, {}
 
     def starting_missions(self, profession):
         """Select missions granted before the first scene assignment.

@@ -1038,11 +1038,11 @@ def credit_item_operation(
     Args:
         database: Transaction containing the authorised item mutation.
         missions: Loaded mission profiles keyed by ID.
-        role_id: Character that received or handed over the items.
+        role_id: Character that received, handed over or used the items.
         kind: Type of confirmed operation.
-        item_id: Item actually received or handed over.
+        item_id: Item involved in the verified operation.
         count: Actual item quantity in this operation.
-        source_id: Verified NPC, exchange offer or gathering position identity.
+        source_id: Verified NPC, exchange offer, gathering position or restorative ID.
         operation_id: Server-issued identity stable on replay of the mutation.
         mission_id: Explicit target quest for an NPC hand-in.
         scene_class: Actual scene, when relevant to the operation.
@@ -1164,7 +1164,7 @@ def validate_mission_rewards(missions, bag, *, delivery="bag"):
                     )
 
 
-def validate_item_operation_sources(missions, scenes, craft, exchange, combat_targets):
+def validate_item_operation_sources(missions, scenes, craft, exchange, combat_targets, *, bag=None):
     """Require each item objective to have a matching live source.
 
     Args:
@@ -1173,6 +1173,7 @@ def validate_item_operation_sources(missions, scenes, craft, exchange, combat_ta
         craft: Configured gathering profile or None.
         exchange: Configured shop exchange profile or None.
         combat_targets: Verified combat targets keyed by scene and actor.
+        bag: Backpack catalog with usable restorative definitions.
 
     Raises:
         ValueError: A configured item cannot come from its specified operation source.
@@ -1189,7 +1190,10 @@ def validate_item_operation_sources(missions, scenes, craft, exchange, combat_ta
     }
     for quest in objectives:
         operation = quest.item_operation
-        if operation.kind == "deliver" or operation.payment is not None:
+        if operation.kind == "heal":
+            item = bag.items.get(operation.item_id) if bag is not None else None
+            valid = item is not None and item.restore_resource == "hp" and operation.scene_class in scenes
+        elif operation.kind == "deliver" or operation.payment is not None:
             contacts = (quest.turn_in_npc, quest.npc) if operation.has_entry else (quest.turn_in_npc,)
             valid = all(
                 (scene := scenes.get(contact.scene_class)) is not None

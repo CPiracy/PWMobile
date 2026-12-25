@@ -118,6 +118,10 @@ connection uses its existing personal battle and quest packets. Profiles with
 `scene_players` update the learner's online scene on enrollment. The quest
 log also restores enrollment on entry.
 
+To add the eleven further assignments 5201–5211, build
+`config/acceptance/quest-mentor-defeats.toml` on top of the pilot map and combat
+files and select `config/acceptance/mentor-defeats-world.toml` for the board.
+
 ## Authored integration examples
 
 The self-contained synthetic authored example composes two documents and

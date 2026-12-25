@@ -1,0 +1,84 @@
+mission_count = 9
+maximum_route_length = 1
+contact_radius = 0.8
+goal_radius = 0.5
+
+[payouts.errand]
+experience = 3
+silver = 5
+
+[payouts.journey]
+experience = 4
+silver = 6
+
+[[routes]]
+scene_class = 11
+contact = 2005657
+waypoint = [113.25, 299.48, 69.25]
+intent = "approach"
+missions = { errand = [3292] }
+prerequisites = { "3292" = 3291 }
+
+[[routes]]
+scene_class = 11
+contact = 2005657
+waypoint = [117.25, 299.48, 80.25]
+intent = "visit"
+missions = { errand = [4311] }
+prerequisites = { "4311" = 4310 }
+
+[[routes]]
+scene_class = 11
+contact = 2006387
+waypoint = [104.25, 299.55, 47.25]
+intent = "approach"
+missions = { errand = [4580] }
+prerequisites = { "4580" = 4579 }
+
+[[routes]]
+scene_class = 11
+contact = 2005657
+waypoint = [129.75, 300.35, 69.25]
+intent = "return"
+missions = { errand = [4615] }
+prerequisites = { "4615" = 4614 }
+
+[[routes]]
+scene_class = 11
+contact = 2005657
+waypoint = [124.75, 300.10, 63.25]
+intent = "approach"
+missions = { errand = [4687] }
+prerequisites = { "4687" = 4686 }
+
+[[routes]]
+scene_class = 11
+contact = 2005657
+waypoint = [115.75, 299.46, 62.25]
+intent = "search"
+missions = { errand = [4818] }
+prerequisites = { "4818" = 4817 }
+
+[[routes]]
+scene_class = 11
+contact = 2005657
+waypoint = [134.25, 300.01, 76.25]
+intent = "survey"
+missions = { journey = [4860] }
+prerequisites = { "4860" = 4859 }
+
+[[routes]]
+scene_class = 592
+contact = 2022502
+waypoint = [95.25, 298.80, 100.25]
+intent = "lookout"
+missions = { errand = [4882] }
+prerequisites = { "4882" = 4854 }
+
+[[routes]]
+scene_class = 11
+contact = 2005657
+waypoint = [121.25, 300.25, 85.25]
+intent = "approach"
+missions = { journey = [8151] }
+prerequisites = { "8151" = 8150 }

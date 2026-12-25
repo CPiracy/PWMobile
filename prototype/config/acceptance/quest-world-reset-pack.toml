@@ -1,0 +1,106 @@
+# Mount the reviewed world-day goals using existing reporting contacts.
+# Payouts follow the prototype return tier. Each step waits for its own next day.
+mission_count = 11
+
+# The profession-specific report leads to seven successive daily confirmations.
+[[chains]]
+scene_class = 11
+contact = 2009094
+contact_radius = 0.8
+prerequisite_id = 317
+
+[[chains.steps]]
+mission_id = 3100
+experience = 0
+silver = 2
+action = { next_world_reset = true }
+access = { professions = [7] }
+
+[[chains.steps]]
+mission_id = 3101
+experience = 0
+silver = 2
+action = { next_world_reset = true }
+
+[[chains.steps]]
+mission_id = 3102
+experience = 0
+silver = 2
+action = { next_world_reset = true }
+
+[[chains.steps]]
+mission_id = 3103
+experience = 0
+silver = 2
+action = { next_world_reset = true }
+
+[[chains.steps]]
+mission_id = 3104
+experience = 0
+silver = 2
+action = { next_world_reset = true }
+
+[[chains.steps]]
+mission_id = 3105
+experience = 0
+silver = 2
+action = { next_world_reset = true }
+
+[[chains.steps]]
+mission_id = 3106
+experience = 0
+silver = 2
+action = { next_world_reset = true }
+
+# The four reports already end at this contact. Keep each race's admission.
+[[chains]]
+scene_class = 11
+contact = 2005657
+contact_radius = 0.8
+prerequisite_id = 5501
+
+[[chains.steps]]
+mission_id = 5549
+experience = 0
+silver = 2
+action = { next_world_reset = true }
+access = { professions = [0, 1, 6, 14] }
+
+[[chains]]
+scene_class = 11
+contact = 2005657
+contact_radius = 0.8
+prerequisite_id = 5507
+
+[[chains.steps]]
+mission_id = 5550
+experience = 0
+silver = 2
+action = { next_world_reset = true }
+access = { professions = [2, 3, 8] }
+
+[[chains]]
+scene_class = 11
+contact = 2005657
+contact_radius = 0.8
+prerequisite_id = 5513
+
+[[chains.steps]]
+mission_id = 5551
+experience = 0
+silver = 2
+action = { next_world_reset = true }
+access = { professions = [4, 5, 7, 12] }
+
+[[chains]]
+scene_class = 11
+contact = 2005657
+contact_radius = 0.8
+prerequisite_id = 5660
+
+[[chains.steps]]
+mission_id = 5663
+experience = 0
+silver = 2
+action = { next_world_reset = true }
+access = { professions = [9, 10, 11, 13] }

@@ -8,6 +8,7 @@ from pathlib import Path
 
 from acceptance_navigation import cache_route_searches, route_to
 from attach_quest_dialogues import attach_quests, contact_point
+
 from pwm.game.global_missions import MissionArea
 
 
@@ -36,7 +37,9 @@ def build_station_quests(policy, scenes):
             radius = chain["contact_radius"]
             start = contact_point(scene, scene.spawn, npc, radius)
             contact = {"data_id": npc.data_id, "position": list(npc.position), "radius": radius}
-            previous = None
+            prerequisites = {key: chain[key] for key in ("prerequisite_id", "prerequisite_any_of") if key in chain}
+            if not prerequisites:
+                prerequisites = {"prerequisite_id": None}
             for step in chain["steps"]:
                 action = step["action"]
                 fields = set(action)
@@ -46,21 +49,24 @@ def build_station_quests(policy, scenes):
                         raise ValueError(f"Inspection point overlaps the report contact for {step['mission_id']}")
                     path = route_to(scene, start, goal, require_step=True, dry_only=True)
                     contact_point(scene, path[-1], npc, radius)
-                elif fields != {"countdown_seconds"} and (fields != {"pay_silver"} or step["silver"] != 0):
+                elif fields not in ({"countdown_seconds"}, {"next_world_reset"}) and (
+                    fields != {"pay_silver"} or step["silver"] != 0
+                ):
                     raise ValueError(f"Unsupported station action for mission {step['mission_id']}")
-                rows.append(
-                    {
-                        "mission_id": step["mission_id"],
-                        "scene_class": scene.class_id,
-                        "npc": contact,
-                        "turn_in_npc": contact,
-                        "prerequisite_id": previous,
-                        "action": action,
-                        "experience": step["experience"],
-                        "silver": step["silver"],
-                    }
-                )
-                previous = step["mission_id"]
+                row = {
+                    "mission_id": step["mission_id"],
+                    "scene_class": scene.class_id,
+                    "npc": contact,
+                    "turn_in_npc": contact,
+                    "action": action,
+                    "experience": step["experience"],
+                    "silver": step["silver"],
+                    **prerequisites,
+                }
+                if "access" in step:
+                    row["access"] = step["access"]
+                rows.append(row)
+                prerequisites = {"prerequisite_id": step["mission_id"]}
     stations = {row["mission_id"]: row for row in rows}
     for reading in policy.get("readings", []):
         mid = reading["mission_id"]

@@ -1,0 +1,63 @@
+mission_count = 3
+actor_base = 55000000
+slots_per_trial = 2
+
+[[cultivation.ranks]]
+rank_id = 1
+level = 11
+camp = -1
+trial_missions = [338, 358, 377]
+
+[[arenas]]
+room = 188
+contact = 2009094
+
+[[arenas]]
+room = 186
+contact = 2009096
+
+[[arenas]]
+room = 187
+contact = 2009095
+
+[[trials]]
+id = 338
+room = 188
+predecessors = [317]
+professions = [4, 5, 7, 12]
+min_level = 3
+opponents = [6289, 6003]
+opponent_hp = 25
+experience = 0
+silver = 10
+catalog_level = 1
+catalog_logic = 13
+catalog_completion_contact = [11, 9094]
+
+[[trials]]
+id = 358
+room = 186
+predecessors = [319]
+professions = [0, 1, 6, 14]
+min_level = 3
+opponents = [6003, 6006]
+opponent_hp = 25
+experience = 0
+silver = 10
+catalog_level = 1
+catalog_logic = 13
+catalog_completion_contact = [91, 9096]
+
+[[trials]]
+id = 377
+room = 187
+predecessors = [296]
+professions = [2, 3, 8]
+min_level = 3
+opponents = [6006, 6292]
+opponent_hp = 25
+experience = 0
+silver = 10
+catalog_level = 1
+catalog_logic = 13
+catalog_completion_contact = [38, 9095]

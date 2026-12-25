@@ -16,6 +16,7 @@ import tomlkit
 from acceptance_navigation import cache_route_searches, dry_step, route_to
 from attach_quest_dialogues import attach_quests, contact_point, load_profile
 from pwm.config.documents import ConfigFiles
+from pwm.game.global_cultivation import CultivationRanks
 from pwm.game.global_game import SceneNpc
 from pwm.game.global_missions import MissionArea, parse_missions
 from pwm.game.navigation import wire_height
@@ -251,7 +252,7 @@ def trial_points(room, count, *, reusable=()):
             points.append(point)
             if len(points) == count:
                 return iter(points)
-    raise ValueError("Not enough separate dry combat positions in the mounted room")
+    raise ValueError(f"Room {room.class_id} lacks {count} separate dry combat positions")
 
 
 def build_clear_trials(policy, scenes, prior_missions):
@@ -362,7 +363,7 @@ def build_clear_trials(policy, scenes, prior_missions):
                     "action": {
                         "copy_scene": {
                             "scene_class": key,
-                            "min_level": 1,
+                            "min_level": row.get("min_level", 1),
                             "professions": professions,
                             "excluded_missions": [],
                             "defeat_targets": ids,
@@ -430,6 +431,11 @@ def attach_defeats(config, policy, output, combat_output, trials=None, *, clears
     world = tomlkit.parse(owner.read_text(encoding="utf-8-sig"))
     combat = tomlkit.parse(combat_owner.read_text(encoding="utf-8-sig"))
     if clears is not None:
+        if cultivation := clears.get("cultivation"):
+            if options.get("cultivation") is not None:
+                raise ValueError("Cultivation pack would replace an existing progression profile")
+            CultivationRanks(cultivation["ranks"], parse_missions([*options["quest"], *rows]))
+            world["scenario"]["profiles"]["cultivation"] = cultivation
         for scene in world["scenario"]["profiles"]["extra_scene"]:
             if isinstance(scene, dict) and scene["class_id"] in actors:
                 scene["personal_copy"] = True

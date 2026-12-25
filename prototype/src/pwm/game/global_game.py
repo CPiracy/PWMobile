@@ -1144,18 +1144,21 @@ def parse_starting_stats(config):
 
 
 def parse_cultivation(config, missions):
-    """Validate the authored advancement trial against the mission profile.
+    """Validate cultivation progression against the configured missions.
 
     Args:
-        config: Optional trial mission ID and target level.
+        config: Optional legacy trial or ordered cultivation rank definitions.
         missions: Configured mission profiles indexed by mission ID.
 
     Returns:
-        The selected mission ID and target level, or two None values.
+        A ranked progression, the legacy mission ID and target level, or a pair
+        of None values if cultivation is disabled.
 
     Raises:
         ValueError: The profile is invalid or does not reference a copy mission.
     """
+    if isinstance(config, dict) and config.keys() == {"ranks"}:
+        return CultivationRanks(config["ranks"], missions)
     reports = {mission.reach_cultivation for mission in missions.values() if mission.reach_cultivation is not None}
     if config is None:
         if reports:
@@ -14774,12 +14777,13 @@ class GlobalGameServer(ThreadingTCPServer):
         self.mission_function_unlocks = tuple(
             mission for mission in self.missions.values() if mission.unlock_function is not None
         )
-        if isinstance(cultivation, dict) and cultivation.keys() == {"ranks"}:
-            self.cultivation_ranks = CultivationRanks(cultivation["ranks"], self.missions)
+        cultivation = parse_cultivation(cultivation, self.missions)
+        if isinstance(cultivation, CultivationRanks):
+            self.cultivation_ranks = cultivation
             self.cultivation_mission = self.cultivation_target = None
         else:
             self.cultivation_ranks = None
-            self.cultivation_mission, self.cultivation_target = parse_cultivation(cultivation, self.missions)
+            self.cultivation_mission, self.cultivation_target = cultivation
         self.timed_mission_ids = tuple(
             mission.mission_id for mission in self.missions.values() if mission.timed_objective
         )

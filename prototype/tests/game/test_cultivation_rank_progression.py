@@ -4,6 +4,7 @@ from dataclasses import replace
 from functools import partial
 
 import test_global_game as fixture
+from pwm.config.acceptance import acceptance_gaps
 from pwm.db.missions import TURNED_IN, mission_stage
 from pwm.db.wallet import wallet_balance
 from pwm.game.global_game import CULTIVATION_TRIAL_ENTER, GlobalGameServer
@@ -79,6 +80,7 @@ def test_earned_rank_transitions_keep_the_previous_rank_and_survive_restart(tmp_
     case = fixture.GlobalGameTest()
     case.database = tmp_path / "ranks.sqlite3"
     account = "local"
+    assert isinstance(acceptance_gaps(origin, settings | {"cultivation": cultivation}), list)
     with case.serve(origin, **settings) as (world, game):
         create = {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}
         role = game.create_role(account, "RankOwner", create, [42, 131])["id"]

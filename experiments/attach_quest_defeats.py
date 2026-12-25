@@ -16,8 +16,7 @@ import tomlkit
 from acceptance_navigation import cache_route_searches, dry_step, route_to
 from attach_quest_dialogues import attach_quests, contact_point, load_profile
 from pwm.config.documents import ConfigFiles
-from pwm.game.global_cultivation import CultivationRanks
-from pwm.game.global_game import SceneNpc
+from pwm.game.global_game import SceneNpc, parse_cultivation
 from pwm.game.global_missions import MissionArea, parse_missions
 from pwm.game.navigation import wire_height
 
@@ -434,7 +433,7 @@ def attach_defeats(config, policy, output, combat_output, trials=None, *, clears
         if cultivation := clears.get("cultivation"):
             if options.get("cultivation") is not None:
                 raise ValueError("Cultivation pack would replace an existing progression profile")
-            CultivationRanks(cultivation["ranks"], parse_missions([*options["quest"], *rows]))
+            parse_cultivation(cultivation, parse_missions([*options["quest"], *rows]))
             world["scenario"]["profiles"]["cultivation"] = cultivation
         for scene in world["scenario"]["profiles"]["extra_scene"]:
             if isinstance(scene, dict) and scene["class_id"] in actors:

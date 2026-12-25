@@ -357,10 +357,9 @@ def progression_report(root, plan, primary, settings, policy, admissions, *, lev
         missions,
     )
     configured_cultivation = settings.get("cultivation")
-    rank_graph = isinstance(configured_cultivation, dict) and configured_cultivation.keys() == {"ranks"}
-    if rank_graph:
-        CultivationRanks(configured_cultivation["ranks"], missions)
-    trial, trial_target = (None, None) if rank_graph else parse_cultivation(configured_cultivation, missions)
+    parsed_cultivation = parse_cultivation(configured_cultivation, missions)
+    rank_graph = isinstance(parsed_cultivation, CultivationRanks)
+    trial, trial_target = (None, None) if rank_graph else parsed_cultivation
     trial_rank = resolve_trial_rank(root, policy, trial, trial_target, missions)
     cultivation = {
         "trial_mission_id": trial,

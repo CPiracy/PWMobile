@@ -151,37 +151,43 @@ def build_dialogue_followups(policy, scenes, previous):
     return rows
 
 
-def link_reading_followups(rows, previous, additions, links):
-    """Set only the declared empty reading links on installed public quests.
+def link_automatic_followups(rows, previous, additions, links, *, kind):
+    """Set only the declared empty automatic links on installed public quests.
 
     Args:
         rows: Explicit authored rows before adding this pack.
         previous: Effective installed rules before writing.
         additions: Newly parsed mission rules.
-        links: Existing parent IDs mapped to the new reading objectives.
+        links: Existing parent IDs mapped to the new objectives.
+        kind: Reading or delayed private visit accepted after the installed quest.
 
     Returns:
         Updated source rows and the exact expected installed rules.
 
     Raises:
-        ValueError: A parent cannot open the requested new reading.
+        ValueError: A parent cannot open the requested new quest.
     """
     explicit = {row["mission_id"] for row in rows}
     expected = dict(previous)
     for parent_id, child_id in links.items():
         parent, child = previous.get(parent_id), additions.get(child_id)
+        copy = child.copy_scene if child is not None else None
+        compatible = child is not None and (
+            child.read_message if kind == "reading" else
+            child.npc is None and copy is not None and copy.entry_area is not None
+            and len(copy.events) == 1 and copy.events[0].interaction is not None
+        )
         if (
             parent_id not in explicit
             or parent is None
             or parent.auto_accept_next is not None
             or parent.turn_in_npc is None
             or parent.turn_in_npc.scene_class != parent.scene_class
-            or child is None
-            or not child.read_message
+            or not compatible
             or child.scene_class != parent.scene_class
             or child.prerequisites != (parent_id,)
         ):
-            raise ValueError(f"Mission {parent_id} needs an empty reading follow-up to {child_id}")
+            raise ValueError(f"Mission {parent_id} needs an empty {kind} follow-up to {child_id}")
         expected[parent_id] = replace(parent, auto_accept_next=child_id)
     return [
         row | {"auto_accept_next": links[row["mission_id"]]} if row["mission_id"] in links else row for row in rows
@@ -189,7 +195,7 @@ def link_reading_followups(rows, previous, additions, links):
 
 
 @cache_catalog_reads()
-def attach_quests(config, output, build_pack, comment, *, with_previous=False, reading_links=None):
+def attach_quests(config, output, build_pack, comment, *, with_previous=False, reading_links=None, visit_links=None):
     """Write a new launch profile only if its quest rules load unchanged.
 
     Args:
@@ -199,6 +205,7 @@ def attach_quests(config, output, build_pack, comment, *, with_previous=False, r
         comment: Source comment identifying the authored addition.
         with_previous: Pass the effective existing mission rules as a second builder argument.
         reading_links: Optional explicit links from installed reports to new readings.
+        visit_links: Optional explicit links from installed reports to new private visits.
 
     Returns:
         Counts of original, added, and loaded missions.
@@ -233,7 +240,9 @@ def attach_quests(config, output, build_pack, comment, *, with_previous=False, r
     base = read_quest_profile(settings["game_quest"])
     base = base if isinstance(base, list) else [base]
     if reading_links is not None:
-        base, before = link_reading_followups(base, before, parsed, reading_links)
+        base, before = link_automatic_followups(base, before, parsed, reading_links, kind="reading")
+    if visit_links is not None:
+        base, before = link_automatic_followups(base, before, parsed, visit_links, kind="visit")
     document = tomlkit.parse(owner.read_text(encoding="utf-8-sig"))
     document["scenario"]["profiles"]["quest"] = toml_values([*base, *rows])
     document.add(tomlkit.comment(comment))

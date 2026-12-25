@@ -1,0 +1,39 @@
+# Branch indices follow the catalog. Both reports lead to the same challenge.
+source_class = 592
+private_class = 611
+professions = [9, 10, 11, 13]
+prerequisite_id = 5626
+guide = { server_id = 55025627, data_id = 22507, position = [191.9, 306.92, 56.9], level = 50 }
+contact_radius = 0.8
+
+[journey]
+mission_id = 5627
+position = [187.23, 306.58, 54.26]
+experience = 5
+silver = 8
+
+[decision]
+mission_id = 5628
+experience = 1
+silver = 1
+
+[[branches]]
+mission_id = 5630
+experience = 1
+silver = 1
+
+[[branches]]
+mission_id = 5629
+experience = 1
+silver = 1
+
+[challenge]
+mission_id = 5631
+opponent = { server_id = 55025631, data_id = 6292, position = [194.4, 306.5, 62.3], level = 1, hp = 65 }
+experience = 6
+silver = 9
+
+[report]
+mission_id = 5632
+experience = 1
+silver = 1

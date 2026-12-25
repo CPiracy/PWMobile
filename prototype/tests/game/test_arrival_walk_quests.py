@@ -70,7 +70,9 @@ def test_arrival_reward_respects_the_configured_return(tmp_path, return_turn_in)
     ]
     case = ArrivalWalkTest()
     with (
-        LocalWorldServer(tmp_path / "arrival-return.db", port=0, accounts={"local": fixture.TEST_KEY}) as web,
+        LocalWorldServer(
+            tmp_path / "arrival-return.db", port=0, accounts={"local": fixture.TEST_KEY, "second": fixture.OTHER_KEY}
+        ) as web,
         GlobalGameServer(
             web,
             0,
@@ -83,9 +85,14 @@ def test_arrival_reward_respects_the_configured_return(tmp_path, return_turn_in)
     ):
         web.game = game
         with running_listeners(web, game):
+            with case.connect(game, case.ticket(web, fixture.OTHER_KEY)[1]) as witness:
+                case.take(witness, 10003)
+                other = case.create(witness, "ReturnWitness", profession=1)
+                case.assignment(witness, other, SOURCE)
             with case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
                 case.take(client, 10003)
                 role = case.create(client, "ReturnCourier", profession=1)
+                assert role != private.instance
                 case.assignment(client, role, SOURCE)
                 case.arrive(client)
                 assert case.reply(client, 10954)[1] == PRIVATE
@@ -118,6 +125,7 @@ def test_arrival_reward_respects_the_configured_return(tmp_path, return_turn_in)
                 case.barrier(client)
                 assert case.state(game, role) == ([TURNED_IN, None, None], 11)
                 assert game.role("local", role)["experience"] == 7
+                assert case.state(game, other) == ([None, None, None], 0)
 
 
 class ArrivalWalkTest(unittest.TestCase):

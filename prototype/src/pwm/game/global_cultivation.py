@@ -168,6 +168,10 @@ class CultivationRanks:
             The report's qualifying threshold, or zero when its proof is missing.
         """
         stages = mission_store.access_stages(database, role_id, self.trials)
+        return self.report_level_from_stages(stages, mission)
+
+    def report_level_from_stages(self, stages, mission):
+        """Apply the same rank and trial requirements to a saved mission snapshot."""
         source = mission.cultivation_trial_id
         for rank in self.path(stages):
             if rank.level == mission.reach_cultivation and (

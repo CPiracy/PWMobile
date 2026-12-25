@@ -3,11 +3,10 @@
 from copy import deepcopy
 
 import pytest
-from quest_xp_supply import verify_xp_supply, xp_profile_id
-
 from pwm.db.missions import ACCEPTED, TURNED_IN
 from pwm.game.global_game import Scene
 from pwm.game.global_inventory import BagProfile
+from quest_xp_supply import verify_xp_supply, xp_profile_id
 
 
 def settings():
@@ -109,6 +108,55 @@ def test_loaded_bag_rules_are_part_of_the_career_identity():
     assert before != xp_profile_id(primary, dict(profile, bag=BagProfile(40, {})))
 
 
+def test_replay_rank_report_uses_the_mounted_trial_graph():
+    """Use recorded trial completion for rank admission without borrowing it from another role."""
+    primary = Scene(6, (0, 0, 0))
+    profile = settings()
+    contact = {"data_id": 39, "position": [0, 0, 0], "radius": 1}
+    profile["quest"] = [
+        {
+            "scene_class": 6,
+            "mission_id": 1,
+            "npc": contact,
+            "turn_in_npc": contact,
+            "experience": 4,
+            "action": {
+                "copy_scene": {
+                    "scene_class": 12,
+                    "min_level": 1,
+                    "profession": 1,
+                    "excluded_missions": [],
+                    "defeat_targets": [200],
+                }
+            },
+        },
+        {
+            "scene_class": 6,
+            "mission_id": 2,
+            "prerequisite_id": None,
+            "npc": contact,
+            "turn_in_npc": contact,
+            "experience": 0,
+            "action": {"reach_cultivation": 11, "cultivation_trial_id": 1},
+        },
+    ]
+    profile["cultivation"] = {"ranks": [{"rank_id": 1, "level": 11, "camp": -1, "trial_missions": [1]}]}
+    identity = xp_profile_id(primary, profile)
+    witness = {
+        "profile_id": identity,
+        "model": "1:0",
+        "receipts": [
+            receipt(1, (1, 0), (2, 0), {"1": TURNED_IN}),
+            receipt(2, (2, 0), (2, 0), {"1": TURNED_IN, "2": TURNED_IN}),
+        ],
+        "final": [2, 0],
+    }
+    assert verify_xp_supply(primary, profile, SOURCE, [witness])["models"]["1:0"]["missions"] == [1, 2]
+    false_report = witness | {"receipts": [receipt(2, (1, 0), (1, 0), {"2": TURNED_IN})], "final": [1, 0]}
+    with pytest.raises(ValueError, match="Mission 2 was not admitted"):
+        verify_xp_supply(primary, profile, SOURCE, [false_report])
+
+
 def test_verified_supply_prefers_a_real_history_never_the_union():
     """A separate branch cannot supply the XP or prerequisite of the chosen route."""
     primary, profile = Scene(6, (0, 0, 0)), settings()
@@ -176,13 +224,12 @@ def test_tcp_career_produces_independent_replayable_xp_witnesses(tmp_path):
     import test_global_game as fixture
     from loopback_client import integer
     from protocol.fixture_fields import scalar_fields
-    from quest_xp_supply import reward_receipt
-    from test_read_message_quest import acknowledge, packets_through_heartbeat, request_result
-
     from pwm.db.missions import COMPLETED
     from pwm.game.global_game import SceneNpc
     from pwm.game.global_missions import MISSION_ACCEPT, MISSION_ACCEPT_RESULT, MISSION_COMMIT, MISSION_COMMIT_RESULT
     from pwm.game.navigation import PoleGrid
+    from quest_xp_supply import reward_receipt
+    from test_read_message_quest import acknowledge, packets_through_heartbeat, request_result
 
     point = (0.25, 2.5, 0.25)
     cells = struct.pack("<IBBHH", 0, 1, 0, 250, 200) * 2

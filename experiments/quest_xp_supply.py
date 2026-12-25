@@ -5,7 +5,15 @@ import json
 from dataclasses import asdict
 
 from pwm.db.missions import ACCEPTED, COMPLETED, TURNED_IN, selected_successor, snapshot
-from pwm.game.global_game import MAX_EXPERIENCE, ManualLevelGate, grow_role, parse_starting_stats, progression_rules
+from pwm.game.global_cultivation import CultivationRanks
+from pwm.game.global_game import (
+    MAX_EXPERIENCE,
+    ManualLevelGate,
+    grow_role,
+    parse_cultivation,
+    parse_starting_stats,
+    progression_rules,
+)
 from pwm.game.global_missions import parse_missions
 
 
@@ -166,12 +174,17 @@ def mission_numeric_gate(mission):
 def _eligible(mission, role, stages, selections, cultivation):
     """Check stored mission admission and earned thresholds for this one receipt."""
     minimum, jobs = mission_numeric_gate(mission)
-    rank_met = mission.reach_cultivation is None or (
-        cultivation
-        and mission.reach_cultivation == cultivation["target_level"]
-        and mission.cultivation_trial_id in (None, cultivation["mission_id"])
-        and stages.get(cultivation["mission_id"]) in (COMPLETED, TURNED_IN)
-    )
+    rank_met = True
+    if mission.reach_cultivation is not None:
+        if isinstance(cultivation, CultivationRanks):
+            rank_met = cultivation.report_level_from_stages(stages, mission) == mission.reach_cultivation
+        else:
+            trial_id, target = cultivation
+            rank_met = (
+                target == mission.reach_cultivation
+                and mission.cultivation_trial_id in (None, trial_id)
+                and stages.get(trial_id) in (COMPLETED, TURNED_IN)
+            )
     return (
         role["level"] >= minimum
         and (jobs is None or role["profession"] in jobs)
@@ -259,6 +272,7 @@ def verify_xp_supply(primary, settings, level_rows, witnesses):
     costs = level_costs(level_rows)
     identity = xp_profile_id(primary, settings)
     missions = parse_missions(settings.get("quest") or None)
+    cultivation = parse_cultivation(settings.get("cultivation"), missions)
     automatic, manual = progression_rules(settings.get("progression"))
     gate = ManualLevelGate.parse(settings.get("level_gate"), manual, missions)
     cap = gate.max_auto_level if gate else automatic.max_auto_level if automatic else 1
@@ -282,7 +296,7 @@ def verify_xp_supply(primary, settings, level_rows, witnesses):
         rules = automatic.rules.get(model[0], {}) if automatic else {}
         if any(level not in costs or level_rows[level]["m_ExpNeed"] != rule[0] for level, rule in rules.items()):
             raise ValueError("Configured automatic progression differs from mounted LevelUp costs")
-        outcome = _verify_history(witness, model, initial[model], missions, rules, cap, settings.get("cultivation"))
+        outcome = _verify_history(witness, model, initial[model], missions, rules, cap, cultivation)
         budget_level = max(level for level, cost in costs.items() if cost <= outcome["mission_xp"])
         outcome["catalog_budget_level"] = budget_level
         outcome["catalog_budget_remainder"] = outcome["mission_xp"] - costs[budget_level]

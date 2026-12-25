@@ -15862,6 +15862,10 @@ class GlobalGameServer(ThreadingTCPServer):
         self.attacks, self.combat_targets, self.skill_bars = parse_combat(
             combat, self.scenes, self.missions, loot=world.settings.loot
         )
+        if self.cultivation_ranks is not None and set(self.cultivation_ranks.public_trials) - {
+            target.requires_mission for target in self.combat_targets.values() if target.power_combo is not None
+        }:
+            raise ValueError("A public cultivation trial requires its own empowered combat target")
         validate_item_operation_sources(
             self.missions, self.scenes, self.craft, self.exchange, self.combat_targets, bag=self.bag
         )

@@ -1,16 +1,17 @@
 """Verify native damage, mana and restoration in the same transaction as quest progress."""
 
+from functools import partial
 from unittest.mock import patch
 
 import pytest
 import test_global_game as fixture
 from pwm.db import missions as mission_store
 from pwm.db import roles as role_store
-from pwm.game.global_game import Scene, SceneNpc
+from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
 from pwm.game.global_inventory import load_bag
 
 SCENE = 820321
-FIGHT, RECOVERY = 8120, 8121
+FIGHT, RECOVERY, RANK_REPORT = 8120, 8121, 8122
 GUIDE, OPPONENT, POTION = 91, 92, 6000
 GROUND = (0, 0, 0)
 CONTACT = {"data_id": GUIDE, "position": list(GROUND), "radius": 2}
@@ -39,6 +40,14 @@ QUESTS = [
                 "entry_injury": 20,
             }
         },
+    },
+    {
+        "mission_id": RANK_REPORT,
+        "scene_class": SCENE,
+        "npc": CONTACT,
+        "prerequisite_id": FIGHT,
+        "access": {"min_level": 3},
+        "action": {"reach_cultivation": 11, "cultivation_trial_id": FIGHT},
     },
 ]
 ITEM = {"max_stack": 10, "bound": True, "restore_hp": 35, "cooldown_id": 7, "cooldown_ms": 1000}
@@ -73,6 +82,8 @@ def test_power_and_recovery_commit_once(followups, hp, damage):
     }
     case = fixture.GlobalGameTest()
     case.setUp()
+    rank = {"rank_id": 1, "level": 11, "camp": -1, "trial_missions": [FIGHT],
+            "public_trials": [{"mission_id": FIGHT, "min_role_level": 3, "professions": [1]}]}
     try:
         with (
             patch("pwm.game.global_game.time_ns", return_value=1_000_000_000) as clock,
@@ -82,11 +93,14 @@ def test_power_and_recovery_commit_once(followups, hp, damage):
                 combat=combat,
                 starting_stats=fixture.LAB_STARTING_STATS,
                 bag={"slots": 3, "items": {str(POTION): ITEM}},
+                game_factory=partial(GlobalGameServer, cultivation={"ranks": [rank]}),
             ) as (_, game),
         ):
             role = game.create_role("local", "Empowered", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+            witness = game.create_role("local", "Witness", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
             scene = game.scenes[SCENE]
-            fight, recovery = (game.missions[key] for key in (FIGHT, RECOVERY))
+            fight, recovery, report = (game.missions[key] for key in (FIGHT, RECOVERY, RANK_REPORT))
+            assert game.change_mission("local", role, report, commit=False) is None
             assert game.change_mission("local", role, fight, commit=False) is not None
             skills = [42001, *followups] if followups else [42001] * 3
 
@@ -110,7 +124,20 @@ def test_power_and_recovery_commit_once(followups, hp, damage):
             assert strike(skills[-1])[0][0][1:3] == (0, damage[-1])
             assert game.role("local", role)["mp"] == 6
             assert strike(skills[-1]) is None
+            assert game.earned_cultivation_level(role) == 0
             assert game.change_mission("local", role, fight, commit=True) is not None
+            assert game.role("local", role)["level"] == 1
+            assert game.earned_cultivation_level(role) == 0
+            assert game.change_mission("local", role, report, commit=False) is None
+            with game.world.transaction(write=True) as db:
+                role_store.save_stats(db, role, level=3)
+                role_store.save_stats(db, witness, level=3)
+            assert game.earned_cultivation_level(role) == 11
+            assert game.earned_cultivation_level(witness) == 0
+            assert game.change_mission("local", witness, report, commit=False) is None
+            assert game.change_mission("local", role, report, commit=False) is not None
+            assert game.change_mission("local", role, report, commit=True) is not None
+            assert game.change_mission("local", role, report, commit=True) is None
             added = game.change_mission("local", role, recovery, commit=False, contact_scene=scene)
             assert added is not None and added.changed_role["max_hp"] - added.changed_role["hp"] == 20
             with game.world.transaction() as db:

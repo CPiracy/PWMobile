@@ -1,0 +1,178 @@
+# Authored local viewpoints and timed observation stages.
+contact_radius = 0.8
+
+[[observations]]
+mission_id = 2176
+original_min_level = 99999
+scene_class = 11
+prerequisite_id = 2175
+contact = 2005657
+semantic = "Observe the two accounts of another person's decision"
+experience = 2
+silver = 3
+
+[[observations.stops]]
+witness = 2006387
+position = [110.9, 299.06, 43.19]
+radius = 0.9
+seconds = 3
+
+[[observations.stops]]
+witness = 2005841
+position = [89.76, 300.09, 83.02]
+radius = 0.9
+seconds = 3
+
+[[observations]]
+mission_id = 2581
+original_min_level = 669
+scene_class = 11
+prerequisite_id = 2580
+contact = 2005657
+semantic = "Listen at two positions during an inquiry"
+experience = 2
+silver = 3
+
+[[observations.stops]]
+witness = 2005841
+position = [87.26, 300.53, 85.52]
+radius = 0.9
+seconds = 3
+
+[[observations.stops]]
+witness = 2006387
+position = [108.4, 299.22, 45.69]
+radius = 0.9
+seconds = 3
+
+[[observations]]
+mission_id = 3290
+original_min_level = 115
+scene_class = 592
+prerequisite_id = 3289
+contact = 2022501
+semantic = "View the two parts of an account of a recent meeting"
+experience = 2
+silver = 3
+
+[[observations.stops]]
+witness = 2022502
+position = [91.5, 298.33, 95.33]
+radius = 0.9
+seconds = 3
+
+[[observations.stops]]
+witness = 2022503
+position = [148.05, 301.02, 146.88]
+radius = 0.9
+seconds = 3
+
+[[observations]]
+mission_id = 4388
+original_min_level = 329
+scene_class = 11
+prerequisite_id = 4387
+contact = 2005657
+semantic = "Observe the discussion and its consequences"
+experience = 2
+silver = 3
+
+[[observations.stops]]
+witness = 2006387
+position = [105.9, 299.11, 43.19]
+radius = 0.9
+seconds = 3
+
+[[observations.stops]]
+witness = 2005841
+position = [89.76, 300.24, 85.52]
+radius = 0.9
+seconds = 3
+
+[[observations]]
+mission_id = 4946
+original_min_level = 571
+scene_class = 38
+prerequisite_id = 4945
+contact = 2005670
+semantic = "Stay by two vantage points during a private discussion"
+experience = 2
+silver = 3
+
+[[observations.stops]]
+witness = 2005669
+position = [288.08, 299.2, 111.55]
+radius = 0.9
+seconds = 3
+
+[[observations.stops]]
+witness = 2005670
+position = [237.44, 299.41, 157.65]
+radius = 0.9
+seconds = 3
+
+[[observations]]
+mission_id = 4956
+original_min_level = 571
+scene_class = 592
+prerequisite_id = 4955
+contact = 2022502
+semantic = "Observe the site before and after a visitor arrives"
+experience = 2
+silver = 3
+
+[[observations.stops]]
+witness = 2022501
+position = [94.94, 298.21, 92.89]
+radius = 0.9
+seconds = 3
+
+[[observations.stops]]
+witness = 2022503
+position = [145.55, 301.0, 149.38]
+radius = 0.9
+seconds = 3
+
+[[observations]]
+mission_id = 4985
+original_min_level = 571
+scene_class = 38
+prerequisite_id = 4984
+contact = 2005669
+semantic = "Observe before and after a release"
+experience = 2
+silver = 3
+
+[[observations.stops]]
+witness = 2005670
+position = [234.94, 299.41, 160.15]
+radius = 0.9
+seconds = 3
+
+[[observations.stops]]
+witness = 2005669
+position = [285.58, 299.25, 114.05]
+radius = 0.9
+seconds = 3
+
+[[observations]]
+mission_id = 5616
+original_min_level = 1
+scene_class = 592
+prerequisite_id = 5615
+contact = 2022502
+semantic = "Hear the opening account and observe the witness's second viewpoint"
+experience = 2
+silver = 3
+
+[[observations.stops]]
+witness = 2022501
+position = [92.44, 297.93, 90.39]
+radius = 0.9
+seconds = 3
+
+[[observations.stops]]
+witness = 2022503
+position = [145.55, 301.28, 144.38]
+radius = 0.9
+seconds = 3

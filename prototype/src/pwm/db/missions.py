@@ -31,6 +31,7 @@ class Progress(Base):
     copy_deadline: Mapped[int | None]
     arrival_scene: Mapped[int | None]
     arrival_origin: Mapped[str | None]
+    arrival_acknowledged: Mapped[bool | None]
     selected_successor: Mapped[int | None] = mapped_column(CheckConstraint("selected_successor BETWEEN 1 AND 8191"))
     selected_option: Mapped[int | None] = mapped_column(CheckConstraint("selected_option BETWEEN 0 AND 1"))
     selected_deltas: Mapped[str | None]
@@ -104,6 +105,8 @@ def initialize_missions(database):
         add_column(database, Progress.arrival_scene)
     if "arrival_origin" not in columns:
         add_column(database, Progress.arrival_origin)
+    if "arrival_acknowledged" not in columns:
+        add_column(database, Progress.arrival_acknowledged)
     if "selected_successor" not in columns:
         add_column(database, Progress.selected_successor)
     for name in ("reward_item_guid", "refined_item_guid", "verified_refinement_rank", "selected_option", "selected_deltas"):
@@ -516,9 +519,41 @@ def record_arrival(database, role_id, mission_id, scene_class, origin, *, stage=
     statement = (
         update(Progress.__table__)
         .where(_key(role_id, mission_id), Progress.stage == stage)
-        .values(arrival_scene=scene_class, arrival_origin=source)
+        .values(arrival_scene=scene_class, arrival_origin=source, arrival_acknowledged=None)
     )
     change_one(database, statement, "Could not record mission arrival")
+
+
+def acknowledge_arrival(database, role_id, mission_id, scene_class):
+    """Confirm a saved private entry without advancing its public return mission.
+
+    Args:
+        database: Transaction handling the private scene acknowledgement.
+        role_id: Owner of the persisted private arrival.
+        mission_id: Accepted mission granting entry.
+        scene_class: Verified arrival scene template.
+    """
+    statement = update(Progress.__table__).where(_active(role_id, mission_id), Progress.arrival_scene == scene_class)
+    execute(database, statement.values(arrival_acknowledged=True))
+
+
+def complete_arrival_returns(database, role_id, scene_class, mission_ids):
+    """Mark acknowledged journeys ready to claim in the native scene leave transaction.
+
+    Args:
+        database: Transaction saving the character's verified public return.
+        role_id: Character leaving its own private scene.
+        scene_class: Private instance's template.
+        mission_ids: Authored return missions for this exact route.
+    """
+    statement = update(Progress.__table__).where(
+        Progress.character_id == role_id,
+        Progress.stage == ACCEPTED,
+        Progress.mission_id.in_(mission_ids),
+        Progress.arrival_scene == scene_class,
+        Progress.arrival_acknowledged.is_(True),
+    )
+    execute(database, statement.values(stage=COMPLETED))
 
 
 def arrival_origin(database, role_id, scene_class):
@@ -566,6 +601,8 @@ def clear_arrivals(database, role_id, scene_class):
     values = {"arrival_scene": None}
     if "arrival_origin" in columns:
         values["arrival_origin"] = None
+    if "arrival_acknowledged" in columns:
+        values["arrival_acknowledged"] = None
     statement = (
         update(Progress.__table__)
         .where(Progress.character_id == role_id, Progress.arrival_scene == scene_class)

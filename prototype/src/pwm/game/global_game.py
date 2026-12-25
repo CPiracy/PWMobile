@@ -11251,9 +11251,7 @@ class GameHandler(BaseRequestHandler):
             recoverable = ()
         restored = []
         can_update = bool(self.server.progression_missions or recoverable)
-        with self.server.world.transaction(
-            write=self.server.has_mission_timers or can_update
-        ) as database:
+        with self.server.world.transaction(write=self.server.has_mission_timers or can_update) as database:
             needs_role = can_update or (send_list and office is not None)
             role = owned_role(database, self.account.id, self.role_id) if needs_role else None
             if role is not None and can_update:
@@ -11390,7 +11388,7 @@ class GameHandler(BaseRequestHandler):
             self.enter_scene(role, destination=destination, copy_mission_id=quest.mission_id)
 
     def complete_arrival_missions(self):
-        """Settle accepted journey missions following a confirmed private scene entry."""
+        """Acknowledge accepted journeys and settle those that end on arrival."""
         for quest in self.server.arrival_quests.get(self.scene.class_id, ()):
             try:
                 result = self.server.change_mission(
@@ -11405,7 +11403,7 @@ class GameHandler(BaseRequestHandler):
                 self.publish_mission_turn_in(quest, result)
 
     def complete_return_missions(self):
-        """Claim completed copy missions at their acknowledged public return contact."""
+        """Claim completed journeys and copies at their acknowledged public return contact."""
         for quest in self.server.return_quests.get(self.scene.class_id, ()):
             try:
                 result = self.server.change_mission(
@@ -15667,8 +15665,9 @@ class GlobalGameServer(ThreadingTCPServer):
                     raise ValueError("Interaction destination must return to the mission scene")
             register_copy_route(quest, self.scenes, self.copy_event_quests, self.copy_leave_positions)
             if quest.turn_in_on_return:
+                visited_scene = quest.arrival_scene if quest.copy_scene is None else quest.copy_scene.scene_class
                 if (
-                    quest.copy_scene.scene_class in admission_counts.keys() | self.visit_maps
+                    visited_scene in admission_counts.keys() | self.visit_maps
                     or quest.scene_class in admission_counts.keys() | copy_destinations | self.visit_maps
                     or home_scene is not None
                     and quest.scene_class == home_scene.class_id
@@ -19169,6 +19168,28 @@ class GlobalGameServer(ThreadingTCPServer):
                     raise storage_errors.IntegrityError("Group admission changed before scene entry")
             if role["scene_class"] != scene.class_id:
                 previous = self.scenes.get(role["scene_class"])
+                if (
+                    explicit_leave
+                    and previous is not None
+                    and previous.arrival_only
+                    and previous.exit_to == scene.class_id
+                ):
+                    returning = [
+                        quest.mission_id
+                        for quest in self.arrival_quests.get(previous.class_id, ())
+                        if quest.turn_in_on_return and quest.scene_class == scene.class_id
+                    ]
+                    if returning:
+                        current = owned_role(database, account_id, role["id"])
+                        if (
+                            current is None
+                            or (current["scene_class"], current["scene_instance"]) != (previous.class_id, role["id"])
+                            or not previous.accepts_saved_position(
+                                tuple(current[axis] for axis in "xyz"), current["ground_profile"]
+                            )
+                        ):
+                            raise storage_errors.IntegrityError("Arrival changed before the character could return")
+                        mission_store.complete_arrival_returns(database, role["id"], previous.class_id, returning)
                 if previous is None or previous.arrival_only:
                     mission_store.clear_arrivals(database, role["id"], role["scene_class"])
                 battle_store.clear_entry(database, role["id"], role["scene_class"])
@@ -20736,7 +20757,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 or database is not None
             ):
                 return None
-        elif commit and quest.turn_in_on_return:
+        elif commit and quest.turn_in_on_return and not (from_arrival and quest.arrival_scene is not None):
             return None
         if quest.read_message or quest.personal_level_report:
             if (
@@ -20923,7 +20944,10 @@ class GlobalGameServer(ThreadingTCPServer):
                 destination = replace(self.scenes[quest.arrival_scene], instance=role_id)
                 if not destination.accepts_saved_position(tuple(role[axis] for axis in "xyz"), role["ground_profile"]):
                     return None
-            elif commit and quest.arrival_scene is not None:
+                if quest.turn_in_on_return:
+                    mission_store.acknowledge_arrival(database, role_id, quest.mission_id, quest.arrival_scene)
+                    return None
+            elif commit and quest.arrival_scene is not None and return_handler is None:
                 return None
             if from_mount is not None and (
                 not commit

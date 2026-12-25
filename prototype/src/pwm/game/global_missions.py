@@ -1596,6 +1596,22 @@ def validate_arrival_scene(quest, scenes):
         or not destination.accepts_entry_position(destination.spawn, destination.ground_profile)
     ):
         raise ValueError("Mission arrival requires a checked private destination and public exit")
+    if quest.turn_in_on_return:
+        contact = quest.turn_in_npc
+        if (
+            exit_scene is not source
+            or not source.supports_public_return
+            or not source.reaches_objective(destination.exit_position or source.spawn, contact.area)
+            or sum(
+                actor.data_id == contact.data_id
+                and actor.position == contact.area.position
+                and actor.force in (0, 1)
+                and actor.recovery_silver is None
+                for actor in source.npcs
+            )
+            != 1
+        ):
+            raise ValueError("Arrival return requires its grounded public contact at the destination's exit")
 
 
 def validate_arrival_walk(quest, scenes):
@@ -2123,9 +2139,15 @@ def parse_mission(profile, previous_mission_id):
     walk_scene = profile.get("public_walk_scene", scene_class if public_move else None)
     if "public_walk_scene" in profile and (not public_move or type(walk_scene) is not int or walk_scene <= 0):
         raise ValueError("A public walk destination requires a positive scene class and movement objective")
+    turn_in_on_return = profile.get("turn_in_on_return", False)
+    if type(turn_in_on_return) is not bool:
+        raise ValueError("Mission turn_in_on_return must be a boolean")
     turn_in_npc = (
         None
-        if arrival_objective or read_message or personal_level_report or (public_move and "turn_in_npc" not in profile)
+        if (arrival_objective and not turn_in_on_return)
+        or read_message
+        or personal_level_report
+        or (public_move and "turn_in_npc" not in profile)
         else (
             parse_mission_npc(profile["turn_in_npc"], scene_class, allow_area=True) if "turn_in_npc" in profile else npc
         )
@@ -2134,9 +2156,6 @@ def parse_mission(profile, previous_mission_id):
     turn_in_on_move = profile.get("turn_in_on_move", False)
     accept_in_arrival = profile.get("accept_in_arrival", False)
     turn_in_on_defeat = profile.get("turn_in_on_defeat", False)
-    turn_in_on_return = profile.get("turn_in_on_return", False)
-    if type(turn_in_on_return) is not bool:
-        raise ValueError("Mission turn_in_on_return must be a boolean")
     arrival_report = profile.get("arrival_report", False)
     if any(
         type(flag) is not bool
@@ -2233,7 +2252,7 @@ def parse_mission(profile, previous_mission_id):
             or (npc is None and arrival_entry is None)
             or (npc is not None and npc.scene_class != scene_class)
             or not prerequisites
-            or "turn_in_npc" in profile
+            or ("turn_in_npc" in profile and not turn_in_on_return)
             or turn_in_on_interaction
             or "client_accept" in profile
         ):
@@ -2651,21 +2670,19 @@ def parse_mission(profile, previous_mission_id):
         )
     ):
         raise ValueError("A temporary report requires an automatically accepted ordinary walking objective")
-    if turn_in_on_return and (
-        copy_scene is None
-        or len(copy_scene.defeat_targets) != 1
-        or copy_scene.events
-        or copy_scene.return_position is None
-        or copy_scene.victory_exit_seconds is not None
-        or copy_scene.time_limit_seconds is not None
-        or npc is None
-        or npc.data_id is None
-        or npc != turn_in_npc
-        or npc.scene_class != scene_class
-        or move_recipient
-        or "client_accept" in profile
-    ):
-        raise ValueError("Automatic return turn-in requires one untimed copy target and its source NPC")
+    if turn_in_on_return:
+        if npc is None or npc.data_id is None or npc != turn_in_npc or npc.scene_class != scene_class or move_recipient:
+            raise ValueError("Automatic return turn-in requires its source NPC")
+        if destination_on_arrival is None and (
+            copy_scene is None
+            or len(copy_scene.defeat_targets) != 1
+            or copy_scene.events
+            or copy_scene.return_position is None
+            or copy_scene.victory_exit_seconds is not None
+            or copy_scene.time_limit_seconds is not None
+            or "client_accept" in profile
+        ):
+            raise ValueError("Automatic return turn-in requires one untimed copy target or a private arrival")
     if turn_in_on_interaction and not requires_interaction:
         raise ValueError("Mission turn_in_on_interaction requires an interaction objective")
     client_accept = None

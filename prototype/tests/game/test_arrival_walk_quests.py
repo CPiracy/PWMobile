@@ -2,14 +2,17 @@ import struct
 import unittest
 from dataclasses import replace
 
+import pytest
 import test_global_game as fixture
+from listeners import running_listeners
 from loopback_client import pending_packets, position
 from protocol.fixture_fields import integer, scalar_fields
-
+from pwm.api.local_world import LocalWorldServer
 from pwm.db import missions as mission_store
-from pwm.game.global_game import LEAVE_COPY_SCENE, Scene, SceneNpc
+from pwm.game.global_game import LEAVE_COPY_SCENE, GlobalGameServer, Scene, SceneNpc
 from pwm.game.global_missions import (
     ACCEPTED,
+    COMPLETED,
     MISSION_ABANDON,
     MISSION_ABANDON_RESULT,
     TURNED_IN,
@@ -30,6 +33,91 @@ ENTRY = [0.75, 2.5, 0.25]
 REPORT_POINT = [1.75, 2.5, 0.25]
 FRONT_POINT = [2.25, 2.5, 0.25]
 NPC = {"data_id": 602, "position": SPAWN, "radius": 0.2}
+
+
+@pytest.mark.parametrize("return_turn_in", [False, True])
+def test_arrival_reward_respects_the_configured_return(tmp_path, return_turn_in):
+    """Wait for a native leave and acknowledged public return when requested."""
+    cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+    ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 3.0, 0.5, 0.0, 6, 1) + cell * 6)
+    source = Scene(
+        SOURCE,
+        tuple(SPAWN),
+        ground=ground,
+        require_ground_contact=True,
+        npcs=(SceneNpc(6002, 602, tuple(SPAWN), 1, 1),),
+    )
+    private = Scene(
+        PRIVATE,
+        tuple(ENTRY),
+        ground=ground,
+        require_ground_contact=True,
+        exit_to=SOURCE,
+        arrival_only=True,
+        exit_position=tuple(SPAWN),
+    )
+    quests = [
+        {"scene_class": SOURCE, "mission_id": PRIOR, "npc": NPC, "action": {"complete_on_accept": True}},
+        {
+            "scene_class": SOURCE,
+            "mission_id": ARRIVAL,
+            "npc": NPC,
+            "action": {"arrival_scene": PRIVATE},
+            "silver": 11,
+            "experience": 7,
+            **({"turn_in_on_return": True, "turn_in_npc": NPC} if return_turn_in else {}),
+        },
+    ]
+    case = ArrivalWalkTest()
+    with (
+        LocalWorldServer(tmp_path / "arrival-return.db", port=0, accounts={"local": fixture.TEST_KEY}) as web,
+        GlobalGameServer(
+            web,
+            0,
+            source,
+            extra_scenes=(private,),
+            quest=quests,
+            send_mask=fixture.SERVER_MASK,
+            starting_stats=fixture.LAB_STARTING_STATS,
+        ) as game,
+    ):
+        web.game = game
+        with running_listeners(web, game):
+            with case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
+                case.take(client, 10003)
+                role = case.create(client, "ReturnCourier", profession=1)
+                case.assignment(client, role, SOURCE)
+                case.arrive(client)
+                assert case.reply(client, 10954)[1] == PRIVATE
+                case.reply(client, 12507)
+                client.send(LEAVE_COPY_SCENE)
+                case.barrier(client)
+                assert game.role("local", role)["scene_class"] == PRIVATE
+                assert case.state(game, role) == ([ACCEPTED, None, None], 0)
+                client.send(10276, integer(1, 1))
+                case.barrier(client)
+                if not return_turn_in:
+                    assert case.state(game, role) == ([TURNED_IN, None, None], 11)
+                    assert game.role("local", role)["experience"] == 7
+                    return
+                assert case.state(game, role) == ([ACCEPTED, None, None], 0)
+                client.send(LEAVE_COPY_SCENE)
+                assert case.reply(client, 10954)[1] == SOURCE
+                case.reply(client, 12507)
+                assert case.state(game, role) == ([COMPLETED, None, None], 0)
+                assert game.role("local", role)["experience"] == 0
+            with case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
+                case.take(client, 10003)
+                client.send(11271, integer(1, role))
+                case.reply(client, 12354)
+                case.assignment(client, role, SOURCE)
+                assert case.state(game, role) == ([TURNED_IN, None, None], 11)
+                assert game.role("local", role)["experience"] == 7
+                client.send(10276, integer(1, 1))
+                client.send(12895, integer(1, ARRIVAL))
+                case.barrier(client)
+                assert case.state(game, role) == ([TURNED_IN, None, None], 11)
+                assert game.role("local", role)["experience"] == 7
 
 
 class ArrivalWalkTest(unittest.TestCase):

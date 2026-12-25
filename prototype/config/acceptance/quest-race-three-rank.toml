@@ -1,0 +1,39 @@
+[rank]
+rank_id = 1
+trial_mission = 5639
+min_role_level = 3
+
+[[routes]]
+scene_class = 592
+destination_scene = 11
+source = [322.450012, 309.41, 71.7699966]
+radius = 1.0
+destination = [206.419998, 323.20, 201.0]
+
+[[routes]]
+scene_class = 11
+destination_scene = 592
+source = [147.460007, 325.26, 256.399994]
+radius = 1.0
+destination = [311.589996, 308.34, 84.4800034]
+
+[report]
+mission_id = 5635
+scene_class = 592
+prerequisite_id = 5639
+excluded_missions = [5641]
+experience = 0
+silver = 5
+
+[report.npc]
+data_id = 22503
+position = [145.55, 301.09, 146.88]
+radius = 0.8
+
+[report.access]
+min_level = 3
+professions = [9, 10, 11, 13]
+
+[report.action]
+reach_cultivation = 11
+cultivation_trial_id = 5639

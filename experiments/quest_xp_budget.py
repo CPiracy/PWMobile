@@ -79,6 +79,8 @@ def live_progression_bound(missions, costs, profession, ceiling, *, include_cand
                     continue
                 if mission.prerequisites and not any(k in stages for k in mission.prerequisites):
                     continue
+                if mission.trade_prerequisite is not None and mission.trade_prerequisite.mission_id not in stages:
+                    continue
                 if mission.access and set(mission.access.reasons(role, stages)) - {"excluded"}:
                     continue
                 ready.append(key)

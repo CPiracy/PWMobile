@@ -191,6 +191,7 @@ def _eligible(mission, role, stages, selections, cultivation):
         role["level"] >= minimum
         and (jobs is None or role["profession"] in jobs)
         and (not mission.prerequisites or any(stages.get(key) == TURNED_IN for key in mission.prerequisites))
+        and (mission.trade_prerequisite is None or stages.get(mission.trade_prerequisite.mission_id) == TURNED_IN)
         and not any(key in stages for key in mission.excluded_missions)
         and (mission.access is None or not mission.access.reasons(role, stages))
         and (mission.choice_prerequisite is None or selections.get(mission.choice_prerequisite) == mission.mission_id)

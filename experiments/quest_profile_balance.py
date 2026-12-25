@@ -140,6 +140,8 @@ def profile_gates(missions):
             continue
         access = mission.access or MissionAccess()
         required, excluded = set(access.all_of), set(access.excluded) | set(mission.excluded_missions)
+        if mission.trade_prerequisite is not None:
+            required.add(mission.trade_prerequisite.mission_id)
         if mission.copy_scene is not None:
             excluded.update(mission.copy_scene.excluded_missions)
         if mission.choice_prerequisite is not None:

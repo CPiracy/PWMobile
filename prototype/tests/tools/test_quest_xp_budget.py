@@ -3,8 +3,10 @@
 import pytest
 from compile_quest_access import GatePolicy
 from pwm.config.mission_access import MissionAccess
+from pwm.config.quests import ItemOperationTarget
+from pwm.game.global_inventory import parse_bag
 from pwm.game.global_missions import MissionClientAccept, MissionCopyScene, MissionProfile
-from quest_profile_balance import compare_profiles, profile_balance, target_histories
+from quest_profile_balance import compare_profiles, path_resources, profile_balance, target_histories
 from quest_xp_budget import (
     admission_evidence,
     authored_projections,
@@ -99,6 +101,10 @@ def test_profile_comparison_keeps_both_choice_paths_and_uses_authored_progressio
     assert result["models"]["1:0"]["lost_candidates"] == [4]
     assert result["models"]["1:0"]["experience_delta"] == 0
     assert result["models"]["1:1"]["experience_delta"] is None
+    initial_history = target_histories(missions, before["models"], (4,))["models"]["1:0"][4]
+    revised_history = target_histories(updated, after["models"], (4,))["models"]["1:0"][4]
+    assert initial_history["first_unfunded_level"] is None
+    assert revised_history["first_unfunded_level"] == {"mission_id": 4, "level": 2, "required_xp": 9, "preceding_xp": 8}
 
 
 def test_mounted_witness_requires_independent_alternatives_and_exclusive_choice():
@@ -132,6 +138,33 @@ def test_mounted_witness_requires_independent_alternatives_and_exclusive_choice(
     assert rows[5]["client_accepts"] == {5: 15}
     assert rows[13]["reason"] == "cycle_or_exclusion"
     assert rows[99]["reason"] == "not_configured"
+
+
+def test_path_resources_prices_entry_before_payout_and_counts_fixed_grants_once():
+    """An exchange payout cannot fund its own payment and a carried item occupies slots."""
+    bag = parse_bag({"slots": 4, "items": {str(key): {"max_stack": 1, "bound": False} for key in (17, 31, 32)}})
+    carry = ItemOperationTarget(kind="deliver", item_id=17, count=2, source_id=1, issue_at_accept=True)
+    exchange = ItemOperationTarget(
+        kind="exchange",
+        item_id=32,
+        count=1,
+        source_id=1,
+        payment={"item_id": 31, "quantity": 2},
+        entry_fee_silver=7,
+    )
+    gather = ItemOperationTarget(kind="gather", item_id=32, count=3, source_id=2, count_by="operations")
+    path = [
+        MissionProfile(1, 1, None, None, None, 2, None, item_operation=carry, silver=5),
+        MissionProfile(1, 2, None, None, None, 3, 1, item_operation=exchange, silver=9, items=((31, 2),)),
+        MissionProfile(1, 3, None, None, None, 0, 2, item_operation=gather),
+    ]
+    budget = path_resources(path, 1, bag)
+    assert budget["required_silver"] == 2
+    assert budget["silver"] == 7 and budget["experience"] == 5
+    assert budget["required_items"] == {31: 2}
+    assert budget["items"] == {32: 1}
+    assert budget["backpack"] == {"slots": 4, "minimum_peak_slots_if_retained": 4}
+    assert budget["unpriced_actions"] == {3: "gather"}
 
 
 def test_catalog_curve_exact_boundaries():

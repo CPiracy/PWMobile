@@ -7,10 +7,10 @@ from collections import Counter
 from pathlib import Path
 
 from compile_quest_balance import compile_balance
+from pwm.config.base import read_json_profile, read_profile_document
+from pwm.config.quests import ItemOperationTarget
 from quest_access_replay import REFINEMENT_EVENT, REFINEMENT_FIELDS, observations
 from quest_batch_report import read_package
-
-from pwm.config.base import read_json_profile, read_profile_document
 
 
 def file_id(path):
@@ -201,7 +201,10 @@ def price_history(path, rules, prices, refinement):
         price = prices[key]
         rule = rules[key]
         action = rule["action"]
+        operation = ItemOperationTarget.model_validate(action["item_operation"]) if "item_operation" in action else None
         fee = action.get("pay_silver", 0)
+        if operation is not None:
+            fee += operation.entry_fee_silver or 0
         silver -= fee
         fees += fee
         required_silver = max(required_silver, -silver)
@@ -213,6 +216,17 @@ def price_history(path, rules, prices, refinement):
             experience=price["experience"],
             silver=price["silver"],
         )
+        if operation is not None:
+            if operation.issue_at_accept:
+                entry["entry_grants"] = {operation.item_id: operation.count}
+                inventory.update(entry["entry_grants"])
+            if operation.kind == "deliver":
+                cost[operation.item_id] += operation.count
+            elif operation.payment is not None:
+                cost[operation.payment.item_id] += operation.payment.quantity
+                grant[operation.item_id] += operation.count
+            else:
+                entry["unpriced_item_operation"] = operation.kind
         if upgrade := action.get("refine_gear"):
             if not refinement or not set(upgrade["item_ids"]) <= set(refinement["item_ids"]):
                 raise ValueError(f"Missing refinement evidence for {key}")

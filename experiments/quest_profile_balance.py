@@ -3,14 +3,17 @@
 import argparse
 import json
 import sys
+from collections import Counter
 from contextlib import redirect_stdout
 from pathlib import Path
 
 from attach_quest_dialogues import load_profile
 from pwm.config.mission_access import MissionAccess
+from pwm.game.global_inventory import parse_bag
 from pwm.game.global_missions import parse_missions
 from quest_access_paths import plan_history, prove
 from quest_progression_routes import level_capacity
+from quest_reward_replay import price_history
 from quest_xp_budget import live_progression_bound
 from quest_xp_supply import mission_numeric_gate, xp_profile_id
 
@@ -96,7 +99,68 @@ def profile_gates(missions):
     return gates, alternatives, conflicts
 
 
-def target_histories(missions, models, targets):
+def retained_slots(bag, holdings):
+    """Count the minimum stacks occupied by retained items with known limits."""
+    return sum((amount - 1) // bag.items[key].max_stack + 1 for key, amount in holdings.items() if amount > 0)
+
+
+def path_resources(path, profession, bag):
+    """Price configured receipts in order and mark actions beyond the fixed quest rule."""
+    prices, rules = {}, {}
+    unpriced = {}
+    for mission in path:
+        key = mission.mission_id
+        action = {}
+        if mission.item_operation is not None:
+            action["item_operation"] = mission.item_operation.model_dump(exclude_none=True)
+        if mission.pay_silver is not None:
+            action["pay_silver"] = mission.pay_silver
+        if mission.refine_gear is not None:
+            unpriced[key] = "refinement_requires_operation_evidence"
+        rules[key] = {"action": action}
+        prices[key] = {
+            "experience": mission.experience,
+            "silver": mission.silver,
+            "items": [{"item_id": item_id, "quantity": quantity} for item_id, quantity in mission.items],
+            "profession_items": mission.profession_items,
+        }
+    report = price_history({"steps": list(prices), "profession": profession}, rules, prices, None)
+    steps = report.pop("steps")
+    unpriced.update(
+        {step["mission_id"]: step["unpriced_item_operation"] for step in steps if "unpriced_item_operation" in step}
+    )
+    if bag is not None:
+        used_items = set().union(
+            *(step["grants"].keys() | step.get("entry_grants", {}).keys() | step["costs"].keys() for step in steps)
+        )
+        absent = used_items - bag.items.keys()
+        if absent:
+            return report | {"unpriced_actions": unpriced, "backpack": {"missing_catalog_items": sorted(absent)}}
+        holdings = Counter(report["required_items"])
+        peak = retained_slots(bag, holdings)
+        for step in steps:
+            holdings.update(step.get("entry_grants", {}))
+            peak = max(peak, retained_slots(bag, holdings))
+            holdings.subtract(step["costs"])
+            holdings.update(step["grants"])
+            peak = max(peak, retained_slots(bag, holdings))
+        report["backpack"] = {"slots": bag.slots, "minimum_peak_slots_if_retained": peak}
+    return report | {"unpriced_actions": unpriced}
+
+
+def first_level_shortfall(steps, gates, thresholds):
+    """Find the first level whose cost the preceding modeled rewards cannot cover."""
+    earned = 0
+    for step in steps:
+        level = gates[step.mission_id].min_level
+        required = thresholds[level]
+        if earned < required:
+            return {"mission_id": step.mission_id, "level": level, "required_xp": required, "preceding_xp": earned}
+        earned += step.experience
+    return None
+
+
+def target_histories(missions, models, targets, bag=None):
     """Trace serial admission witnesses at the modeled level and flag external actions."""
     gates, alternatives, conflicts = profile_gates(missions)
     histories = {}
@@ -121,9 +185,10 @@ def target_histories(missions, models, targets):
                 continue
             steps = [missions[stage] for stage in path.steps]
             minimum = prove(gates, path.steps, profession, additional_choices=alternatives)
+            thresholds = state["experience_thresholds"]
             rows[key] = {
                 "minimum_level": minimum,
-                "experience_threshold": state["experience_thresholds"][minimum],
+                "experience_threshold": thresholds[minimum],
                 "turn_ins": list(path.steps),
                 "scene_classes": [step.scene_class for step in steps],
                 "client_accepts": {
@@ -132,9 +197,12 @@ def target_histories(missions, models, targets):
                 "automatic_follow_ups": {
                     step.mission_id: step.auto_accept_next for step in steps if step.auto_accept_next
                 },
+                "first_unfunded_level": first_level_shortfall(steps, gates, thresholds),
+                "resource_estimate": path_resources(steps, profession, bag),
             }
     return {
-        "scope": "Serial admission conditions at the optimistic level. A witness still needs action and XP evidence.",
+        "scope": "Serial admission conditions at the optimistic level and fixed quest payouts. Real actions, XP, "
+        "external costs, item binding and inventory state need independent evidence.",
         "models": histories,
     }
 
@@ -146,7 +214,9 @@ def read_balance(paths, targets=()):
     missions = parse_missions(settings.get("quest") or None)
     result = {"profile_id": xp_profile_id(scene, settings), **profile_balance(missions, settings)}
     if targets:
-        result["target_histories"] = target_histories(missions, result["models"], targets)
+        result["target_histories"] = target_histories(
+            missions, result["models"], targets, parse_bag(settings.get("bag"))
+        )
     return result
 
 

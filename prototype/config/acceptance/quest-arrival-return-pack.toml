@@ -1,0 +1,43 @@
+[[journeys]]
+mission_id = 3251
+predecessor = 3250
+source = 11
+destination = 330
+safe_point_at_arrival = true
+experience = 5
+silver = 8
+
+[[journeys]]
+mission_id = 4108
+predecessor = 4107
+source = 11
+destination = 443
+contact = 2005841
+experience = 5
+silver = 8
+
+[[journeys]]
+mission_id = 4116
+predecessor = 4115
+source = 11
+destination = 444
+contact = 2005841
+experience = 5
+silver = 8
+
+[[journeys]]
+mission_id = 4124
+predecessor = 4123
+source = 11
+destination = 445
+contact = 2005841
+experience = 5
+silver = 8
+
+[[journeys]]
+mission_id = 4944
+predecessor = 4943
+source = 592
+destination = 656
+experience = 5
+silver = 8

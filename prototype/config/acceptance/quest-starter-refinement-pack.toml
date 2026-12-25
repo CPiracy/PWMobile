@@ -1,0 +1,35 @@
+material_id = 2000
+min_level = 4
+experience = 4
+silver = 6
+
+[weapons]
+"0" = 42010
+"1" = 47010
+"2" = 52010
+"3" = 57010
+"4" = 62010
+"5" = 67010
+"6" = 71500
+"7" = 74500
+"8" = 77500
+"12" = 260029
+"14" = 280029
+
+[[quests]]
+id = 1957
+grant = 358
+lesson = 275
+report_npc = 9096
+
+[[quests]]
+id = 1958
+grant = 377
+lesson = 292
+report_npc = 9095
+
+[[quests]]
+id = 1959
+grant = 338
+lesson = 260
+report_npc = 9094

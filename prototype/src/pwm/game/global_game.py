@@ -23046,7 +23046,9 @@ class GlobalGameServer(ThreadingTCPServer):
             if crossed_maze_checkpoint and floors.advance_maze(database, role_id):
                 maze_event = 2
             for quest in speech_visits:
-                if quest.prerequisite_met(database, role_id):
+                if quest.prerequisite_met(database, role_id) and (
+                    quest.npc is None or mission_stage(database, role_id, quest.mission_id) == ACCEPTED
+                ):
                     mission_store.record_dialogue_visit(database, role_id, quest.mission_id, quest.speech_visit_key)
             completed = tuple(
                 quest.mission_id

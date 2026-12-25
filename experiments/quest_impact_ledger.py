@@ -8,6 +8,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 
 from attach_quest_dialogues import load_profile
+from audit_mission_limits import load_tables
 from audit_quest_balance import summarize_graph
 from inspect_missing_missions import missing_missions
 from pwm.config.acceptance import starting_chain_frontiers
@@ -107,6 +108,50 @@ def progression_blocker(kind, goal, level_cap, cultivation_available):
     return "above_current_level_cap" if level_cap is not None and required > level_cap else None
 
 
+def read_source_limits(apk, schema):
+    """Return ordinary level floors identified by mission and numeric limit ID.
+
+    The caller matches each limit to the mounted catalog reference before using it.
+
+    Args:
+        apk: Local versioned input containing the numeric source tables.
+        schema: Field declarations for that version.
+
+    Returns:
+        Mission IDs mapped to source limit IDs and positive ordinary level floors.
+    """
+    tables = load_tables(apk, schema, ("MisBase", "MisLimit"))
+    bases, limits = (tables[name][0] for name in ("MisBase", "MisLimit"))
+    result = {}
+    for mission_id, row in bases.items():
+        limit_id = row.get("m_LimitID")
+        level = limits.get(limit_id, {}).get("m_LowLevel")
+        if type(level) is int and level > 0:
+            result[mission_id] = limit_id, level
+    return result
+
+
+def source_level_groups(ids, levels, cap):
+    """Separate measured ordinary level gates from rows without matching evidence.
+
+    Args:
+        ids: Mission IDs in a forecast wave.
+        levels: Matched source minimums keyed by mission ID.
+        cap: Ordinary level ceiling of the mounted profile.
+
+    Returns:
+        Sorted IDs at or below the cap, above it, and without a checked floor.
+    """
+    groups = {"at_or_below_cap": [], "above_cap": [], "unknown": []}
+    for key in sorted(ids):
+        minimum = levels.get(key)
+        if minimum is None:
+            groups["unknown"].append(key)
+        else:
+            groups["at_or_below_cap" if minimum <= cap else "above_cap"].append(key)
+    return groups
+
+
 def build_ledger(
     catalog,
     configured,
@@ -116,6 +161,7 @@ def build_ledger(
     *,
     confirmed=(),
     level_cap=None,
+    source_limits=None,
     cultivation_available=None,
     recurring_ids=(),
     waves=(),
@@ -130,6 +176,7 @@ def build_ledger(
         package: Validated package containing the saved objectives and admission graph.
         confirmed: IDs in validated historical turn-in receipts.
         level_cap: Upper bound from the active progression rules, when supplied.
+        source_limits: Optional source limit IDs and ordinary level floors per mission.
         cultivation_available: Whether the profile configures a cultivation trial, if checked.
         recurring_ids: Configured rotation steps, without presuming completion in any history.
         waves: Optional comma-separated objective families to project together.
@@ -138,12 +185,15 @@ def build_ledger(
         Current coverage, first blocker and route for each omission, and forecasts.
 
     Raises:
-        ValueError: The inspection does not match the mounted catalog or a wave is unknown.
+        ValueError: The inspection does not match the catalog, a wave is unknown,
+            or a source level review lacks the profile cap.
     """
     configured, confirmed = set(configured), set(confirmed)
     recurring = set(recurring_ids)
     if configured & recurring:
         raise ValueError("An exchange must not share a payable ordinary mission")
+    if source_limits is not None and level_cap is None:
+        raise ValueError("Source level review requires the ordinary level cap")
     client = {mission_id for mission_id, (client_only, _, _) in catalog.items() if client_only}
     server = catalog.keys() - client
     existing = server & configured
@@ -153,7 +203,7 @@ def build_ledger(
     if records.keys() != missing or len(records) != len(inspection["missions"]) or not set(starts) <= missing:
         raise ValueError("The missing-mission inspection does not match the effective profile")
     graph = summarize_graph(catalog, missing, mounted)
-    pending, unavailable, details = {}, set(), []
+    pending, unavailable, details, matched_levels = {}, set(), [], {}
     by_goal = defaultdict(set)
     for mission_id, record in sorted(records.items()):
         saved = package.pending.get(mission_id)
@@ -190,6 +240,12 @@ def build_ledger(
         pending[mission_id] = row
         by_goal[kind].add(mission_id)
         source, check = CHECKS[blocker]
+        level_review = {}
+        if source_limits is not None:
+            limit_id, minimum = source_limits.get(mission_id, (None, None))
+            if limit_id is not None and limit_id == (record.get("references") or {}).get("limit_id"):
+                matched_levels[mission_id] = minimum
+            level_review["source_minimum_level"] = matched_levels.get(mission_id)
         details.append(
             record
             | graph[mission_id]
@@ -204,6 +260,7 @@ def build_ledger(
                 "missing_server_parents": sorted(server_parents),
                 "unverified_recurring_parents": sorted(recurring_parents),
             }
+            | level_review
         )
 
     wave_ids = by_goal
@@ -219,6 +276,11 @@ def build_ledger(
     groups = forecast.get("combined_repairs", {}).get("groups", [])
     groups = [group | {"starting_ids": sorted(set(starts).intersection(group["ids"]))} for group in groups]
     groups.sort(key=lambda group: (not group["starting_ids"], -group["count"], group["name"]))
+    source_review = {}
+    if source_limits is not None:
+        for group in groups:
+            group["source_level"] = source_level_groups(group["ids"], matched_levels, level_cap)
+        source_review["source_level_review"] = {"cap": level_cap, "matched_limits": len(matched_levels)}
     return {
         "coverage": {
             "catalog_rows": len(catalog),
@@ -244,6 +306,7 @@ def build_ledger(
         "missions": details,
         "forecast": forecast,
         "ranked_waves": groups,
+        **source_review,
     }
 
 
@@ -253,11 +316,15 @@ def main():
     parser.add_argument("--profile", type=Path, action="append", required=True, help="Launch document in normal order")
     parser.add_argument("--package", type=Path, required=True, help="Saved balance, batch and audit directory")
     parser.add_argument("--cdn-root", type=Path, required=True, help="Mounted numeric CDN catalog")
+    parser.add_argument("--source-apk", type=Path, help="Read ordinary level floors from this local version")
+    parser.add_argument("--source-schema", type=Path, help="Field declarations matching --source-apk")
     parser.add_argument("--receipts", type=Path, help="Optional verified fixed-price turn-ins for the saved package")
     parser.add_argument(
         "--wave", action="append", default=[], help="Comma-separated objective families in a repair wave"
     )
     args = parser.parse_args()
+    if (args.source_apk is None) != (args.source_schema is None):
+        parser.error("--source-apk and --source-schema must be supplied together")
     try:
         with redirect_stdout(sys.stderr):
             _, _, options = load_profile(args.profile)
@@ -272,6 +339,11 @@ def main():
         confirmed = world_ids(package, receipts) if receipts is not None else set()
         automatic, manual = progression_rules(options.get("progression"))
         level_cap = max(automatic.max_auto_level if automatic is not None else 1, max(manual, default=0) + 1)
+        source_limits = (
+            read_source_limits(args.source_apk, args.source_schema.read_text(encoding="utf-8-sig"))
+            if args.source_apk is not None
+            else None
+        )
         result = build_ledger(
             catalog,
             missions,
@@ -280,6 +352,7 @@ def main():
             package,
             confirmed=confirmed,
             level_cap=level_cap,
+            source_limits=source_limits,
             cultivation_available=bool(options.get("cultivation")),
             recurring_ids=recurring_ids,
             waves=args.wave,

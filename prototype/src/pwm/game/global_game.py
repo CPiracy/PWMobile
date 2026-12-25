@@ -27,6 +27,7 @@ from pwm.config.craft import complete_craft
 from pwm.config.progress import ChatEnergy
 from pwm.config.recovery import valid_return
 from pwm.config.scenes import FeitianRoute as FeitianRouteProfile
+from pwm.db import airbus as airbus_store
 from pwm.db import chat_energy as energy_store
 from pwm.db import combat as combat_store
 from pwm.db import copy_rewards, floors, visits
@@ -49,6 +50,7 @@ from pwm.db import rounds as round_store
 from pwm.db import tames as tame_store
 from pwm.db.inventory import load_receipt, save_receipt
 from pwm.db.market import open_owner
+from pwm.db.query import table_exists
 from pwm.db.roles import character_name, get_role, insert_role, list_roles, owned_role
 from pwm.db.shop import clear_buyback
 from pwm.db.transaction import write_contention
@@ -13737,7 +13739,7 @@ class GameHandler(BaseRequestHandler):
             self.write_reply(MAZE_AIRWALL_SYNC, walls)
 
     def board_airbus(self, payload, *, decoded=None):
-        """Start the configured ride at an eligible boarding point in this scene.
+        """Start an eligible ride and save any durable departure before replying.
 
         Args:
             payload: Encoded boarding request from the current socket.
@@ -13749,12 +13751,37 @@ class GameHandler(BaseRequestHandler):
         nearby = [point for point in points if point.area.contains(self.position)]
         if not nearby:
             return
-        with self.server.world.transaction() as database:
-            point = next((point for point in nearby if point.available(database, self.role_id)), None)
-        if point is None:
+        try:
+            with self.server.world.transaction(write=any(point.resume_key for point in nearby)) as database:
+                point = next((point for point in nearby if point.available(database, self.role_id)), None)
+                if point is None:
+                    return
+                departed_at_ms = int(self.server.world.clock() * 1000) if point.arrival is not None else 0
+                ride = AirBusRide(line_id, point, departed_at_ms)
+                if point.resume_key is not None:
+                    role = owned_role(database, self.account.id, self.role_id)
+                    if (
+                        self.role_selection_pending
+                        or self.server.active_handler(self.account, self.role_id) is not self
+                        or self.practice_aircraft is not None
+                        or self.copy_mount is not None
+                        or self.jump_attempt is not None
+                        or not self.server.airbus_passenger_at(role, self.scene, ride)
+                        or tuple(role[axis] for axis in "xyz") != self.position
+                    ):
+                        return
+                    saved = airbus_store.current(database, self.role_id)
+                    if saved is not None:
+                        if self.server.airbus_from_checkpoint(role, self.scene, saved) is not None:
+                            return
+                        airbus_store.discard(database, self.role_id, saved.attempt, saved.leg)
+                    ride.attempt = airbus_store.begin(database, self.role_id, point.resume_key, departed_at_ms)
+                    if ride.attempt is None:
+                        return
+        except storage_errors.Error as error:
+            record("game_airbus_boarding_write_rejected", role_id=self.role_id, reason=type(error).__name__)
             return
-        departed_at_ms = int(self.server.world.clock() * 1000) if point.arrival is not None else 0
-        self.airbus_ride = AirBusRide(line_id, point.arrival, departed_at_ms, point.transfer)
+        self.airbus_ride = ride
         self.reply(AIRBUS_DATA, airbus_message(self.role_id, line_id, self.position))
         record(
             "game_airbus_boarded",
@@ -13775,7 +13802,7 @@ class GameHandler(BaseRequestHandler):
         transfer = ride.transfer
         if (
             transfer is None
-            or transfer.scene_class == self.scene.class_id
+            or self.server.active_handler(self.account, self.role_id) is not self
             or requested_seamless_scene(payload, decoded=decoded) != transfer.scene_class
         ):
             return
@@ -13796,6 +13823,7 @@ class GameHandler(BaseRequestHandler):
         if (
             not ride.transfer_requested
             or not ride.transfer_reached
+            or self.server.active_handler(self.account, self.role_id) is not self
             or int(self.server.world.clock() * 1000) - ride.departed_at_ms < transfer.min_travel_ms
         ):
             return
@@ -13807,12 +13835,19 @@ class GameHandler(BaseRequestHandler):
             or role["scene_instance"] not in (None, self.scene.instance)
         ):
             return
-        self.enter_scene(role, destination=destination, entry_position=transfer.destination.position, airbus_ride=ride)
-        if self.scene is destination:
-            ride.transfer_requested = False
-            if (ack := ride.early_ack) is not None:
-                ride.early_ack = None
-                self.dispatch(ENTER_SCENE_OK, ack)
+        advanced = AirBusRide(
+            ride.line_id,
+            ride.point,
+            ride.departed_at_ms,
+            ride.attempt,
+            leg=ride.leg + 1,
+            next_index=transfer.next_index,
+        )
+        self.enter_scene(
+            role, destination=destination, entry_position=transfer.destination.position, airbus_ride=advanced
+        )
+        if self.airbus_ride is advanced and ride.early_ack is not None:
+            self.dispatch(ENTER_SCENE_OK, ride.early_ack)
 
     def advance_airbus(self, ride, payload, *, decoded=None):
         """Track an opted-in ride and land at the authored point after completion.
@@ -13827,24 +13862,28 @@ class GameHandler(BaseRequestHandler):
             decoded: Optional request model from the dispatcher.
         """
         progress = airbus_progress(payload, decoded=decoded)
-        if progress is None:
+        if progress is None or self.server.active_handler(self.account, self.role_id) is not self:
             return
         line_id, next_index, position = progress
         transfer = ride.transfer
-        if transfer is not None and self.scene.class_id != transfer.scene_class:
+        if transfer is not None:
             if line_id == ride.line_id and ride.next_index <= next_index <= ride.arrival.last_index:
                 if next_index < transfer.next_index:
                     ride.next_index = next_index
                 elif next_index == transfer.next_index and (
                     transfer.source.contains(position)
-                    or (ride.transfer_requested and transfer.destination.contains(position))
+                    or (ride.transfer_requested and transfer.resume.contains(position))
                 ):
                     ride.next_index = next_index
                     ride.transfer_reached = True
                 self.complete_airbus_transfer(ride)
             return
         arrival = ride.arrival
-        if line_id == ride.line_id and ride.next_index <= next_index <= arrival.last_index:
+        if (
+            line_id == ride.line_id
+            and ride.next_index <= next_index <= arrival.last_index
+            and (ride.attempt is None or next_index < arrival.last_index or arrival.area.contains(position))
+        ):
             ride.next_index = next_index
         elif (
             line_id == next_index == -1
@@ -13854,9 +13893,8 @@ class GameHandler(BaseRequestHandler):
         ):
             endpoint = arrival.area.position
             try:
-                self.server.save_position(
-                    self.account.id, self.role_id, endpoint, scene=self.scene, ground_profile=self.scene.ground_profile
-                )
+                if not self.server.land_airbus(self.account.id, self.role_id, self.scene, ride):
+                    return
             except storage_errors.Error as error:
                 record("game_airbus_arrival_write_rejected", role_id=self.role_id, reason=type(error).__name__)
                 return
@@ -14097,6 +14135,9 @@ class GameHandler(BaseRequestHandler):
             position_to_save = position
         previous_phase = self.session_phase
         self.session_phase = "persist_scene_entry"
+        if destination is None:
+            airbus_ride = self.server.restore_airbus(role, scene)
+        advancing_airbus = airbus_ride is not None and airbus_ride.attempt is not None and destination is not None
         try:
             scene_entry = self.server.persist_scene_entry(
                 self.account.id,
@@ -14116,9 +14157,10 @@ class GameHandler(BaseRequestHandler):
                 explicit_leave=explicit_leave,
                 arrival_mission_id=copy_mission_id if scene.arrival_only else None,
                 **({"restoring_removed_arrival": True} if arrival_return is not None else {}),
+                **({"airbus_checkpoint": airbus_ride} if advancing_airbus else {}),
             )
         except storage_errors.Error as error:
-            if not explicit_leave and airbus_ride is None:
+            if not explicit_leave and (airbus_ride is None or destination is None):
                 raise
             self.session_phase = previous_phase
             if explicit_leave:
@@ -14196,6 +14238,9 @@ class GameHandler(BaseRequestHandler):
         self.observation_attempts = ()
         self.role_id = role["id"]
         self.scene = scene
+        if airbus_ride is not None and airbus_ride.crossed is not None:
+            position = airbus_ride.crossed.resume.position
+            role = dict(role) | dict(zip("xyz", position, strict=True))
         self.position = position
         self.practice_aircraft = aircraft
         self.practice_fast_flight = False
@@ -14402,7 +14447,9 @@ class GameHandler(BaseRequestHandler):
                 self.reply(global_practice.XIU_ZHEN_COPY_SCENE_SYNC, cleared_scenes)
         if breakthrough_state:
             self.reply(global_practice.BREAKTHROUGH_SYNC, breakthrough_state)
-        self.reply(ENTER_SCENE, scene_message(scene, role, seamless=airbus_ride is not None))
+        self.reply(
+            ENTER_SCENE, scene_message(scene, role, seamless=destination is not None and airbus_ride is not None)
+        )
         visual = self.server.weapon_visual(role["id"])
         player = player_message(
             scene,
@@ -15839,6 +15886,12 @@ class GlobalGameServer(ThreadingTCPServer):
         self.airbus = parse_airbus(
             airbus, self.scenes, self.missions, admission_scenes=admission_counts.keys() | copy_destinations
         )
+        self.resumable_airbus = {
+            point.resume_key: (scene_class, line, point)
+            for (scene_class, line), points in self.airbus.items()
+            for point in points
+            if point.resume_key is not None
+        }
         self.tournament_lottery = None
         if tournament_lottery is not None:
             if (
@@ -16132,6 +16185,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 self.chat_relay = global_bigworld_chat.LocalRelay(profile.relay_directory, world_id, profile.peers)
             startup = self.world.transaction(write=True) if startup_database is None else nullcontext(startup_database)
             with startup as database:
+                if self.resumable_airbus:
+                    airbus_store.ensure_schema(database)
+                self.has_airbus_storage = bool(self.resumable_airbus) or table_exists(database, airbus_store.ActiveRide)
                 if mission_trade is not None:
                     self.trade_office = TradeOffice(self, mission_trade, startup_database=database)
                     if any(mission_id > MAX_MISSION_ID for mission_id in self.trade_office.steps):
@@ -19155,6 +19211,114 @@ class GlobalGameServer(ThreadingTCPServer):
             )
         )
 
+    def airbus_passenger_at(self, role, scene, ride):
+        """Validate the ground location bound to the committed itinerary leg.
+
+        Args:
+            role: Stored character snapshot in the current transaction.
+            scene: Live source, or the scene about to be restored.
+            ride: Resumable route and its committed leg.
+
+        Returns:
+            Whether the character still occupies the expected public checkpoint.
+        """
+        if role is None or scene is None or role["hp"] == 0:
+            return False
+        crossed = ride.crossed
+        source_class = crossed.scene_class if crossed is not None else self.resumable_airbus[ride.point.resume_key][0]
+        position = tuple(role[axis] for axis in "xyz")
+        return (
+            scene is self.scenes.get(source_class)
+            and role["scene_class"] == source_class
+            and (role["scene_instance"] == scene.instance or (crossed is None and role["scene_instance"] is None))
+            and scene.accepts_entry_position(position, role["ground_profile"])
+            and (
+                position == crossed.destination.position if crossed is not None else ride.point.area.contains(position)
+            )
+        )
+
+    def airbus_from_checkpoint(self, role, scene, saved):
+        """Rebuild only a checkpoint still matching the active itinerary and ground.
+
+        Args:
+            role: Stored character including the saved location.
+            scene: Public scene selected for the role.
+            saved: Durable ride checkpoint loaded from storage.
+
+        Returns:
+            The resumed ride, or None when its route or committed location changed.
+        """
+        configured = self.resumable_airbus.get(saved.route)
+        if configured is None:
+            return None
+        _, line, point = configured
+        if not 0 <= saved.leg <= len(point.transfers):
+            return None
+        index = point.transfers[saved.leg - 1].next_index if saved.leg else 0
+        ride = AirBusRide(line, point, saved.departed_at_ms, saved.attempt, leg=saved.leg, next_index=index)
+        return ride if self.airbus_passenger_at(role, scene, ride) else None
+
+    def restore_airbus(self, role, scene):
+        """Restore the last committed leg or discard an incompatible saved trip.
+
+        Args:
+            role: Character selected by its owner.
+            scene: Public scene selected for the character's saved location.
+
+        Returns:
+            The active itinerary to publish on entry, if the checkpoint still matches.
+        """
+        if not self.has_airbus_storage:
+            return None
+        with self.world.transaction() as database:
+            saved = airbus_store.current(database, role["id"])
+        if saved is None:
+            return None
+        ride = self.airbus_from_checkpoint(role, scene, saved)
+        if ride is not None:
+            return ride
+        with self.world.transaction(write=True) as database:
+            if airbus_store.discard(database, role["id"], saved.attempt, saved.leg):
+                record("game_airbus_checkpoint_discarded", role_id=role["id"], leg=saved.leg)
+        return None
+
+    def land_airbus(self, account_id, role_id, scene, ride):
+        """Commit the terminal position and receipt before announcing arrival.
+
+        Args:
+            account_id: Expected owner of the moving character.
+            role_id: Character reaching the checked terminal stop.
+            scene: Live terminal scene.
+            ride: Itinerary whose terminal report was validated by the handler.
+
+        Returns:
+            Whether this trip was authorized and committed.
+
+        Raises:
+            storage_errors.Error: The location or terminal receipt failed to commit.
+        """
+        endpoint = ride.arrival.area.position
+        if ride.transfer is not None:
+            return False
+        if ride.attempt is None:
+            return (
+                self.save_position(account_id, role_id, endpoint, scene=scene, ground_profile=scene.ground_profile)
+                is not None
+            )
+        with self.world.transaction(write=True) as database:
+            role = owned_role(database, account_id, role_id)
+            if not self.airbus_passenger_at(role, scene, ride) or not airbus_store.discard(
+                database, role_id, ride.attempt, ride.leg
+            ):
+                return False
+            if (
+                role_store.update_role_position(database, account_id, role_id, endpoint, scene, scene.ground_profile)
+                != 1
+            ):
+                raise storage_errors.IntegrityError("Could not save the AirBus landing position")
+            airbus_store.complete(database, role_id, ride.line_id, scene.class_id)
+        return True
+
     def persist_scene_entry(
         self,
         account_id,
@@ -19170,6 +19334,7 @@ class GlobalGameServer(ThreadingTCPServer):
         explicit_leave=False,
         arrival_mission_id=None,
         restoring_removed_arrival=False,
+        airbus_checkpoint=None,
     ):
         """Save the destination and reconcile travel state before sending scene packets.
 
@@ -19186,6 +19351,7 @@ class GlobalGameServer(ThreadingTCPServer):
             explicit_leave: Whether to apply the existing round leave action during native Leave.
             arrival_mission_id: Accepted arrival mission granting a new entry.
             restoring_removed_arrival: Whether to verify the retained receipt before returning.
+            airbus_checkpoint: New itinerary leg saved with the destination, if any.
 
         Returns:
             The selected mount appearance and Cuju round to publish after explicit Leave, or
@@ -19204,11 +19370,19 @@ class GlobalGameServer(ThreadingTCPServer):
             and practice_lobby is None
             and not observe_match
             and not leaving_cuju
+            and airbus_checkpoint is None
             and (self.bag is None or not self.bag.mount_skins_enabled)
         ):
             return None, None
         leaving_cuju_round_id = None
         with self.world.transaction(write=True) as database:
+            if airbus_checkpoint is not None:
+                current = owned_role(database, account_id, role["id"])
+                origin = self.scenes.get(role["scene_class"])
+                previous = replace(airbus_checkpoint, leg=airbus_checkpoint.leg - 1)
+                if not self.airbus_passenger_at(current, origin, previous):
+                    raise storage_errors.IntegrityError("AirBus source changed during the boundary transition")
+                airbus_store.advance(database, role["id"], airbus_checkpoint.attempt, airbus_checkpoint.leg)
             if restoring_removed_arrival:
                 current = owned_role(database, account_id, role["id"])
                 expected = None if current is None else self.removed_arrival_return(database, current)

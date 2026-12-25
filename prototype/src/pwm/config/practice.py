@@ -98,6 +98,7 @@ class Transfer(Area):
     checkpoint_position: Point
     next_index: Id
     min_travel_ms: Id
+    resume_position: Point | None = None
 
 
 class AirBus(Area):
@@ -110,6 +111,7 @@ class AirBus(Area):
     unlock_missions: list[Id]
     arrival: Arrival | None = None
     transfer: Transfer | None = None
+    transfers: list[Transfer] | None = None
 
 
 class Letter(Model):

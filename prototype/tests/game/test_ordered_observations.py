@@ -132,6 +132,8 @@ def test_observation_requires_order_and_retains_finished_stops_across_sessions(t
             handler.finish_observations()
             assert saved_observation(world, role) == (mission_store.ACCEPTED, 0)
             walk(handler, first)
+            clock.return_value = 122
+            handler.begin_observations()
             clock.return_value = 123
             handler.finish_observations()
             assert saved_observation(world, role) == (mission_store.ACCEPTED, 1)

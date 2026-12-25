@@ -68,11 +68,15 @@ def build_encounters(policy, scenes, prior_missions=None):
                 raise ValueError(f"Mission {mid} exceeds its allocation of personal opponents")
             start = contact_point(scene, scene.spawn, giver, CONTACT_RADIUS)
             parent_id = row.get("prerequisite_id")
-            if parent_id is not None:
-                parent = (prior_missions or {}).get(parent_id)
+            alternatives = row.get("prerequisite_any_of")
+            if parent_id is not None and alternatives is not None:
+                raise ValueError(f"Mission {mid} declares both prerequisite forms")
+            parents = (parent_id,) if parent_id is not None else alternatives or ()
+            for key in parents:
+                parent = (prior_missions or {}).get(key)
                 report = parent.turn_in_npc if parent is not None else None
                 if report is None or report.scene_class != scene.class_id or report.area is None:
-                    raise ValueError(f"Mission {mid} needs a mounted public prerequisite {parent_id}")
+                    raise ValueError(f"Mission {mid} needs a mounted public prerequisite {key}")
                 prior_path = route_to(scene, scene.spawn, report.area, dry_only=True)
                 contact_point(scene, prior_path[-1] if prior_path else scene.spawn, giver, CONTACT_RADIUS)
             anchor = tuple(row["anchor"])
@@ -117,7 +121,11 @@ def build_encounters(policy, scenes, prior_missions=None):
                     "scene_class": scene.class_id,
                     "npc": contact,
                     "turn_in_npc": contact,
-                    "prerequisite_id": parent_id,
+                    **(
+                        {"prerequisite_any_of": alternatives}
+                        if alternatives is not None
+                        else {"prerequisite_id": parent_id}
+                    ),
                     **({"access": {"professions": row["professions"]}} if "professions" in row else {}),
                     "experience": row["experience"],
                     "silver": row["silver"],
@@ -391,7 +399,7 @@ def append_scene_actors(doc, actors):
         raise ValueError(f"No inline world profile for combat scenes {sorted(actors)}")
 
 
-def attach_refinement_followups(policy, rows, prior, scenes, bag):
+def attach_refinement_followups(policy, rows, prior, scenes, bag, *, creation_models=None):
     """Issue fresh refinement supplies before a starter lesson opens.
 
     Args:
@@ -400,6 +408,7 @@ def attach_refinement_followups(policy, rows, prior, scenes, bag):
         prior: Existing missions indexed by ID.
         scenes: Mounted scenes indexed by class ID.
         bag: Mounted inventory and refinement settings.
+        creation_models: Mounted profession and sex pairs for a public lesson.
 
     Raises:
         ValueError: A quest, trainer, material, weapon or map route is incompatible.
@@ -407,6 +416,10 @@ def attach_refinement_followups(policy, rows, prior, scenes, bag):
     rule = bag.refinement
     material = policy["material_id"]
     weapons = policy["weapons"]
+    if policy.get("source") == "public" and (
+        not creation_models or {str(job) for job, _ in creation_models} - weapons.keys()
+    ):
+        raise ValueError("Public supplies must include one compatible weapon per playable profession")
     if (
         rule is None
         or rule.material_id != material
@@ -508,7 +521,12 @@ def attach_defeats(config, policy, output, combat_output, trials=None, *, clears
         rows, actors, targets = build_clear_trials(clears, scenes, base)
         bindings = []
     if refinements is not None:
-        attach_refinement_followups(refinements, rows, base, scenes, options["bag"])
+        source = "cultivation" if clears is not None else "public"
+        if refinements.get("source", "cultivation") != source:
+            raise ValueError("Refinement supplies must match the generated preparation quests")
+        attach_refinement_followups(
+            refinements, rows, base, scenes, options["bag"], creation_models=options.get("creation_models")
+        )
     if trials is not None:
         trial_rows, trial_actors, trial_targets = build_trials(trials, scenes, base)
         if actors.keys() & trial_actors.keys():
@@ -561,7 +579,7 @@ def main():
     packs.add_argument("--pack", type=Path)
     packs.add_argument("--clears", type=Path)
     parser.add_argument("--trials", type=Path)
-    parser.add_argument("--refinements", type=Path, help="Starter refinement rules to add to a new cultivation pack")
+    parser.add_argument("--refinements", type=Path, help="Refinement lessons prepared by new quests in this pack")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--combat-output", type=Path, required=True)
     parser.add_argument("--bindings", type=Path)
@@ -573,8 +591,6 @@ def main():
     if args.trials is not None:
         inputs.add(args.trials.resolve())
     if args.refinements is not None:
-        if args.clears is None:
-            parser.error("--refinements requires a cultivation pack passed with --clears")
         inputs.add(args.refinements.resolve())
     if {output, combat_output} & inputs:
         parser.error("Output files must be distinct from the original profiles and packs")

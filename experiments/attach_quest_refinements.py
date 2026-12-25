@@ -1,4 +1,4 @@
-"""Extend an existing cultivation profile with its authored refinement lessons."""
+"""Extend an existing mounted profile with its authored refinement lessons."""
 
 import argparse
 import json
@@ -42,14 +42,22 @@ def attach_refinements(config, policy, output):
         raise FileExistsError(output)
     settings, primary, options = load_profile(config)
     before = parse_missions(options["quest"])
-    cultivation = parse_cultivation(options.get("cultivation"), before)
     grants = {row["grant"] for row in policy["quests"]}
-    if (
-        len(grants) != len(policy["quests"])
-        or not isinstance(cultivation, CultivationRanks)
-        or grants - cultivation.trials.keys()
-    ):
-        raise ValueError("A refinement pack must name distinct mounted cultivation trials")
+    if not grants or len(grants) != len(policy["quests"]) or grants - before.keys():
+        raise ValueError("A refinement pack must name distinct mounted preparation quests")
+    source = policy.get("source", "cultivation")
+    if source == "cultivation":
+        cultivation = parse_cultivation(options.get("cultivation"), before)
+        if not isinstance(cultivation, CultivationRanks) or grants - cultivation.trials.keys():
+            raise ValueError("Cultivation supplies require mounted trials")
+    elif source == "public":
+        if any(before[key].copy_scene or before[key].turn_in_npc is None for key in grants):
+            raise ValueError("Public supplies require mounted preparation quests with a local recipient")
+        models = options.get("creation_models")
+        if not models or {str(job) for job, _ in models} - policy["weapons"].keys():
+            raise ValueError("Public supplies must include one compatible weapon per playable profession")
+    else:
+        raise ValueError("Refinement source must be 'cultivation' or 'public'")
     raw = read_quest_profile(settings["game_quest"])
     raw = raw if isinstance(raw, list) else [raw]
     changed = [row for row in raw if row["mission_id"] in grants]

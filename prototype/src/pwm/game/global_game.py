@@ -20908,6 +20908,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 return None
             operation = quest.item_operation
             if not commit:
+                if not quest.refinement_ready(database, role, self.bag):
+                    return None
                 if quest.accept_in_arrival and (
                     contact_scene is None
                     or not contact_scene.arrival_only
@@ -21126,7 +21128,10 @@ class GlobalGameServer(ThreadingTCPServer):
                 if award_title(database, role_id, quest.title_id, now):
                     title_acquired_at = now
             follow_up = self.missions.get(choice_selection if choice_selection is not None else quest.auto_accept_next)
-            if follow_up is not None and not follow_up.exclusions_clear(database, role_id):
+            if follow_up is not None and (
+                not follow_up.exclusions_clear(database, role_id)
+                or not follow_up.refinement_ready(database, role, self.bag)
+            ):
                 if choice_selection is not None:
                     database.rollback()
                     return None

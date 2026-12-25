@@ -8,11 +8,10 @@ from functools import partial
 import test_global_game as fixture
 import test_global_practice as practice
 from protocol.fixture_fields import integer
-
 from pwm.config.inventory import Refinement
 from pwm.config.quests import Quest
 from pwm.game.global_game import Scene, SceneNpc
-from pwm.game.global_inventory import EquipmentRule, parse_bag
+from pwm.game.global_inventory import EquipmentRule, load_bag, parse_bag
 from pwm.game.global_missions import (
     ACCEPTED,
     COMPLETED,
@@ -171,6 +170,55 @@ class MissionRefinementTest(unittest.TestCase):
                 self.assertEqual(send("GET", paths[SECOND])[1]["level"], 1)
                 bag = send("GET", f"/characters/{role}/inventory")[1]["items"]
                 self.assertEqual(next(item["quantity"] for item in bag if item["item_id"] == MATERIAL), 2)
+                client.send(MISSION_COMMIT, integer(1, QUEST))
+                self.assertEqual(self.take(client, 12550)[2], 1)
+                self.replies(client)
+                client.send(MISSION_COMMIT, integer(1, QUEST))
+                self.assertEqual(self.take(client, 12550)[2], 0)
+                self.assertEqual(self.stage(web, role), TURNED_IN)
+
+    def test_refinement_lesson_waits_for_weapon_and_material(self):
+        """Check readiness before acceptance and charge only a new native improvement."""
+        target = TARGET | {"require_inputs": True}
+        mission = MISSION | {"action": {"refine_gear": target}}
+        with self.start(mission=mission) as (web, game):
+            account = "local"
+            role = game.create_role(account, "ReadySmith", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+            quest = game.missions[QUEST]
+            self.assertTrue(game.grant_item(account, role, FIRST, 1))
+            self.assertIsNone(game.change_mission(account, role, quest, commit=False))
+            self.assertIsNone(self.stage(web, role))
+
+            self.assertTrue(game.grant_item(account, role, MATERIAL, 1))
+            with web.transaction() as database:
+                first = next(stack.guid for stack in load_bag(database, role).values() if stack.item_id == FIRST)
+            self.assertEqual(game.item_refinement(web.accounts[account], role, first, improve=True)["level"], 1)
+            self.assertTrue(game.grant_item(account, role, MATERIAL, 1))
+            self.assertIsNone(game.change_mission(account, role, quest, commit=False))
+            self.assertIsNone(self.stage(web, role))
+
+            self.assertTrue(game.grant_item(account, role, SECOND, 1))
+            with web.transaction() as database:
+                stacks = {stack.item_id: stack for stack in load_bag(database, role).values()}
+            with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                self.select(client, role)
+                client.send(MISSION_ACCEPT, integer(1, QUEST))
+                self.replies(client)
+                self.assertEqual(self.stage(web, role), ACCEPTED)
+                client.send(MISSION_COMMIT, integer(1, QUEST))
+                self.assertEqual(self.take(client, 12550)[2], 0)
+                client.send(
+                    10180,
+                    integer(1, 0)
+                    + integer(2, stacks[SECOND].guid)
+                    + integer(3, stacks[MATERIAL].guid)
+                    + integer(7, NPC),
+                )
+                packets = dict(self.replies(client))
+                self.assertEqual(dict(fixture.scalar_fields(packets[10171])), {1: 1, 2: 1})
+                self.assertEqual(self.stage(web, role), COMPLETED)
+                with web.transaction() as database:
+                    self.assertNotIn(MATERIAL, {stack.item_id for stack in load_bag(database, role).values()})
                 client.send(MISSION_COMMIT, integer(1, QUEST))
                 self.assertEqual(self.take(client, 12550)[2], 1)
                 self.replies(client)

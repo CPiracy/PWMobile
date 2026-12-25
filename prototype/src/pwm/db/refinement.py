@@ -39,9 +39,21 @@ def _ranks(pack, role_id, item_id, *, include_unranked=False):
     )
 
 
-def refinement_levels(database, role_id, item_id):
-    """Read the ranks of eligible items in the backpack and equipped slots."""
-    query = _ranks(BagStack, role_id, item_id).union_all(_ranks(Equipment, role_id, item_id))
+def refinement_levels(database, role_id, item_id, *, include_unranked=False):
+    """Read the ranks of eligible items in the backpack and equipped slots.
+
+    Args:
+        database: Open game database connection.
+        role_id: Current character.
+        item_id: Catalog item to inspect.
+        include_unranked: Include owned, bound equipment that can receive its first rank.
+
+    Returns:
+        Ranks indexed by item GUID, with None for included unranked items.
+    """
+    query = _ranks(BagStack, role_id, item_id, include_unranked=include_unranked).union_all(
+        _ranks(Equipment, role_id, item_id, include_unranked=include_unranked)
+    )
     return dict(execute(database, query).fetchall())
 
 

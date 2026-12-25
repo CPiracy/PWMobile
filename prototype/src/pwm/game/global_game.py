@@ -10749,7 +10749,7 @@ class GameHandler(BaseRequestHandler):
             )
             personal_commit = commit and (quest.read_message or quest.personal_level_report)
             if near_npc or client_accept or starter or arrival_accept or personal_commit:
-                if commit and quest.countdown_seconds and self.mission_timer_due(self.server.world.clock()):
+                if commit and quest.timed_objective and self.mission_timer_due(self.server.world.clock()):
                     self.sync_missions()
                 if personal_commit:
                     try:
@@ -10973,7 +10973,7 @@ class GameHandler(BaseRequestHandler):
                     if mission_id == quest.mission_id:
                         self.reply(DELETE_OBJECT, command_type(DELETE_OBJECT)(f1=actor_id))
             record("game_mission_abandoned", role_id=self.role_id, mission_id=mission_id)
-            if quest.countdown_seconds is not None:
+            if quest.timed_objective:
                 self.sync_missions()
 
     def publish_mission_acceptance(self, quest, *, include_state=False, entering_copy=False):
@@ -11001,7 +11001,7 @@ class GameHandler(BaseRequestHandler):
             include_state
             or entering_copy
             or quest.complete_on_accept
-            or quest.countdown_seconds
+            or quest.timed_objective
             or quest.progression_objective
             or quest.pay_silver is not None
             or quest.client_accept is not None
@@ -11013,7 +11013,7 @@ class GameHandler(BaseRequestHandler):
             self.reply(MISSION_STATE, mission_target_state(quest.mission_id, WAIT_ENTER_COPY_SCENE))
         elif quest is not None and quest.complete_on_accept:
             self.publish_completed_mission(quest.mission_id)
-        elif quest is not None and (quest.countdown_seconds or quest.progression_objective) and self.scene_acknowledged:
+        elif quest is not None and (quest.timed_objective or quest.progression_objective) and self.scene_acknowledged:
             self.sync_missions()
 
     def mission_timer_due(self, now):
@@ -14755,7 +14755,7 @@ class GlobalGameServer(ThreadingTCPServer):
         )
         self.cultivation_mission, self.cultivation_target = parse_cultivation(cultivation, self.missions)
         self.timed_mission_ids = tuple(
-            mission.mission_id for mission in self.missions.values() if mission.countdown_seconds is not None
+            mission.mission_id for mission in self.missions.values() if mission.timed_objective
         )
         self.has_mission_timers = bool(self.timed_mission_ids)
         self.progression_missions = tuple(

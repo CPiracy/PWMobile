@@ -18,6 +18,9 @@ from pwm.game.global_missions import parse_mission, parse_missions
         {"loot": {"npc_data_id": 88, "count": 2, "per_defeat": False}},
         {"position": [1, 2], "radius": 4},
         {"countdown_seconds": "4"},
+        {"next_world_reset": False},
+        {"next_world_reset": "true"},
+        {"next_world_reset": True, "countdown_seconds": 4},
         {
             "copy_scene": {
                 "scene_class": 13,
@@ -33,6 +36,18 @@ def test_invalid_objectives(action):
     """Reject malformed nested values and incomplete event triggers."""
     with pytest.raises(ValidationError):
         Profiles(quest={"scene_class": 11, "mission_id": 3, "npc": {"json_null": True}, "action": action})
+
+
+def test_world_reset_objective_passes_from_typed_profile_to_runtime():
+    profile = {
+        "scene_class": 11,
+        "mission_id": 3,
+        "npc": {"data_id": 65, "position": [1, 2, 3], "radius": 1},
+        "action": {"next_world_reset": True},
+    }
+    authored = Profiles(quest=profile).quest.model_dump(exclude_none=True)
+    mission = parse_mission(authored, None)
+    assert mission.timed_objective and mission.wait_for_world_reset and mission.countdown_seconds is None
 
 
 @pytest.mark.parametrize(

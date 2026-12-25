@@ -23,6 +23,7 @@ from sqlalchemy import event
 from test_local_world import TEST_KEY, request, short_busy_timeout, short_pool_timeout
 
 from pwm.api.local_world import LocalWorldServer, WorldHandler
+from pwm.config.models import Game, Settings
 from pwm.game import global_battle_standings, local_auction_bid, local_campaign, local_friends, local_guild, local_party
 from pwm.game.global_bigworld_chat import BigWorldChat, LocalRelay
 from pwm.game.global_combat import BasicAttack, damage_shared_spawn, parse_attack_effect, parse_skill_bars
@@ -122,6 +123,7 @@ class GlobalGameTest(LoopbackCase):
         vouchers=None,
         game_factory=GlobalGameServer,
         accounts=ACCOUNTS,
+        settings=None,
     ):
         """Run an isolated HTTP world and its game listener.
 
@@ -148,11 +150,12 @@ class GlobalGameTest(LoopbackCase):
             vouchers: Voucher settings.
             game_factory: Listener constructor for this scenario.
             accounts: Local fixture accounts.
+            settings: World settings passed to the HTTP server.
 
         Yields:
             Web and game servers with shared storage.
         """
-        with LocalWorldServer(self.database, port=0, accounts=accounts) as web:
+        with LocalWorldServer(self.database, port=0, accounts=accounts, settings=settings) as web:
             with game_factory(
                 web,
                 0,
@@ -29750,18 +29753,27 @@ class GlobalGameTest(LoopbackCase):
                 )
 
     def test_timed_mission_reconciles_deadline_during_tick_turn_in_and_reentry(self):
+        self.check_mission_deadline({"countdown_seconds": 5}, 1000)
+
+    def test_world_reset_mission_reconciles_the_saved_world_day_boundary(self):
+        settings = Settings(game=Game(day_start="05:45"))
+        self.check_mission_deadline({"next_world_reset": True}, 5 * 3600 + 45 * 60 - 5, settings=settings)
+
+    def check_mission_deadline(self, action, accepted_at, *, settings=None):
+        """Check timing, restart, and single reward at the saved deadline."""
         aya_position = (91.5, 298.209991, 92.830002)
         scene = Scene(592, aya_position)
         quest = {
             "scene_class": 592,
             "mission_id": 5603,
             "npc": {"data_id": 22502, "position": list(aya_position), "radius": 2},
-            "action": {"countdown_seconds": 5},
+            "action": action,
             "experience": 43,
             "silver": 69,
         }
         mission = integer(1, 5603)
-        serve = partial(self.serve, scene, quest=quest, starting_stats=LAB_STARTING_STATS)
+        serve = partial(self.serve, scene, quest=quest, starting_stats=LAB_STARTING_STATS, settings=settings)
+        deadline = accepted_at + 5
 
         def acknowledge(client, role):
             self.read_scene(client, role, class_id=scene.class_id)
@@ -29772,7 +29784,7 @@ class GlobalGameTest(LoopbackCase):
         for trigger in ("tick", "turn-in", "reentry"):
             with self.subTest(trigger=trigger):
                 self.database = self.directory / f"timer-{trigger}.sqlite3"
-                clock = Mock(return_value=1000)
+                clock = Mock(return_value=accepted_at)
                 with serve() as (web, game):
                     web.clock = clock
                     _, ticket = self.ticket(web, TEST_KEY)
@@ -29785,12 +29797,12 @@ class GlobalGameTest(LoopbackCase):
                         self.assert_mission_entry(self.take(client, 10482)[1], 5603, 1)
                         self.assertEqual(self.take(client, 11827), {1: 5603, 2: 0, 3: 1})
                         self.assertEqual(self.take(client, 11525), {1: 5603, 2: 0, 3: 0, 4: 5})
-                        clock.return_value = 1002
+                        clock.return_value = accepted_at + 2
                         client.send(12895, mission)
                         self.assertEqual(self.take(client, 12550), {1: 5603, 2: 0})
 
                 if trigger == "reentry":
-                    clock.return_value = 1006
+                    clock.return_value = deadline + 1
                 with serve() as (web, game):
                     web.clock = clock
                     if trigger == "reentry":
@@ -29821,7 +29833,7 @@ class GlobalGameTest(LoopbackCase):
                             """,
                                 (role,),
                             ).fetchone()
-                            self.assertEqual(tuple(saved), (1, 1005))
+                            self.assertEqual(tuple(saved), (1, deadline))
                             database.execute("DROP TRIGGER skip_timer_completion")
                     _, ticket = self.ticket(web, TEST_KEY)
                     tick = patch.object(game, "service_actions") if trigger == "turn-in" else nullcontext()
@@ -29834,7 +29846,7 @@ class GlobalGameTest(LoopbackCase):
                         self.assert_mission_entry(entry, 5603, 2 if trigger == "reentry" else 1)
                         if trigger != "reentry":
                             self.assertEqual(self.take(client, 11525), {1: 5603, 2: 0, 3: 0, 4: 3})
-                            clock.return_value = 1005
+                            clock.return_value = deadline
                         if trigger == "turn-in":
                             client.send(12895, mission)
                         self.assertEqual(self.take(client, 11525), {1: 5603, 2: 0, 3: 0, 4: 0})

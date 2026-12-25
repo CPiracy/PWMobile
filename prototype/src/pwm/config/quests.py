@@ -214,6 +214,12 @@ class Wait(Model):
     countdown_seconds: Id
 
 
+class WaitForWorldReset(Model):
+    """Objective completed at the next boundary of the world calendar."""
+
+    next_world_reset: Literal[True]
+
+
 class Speak(Model):
     """Objective completed by dialogue with the delivery contact."""
 
@@ -410,6 +416,7 @@ class Quest(Model):
         | Loot
         | Reach
         | Wait
+        | WaitForWorldReset
         | Speak
         | ReadMessage
         | Immediate

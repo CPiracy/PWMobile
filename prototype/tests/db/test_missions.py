@@ -4,14 +4,16 @@ import sqlite3
 from contextlib import closing
 
 import pytest
+from sqlalchemy import text
+
+from pwm.config.models import Game
 from pwm.db import missions
 from pwm.db.accounts import Accounts
 from pwm.db.errors import IntegrityError
 from pwm.db.query import execute
 from pwm.db.transaction import transaction
-from pwm.game import global_missions
+from pwm.game import global_missions, global_world_time
 from pwm.game.global_inventory import parse_bag
-from sqlalchemy import text
 
 
 @pytest.fixture(params=["session", "sqlite"])
@@ -41,6 +43,30 @@ def test_progress(database):
     assert missions.abandon(database, "b", 2, 713)
     assert missions.advance(database, 1, 713, missions.COMPLETED, missions.TURNED_IN)
     assert not missions.abandon(database, "a", 1, 713)
+
+
+@pytest.mark.parametrize("seconds_from_reset", (-60, 0, 60))
+def test_world_reset_mission_stores_the_first_boundary_after_acceptance(database, seconds_from_reset):
+    boundary = 5 * 3600 + 45 * 60
+    now = boundary + seconds_from_reset
+    due = boundary if seconds_from_reset < 0 else boundary + global_world_time.DAY_SECONDS
+    profile = global_missions.parse_missions(
+        {
+            "scene_class": 11,
+            "mission_id": 713,
+            "npc": {"data_id": 65, "position": [1, 2, 3], "radius": 1},
+            "action": {"next_world_reset": True},
+        }
+    )[713]
+
+    with global_world_time.calendar(Game(day_start="05:45")):
+        assert profile.accept(database, 1, now=now)
+
+    with global_world_time.calendar(Game(day_start="07:30")):
+        completed, active = missions.mission_timers(database, 1, due - 1, mission_ids=(713,))
+        assert completed == () and [tuple(row) for row in active] == [(713, due)]
+        assert missions.mission_timers(database, 1, due, mission_ids=(713,)) == ((713,), [])
+        assert missions.mission_timers(database, 1, due + 1, mission_ids=(713,)) == ((), [])
 
 
 def item_objective(mission_id, kind, *, item_id=400, source_id=65, count=3):

@@ -20,6 +20,7 @@ from pwm.db.roles import mission_access_role
 from pwm.game.global_equipment import EQUIPMENT_PACK
 from pwm.game.global_inventory import BACKPACK, positive_item_integer
 from pwm.game.global_shop import MAX_BALANCE
+from pwm.game.global_world_time import next_world_reset
 from pwm.protocol.catalog import command_type
 from pwm.protocol.messages import message_type, varint_request
 
@@ -646,6 +647,7 @@ class MissionProfile:
     arrival_entry: MissionArea | None = None
     turn_in_on_return: bool = False
     temporary_report: bool = False
+    wait_for_world_reset: bool = False
 
     @property
     def arrival_contact(self):
@@ -816,9 +818,17 @@ class MissionProfile:
             return False
         stage = COMPLETED if self.complete_on_accept else ACCEPTED
         deadline = None
-        if self.countdown_seconds is not None:
-            deadline = (time() if now is None else now) + self.countdown_seconds
+        if self.timed_objective:
+            accepted_at = time() if now is None else now
+            deadline = (
+                next_world_reset(accepted_at) if self.wait_for_world_reset else accepted_at + self.countdown_seconds
+            )
         return mission_store.accept(database, role_id, self.mission_id, stage, deadline)
+
+    @property
+    def timed_objective(self):
+        """Report whether the accepted mission completes at a saved deadline."""
+        return self.countdown_seconds is not None or self.wait_for_world_reset
 
     @property
     def abandonable(self):
@@ -2085,6 +2095,7 @@ def parse_mission(profile, previous_mission_id):
     copy_scene = None
     complete_on_accept = False
     countdown_seconds = None
+    wait_for_world_reset = False
     pay_silver = None
     item_operation = None
     reach_level = None
@@ -2355,6 +2366,8 @@ def parse_mission(profile, previous_mission_id):
         countdown_seconds = action["countdown_seconds"]
         if not positive_item_integer(countdown_seconds):
             raise ValueError("A mission countdown requires a positive duration in seconds")
+    elif action.keys() == {"next_world_reset"} and action["next_world_reset"] is True:
+        wait_for_world_reset = True
     else:
         if action.keys() - {"requires_interaction", "allow_npc_talk"} != {"position", "radius"}:
             raise ValueError("A mission action requires position and radius")
@@ -2716,6 +2729,7 @@ def parse_mission(profile, previous_mission_id):
         auto_accept_next=auto_accept_next,
         start_professions=tuple(start_professions),
         countdown_seconds=countdown_seconds,
+        wait_for_world_reset=wait_for_world_reset,
         reach_level=reach_level,
         reach_cultivation=reach_cultivation,
         cultivation_trial_id=cultivation_trial_id,

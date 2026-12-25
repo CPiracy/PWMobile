@@ -755,11 +755,25 @@ class MissionProfile:
         """
         return not any(mission_stage(database, role_id, key) is not None for key in self.excluded_missions)
 
+    def choice_successors_clear(self, database, role_id):
+        """Check that neither answer already has a mission record for this role.
+
+        Args:
+            database: Transaction containing the character's mission history.
+            role_id: Character accepting or answering the choice.
+
+        Returns:
+            Whether the configured successors are absent from the role's history.
+        """
+        return all(mission_stage(database, role_id, key) is None for key in (self.choice or ()))
+
     def prerequisite_met(self, database, role_id):
         """Check the positive prerequisites and mission exclusions.
 
         A paid trade terminal can come from the prior ordinary profile or
         from the recurring family's journal after a profile switch.
+        A successor already started before its choice was configured keeps
+        that admission while there is no recorded choice for its parent.
 
         Args:
             database: Connection holding the current mission state.
@@ -787,14 +801,15 @@ class MissionProfile:
             )
             if self.access.reasons(role, stages):
                 return False
-        return (
-            self.exclusions_clear(database, role_id)
-            and (not prerequisites or any(mission_is_turned_in(database, role_id, key) for key in prerequisites))
-            and (
-                self.choice_prerequisite is None
-                or mission_store.selected_successor(database, role_id, self.choice_prerequisite) == self.mission_id
-            )
-        )
+        if not self.exclusions_clear(database, role_id):
+            return False
+        if self.choice_prerequisite is not None:
+            selected = mission_store.selected_successor(database, role_id, self.choice_prerequisite)
+            if selected is None and mission_stage(database, role_id, self.mission_id) is not None:
+                return True
+            if selected != self.mission_id:
+                return False
+        return not prerequisites or any(mission_is_turned_in(database, role_id, key) for key in prerequisites)
 
     def pickup_met(self, database, role_id):
         """Check the optional collection step before accepting or completing this mission.
@@ -848,7 +863,11 @@ class MissionProfile:
             return False
         if (self.read_message or self.personal_level_report) and self.prerequisites != (automatic_parent,):
             return False
-        if not self.prerequisite_met(database, role_id) or not self.area_met(database, role_id):
+        if (
+            not self.choice_successors_clear(database, role_id)
+            or not self.prerequisite_met(database, role_id)
+            or not self.area_met(database, role_id)
+        ):
             return False
         stage = COMPLETED if self.complete_on_accept else ACCEPTED
         deadline = None

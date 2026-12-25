@@ -20616,7 +20616,7 @@ class GlobalGameServer(ThreadingTCPServer):
             and self.permits_room_action(database, role, scene)
             and scene.reaches_objective(position, quest.turn_in_npc.area)
             and quest.prerequisite_met(database, role["id"])
-            and all(mission_stage(database, role["id"], key) is None for key in quest.choice)
+            and quest.choice_successors_clear(database, role["id"])
         )
 
     def private_arrival_role(self, database, role, quest, scene):

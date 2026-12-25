@@ -1,0 +1,41 @@
+[[visits]]
+id = 596
+prerequisite_id = 595
+source_scene = 6
+room_scene = 141
+contact = 2005522
+spawn = [156.49, 300.01, 205.0]
+objective = [150.75, 300.01, 207.25]
+min_level = 1
+move_speed = 3.6
+experience = 5
+silver = 8
+
+[refinements]
+source = "public"
+material_id = 2000
+min_level = 4
+experience = 4
+silver = 6
+
+[refinements.weapons]
+"0" = 42010
+"1" = 47010
+"2" = 52010
+"3" = 57010
+"4" = 62010
+"5" = 67010
+"6" = 71500
+"7" = 74500
+"8" = 77500
+"9" = 96568
+"10" = 96580
+"11" = 96592
+"12" = 260029
+"13" = 270029
+"14" = 280029
+
+[[refinements.quests]]
+id = 1963
+grant = 596
+report_npc = 5522

@@ -2,17 +2,17 @@
 
 import sqlite3
 import unittest
+from contextlib import closing
 
 import pytest
 import test_arrival_walk_quests as walk_fixture
 import test_global_game as fixture
 from loopback_client import position
 from protocol.fixture_fields import integer
-from test_mission_pickups import CITY, RECIPIENT, SPAWN, flat_scene
-
 from pwm.db import missions as mission_store
 from pwm.game.global_missions import ACCEPTED, COMPLETED, TURNED_IN, parse_missions
 from pwm.game.global_shop import SILVER_COIN, wallet_balance
+from test_mission_pickups import CITY, RECIPIENT, SPAWN, flat_scene
 
 PRIOR, CHOICE, LEFT, RIGHT = 2914, 2915, 2930, 2931
 
@@ -102,6 +102,49 @@ class MissionChoiceTest(unittest.TestCase):
         client.send(13032, position(point))
         self.barrier(client)
 
+    def test_choice_effect_survives_a_shared_successor_and_reconnect(self):
+        """Store the chosen option even when both answers open the same quest."""
+        quests = profiles()[:-1]
+        left, right = [1, 0, 0, 0, 0, 0], [0, -2, 0, 3, 0, 0]
+        branches = quests[1]["action"]["choose_branch"]
+        branches.update(right_mission_id=LEFT, shared_successor=True, left_deltas=left, right_deltas=right)
+        roles = []
+        for restart in (False, True):
+            with self.serve(flat_scene(), quest=quests, starting_stats=fixture.LAB_STARTING_STATS) as (web, game):
+                for index, deltas in enumerate((left, right)):
+                    with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                        self.take(client, 10003)
+                        if restart:
+                            role = roles[index]
+                            client.send(11271, integer(1, role))
+                            self.reply(client, 12354)
+                            self.assignment(client, role, CITY)
+                        else:
+                            role = self.create(client, f"SharedChoice{index}")
+                            roles.append(role)
+                            self.assignment(client, role, CITY)
+                            client.send(11257, integer(1, PRIOR))
+                            self.reply(client, 10482)
+                            client.send(12895, integer(1, PRIOR))
+                            self.assertEqual(self.reply(client, 12550), {1: PRIOR, 2: 1})
+                            self.move(client, RECIPIENT)
+                            client.send(11257, integer(1, CHOICE))
+                            self.assert_mission_entry(self.reply(client, 10482)[1], CHOICE, ACCEPTED)
+                            self.choose(client, 2)
+                            self.barrier(client)
+                            with game.world.transaction() as database:
+                                self.assertIsNone(mission_store.selected_choice_outcome(database, role, CHOICE))
+                            self.choose(client, index)
+                            self.reply(client, 11827)
+                            self.assert_mission_entry(self.reply(client, 10482)[1], LEFT, ACCEPTED)
+                            self.assertEqual(self.reply(client, 12550), {1: CHOICE, 2: 1})
+                        self.choose(client, 1 - index)
+                        self.barrier(client)
+                        with game.world.transaction() as database:
+                            self.assertEqual(mission_store.selected_choice_outcome(database, role, CHOICE),
+                                             (index, tuple(deltas)))
+                        self.assertEqual(self.state(game, role), ([TURNED_IN, ACCEPTED, None], LEFT, 11))
+
     def test_choice_and_rewards_are_atomic_and_immutable_across_restart(self):
         """Take different branches on distinct characters, retry and reconnect."""
         roles = []
@@ -138,7 +181,7 @@ class MissionChoiceTest(unittest.TestCase):
                     self.move(client, RECIPIENT)
                     selected = (LEFT, RIGHT)[index]
                     other = (RIGHT, LEFT)[index]
-                    with sqlite3.connect(self.database) as database:
+                    with closing(sqlite3.connect(self.database)) as database, database:
                         database.execute(
                             f"CREATE TRIGGER reject_choice BEFORE INSERT ON global_missions WHEN NEW.mission_id = {selected} "
                             "BEGIN SELECT RAISE(ABORT, 'choice rejected'); END"
@@ -146,7 +189,9 @@ class MissionChoiceTest(unittest.TestCase):
                     self.choose(client, index)
                     self.barrier(client)
                     self.assertEqual(self.state(game, role), ([ACCEPTED, None, None], None, balance))
-                    with sqlite3.connect(self.database) as database:
+                    with game.world.transaction() as database:
+                        self.assertIsNone(mission_store.selected_choice_outcome(database, role, CHOICE))
+                    with closing(sqlite3.connect(self.database)) as database, database:
                         database.execute("DROP TRIGGER reject_choice")
                     self.choose(client, index)
                     self.assertEqual(self.reply(client, 11827), {1: CHOICE, 2: 0, 3: COMPLETED})

@@ -243,17 +243,23 @@ class Speak(Model):
         return self
 
 
+ChoiceDeltas = Annotated[list[Annotated[int, Field(ge=-(2**31), le=2**31 - 1)]], Field(min_length=6, max_length=6)]
+
+
 class ChoiceBranches(Model):
-    """Name the distinct mounted successor of each explicit option."""
+    """Name the successor and optional authored attribute deltas of each answer."""
 
     left_mission_id: MissionId
     right_mission_id: MissionId
+    shared_successor: bool = False
+    left_deltas: ChoiceDeltas | None = None
+    right_deltas: ChoiceDeltas | None = None
 
     @model_validator(mode="after")
-    def distinct_branches(self):
-        """Require one different successor for each option."""
-        if self.left_mission_id == self.right_mission_id:
-            raise ValueError("A mission choice requires two distinct successors")
+    def validate_successors(self):
+        """Require an explicit declaration when both options lead to the same quest."""
+        if self.shared_successor != (self.left_mission_id == self.right_mission_id):
+            raise ValueError("A mission choice requires two distinct successors or one explicitly shared successor")
         return self
 
     @property

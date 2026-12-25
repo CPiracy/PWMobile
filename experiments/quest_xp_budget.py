@@ -69,7 +69,7 @@ def budget_choices(eligible):
     for key, (mission, _) in eligible.items():
         if not mission.choice:
             continue
-        options = tuple(child for child in mission.choice if child in eligible)
+        options = tuple(dict.fromkeys(child for child in mission.choice if child in eligible))
         if len(options) == 1:
             selected[key] = options[0]
         elif len(options) == 2:

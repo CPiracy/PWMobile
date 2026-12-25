@@ -160,6 +160,11 @@ class TradeCycle(Model):
     policy: TradePolicy
     variants: list[TradeVariant] = Field(min_length=4, max_length=4)
 
+    @property
+    def mission_ids(self):
+        """Return the distinct quest IDs provided by the configured rotations."""
+        return {step.mission_id for variant in self.variants for step in variant.steps}
+
     @model_validator(mode="after")
     def verify_variants(self):
         """Keep the four variants distinct and mechanically equivalent.

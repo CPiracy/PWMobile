@@ -921,6 +921,14 @@ def test_mission_coverage_separates_client_and_authored_entries(tmp_path, capsys
     assert event["outside_catalog_examples"] == list(range(89, 99))
     assert event["configured_client_only"] == 1
     assert event["configured_client_only_examples"] == [12]
+    assert event["recurring_server_configured"] == 0
+
+    assert mission_chain_gaps(tmp_path, missions, recurring_ids={13, 15}) == []
+    mounted = json.loads(capsys.readouterr().out)
+    assert mounted["server_configured"] == 4
+    assert mounted["recurring_server_configured"] == 2
+    assert mounted["server_missing"] == 0
+    assert mounted["starting_chain_frontiers"][0]["missing_server_missions"] == 0
 
 
 def test_missing_continuation_types_are_refined_by_automatic_flags(tmp_path, capsys):

@@ -138,6 +138,14 @@ class Server(Model):
         return value
 
 
+class MentorPilot(Model):
+    """Opt-in rules for authored bilateral apprenticeship offers."""
+
+    mentor_min_level: PositiveInt
+    mentor_prerequisite: PositiveInt | None = None
+    missions: list[PositiveInt] = Field(min_length=1)
+
+
 class Game(Model):
     """World rules independent of content records."""
 
@@ -150,6 +158,7 @@ class Game(Model):
     discard: Literal["deny", "destroy", "drop"] | None = None
     ground_seconds: Annotated[PositiveInt, Field(le=2**31 - 1)] | None = None
     pickup_protection_seconds: Annotated[NonNegativeInt, Field(le=2**31 - 1)] | None = None
+    mentor: MentorPilot | None = None
 
 
 class Item(Model):

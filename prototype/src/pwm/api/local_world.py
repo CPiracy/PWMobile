@@ -17,10 +17,11 @@ from pwm.config.models import Settings
 from pwm.db import devices
 from pwm.db import errors as storage_errors
 from pwm.db import guild as guild_store
+from pwm.db import mentoring as mentor_store
 from pwm.db import party as party_store
 from pwm.db.accounts import Accounts, initialize_accounts, open_database, owned_character
 from pwm.db.transaction import transaction
-from pwm.game import global_auction, global_battle_standings, global_world_time
+from pwm.game import global_auction, global_battle_standings, global_world_time, local_mentor
 from pwm.game import local_campaign as campaign
 from pwm.game import local_friends as friends
 from pwm.game import local_guild as guild
@@ -56,6 +57,7 @@ EQUIPPED_CONTAINER_ROUTE = re.compile(r"/characters/([1-9][0-9]{0,9})/equipped-c
 REFINEMENT_ROUTE = re.compile(r"/characters/([1-9][0-9]{0,9})/refinement/([1-9][0-9]{0,18})")
 PUBLIC_PARCEL_ROUTE = re.compile(r"/world/plots/public/([A-Za-z0-9_-]{1,64})")
 GEM_SOCKET_ROUTE = re.compile(r"/characters/([1-9][0-9]{0,9})/gem-socket/([1-9][0-9]{0,18})")
+MENTOR_ROUTE = re.compile(r"/characters/([1-9][0-9]{0,9})/mentor")
 MERCHANT_OFFER_STATE = "/world/state?include=merchant_offer"
 SYSTEM_MARKET_ROUTE = "/world/system-market"
 
@@ -274,6 +276,8 @@ class WorldHandler(BaseHTTPRequestHandler):
             self.nearby_chat()
         elif self.path in SIGNAL_ROUTES:
             self.group_signal()
+        elif match := MENTOR_ROUTE.fullmatch(self.path):
+            self.mentor_board(int(match[1]))
         elif match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/client-properties", self.path):
             self.client_properties(int(match[1]))
         elif match := re.fullmatch(r"/characters/([1-9][0-9]{0,9})/inventory(?:\?restore=([^&]*))?", self.path):
@@ -752,6 +756,9 @@ class WorldHandler(BaseHTTPRequestHandler):
         if match := GEM_SOCKET_ROUTE.fullmatch(self.path):
             self.gem_socket(int(match[1]), int(match[2]), install=True)
             return
+        if match := MENTOR_ROUTE.fullmatch(self.path):
+            self.mentor_board(int(match[1]), update=True)
+            return
         if self.path not in {"/characters", "/world/enter", "/world/interact", "/world/action", "/world/party"}:
             self.discard_denied_body()
             self.reply(404, {"error": "unknown_route"})
@@ -759,6 +766,41 @@ class WorldHandler(BaseHTTPRequestHandler):
         with self.account_session() as account:
             if account is not None and (body := self.read_body()) is not None:
                 self.apply_request(account, body)
+
+    def mentor_board(self, role_id, *, update=False):
+        """Serve the opted-in local apprenticeship board for an owned role."""
+        game = self.server.game
+        policy = self.server.settings.game.mentor
+        if game is None or policy is None:
+            if update:
+                self.discard_denied_body()
+            self.reply(404, {"error": "unknown_route"})
+            return
+        with self.account_session() as account:
+            if account is None:
+                return
+            body = self.read_body() if update else None
+            if update and body is None:
+                return
+            try:
+                with self.server.transaction(write=update) as database:
+                    result = local_mentor.apply(database, game, policy, account.id, role_id, body)
+            except campaign.RuleError as error:
+                self.reply(error.status, {"error": str(error)})
+                return
+            except storage_errors.Error:
+                self.reply(503, {"error": "storage_unavailable"})
+                return
+            if update and body["action"] == "enroll":
+                peer = game.active_handler(account, role_id)
+                player = peer.scene_player if peer is not None else None
+                if player is not None and player.role["id"] == role_id:
+                    accepted = next(row for row in result["offers"] if row["id"] == body["offer_id"])
+                    with suppress(OSError, storage_errors.Error):
+                        peer.publish_mission_acceptance(
+                            game.missions[accepted["mission_id"]], expected_player=player,
+                        )
+            self.reply(200, result)
 
     def equipped_container(self, role_id, *, write=False):
         """Serve the local authored container snapshot and whole-stack operations."""
@@ -2021,6 +2063,8 @@ class LocalWorldServer(ThreadingHTTPServer):
                 rounds.initialize(database)
                 shared_instance.initialize(database)
                 trade.initialize(database)
+                if self.settings.game.mentor is not None:
+                    mentor_store.initialize(database)
                 if start_signins is not None:
                     self.sign_ins = start_signins(self, database, registered)
                 if start_game is not None:

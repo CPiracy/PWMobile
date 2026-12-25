@@ -38,6 +38,7 @@ from pwm.db import gifts as gift_store
 from pwm.db import ground_items as ground_store
 from pwm.db import guild as guild_store
 from pwm.db import inventory as bag_store
+from pwm.db import mentoring as mentor_store
 from pwm.db import missions as mission_store
 from pwm.db import partners as partner_store
 from pwm.db import party as party_store
@@ -102,6 +103,7 @@ from pwm.game import (
     local_campaign,
     local_friends,
     local_guild,
+    local_mentor,
     local_partners,
     local_party,
     local_round,
@@ -3860,6 +3862,8 @@ class GameHandler(BaseRequestHandler):
                             and message
                             in (
                                 CREATE_NPC,
+                                MISSION_ACCEPT_RESULT,
+                                MISSION_STATE,
                                 CREATE_PET,
                                 TARGET_HP,
                                 DELETE_OBJECT,
@@ -5895,7 +5899,7 @@ class GameHandler(BaseRequestHandler):
         self.reply(DELETE_OBJECT, command_type(DELETE_OBJECT)(f1=actor.server_id))
         self.reply(CREATE_NPC, npc_message(self.personal_contact(actor)))
 
-    def publish_scene_npcs(self, *, npc_ids=None):
+    def publish_scene_npcs(self, *, npc_ids=None, expected_player=None):
         """Publish the current scene's NPCs with their saved combat state.
 
         Both scene entry and event updates restore saved health. A single
@@ -5904,33 +5908,36 @@ class GameHandler(BaseRequestHandler):
 
         Args:
             npc_ids: Actor IDs to publish, or None for the full scene.
+            expected_player: Scene entry that must still own the update.
 
         Raises:
             OSError: An update could not be sent to the client.
         """
+        scene = expected_player.scene if expected_player is not None else self.scene
+        role_id = expected_player.role["id"] if expected_player is not None else self.role_id
         health = {}
         inactive_battles = set()
         if self.server.combat_targets:
             with self.server.world.transaction() as database:
-                health = self.server.target_health(database, self.role_id, self.scene)
+                health = self.server.target_health(database, role_id, scene)
                 inactive_battles = {
                     mission_id
-                    for mission_id in self.server.copy_battle_missions.get(self.scene.class_id, ())
-                    if mission_stage(database, self.role_id, mission_id) != ACCEPTED
+                    for mission_id in self.server.copy_battle_missions.get(scene.class_id, ())
+                    if mission_stage(database, role_id, mission_id) != ACCEPTED
                 }
-        for npc in self.scene.npcs:
-            if npc.server_id == self.role_id or (npc_ids is not None and npc.server_id not in npc_ids):
+        for npc in scene.npcs:
+            if npc.server_id == role_id or (npc_ids is not None and npc.server_id not in npc_ids):
                 continue
-            target = self.server.combat_targets.get((self.scene.class_id, npc.server_id))
+            target = self.server.combat_targets.get((scene.class_id, npc.server_id))
             if target is None:
-                self.reply(CREATE_NPC, npc_message(self.personal_contact(npc)))
+                self.reply(CREATE_NPC, npc_message(self.personal_contact(npc)), expected_player=expected_player)
             elif (
                 target.shared_respawn_ms is None
                 and target.requires_mission not in inactive_battles
                 and target.available(health)
                 and (hp := min(target.hp, health.get(npc.server_id, target.hp))) > 0
             ):
-                self.reply(CREATE_NPC, npc_message(npc, hp=hp, max_hp=target.hp))
+                self.reply(CREATE_NPC, npc_message(npc, hp=hp, max_hp=target.hp), expected_player=expected_player)
 
     def sync_shared_targets_locked(self, occupied_ids):
         """Publish the latest shared targets for the acknowledged scene.
@@ -11120,27 +11127,28 @@ class GameHandler(BaseRequestHandler):
             if quest.timed_objective:
                 self.sync_missions()
 
-    def publish_mission_acceptance(self, quest, *, include_state=False, entering_copy=False):
-        scene_class = quest.copy_scene.scene_class if entering_copy else self.scene.class_id
+    def publish_mission_acceptance(self, quest, *, include_state=False, entering_copy=False, expected_player=None):
+        scene = expected_player.scene if expected_player is not None else self.scene
+        scene_class = quest.copy_scene.scene_class if entering_copy else scene.class_id
         result = AcceptMissionResult(result=int(quest is not None))
         if quest is not None:
             result.mission.CopyFrom(quest.entry(ACCEPTED, scene_class=scene_class))
-        self.reply(MISSION_ACCEPT_RESULT, result.SerializeToString())
+        self.reply(MISSION_ACCEPT_RESULT, result.SerializeToString(), expected_player=expected_player)
         if quest is not None and (quest.move_recipient or quest.temporary_report):
             self.refresh_recipient(quest)
         if (
             quest is not None
             and (quest.turn_in_on_defeat or (quest.loot and quest.loot.personal_targets))
             and self.scene_acknowledged
-            and self.scene.class_id == quest.scene_class
+            and scene.class_id == quest.scene_class
         ):
             targets = {
                 actor.server_id
-                for actor in self.scene.npcs
-                if (target := self.server.combat_targets.get((self.scene.class_id, actor.server_id))) is not None
+                for actor in scene.npcs
+                if (target := self.server.combat_targets.get((scene.class_id, actor.server_id))) is not None
                 and target.requires_mission == quest.mission_id
             }
-            self.publish_scene_npcs(npc_ids=targets)
+            self.publish_scene_npcs(npc_ids=targets, expected_player=expected_player)
         if quest is not None and (
             include_state
             or entering_copy
@@ -11152,7 +11160,7 @@ class GameHandler(BaseRequestHandler):
             or quest.accept_in_arrival
             or quest.start_professions
         ):
-            self.reply(MISSION_STATE, mission_target_state(quest.mission_id, ACCEPTED))
+            self.reply(MISSION_STATE, mission_target_state(quest.mission_id, ACCEPTED), expected_player=expected_player)
         if entering_copy:
             self.reply(MISSION_STATE, mission_target_state(quest.mission_id, WAIT_ENTER_COPY_SCENE))
         elif quest is not None and quest.complete_on_accept:
@@ -15019,6 +15027,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.title_luck_bonuses = parse_title_luck_bonuses(title_luck_bonuses, MAX_STAT)
         self.missions = parse_missions(quest)
         self.trade_office = None
+        self.mentor = self.world.settings.game.mentor
         if mount_spirit_mission is not None and (
             type(mount_spirit_mission) is not int
             or mount_spirit_mission not in self.missions
@@ -15866,6 +15875,7 @@ class GlobalGameServer(ThreadingTCPServer):
             target.requires_mission for target in self.combat_targets.values() if target.power_combo is not None
         }:
             raise ValueError("A public cultivation trial requires its own empowered combat target")
+        local_mentor.validate(self.mentor, self.missions, self.scenes)
         validate_item_operation_sources(
             self.missions, self.scenes, self.craft, self.exchange, self.combat_targets, bag=self.bag
         )
@@ -20774,8 +20784,8 @@ class GlobalGameServer(ThreadingTCPServer):
             and scene.reaches_objective(point, MissionArea(position, contact.area.radius))
         )
 
-    def item_mission_contact_reached(self, database, role, scene, contact):
-        """Verify the saved position for an NPC item transaction.
+    def saved_mission_contact_reached(self, database, role, scene, contact):
+        """Verify the saved position for an authored NPC transaction.
 
         Args:
             database: Transaction containing the role's current state.
@@ -20904,6 +20914,14 @@ class GlobalGameServer(ThreadingTCPServer):
             role = owned_role(database, account_id, role_id)
             if role is None:
                 return None
+            if self.mentor is not None and quest.mission_id in self.mentor.missions:
+                contact = quest.turn_in_npc if commit else quest.npc
+                public = self.saved_public_scene(database, role)
+                if (
+                    not mentor_store.enrolled(database, role_id, quest.mission_id)
+                    or not self.saved_mission_contact_reached(database, role, public, contact)
+                ):
+                    return None
             if not self.temporary_contact_reached(database, role, quest, quest.turn_in_npc if commit else quest.npc):
                 return None
             if return_handler is not None and (
@@ -21144,7 +21162,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 item_entry = operation is not None and operation.has_entry
                 balance = None
                 if item_entry:
-                    if not self.item_mission_contact_reached(database, role, contact_scene, quest.npc):
+                    if not self.saved_mission_contact_reached(database, role, contact_scene, quest.npc):
                         return None
                     if (fee := operation.entry_fee_silver) is not None:
                         balance = wallet_balance(database, role_id, SILVER_COIN, self.wallet_defaults[SILVER_COIN])
@@ -21249,7 +21267,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 contact = quest.turn_in_npc
                 if (
                     choice_selection is not None
-                    or not self.item_mission_contact_reached(database, role, contact_scene, contact)
+                    or not self.saved_mission_contact_reached(database, role, contact_scene, contact)
                     or not quest.prerequisite_met(database, role_id)
                     or mission_stage(database, role_id, quest.mission_id) != ACCEPTED
                 ):

@@ -116,10 +116,16 @@ def compare_profiles(previous, current):
         new_bound = after.get(model, {}).get("quest_xp_bound")
         old = set((old_bound or {}).get("candidate_missions", ()))
         new = set((new_bound or {}).get("candidate_missions", ()))
+        old_limited = (old_bound or {}).get("search_limited", False)
+        new_limited = (new_bound or {}).get("search_limited", False)
         models[model] = {
-            "gained_candidates": sorted(new - old),
-            "lost_candidates": sorted(old - new),
-            "experience_delta": new_bound["experience"] - old_bound["experience"] if old_bound and new_bound else None,
+            "gained_candidates": sorted(new - old) if not old_limited else None,
+            "lost_candidates": sorted(old - new) if not new_limited else None,
+            "experience_delta": (
+                new_bound["experience"] - old_bound["experience"]
+                if old_bound and new_bound and not (old_limited or new_limited)
+                else None
+            ),
         }
     return {
         "added_missions": sorted(after_all - before_all),

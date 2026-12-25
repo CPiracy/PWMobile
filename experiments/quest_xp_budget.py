@@ -5,10 +5,14 @@ import json
 import sys
 from collections import Counter
 from contextlib import redirect_stdout
-from itertools import product
 from pathlib import Path
 
-from audit_mission_limits import compare_base, fields_positive, load_tables, mounted_rows
+from audit_mission_limits import (
+    compare_base,
+    fields_positive,
+    load_tables,
+    mounted_rows,
+)
 from build_global_quest_reward_profile import fixed_rewards
 from compile_quest_access import GatePolicy, compile_gate, load_races
 from compile_quest_balance import BalancePlan
@@ -20,9 +24,15 @@ from pwm.config.world import game_options, parse_options
 from pwm.db.missions import TURNED_IN
 from pwm.game.global_missions import parse_missions
 from quest_progression_routes import level_capacity
-from quest_xp_supply import level_costs, mission_numeric_gate, read_xp_witnesses, verify_xp_supply
+from quest_xp_supply import (
+    level_costs,
+    mission_numeric_gate,
+    read_xp_witnesses,
+    verify_xp_supply,
+)
 
 CAPS = (4, 59, 120, 165, 260, 599, 799)
+MAX_QUEST_BRANCH_STATES = 1024
 
 
 def level_for_budget(amount, costs):
@@ -33,13 +43,101 @@ def level_for_budget(amount, costs):
     return {"level": level, "remainder": amount - costs[level], "catalog_ceiling": level == max(costs)}
 
 
+def budget_choices(eligible):
+    """Find branches that can affect this profession's modeled progression.
+
+    When two terminal alternatives have identical gates, completing the more
+    valuable one preserves every downstream opportunity in the XP model. The
+    other still belongs to the union of possible quests once either is reached.
+
+    Args:
+        eligible: Profession-compatible mission and minimum level pairs by ID.
+
+    Returns:
+        Forced selections, remaining branches and the equivalent terminal candidates.
+    """
+    used = set()
+    for mission, _ in eligible.values():
+        used.update(mission.prerequisites)
+        if mission.access is not None:
+            used.update(mission.access.all_of, mission.access.any_of)
+        if mission.choice_prerequisite is not None:
+            used.add(mission.choice_prerequisite)
+        if mission.trade_prerequisite is not None:
+            used.add(mission.trade_prerequisite.mission_id)
+    selected, branches, equivalents = {}, {}, {}
+    for key, (mission, _) in eligible.items():
+        if not mission.choice:
+            continue
+        options = tuple(child for child in mission.choice if child in eligible)
+        if len(options) == 1:
+            selected[key] = options[0]
+        elif len(options) == 2:
+            left_id, right_id = options
+            left, left_level = eligible[left_id]
+            right, right_level = eligible[right_id]
+            if not used.intersection(options) and (
+                left_level == right_level
+                and left.prerequisites == right.prerequisites
+                and left.access == right.access
+                and left.trade_prerequisite == right.trade_prerequisite
+            ):
+                chosen = max(options, key=lambda child: eligible[child][0].experience)
+                selected[key] = chosen
+                equivalents[chosen] = right_id if chosen == left_id else left_id
+            else:
+                branches[key] = options
+    return selected, branches, equivalents
+
+
+def settle_budget(eligible, chosen, branches, costs, profession, ceiling):
+    """Apply positive quest conditions until another reachable choice is needed.
+
+    Args:
+        eligible: Profession-compatible mission and minimum level pairs by ID.
+        chosen: Already selected branches keyed by the choice mission ID.
+        branches: Unresolved branches and their compatible alternatives.
+        costs: Cumulative XP thresholds by level.
+        profession: Fixed profession of the modeled character.
+        ceiling: Highest level allowed in this comparison.
+
+    Returns:
+        The saturated budget and the first choice that could advance this state.
+    """
+    experience, stages = 0, {}
+    while True:
+        level = min(ceiling, level_for_budget(experience, costs)["level"])
+        role = {"profession": profession, "level": level}
+        ready, decision = [], None
+        for key, (mission, minimum) in eligible.items():
+            if key in stages or minimum > level:
+                continue
+            owner = mission.choice_prerequisite
+            if owner is not None and (owner not in stages or (owner in chosen and chosen[owner] != key)):
+                continue
+            if mission.prerequisites and not any(parent in stages for parent in mission.prerequisites):
+                continue
+            if mission.trade_prerequisite is not None and mission.trade_prerequisite.mission_id not in stages:
+                continue
+            if mission.access and set(mission.access.reasons(role, stages)) - {"excluded"}:
+                continue
+            if owner is None or owner in chosen:
+                ready.append(key)
+            elif owner in branches and decision is None:
+                decision = owner
+        if not ready:
+            return {"experience": experience, "missions": sorted(stages), "level": level}, decision
+        stages.update(dict.fromkeys(ready, TURNED_IN))
+        experience += sum(eligible[key][0].experience for key in ready)
+
+
 def live_progression_bound(missions, costs, profession, ceiling, *, include_candidates=False):
     """Bound one profession's quest XP without crediting its next level in advance.
 
-    Every round starts with XP from earlier rounds. Each explicit choice is
-    evaluated separately, including descendants. Ignore negative constraints
-    other than those choices, inventory, terrain and actions. This makes the
-    result optimistic even when it contains incompatible side objectives.
+    Every round starts with XP from earlier rounds. Explore explicit choices
+    when at least one branch can proceed, with other alternatives still
+    available for analysis. Ignore other negative constraints, inventory,
+    terrain and actions as in the one-time positive projection.
 
     Args:
         missions: Current loaded mission profiles by ID.
@@ -49,51 +147,34 @@ def live_progression_bound(missions, costs, profession, ceiling, *, include_cand
         include_candidates: Include the union of possible IDs across the choices.
 
     Returns:
-        Highest once-only XP and its supporting candidate IDs and level.
-
-    Raises:
-        ValueError: Independent choices would exceed the offline search bound.
+        Highest modeled XP, its candidate IDs and level. If search_limited is
+        present, the result covers only the visited choice states.
     """
-    choices = [m.choice for m in missions.values() if m.choice]
-    if len(choices) > 8:
-        raise ValueError("Too many explicit branches for an exhaustive XP comparison")
-    eligible = []
+    eligible = {}
     for key, mission in sorted(missions.items()):
         minimum, jobs = mission_numeric_gate(mission)
-        if jobs is None or profession in jobs:
-            eligible.append((key, mission, minimum))
+        if minimum <= ceiling and (jobs is None or profession in jobs):
+            eligible[key] = mission, minimum
+    selected, branches, equivalents = budget_choices(eligible)
+    pending = [selected]
     best = None
     candidates = set()
-    for selected in product(*choices):
-        experience, stages = 0, {}
-        while True:
-            level = min(ceiling, level_for_budget(experience, costs)["level"])
-            role = {"profession": profession, "level": level}
-            ready = []
-            for key, mission, minimum in eligible:
-                if key in stages or minimum > level:
-                    continue
-                if mission.choice_prerequisite is not None and (
-                    mission.choice_prerequisite not in stages or key not in selected
-                ):
-                    continue
-                if mission.prerequisites and not any(k in stages for k in mission.prerequisites):
-                    continue
-                if mission.trade_prerequisite is not None and mission.trade_prerequisite.mission_id not in stages:
-                    continue
-                if mission.access and set(mission.access.reasons(role, stages)) - {"excluded"}:
-                    continue
-                ready.append(key)
-            if not ready:
-                break
-            stages.update(dict.fromkeys(ready, TURNED_IN))
-            experience += sum(missions[key].experience for key in ready)
-        if best is None or experience > best["experience"]:
-            best = {"experience": experience, "missions": sorted(stages), "level": level}
+    for _ in range(MAX_QUEST_BRANCH_STATES):
+        if not pending:
+            break
+        chosen = pending.pop()
+        result, owner = settle_budget(eligible, chosen, branches, costs, profession, ceiling)
         if include_candidates:
-            candidates.update(stages)
+            candidates.update(result["missions"])
+        if owner is not None:
+            pending.extend(chosen | {owner: child} for child in reversed(branches[owner]))
+        elif best is None or result["experience"] > best["experience"]:
+            best = result
+    best = best or result
+    if pending:
+        best["search_limited"] = True
     if include_candidates:
-        best["candidate_missions"] = sorted(candidates)
+        best["candidate_missions"] = sorted(candidates | {equivalents[key] for key in candidates & equivalents.keys()})
     return best
 
 

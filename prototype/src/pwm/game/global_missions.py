@@ -1043,7 +1043,7 @@ def credit_item_operation(
         kind: Type of confirmed operation.
         item_id: Item involved in the verified operation.
         count: Actual item quantity in this operation.
-        source_id: Verified NPC, exchange offer, gathering position or restorative ID.
+        source_id: Verified NPC, exchange offer, gathering position, restorative or equipment ID.
         operation_id: Server-issued identity stable on replay of the mutation.
         mission_id: Explicit target quest for an NPC hand-in.
         scene_class: Actual scene, when relevant to the operation.
@@ -1174,7 +1174,7 @@ def validate_item_operation_sources(missions, scenes, craft, exchange, combat_ta
         craft: Configured gathering profile or None.
         exchange: Configured shop exchange profile or None.
         combat_targets: Verified combat targets keyed by scene and actor.
-        bag: Backpack catalog with usable restorative definitions.
+        bag: Backpack catalog with restorative and socket definitions.
 
     Raises:
         ValueError: A configured item cannot come from its specified operation source.
@@ -1194,6 +1194,13 @@ def validate_item_operation_sources(missions, scenes, craft, exchange, combat_ta
         if operation.kind == "heal":
             item = bag.items.get(operation.item_id) if bag is not None else None
             valid = item is not None and item.restore_resource == "hp" and operation.scene_class in scenes
+        elif operation.kind == "socket":
+            socket = bag.gem_socket if bag is not None else None
+            valid = (
+                socket is not None
+                and (operation.source_id, operation.item_id) == (socket.item_id, socket.gem_id)
+                and (operation.scene_class is None or operation.scene_class in scenes)
+            )
         elif operation.kind == "deliver" or operation.payment is not None:
             contacts = (quest.turn_in_npc, quest.npc) if operation.has_entry else (quest.turn_in_npc,)
             valid = all(

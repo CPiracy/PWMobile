@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 from pydantic import AfterValidator, ConfigDict, Field, model_validator
 
 from pwm.config.base import Model
+from pwm.config.mission_access import MissionAccess
 from pwm.config.profile_fields import (
     Amount,
     Area,
@@ -437,6 +438,7 @@ class Quest(Model):
     silver: Balance | None = None
     prerequisite_id: MissionId | NullMarker | None = None
     prerequisite_any_of: list[MissionId] | None = None
+    access: dict[str, int | list[int]] | None = None
     excluded_missions: DistinctMissionIds | None = None
     auto_accept_next: MissionId | NullMarker | None = None
     choice_prerequisite: MissionId | None = None
@@ -458,14 +460,14 @@ class Quest(Model):
     enter_scene_on_turn_in: Id | None = None
 
     @model_validator(mode="after")
-    def distinct_prerequisites(self):
-        """Require distinct alternatives in place of a single prerequisite.
+    def validate_admission(self):
+        """Validate explicit mission prerequisites and access conditions.
 
         Returns:
             The validated quest profile.
 
         Raises:
-            ValueError: Alternatives are empty, repeated or combined with a single prerequisite.
+            ValueError: Prerequisites conflict or an access condition is invalid.
         """
         alternatives = self.prerequisite_any_of
         if alternatives is not None and (
@@ -474,4 +476,6 @@ class Quest(Model):
             raise ValueError(
                 "Mission prerequisite alternatives require distinct mission IDs and no single prerequisite"
             )
+        if self.access is not None:
+            MissionAccess.parse(self.access, self.mission_id)
         return self

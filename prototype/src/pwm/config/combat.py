@@ -82,6 +82,13 @@ class CounterBuff(Model):
     duration_ms: Id
 
 
+class PowerCombo(Model):
+    """Extra damage and mana spent by a personal challenge finisher."""
+
+    damage_bonus: Id
+    mana_cost: Id
+
+
 class Target(Model):
     """NPC combat state, prerequisites and optional drop source."""
 
@@ -100,6 +107,7 @@ class Target(Model):
     victory_drop_pool: Pool | None = None
     victory_drop_pool_id: Id | None = None
     min_solo_drop_level: Id | None = None
+    power_combo: PowerCombo | None = None
 
 
 class Combat(Model):

@@ -1,7 +1,7 @@
 """Authored combat profiles for the local Global game server."""
 
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from graphlib import TopologicalSorter
 from random import random, randrange
 
@@ -78,6 +78,51 @@ class BasicAttack:
     followup_skill_ids: tuple[int, ...]
     min_level: int
     effect: AttackEffect
+
+
+@dataclass(frozen=True)
+class PowerCombo:
+    """Require two charging hits and an empowered finisher on a personal target."""
+
+    damage_bonus: int
+    mana_cost: int
+
+    def strike(self, attack, skill_id, effect, phase, hp):
+        """Resolve the third hit as an empowered attack.
+
+        Args:
+            attack: The role's ordinary basic skill and native follow-ups.
+            skill_id: The actual incoming skill request.
+            effect: The effect with the role's existing training adjustments.
+            phase: Number of already committed charging hits.
+            hp: Positive remaining health of the personal opponent.
+
+        Returns:
+            The adjusted effect and next phase, or None for an invalid strike.
+        """
+        if (
+            phase not in (0, 1, 2)
+            or skill_id not in (attack.skill_id, *attack.followup_skill_ids)
+            or effect.hits != 1
+            or effect.area_radius
+            or effect.cast_ms
+        ):
+            return None
+        if len(attack.followup_skill_ids) == 2:
+            expected = (attack.skill_id, *attack.followup_skill_ids)
+            if skill_id == attack.skill_id:
+                phase = 0
+            elif skill_id != expected[phase]:
+                return None
+        elif skill_id != attack.skill_id:
+            return None
+        if phase == 2:
+            return replace(
+                effect,
+                damage=min(MAX_ITEM_INTEGER, effect.damage + self.damage_bonus),
+                mana_cost=effect.mana_cost + self.mana_cost,
+            ), 0
+        return replace(effect, damage=min(effect.damage, hp - 1)), phase + 1
 
 
 @dataclass(frozen=True)
@@ -200,6 +245,7 @@ class CombatTarget:
     victory_drop_pool: VictoryDropPool | None = None
     min_solo_drop_level: int = 0
     loot: Loot | None = None
+    power_combo: PowerCombo | None = None
 
     def victory_drop_options(self):
         """List the possible item rewards for validation at startup."""
@@ -436,6 +482,7 @@ def parse_combat(profile, scenes, missions, *, loot=None):
         "victory_drop_pool",
         "victory_drop_pool_id",
         "min_solo_drop_level",
+        "power_combo",
     }
     for entry in profile["targets"]:
         if (
@@ -540,6 +587,26 @@ def parse_combat(profile, scenes, missions, *, loot=None):
             if not positive_item_integer(pool_id) or pool_id not in victory_drop_pools:
                 raise ValueError("Combat target requires an unknown victory drop pool")
             victory_drop_pool = victory_drop_pools[pool_id]
+        combo = None
+        if "power_combo" in entry:
+            fields = entry["power_combo"]
+            quest = missions.get(mission_id)
+            objective = quest.loot if quest is not None else None
+            if (
+                not isinstance(fields, dict)
+                or fields.keys() != {"damage_bonus", "mana_cost"}
+                or not all(map(positive_item_integer, fields.values()))
+                or objective is None
+                or not objective.personal_targets
+                or objective.count != 1
+                or npc.data_id != objective.npc_data_id
+                or scene_class != quest.scene_class
+                or quest.copy_scene is not None
+                or predecessors
+                or respawn_ms is not None
+            ):
+                raise ValueError("An empowered combo requires a single public personal victory and positive costs")
+            combo = PowerCombo(**fields)
         targets[key] = CombatTarget(
             entry["hp"],
             mission_id,
@@ -554,11 +621,15 @@ def parse_combat(profile, scenes, missions, *, loot=None):
             victory_drop_pool,
             minimum,
             reward,
+            combo,
         )
     if unused:
         raise ValueError(f"No combat targets for loot IDs: {sorted(unused)}")
     phases = {}
+    quest_targets = Counter(target.requires_mission for target in targets.values())
     for (scene_class, server_id), target in targets.items():
+        if target.power_combo is not None and quest_targets[target.requires_mission] != 1:
+            raise ValueError("An empowered combo must have exactly one combat target")
         predecessors = [(scene_class, predecessor) for predecessor in target.requires_defeated]
         if any(
             key not in targets

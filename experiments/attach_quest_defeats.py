@@ -18,7 +18,7 @@ from attach_quest_dialogues import attach_quests, contact_point, load_profile
 from pwm.config.documents import ConfigFiles
 from pwm.config.mission_catalog import cache_catalog_reads
 from pwm.game.global_game import SceneNpc, parse_cultivation
-from pwm.game.global_missions import MissionArea, parse_missions
+from pwm.game.global_missions import MissionArea, parse_mission, parse_missions
 from pwm.game.navigation import wire_height
 
 COMBAT_OWNER = ("scenario", "profiles", "combat", "targets")
@@ -40,6 +40,7 @@ def build_encounters(policy, scenes, prior_missions=None):
         ValueError: A contact, prerequisite or encounter placement is unavailable.
     """
     missions, targets, bindings = [], [], []
+    prior_missions = dict(prior_missions or {})
     actors = defaultdict(list)
     slots = policy["slots_per_mission"]
     positions = {scene.class_id: {actor.position for actor in scene.npcs} for scene in scenes.values()}
@@ -134,6 +135,7 @@ def build_encounters(policy, scenes, prior_missions=None):
                     },
                 }
             )
+            prior_missions[mid] = parse_mission(missions[-1], None)
             bindings.append(
                 dict(
                     mission_id=mid,

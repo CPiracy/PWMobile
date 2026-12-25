@@ -1,0 +1,62 @@
+# Authored personal fights and recovery through the existing backpack.
+mission_count = 3
+actor_base = 55_000_000
+slots_per_mission = 1
+opponent_level = 1
+opponent_hp = 65
+spawn_radius = 4
+spawn_spacing = 0.75
+
+[power_combo]
+damage_bonus = 25
+mana_cost = 4
+
+[[encounters]]
+mission_id = 5617
+scene_class = 592
+prerequisite_id = 5616
+professions = [9, 10, 11, 13]
+contact = 2022502
+opponent = 6292
+anchor = [94.5, 298.09, 91.83]
+count = 1
+experience = 6
+silver = 9
+semantic = "Concentrate an awakened power and win with the empowered hit"
+
+[[encounters]]
+mission_id = 5634
+scene_class = 11
+prerequisite_id = 5633
+contact = 2006387
+opponent = 6302
+anchor = [113.4, 299.19, 45.19]
+count = 1
+experience = 6
+silver = 9
+semantic = "Focus the artifact's energy against a personal challenger"
+
+[[encounters]]
+mission_id = 5639
+scene_class = 11
+prerequisite_id = 5634
+contact = 2006387
+opponent = 6302
+anchor = [110.4, 299.2, 47.19]
+count = 1
+experience = 6
+silver = 9
+semantic = "Demonstrate the same technique against a second opponent"
+
+[recovery]
+mission_id = 5618
+scene_class = 592
+prerequisite_id = 5617
+item_id = 6000
+injury = 20
+experience = 1
+silver = 1
+semantic = "Treat the lingering wound with an ordinary health restorative"
+
+[restorative]
+bound = true

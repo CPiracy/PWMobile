@@ -598,14 +598,14 @@ def snapshot(database, role_id):
 
 
 def current_copy_event(database, role_id, mission_id):
-    """Get the active objective phase in a story instance."""
+    """Get the active objective phase in a story or personal challenge."""
     return _read(database, Progress.copy_event, _active(role_id, mission_id))
 
 
 def save_event(database, role_id, mission_id, phase):
-    """Advance a story prompt only if the active mission still exists."""
+    """Update the objective phase only while the mission is active."""
     statement = update(Progress.__table__).where(_active(role_id, mission_id)).values(copy_event=phase)
-    change_one(database, statement, "Could not advance the story phase")
+    change_one(database, statement, "Could not update the objective phase")
 
 
 def copy_deadline(database, role_id, mission_id):

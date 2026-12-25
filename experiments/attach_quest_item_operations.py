@@ -199,16 +199,39 @@ def build_item_quests(policy, scenes):
 
 
 def attach_item_operations(config, policy, output, combat_output):
-    """Validate an authored item pack and attach it without replacing the input profile.
+    """Attach the station, barter and gathering pack to a new profile."""
+    craft = policy["gather"]["craft"] if "gather" in policy else None
+    return attach_item_profile(
+        config,
+        output,
+        combat_output,
+        lambda scenes, _: build_item_quests(policy, scenes),
+        craft=craft,
+        catalog_items=policy["barter"]["tokens"],
+    )
+
+
+def attach_item_profile(
+    config, output, combat_output, build, *, craft=None, catalog_items=(), discardable_items=(), ground_seconds=None
+):
+    """Attach item missions, actors and backpack additions to a new profile.
 
     Args:
         config: Launch paths, starting with the owner of the authored world and backpack.
-        policy: Authored operation and item source definitions.
         output: New launch document beside the existing quest owner.
         combat_output: New combat document beside the existing combat owner.
+        build: Callable resolving authored rows, scene actors and combat targets.
+        craft: Optional new gathering profile when the input has none.
+        catalog_items: Additional item IDs to keep in the backpack catalog.
+        discardable_items: Newly declared items the player can discard.
+        ground_seconds: Default lifetime for drops when no input file sets one.
 
     Returns:
         Counts of original, added, and loaded missions.
+
+    Raises:
+        ValueError: Profile ownership or contents cannot support the additions.
+        FileExistsError: An output path is already present.
     """
     owner = config[0]
     root = ("scenario", "profiles")
@@ -227,28 +250,34 @@ def attach_item_operations(config, policy, output, combat_output):
             raise FileExistsError(path)
     _, primary, options = load_profile(config)
     scenes = {scene.class_id: scene for scene in (primary, *options["extra_scenes"])}
-    rows, actors, targets = build_item_quests(policy, scenes)
+    rows, actors, targets = build(scenes, options)
     document = tomlkit.parse(owner.read_text(encoding="utf-8-sig"))
+    if ground_seconds is not None and ("game", "ground_seconds") not in owners:
+        document.setdefault("game", {})["ground_seconds"] = ground_seconds
     append_scene_actors(document, actors)
     profiles = document["scenario"]["profiles"]
     bag_path = owner.parent / profiles["bag"]
     bag = tomlkit.parse(bag_path.read_text(encoding="utf-8-sig"))
     items = bag["items"]
-    items_to_add = {
-        *policy["barter"]["tokens"],
-        *(row["action"]["item_operation"]["item_id"] for row in rows),
-    }
+    items_to_add = set(catalog_items)
+    for row in rows:
+        if operation := row["action"].get("item_operation"):
+            items_to_add.add(operation["item_id"])
+            if payment := operation.get("payment"):
+                items_to_add.add(payment["item_id"])
     unbound_items = set()
-    if "gather" in policy:
+    if craft is not None:
         if (*root, "craft") in owners or (*root, "craft", "source", "pos_id") in owners:
             raise ValueError("The item pack would replace an existing gathering source")
-        craft = policy["gather"]["craft"]
         profiles["craft"] = craft
         unbound_items.update((craft["source"]["item_id"], craft["recipe"]["item_id"]))
         items_to_add.add(craft["recipe"]["item_id"])
     for item in sorted(items_to_add):
         if str(item) not in items:
-            items[str(item)] = {"bound": item not in unbound_items}
+            fields = {"bound": item not in unbound_items}
+            if item in discardable_items:
+                fields["discardable"] = True
+            items[str(item)] = fields
     profiles["bag"] = expanded_bag.name
     combat = tomlkit.parse(combat_owner.read_text(encoding="utf-8-sig"))
     combat["scenario"]["profiles"]["combat"]["targets"].extend(targets)
@@ -265,7 +294,7 @@ def attach_item_operations(config, policy, output, combat_output):
                 [mapped.get(path, path) for path in config],
                 output,
                 lambda _: rows,
-                "Includes authored NPC barter and ground loot operations.",
+                "Includes authored item operations and objectives.",
             )
         cleanup.pop_all()
     return report | {"pickup_sources": len(targets)}

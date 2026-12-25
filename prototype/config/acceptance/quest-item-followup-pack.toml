@@ -1,0 +1,1296 @@
+# Independent v0.1 follow-ups grounded in the local catalog.
+# Original numeric admissions and links are retained as review metadata where adapted.
+mission_count = 79
+contact_radius = 0.8
+objective_radius = 0.6
+actor_base = 50500000
+opponent_hp = 40
+respawn_ms = 1500
+ground_seconds = 300
+
+# A contact issues one bound parcel at acceptance for delivery to another NPC.
+[[quests]]
+id = 2236
+scene_class = 11
+giver = 2005657
+recipient = 2005841
+item_id = 1022
+count = 1
+prerequisite_id = 2235
+original_min_level = 79
+experience = 3
+silver = 5
+semantic = "Letter for the dispatcher"
+kind = "deliver"
+source_family = "deliver"
+
+[[quests]]
+id = 2243
+scene_class = 11
+giver = 2006387
+recipient = 2005841
+item_id = 1026
+count = 1
+prerequisite_id = 2242
+original_min_level = 79
+experience = 3
+silver = 5
+semantic = "Second letter for the dispatcher"
+kind = "deliver"
+source_family = "deliver"
+
+[[quests]]
+id = 2362
+scene_class = 11
+giver = 2005841
+recipient = 2006387
+item_id = 1049
+count = 1
+prerequisite_id = 2236
+original_min_level = 85
+experience = 3
+silver = 5
+semantic = "Armour sample for workshop inspection"
+kind = "deliver"
+source_family = "deliver"
+original_predecessors = [2361]
+
+[[quests]]
+id = 2363
+scene_class = 11
+giver = 2006387
+recipient = 2005657
+item_id = 1111
+count = 1
+prerequisite_id = 2362
+original_min_level = 85
+experience = 2
+silver = 3
+semantic = "Workshop inspection record for reception"
+kind = "deliver"
+source_family = "deliver"
+
+[[quests]]
+id = 2367
+scene_class = 11
+giver = 2006387
+recipient = 2005841
+item_id = 1113
+count = 1
+prerequisite_any_of = [2365, 2366]
+original_min_level = 85
+experience = 5
+silver = 8
+semantic = "Record to dispatch after either briefing"
+kind = "deliver"
+source_family = "deliver"
+
+[[quests]]
+id = 2383
+scene_class = 11
+giver = 2005657
+recipient = 2005841
+item_id = 141121
+count = 1
+prerequisite_id = 2382
+original_min_level = 80
+experience = 5
+silver = 8
+semantic = "Supply box for the elder's onward courier"
+kind = "deliver"
+source_family = "deliver"
+
+[[quests]]
+id = 2480
+scene_class = 91
+giver = 2005834
+recipient = 2005662
+item_id = 1157
+count = 1
+prerequisite_id = 2485
+original_min_level = 1
+experience = 5
+silver = 8
+semantic = "Field seal to report the completed survey"
+kind = "deliver"
+source_family = "deliver"
+
+[[quests]]
+id = 2713
+scene_class = 11
+giver = 2006387
+recipient = 2005657
+item_id = 4495
+count = 1
+original_min_level = 59
+experience = 3
+silver = 5
+semantic = "Found bag for the lost-property desk"
+kind = "deliver"
+source_family = "deliver"
+
+[[quests]]
+id = 2723
+scene_class = 11
+giver = 2005657
+recipient = 2006387
+item_id = 1101
+count = 1
+original_min_level = 38
+experience = 2
+silver = 3
+semantic = "Sample parcel for verification"
+kind = "deliver"
+source_family = "deliver"
+
+[[quests]]
+id = 2772
+scene_class = 11
+giver = 2005657
+recipient = 2006387
+item_id = 1028
+count = 1
+prerequisite_id = 2713
+original_min_level = 1
+experience = 2
+silver = 3
+semantic = "Returned parcel for workshop inventory"
+kind = "deliver"
+source_family = "deliver"
+original_predecessors = [2771]
+
+[[quests]]
+id = 2967
+scene_class = 11
+giver = 2006387
+recipient = 2005841
+item_id = 70053
+count = 1
+prerequisite_id = 2772
+original_min_level = 1
+experience = 5
+silver = 8
+semantic = "Verified parcel for dispatch"
+kind = "deliver"
+source_family = "deliver"
+original_predecessors = [2966]
+
+[[quests]]
+id = 3224
+scene_class = 11
+giver = 2006387
+recipient = 2005841
+item_id = 1104
+count = 1
+prerequisite_id = 2363
+original_min_level = 105
+experience = 2
+silver = 3
+semantic = "Blade sample for transport"
+kind = "deliver"
+source_family = "deliver"
+original_predecessors = [3223]
+
+[[quests]]
+id = 3247
+scene_class = 11
+giver = 2005841
+recipient = 2005657
+item_id = 1113
+count = 1
+prerequisite_id = 3224
+original_min_level = 100
+experience = 2
+silver = 3
+semantic = "Consignment record for the receiving desk"
+kind = "deliver"
+source_family = "deliver"
+original_predecessors = [3246]
+
+[[quests]]
+id = 3310
+scene_class = 11
+giver = 2005657
+recipient = 2005841
+item_id = 1128
+count = 1
+prerequisite_id = 3309
+original_min_level = 175
+experience = 5
+silver = 8
+semantic = "Bound evidence for the dispatcher"
+kind = "deliver"
+source_family = "deliver"
+
+[[quests]]
+id = 3426
+scene_class = 11
+giver = 2005657
+recipient = 2005841
+item_id = 1111
+count = 1
+prerequisite_id = 3247
+original_min_level = 215
+experience = 2
+silver = 3
+semantic = "Recovered notes for the records desk"
+kind = "deliver"
+source_family = "deliver"
+original_predecessors = [3425]
+
+[[quests]]
+id = 3466
+scene_class = 11
+giver = 2005657
+recipient = 2006387
+item_id = 1036
+count = 1
+prerequisite_id = 3465
+original_min_level = 119
+experience = 2
+silver = 3
+semantic = "Stone sample for examination"
+kind = "deliver"
+source_family = "deliver"
+
+[[quests]]
+id = 4187
+scene_class = 11
+giver = 2005841
+recipient = 2005657
+item_id = 1056
+count = 1
+prerequisite_id = 3426
+original_min_level = 200
+experience = 5
+silver = 8
+semantic = "Sealed document for onward delivery"
+kind = "deliver"
+source_family = "deliver"
+original_predecessors = [4186]
+
+[[quests]]
+id = 4201
+scene_class = 11
+giver = 2005657
+recipient = 2005841
+item_id = 1113
+count = 1
+prerequisite_id = 4187
+original_min_level = 99
+experience = 5
+silver = 8
+semantic = "Recovered written record for dispatch"
+kind = "deliver"
+source_family = "deliver"
+original_predecessors = [4200]
+
+[[quests]]
+id = 4350
+scene_class = 11
+giver = 2005841
+recipient = 2006387
+item_id = 70149
+count = 1
+prerequisite_id = 4201
+original_min_level = 250
+experience = 2
+silver = 3
+semantic = "Authorisation token for the workshop"
+kind = "deliver"
+source_family = "deliver"
+original_predecessors = [4349]
+
+[[quests]]
+id = 4462
+scene_class = 11
+giver = 2006387
+recipient = 2005657
+item_id = 1022
+count = 1
+prerequisite_id = 4350
+original_min_level = 369
+experience = 2
+silver = 3
+semantic = "Written message for the receiving desk"
+kind = "deliver"
+source_family = "deliver"
+original_predecessors = [4461]
+
+[[quests]]
+id = 4545
+scene_class = 11
+giver = 2005657
+recipient = 2005841
+item_id = 70163
+count = 1
+prerequisite_id = 4462
+original_min_level = 319
+experience = 2
+silver = 3
+semantic = "Follow-up consignment assigned at reception"
+kind = "deliver"
+source_family = "deliver"
+original_predecessors = [4544]
+
+[[quests]]
+id = 4823
+scene_class = 11
+giver = 2005841
+recipient = 2006387
+item_id = 1153
+count = 1
+prerequisite_id = 4545
+original_min_level = 509
+experience = 3
+silver = 5
+semantic = "Sword for the workshop custodian"
+kind = "deliver"
+source_family = "deliver"
+original_predecessors = [4822]
+
+[[quests]]
+id = 4964
+scene_class = 11
+giver = 2006387
+recipient = 2005657
+item_id = 1155
+count = 1
+prerequisite_id = 4823
+original_min_level = 571
+experience = 2
+silver = 3
+semantic = "Crystal exhibit for the first handoff"
+kind = "deliver"
+source_family = "deliver"
+original_predecessors = [4963]
+
+[[quests]]
+id = 4965
+scene_class = 11
+giver = 2006387
+recipient = 2005841
+item_id = 1130
+count = 1
+prerequisite_id = 4823
+original_min_level = 571
+experience = 2
+silver = 3
+semantic = "Second exhibit for the dispatch handoff"
+kind = "deliver"
+source_family = "deliver"
+original_predecessors = [4963]
+
+[[quests]]
+id = 7368
+scene_class = 11
+giver = 2006387
+recipient = 2005657
+item_id = 9283
+count = 1
+prerequisite_id = 2452
+original_min_level = 1
+experience = 3
+silver = 5
+semantic = "Fruit for the meal service"
+kind = "deliver"
+source_family = "deliver"
+original_predecessors = [7367]
+
+[[quests]]
+id = 7505
+scene_class = 11
+giver = 2005657
+recipient = 2006387
+item_id = 1048
+count = 1
+prerequisite_id = 7368
+original_min_level = 1
+experience = 3
+silver = 5
+semantic = "Flower for the workshop consignment"
+kind = "deliver"
+source_family = "deliver"
+original_predecessors = [7504]
+
+[[quests]]
+id = 7516
+scene_class = 11
+giver = 2006387
+recipient = 2005841
+item_id = 2561
+count = 1
+prerequisite_id = 7505
+original_min_level = 1
+experience = 2
+silver = 3
+semantic = "Sewing supply for the dispatched repair kit"
+kind = "deliver"
+source_family = "deliver"
+original_predecessors = [7515]
+
+[[quests]]
+id = 7601
+scene_class = 91
+giver = 2005662
+recipient = 2005834
+item_id = 1026
+count = 1
+prerequisite_id = 2480
+original_min_level = 1
+experience = 3
+silver = 5
+semantic = "Written field news for the survey contact"
+kind = "deliver"
+source_family = "deliver"
+original_predecessors = [7581]
+
+[[quests]]
+id = 7616
+scene_class = 91
+giver = 2005834
+recipient = 2005662
+item_id = 2688
+count = 1
+prerequisite_id = 7601
+original_min_level = 1
+experience = 2
+silver = 3
+semantic = "Prepared soup for the next field delivery"
+kind = "deliver"
+source_family = "deliver"
+original_predecessors = [7615]
+
+[[quests]]
+id = 8124
+scene_class = 11
+giver = 2005841
+recipient = 2005657
+item_id = 1166
+count = 1
+prerequisite_id = 3426
+original_min_level = 180
+experience = 2
+silver = 3
+semantic = "Loaned book returned to its keeper"
+kind = "deliver"
+source_family = "deliver"
+original_predecessors = [8123]
+
+# Each field encounter drops one bound objective item with no combat XP.
+[[quests]]
+id = 471
+scene_class = 11
+giver = 2005657
+creature = 6116
+item_id = 1021
+count = 4
+experience = 7
+silver = 10
+original_min_level = 1
+ground_hint = [125.5897445678711, 303.6600036621094, 77.0897445678711]
+semantic = "Взять образцы хитина для журнала патруля."
+catalog_item_match = true
+kind = "pickup"
+source_family = "collect_defeat_drops"
+original_predecessors = [470]
+
+[[quests]]
+id = 1843
+scene_class = 11
+giver = 2005657
+creature = 6225
+item_id = 1038
+count = 8
+experience = 9
+silver = 12
+original_min_level = 1
+ground_hint = [113.63999938964844, 299.4800109863281, 72.13999938964844]
+semantic = "Собрать волокна для ремонта учебных мишеней."
+catalog_item_match = false
+prerequisite_id = 1842
+kind = "pickup"
+source_family = "collect_defeat_drops"
+
+[[quests]]
+id = 2056
+scene_class = 11
+giver = 2005657
+creature = 5488
+item_id = 1041
+count = 1
+experience = 5
+silver = 8
+original_min_level = 19
+ground_hint = [117.13999938964844, 299.4800109863281, 66.07781982421875]
+semantic = "Вернуть дежурному метку с потерянной пробы."
+catalog_item_match = true
+prerequisite_id = 2055
+kind = "pickup"
+source_family = "collect_defeat_drops"
+
+[[quests]]
+id = 2101
+scene_class = 11
+giver = 2006387
+creature = 9055
+item_id = 1046
+count = 1
+experience = 5
+silver = 8
+original_min_level = 39
+ground_hint = [115.4000015258789, 299.0899963378906, 43.189998626708984]
+semantic = "Доставить разведчику образец из сухого оврага."
+catalog_item_match = true
+prerequisite_id = 2100
+kind = "pickup"
+source_family = "collect_defeat_drops"
+
+[[quests]]
+id = 2109
+scene_class = 11
+giver = 2005657
+creature = 6027
+item_id = 1049
+count = 1
+experience = 5
+silver = 8
+original_min_level = 49
+ground_hint = [125.5897445678711, 299.7699890136719, 67.19025421142578]
+semantic = "Принести старшему дозорному вещественное подтверждение вылазки."
+catalog_item_match = true
+prerequisite_id = 2108
+kind = "pickup"
+source_family = "collect_defeat_drops"
+
+[[quests]]
+id = 2218
+scene_class = 11
+giver = 2005657
+creature = 9110
+item_id = 1079
+count = 1
+experience = 5
+silver = 8
+original_min_level = 89
+ground_hint = [117.92240142822266, 302.4100036621094, 82.28221893310547]
+semantic = "Найти первую грузовую печать для сверки описи."
+catalog_item_match = true
+prerequisite_id = 2217
+kind = "pickup"
+source_family = "collect_defeat_drops"
+
+[[quests]]
+id = 2221
+scene_class = 11
+giver = 2005657
+creature = 9111
+item_id = 1080
+count = 1
+experience = 5
+silver = 8
+original_min_level = 89
+ground_hint = [115.38999938964844, 299.4599914550781, 63.04673385620117]
+semantic = "Найти вторую печать и закрыть первую запись описи."
+catalog_item_match = true
+prerequisite_id = 2218
+kind = "pickup"
+source_family = "collect_defeat_drops"
+original_predecessors = [2220]
+
+[[quests]]
+id = 2225
+scene_class = 11
+giver = 2005657
+creature = 9110
+item_id = 1081
+count = 5
+experience = 7
+silver = 10
+original_min_level = 89
+ground_hint = [120.63999938964844, 299.6099853515625, 61.63999938964844]
+semantic = "Собрать образцы для второй сверки описи."
+catalog_item_match = true
+prerequisite_id = 2224
+kind = "pickup"
+source_family = "collect_defeat_drops"
+
+[[quests]]
+id = 2228
+scene_class = 11
+giver = 2005657
+creature = 9111
+item_id = 1086
+count = 1
+experience = 5
+silver = 8
+original_min_level = 89
+ground_hint = [128.0646209716797, 300.3599853515625, 64.71537780761719]
+semantic = "Вернуть маркированный обломок для закрытия второй описи."
+catalog_item_match = false
+prerequisite_id = 2225
+kind = "pickup"
+source_family = "collect_defeat_drops"
+original_predecessors = [2227]
+
+[[quests]]
+id = 2233
+scene_class = 11
+giver = 2005657
+creature = 9086
+item_id = 1082
+count = 1
+experience = 5
+silver = 8
+original_min_level = 79
+ground_hint = [117.01653289794922, 300.2200012207031, 85.6629638671875]
+semantic = "Принести проверочный образец для восточного поста."
+catalog_item_match = true
+prerequisite_id = 2232
+kind = "pickup"
+source_family = "collect_defeat_drops"
+
+[[quests]]
+id = 2240
+scene_class = 11
+giver = 2005657
+creature = 9088
+item_id = 1083
+count = 1
+experience = 5
+silver = 8
+original_min_level = 79
+ground_hint = [113.63999938964844, 299.7300109863281, 84.26435852050781]
+semantic = "Подобрать образец для контрольной записи дозорного."
+catalog_item_match = true
+prerequisite_id = 2239
+kind = "pickup"
+source_family = "collect_defeat_drops"
+
+[[quests]]
+id = 2353
+scene_class = 11
+giver = 2005657
+creature = 8495
+item_id = 1116
+count = 1
+experience = 5
+silver = 8
+original_min_level = 85
+ground_hint = [108.5156478881836, 303.8999938964844, 79.13999938964844]
+semantic = "Найти утерянную полевую пробу для кладовщика."
+catalog_item_match = true
+prerequisite_id = 2352
+kind = "pickup"
+source_family = "collect_defeat_drops"
+
+[[quests]]
+id = 2360
+scene_class = 11
+giver = 2006387
+creature = 8493
+item_id = 1117
+count = 6
+experience = 8
+silver = 11
+original_min_level = 85
+ground_hint = [114.4621810913086, 299.20001220703125, 46.689998626708984]
+semantic = "Собрать серию проб для сравнения с полевой описью."
+catalog_item_match = true
+prerequisite_id = 2359
+kind = "pickup"
+source_family = "collect_defeat_drops"
+
+[[quests]]
+id = 2385
+scene_class = 11
+giver = 2006387
+creature = 6960
+item_id = 1121
+count = 10
+experience = 10
+silver = 13
+original_min_level = 80
+ground_hint = [111.9000015258789, 299.20001220703125, 49.25217819213867]
+semantic = "Заполнить ящик размеченными образцами с городской окраины."
+catalog_item_match = true
+prerequisite_id = 2384
+kind = "pickup"
+source_family = "collect_defeat_drops"
+
+[[quests]]
+id = 2505
+scene_class = 11
+giver = 2006387
+creature = 6502
+item_id = 1101
+count = 12
+experience = 11
+silver = 14
+original_min_level = 79
+ground_hint = [108.4000015258789, 299.30999755859375, 50.189998626708984]
+semantic = "Проверить сбор полевых образцов на одном контрольном участке."
+catalog_item_match = false
+prerequisite_id = 2504
+kind = "pickup"
+source_family = "collect_defeat_drops"
+
+[[quests]]
+id = 2724
+scene_class = 11
+giver = 2005657
+creature = 6263
+item_id = 1102
+count = 10
+experience = 10
+silver = 13
+original_min_level = 1
+ground_hint = [108.5156478881836, 300.67999267578125, 65.13999938964844]
+semantic = "Дополнить полевую коллекцию серией сопоставимых образцов."
+catalog_item_match = true
+prerequisite_id = 2353
+kind = "pickup"
+source_family = "collect_defeat_drops"
+original_predecessors = [2723]
+
+[[quests]]
+id = 2963
+scene_class = 11
+giver = 2005657
+creature = 6017
+item_id = 1103
+count = 5
+experience = 7
+silver = 10
+original_min_level = 49
+ground_hint = [113.63999938964844, 299.32000732421875, 60.01564407348633]
+semantic = "Передать материал для заключительной сортировки проб."
+catalog_item_match = true
+prerequisite_id = 2724
+kind = "pickup"
+source_family = "collect_defeat_drops"
+original_predecessors = [2962]
+
+[[quests]]
+id = 3355
+scene_class = 11
+giver = 2005657
+creature = 6582
+item_id = 1087
+count = 1
+experience = 5
+silver = 8
+original_min_level = 185
+ground_hint = [117.01653289794922, 299.30999755859375, 58.61703872680664]
+semantic = "Открыть расследование и подобрать первую вещественную улику."
+catalog_item_match = false
+prerequisite_id = 3353
+kind = "pickup"
+source_family = "collect_defeat_drops"
+
+[[quests]]
+id = 3357
+scene_class = 11
+giver = 2006387
+creature = 6582
+item_id = 1122
+count = 1
+experience = 5
+silver = 8
+original_min_level = 185
+ground_hint = [118.54222106933594, 299.57000732421875, 45.90760040283203]
+semantic = "Собрать вторую улику для сверки с донесением."
+catalog_item_match = false
+prerequisite_id = 3356
+kind = "pickup"
+source_family = "collect_defeat_drops"
+
+[[quests]]
+id = 4163
+scene_class = 11
+giver = 2006387
+creature = 6808
+item_id = 1130
+count = 1
+experience = 5
+silver = 8
+original_min_level = 238
+ground_hint = [115.82462310791016, 299.20001220703125, 50.614620208740234]
+semantic = "Проверить находку дозора после упаковки основной коллекции."
+catalog_item_match = false
+prerequisite_id = 2385
+kind = "pickup"
+source_family = "collect_defeat_drops"
+original_predecessors = [4162]
+
+[[quests]]
+id = 4797
+scene_class = 11
+giver = 2005657
+creature = 9955
+item_id = 85
+count = 1
+experience = 5
+silver = 8
+original_min_level = 489
+ground_hint = [120.63999938964844, 299.5400085449219, 58.13999938964844]
+semantic = "После доклада дозора найти оставленный на месте опознавательный знак."
+catalog_item_match = true
+prerequisite_id = 4163
+kind = "pickup"
+source_family = "collect_defeat_drops"
+original_predecessors = [4796]
+
+[[quests]]
+id = 5004
+scene_class = 11
+giver = 2005657
+creature = 6300
+item_id = 1064
+count = 4
+experience = 7
+silver = 10
+original_min_level = 1
+ground_hint = [138.13999938964844, 300.19000244140625, 72.13999938964844]
+semantic = "Собрать первый набор образцов для квартального дозора."
+catalog_item_match = true
+kind = "pickup"
+source_family = "collect_defeat_drops"
+original_predecessors = [5003]
+
+[[quests]]
+id = 5012
+scene_class = 11
+giver = 2005657
+creature = 5806
+item_id = 1068
+count = 4
+experience = 7
+silver = 10
+original_min_level = 1
+ground_hint = [137.543701171875, 300.45001220703125, 76.6693344116211]
+semantic = "Подобрать отличительные образцы со второго участка."
+catalog_item_match = true
+prerequisite_id = 5004
+kind = "pickup"
+source_family = "collect_defeat_drops"
+original_predecessors = [5011]
+
+[[quests]]
+id = 5066
+scene_class = 11
+giver = 2005657
+creature = 6302
+item_id = 1039
+count = 4
+experience = 7
+silver = 10
+original_min_level = 1
+ground_hint = [135.79544067382812, 300.19000244140625, 80.88999938964844]
+semantic = "Собрать материал для укрепления дозорного поста."
+catalog_item_match = true
+prerequisite_id = 5012
+kind = "pickup"
+source_family = "collect_defeat_drops"
+original_predecessors = [5065]
+
+[[quests]]
+id = 7334
+scene_class = 11
+giver = 2005657
+creature = 6307
+item_id = 1040
+count = 10
+experience = 10
+silver = 13
+original_min_level = 1
+ground_hint = [120.63999938964844, 302.5899963378906, 89.63999938964844]
+semantic = "Пополнить запас контрольных образцов для гарнизона."
+catalog_item_match = false
+prerequisite_id = 5066
+kind = "pickup"
+source_family = "collect_defeat_drops"
+original_predecessors = [7333]
+
+[[quests]]
+id = 7514
+scene_class = 11
+giver = 2006387
+creature = 15191
+item_id = 1071
+count = 6
+experience = 8
+silver = 11
+original_min_level = 1
+ground_hint = [111.11759948730469, 299.20001220703125, 53.33222198486328]
+semantic = "Собрать размеченные образцы для полевого отчёта."
+catalog_item_match = true
+prerequisite_id = 7513
+kind = "pickup"
+source_family = "collect_defeat_drops"
+
+[[quests]]
+id = 7556
+scene_class = 11
+giver = 2006387
+creature = 6057
+item_id = 1078
+count = 6
+experience = 8
+silver = 11
+original_min_level = 1
+ground_hint = [121.92295837402344, 299.5199890136719, 46.8134651184082]
+semantic = "Проверить свежий след и принести серию вещественных проб."
+catalog_item_match = true
+prerequisite_id = 7555
+kind = "pickup"
+source_family = "collect_defeat_drops"
+
+[[quests]]
+id = 7605
+scene_class = 91
+giver = 2005834
+creature = 15168
+item_id = 1072
+count = 6
+experience = 8
+silver = 11
+original_min_level = 1
+ground_hint = [141.5800018310547, 304.1099853515625, 322.19000244140625]
+semantic = "Подобрать первую серию образцов для районного архива."
+catalog_item_match = true
+prerequisite_id = 7604
+kind = "pickup"
+source_family = "collect_defeat_drops"
+
+[[quests]]
+id = 7608
+scene_class = 11
+giver = 2005657
+creature = 15165
+item_id = 1073
+count = 1
+experience = 5
+silver = 8
+original_min_level = 1
+ground_hint = [116.11066436767578, 301.69000244140625, 89.043701171875]
+semantic = "Найти контрольную метку в зоне архивного дозора."
+catalog_item_match = true
+prerequisite_id = 7607
+kind = "pickup"
+source_family = "collect_defeat_drops"
+
+[[quests]]
+id = 7610
+scene_class = 11
+giver = 2005657
+creature = 15166
+item_id = 1074
+count = 8
+experience = 9
+silver = 12
+original_min_level = 1
+ground_hint = [108.26563262939453, 299.79998779296875, 84.51436614990234]
+semantic = "Собрать контрольную серию для сравнения с найденной меткой."
+catalog_item_match = true
+prerequisite_id = 7608
+kind = "pickup"
+source_family = "collect_defeat_drops"
+original_predecessors = [7609]
+
+[[quests]]
+id = 7614
+scene_class = 11
+giver = 2005657
+creature = 15166
+item_id = 1075
+count = 8
+experience = 9
+silver = 12
+original_min_level = 1
+ground_hint = [105.48455810546875, 300.010009765625, 80.88999938964844]
+semantic = "Собрать отдельную серию образцов для повторной сверки."
+catalog_item_match = true
+prerequisite_id = 7613
+kind = "pickup"
+source_family = "collect_defeat_drops"
+
+[[quests]]
+id = 7621
+scene_class = 11
+giver = 2006387
+creature = 15169
+item_id = 1076
+count = 1
+experience = 5
+silver = 8
+original_min_level = 1
+ground_hint = [120.52435302734375, 299.20001220703125, 50.189998626708984]
+semantic = "Подобрать единственную метку северного дозорного участка."
+catalog_item_match = true
+prerequisite_id = 7620
+kind = "pickup"
+source_family = "collect_defeat_drops"
+
+[[quests]]
+id = 7626
+scene_class = 11
+giver = 2006387
+creature = 15171
+item_id = 1077
+count = 8
+experience = 9
+silver = 12
+original_min_level = 1
+ground_hint = [118.29949188232422, 299.20001220703125, 53.08949661254883]
+semantic = "Собрать образцы для ведомости северного дозора."
+catalog_item_match = true
+prerequisite_id = 7625
+kind = "pickup"
+source_family = "collect_defeat_drops"
+
+[[quests]]
+id = 7657
+scene_class = 11
+giver = 2006387
+creature = 15179
+item_id = 1069
+count = 6
+experience = 8
+silver = 11
+original_min_level = 1
+ground_hint = [115.4000015258789, 299.20001220703125, 55.314353942871094]
+semantic = "Собрать партию образцов для продолжения районного отчёта."
+catalog_item_match = true
+prerequisite_id = 7626
+kind = "pickup"
+source_family = "collect_defeat_drops"
+original_predecessors = [7656]
+
+[[quests]]
+id = 7665
+scene_class = 11
+giver = 2005841
+creature = 15184
+item_id = 1070
+count = 6
+experience = 8
+silver = 11
+original_min_level = 1
+ground_hint = [94.26000213623047, 300.2099914550781, 83.0199966430664]
+semantic = "Подобрать заключительную серию для районного отчёта."
+catalog_item_match = true
+prerequisite_id = 7664
+kind = "pickup"
+source_family = "collect_defeat_drops"
+
+# Resolve broad collection goals as gathering, pickup or explicit inspection.
+[[quests]]
+id = 650
+kind = "gather"
+scene_class = 91
+giver = 2005834
+prerequisite_id = 7604
+item_id = 7105
+source_id = 46
+count = 1
+count_by = "operations"
+experience = 4
+silver = 6
+semantic = "Introduce the supplier's nearby node with one collection of a plant sample for an elixir trial."
+source_family = "gather"
+original_min_level = 29
+original_predecessors = [5555]
+
+[[quests]]
+id = 2347
+kind = "pickup"
+scene_class = 11
+giver = 2005657
+prerequisite_any_of = [2345, 2346]
+creature = 6343
+ground_hint = [125.25, 299.57, 75.25]
+item_id = 1078
+count = 1
+experience = 7
+silver = 11
+semantic = "Recover a bound workshop component from the creature after either mounted investigation."
+source_family = "gather"
+
+[[quests]]
+id = 2357
+kind = "pickup"
+scene_class = 11
+giver = 2005657
+prerequisite_id = 2356
+creature = 8494
+ground_hint = [116.25, 300.1, 75.25]
+item_id = 1024
+count = 1
+experience = 6
+silver = 9
+semantic = "Recover a bound reagent sample for the medicine investigation after the mounted lead."
+source_family = "gather"
+original_min_level = 85
+
+[[quests]]
+id = 2485
+kind = "inspect"
+scene_class = 91
+giver = 2005834
+prerequisite_id = 7604
+position = [139.75, 304.69, 324.25]
+experience = 5
+silver = 8
+semantic = "Observe a residual magical trace during a short field survey. The finding is available to the following delivery."
+source_family = "gather"
+original_predecessors = [2479]
+
+[[quests]]
+id = 2947
+kind = "gather"
+scene_class = 91
+giver = 2005834
+prerequisite_id = 650
+item_id = 7105
+source_id = 46
+count = 30
+count_by = "items"
+experience = 8
+silver = 12
+semantic = "Forage thirty edible plant samples using the known bamboo source. Three ordinary yields fulfill the requested quantity."
+source_family = "gather"
+original_predecessors = [2946]
+
+[[quests]]
+id = 3413
+kind = "pickup"
+scene_class = 91
+giver = 2005834
+prerequisite_id = 2485
+creature = 6626
+ground_hint = [140.25, 304.69, 326.25]
+item_id = 1071
+count = 1
+experience = 7
+silver = 11
+semantic = "Follow the field finding to a creature that drops an essence sample for the same contact."
+source_family = "gather"
+original_min_level = 215
+original_predecessors = [3412]
+
+[[quests]]
+id = 3422
+kind = "inspect"
+scene_class = 11
+giver = 2005657
+prerequisite_id = 3421
+position = [118.25, 299.48, 76.25]
+experience = 4
+silver = 6
+semantic = "Examine a recovered research note at a nearby outdoor station following the guide's lead."
+source_family = "gather"
+original_min_level = 215
+
+[[quests]]
+id = 3462
+kind = "inspect"
+scene_class = 11
+giver = 2005657
+prerequisite_id = 3461
+position = [118.75, 299.48, 68.75]
+experience = 4
+silver = 6
+semantic = "Use the quiet review point to reconcile the previous lead and report a conclusion to the guide."
+source_family = "gather"
+original_min_level = 208
+
+[[quests]]
+id = 4958
+kind = "inspect"
+scene_class = 91
+giver = 2005662
+prerequisite_id = 4957
+position = [116.25, 305.98, 356.75]
+experience = 5
+silver = 8
+semantic = "Compare two local archive records about the waterway at a single inspection station after the lead."
+source_family = "gather"
+original_min_level = 571
+
+[[quests]]
+id = 5064
+kind = "pickup"
+scene_class = 11
+giver = 2005657
+prerequisite_id = 2347
+creature = 6250
+ground_hint = [117.25, 299.48, 79.25]
+item_id = 1039
+count = 1
+experience = 6
+silver = 9
+semantic = "Recover one feather specimen after demonstrating safe retrieval of the workshop component."
+source_family = "gather"
+original_predecessors = [5063]
+
+[[quests]]
+id = 5121
+kind = "pickup"
+scene_class = 11
+giver = 2005657
+prerequisite_id = 5120
+creature = 9125
+ground_hint = [122.25, 299.49, 66.25]
+item_id = 723
+count = 1
+experience = 8
+silver = 12
+semantic = "Recover the creature's seal as a containment vessel, using the existing briefing as the admission."
+source_family = "gather"
+original_min_level = 79
+
+[[quests]]
+id = 5559
+kind = "inspect"
+scene_class = 91
+giver = 2005834
+prerequisite_id = 2947
+position = [139.25, 304.53, 318.25]
+experience = 4
+silver = 6
+semantic = "Locate and assess a local mineral seam for future construction supplies after the plant survey."
+source_family = "gather"
+original_min_level = 79
+original_predecessors = [5558]
+
+[[quests]]
+id = 5578
+kind = "pickup"
+scene_class = 91
+giver = 2005834
+prerequisite_id = 5559
+creature = 3549
+ground_hint = [130.25, 306.31, 319.25]
+item_id = 16021
+count = 1
+experience = 7
+silver = 11
+semantic = "Retrieve the lost workshop fitting from the nearby creature after surveying building materials."
+source_family = "gather"
+original_min_level = 79
+original_predecessors = [5577]
+
+[[quests]]
+id = 8133
+kind = "inspect"
+scene_class = 11
+giver = 2005657
+prerequisite_id = 3422
+position = [116.25, 299.48, 72.75]
+experience = 5
+silver = 8
+semantic = "Identify a second reference volume at a separate local station after the first research note."
+source_family = "gather"
+original_min_level = 260
+original_predecessors = [8132]

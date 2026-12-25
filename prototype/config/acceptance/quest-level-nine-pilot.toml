@@ -1,36 +1,60 @@
 [progression]
+rank_value = 11
+city = 11
+scout = 2346
+pickup = 2347
+title = 151
+required_level = 9
+
+[[routes]]
+profession = 0
+rank_trial = 358
+refinement_report = 1957
+delivery = 2016
+survey = 2017
+trial = 2018
+guidance = 2269
+rank_report = 2270
+practice_nodes = [1020, 1021, 1022]
+
+[[routes]]
+profession = 2
+rank_trial = 377
+refinement_report = 1958
+delivery = 2008
+survey = 2009
+trial = 2010
+guidance = 2271
+rank_report = 2272
+practice_nodes = [3020, 3021, 3022]
+
+[[routes]]
 profession = 4
 rank_trial = 338
 refinement_report = 1959
-rank_value = 11
-city = 11
-starter_guidance = 2273
-guidance_prerequisite = 2002
+delivery = 2000
+survey = 2001
+trial = 2002
+guidance = 2273
 rank_report = 2274
-title = 151
-excluded_guidance = [2269, 2271]
-required_level = 9
+practice_nodes = [5020, 5021, 5022]
 
-[[rewards]]
-mission = 2346
+[rewards.scout]
 experience = 250
 silver = 500
-requires = [1959]
 
-[[rewards]]
-mission = 2347
+[rewards.pickup]
 experience = 650
 silver = 1000
-requires = [2346, 1959]
 
-[[rewards]]
-mission = 2001
+[rewards.survey]
 experience = 630
 silver = 1100
-requires = [2347, 1959]
 
-[[rewards]]
-mission = 2002
+[rewards.trial]
 experience = 1500
 silver = 1900
-requires = [2001, 1959]
+
+[practice]
+silver_cost = 1500
+effects = [{ max_hp = 15 }, { physical_attack_max = 15 }, { physical_attack_min = 15 }]

@@ -1,4 +1,4 @@
-"""Prepare an isolated quest route to the first level-nine cultivation report."""
+"""Prepare isolated quest routes to the level-nine cultivation reports."""
 
 import argparse
 import json
@@ -6,47 +6,69 @@ from pathlib import Path
 
 import tomlkit
 from pwm.config.base import Model, read_profile_document
-from pwm.config.profile_fields import Balance, Id
+from pwm.config.profile_fields import Balance, Count, Id
+from pydantic import Field
 
 
-class ProgressionRoute(Model):
-    """Public report and its existing trial, equipment lesson and precursor."""
+class Progression(Model):
+    """Public activities, original level requirement and first-rank award."""
 
-    profession: int
-    rank_trial: Id
-    refinement_report: Id
     rank_value: Id
     city: Id
-    starter_guidance: Id
-    guidance_prerequisite: Id
-    rank_report: Id
+    scout: Id
+    pickup: Id
     title: Id
-    excluded_guidance: list[Id]
     required_level: Id
 
 
-class Reward(Model):
-    """One-time payout and the preceding public work required to earn it."""
+class Route(Model):
+    """One profession's genuine rank, refinement, examination and public report."""
 
-    mission: Id
+    profession: Count
+    rank_trial: Id
+    refinement_report: Id
+    delivery: Id
+    survey: Id
+    trial: Id
+    guidance: Id
+    rank_report: Id
+    practice_nodes: list[Id] = Field(min_length=1)
+
+
+class Reward(Model):
+    """One-time experience and silver for an existing objective."""
+
     experience: Balance
     silver: Balance
-    requires: list[Id]
+
+
+class Rewards(Model):
+    """Payouts shared by all three variations of the same campaign."""
+
+    scout: Reward
+    pickup: Reward
+    survey: Reward
+    trial: Reward
+
+
+class Practice(Model):
+    """The documented first-rank prices and effects in purchase order."""
+
+    silver_cost: Id
+    effects: list[dict[str, Id]] = Field(min_length=1)
 
 
 class Pilot(Model):
     """The isolated progression rule and its limited reward changes."""
 
-    progression: ProgressionRoute
-    rewards: list[Reward]
+    progression: Progression
+    routes: list[Route] = Field(min_length=1)
+    rewards: Rewards
+    practice: Practice
 
 
 def order_quests(quests):
-    """Keep earlier prerequisites before quests moved by the pilot's new admission.
-
-    Dependencies satisfied by earlier launch layers stay in those layers.
-    Visiting rows in their original order preserves unrelated branches.
-    """
+    """Place changed prerequisites before quests while retaining unrelated branch order."""
     rows = {row["mission_id"]: row for row in quests}
     ordered = {}
     visiting = set()
@@ -61,9 +83,8 @@ def order_quests(quests):
         row = rows[key]
         access = row.get("access", {})
         direct = row.get("prerequisite_id")
-        parent = (direct,) if isinstance(direct, int) else ()
         for predecessor in (
-            *parent,
+            *((direct,) if isinstance(direct, int) else ()),
             *row.get("prerequisite_any_of", []),
             *access.get("all_of", []),
             *access.get("any_of", []),
@@ -77,97 +98,141 @@ def order_quests(quests):
     return list(ordered.values())
 
 
-def build_world(profiles, policy, practice):
-    """Attach the public report and guard the changed payouts with earned tasks.
+def apply_reward(quest, reward, city, access):
+    """Update an existing city objective's payout and mandatory admission."""
+    previous = quest.get("access", {})
+    if (
+        quest["scene_class"] != city
+        or previous.keys() - {"professions"}
+        or ("professions" in previous and previous["professions"] != access["professions"])
+    ):
+        raise ValueError(f"Mission {quest['mission_id']} has an unexpected existing admission")
+    quest.update(reward.model_dump(), access=access)
 
-    Args:
-        profiles: Scenario profiles from the isolated input world.
-        policy: Reviewed reward and admission policy.
-        practice: Verified paid training nodes for the selected profession.
 
-    Returns:
-        Number of authored payouts and the ID of the new report.
-    """
-    route = policy.progression
+def apply_route(quests, branch, all_routes, progression, rewards, source_trials):
+    """Connect the existing profession-specific proof and configure its exact report."""
+    if branch.rank_trial not in source_trials or branch.rank_report in quests:
+        raise ValueError(f"Mission {branch.rank_report} must be a new report of the configured rank")
+    refinement = quests[branch.refinement_report]
+    if refinement.get("prerequisite_id") != branch.rank_trial:
+        raise ValueError("The paid weapon lesson must follow the configured trial")
+    delivery = quests[branch.delivery]
+    survey, trial = quests[branch.survey], quests[branch.trial]
+    if delivery["scene_class"] != progression.city or delivery.get("action") != {"speak": True}:
+        raise ValueError("The delivery in the destination city must use its reporting contact")
+    if (
+        survey.get("prerequisite_id") != branch.delivery
+        or trial.get("prerequisite_id") != branch.survey
+        or "copy_scene" not in trial["action"]
+    ):
+        raise ValueError("The profession's approved survey and personal trial must follow the delivery")
+    if refinement["scene_class"] != progression.city:
+        delivery["npc"] = dict(refinement["turn_in_npc"], scene_class=refinement["scene_class"])
+        delivery["prerequisite_id"] = branch.refinement_report
+        delivery["public_transfer"] = True
+    apply_reward(
+        survey,
+        rewards.survey,
+        progression.city,
+        {
+            "professions": [branch.profession],
+            "all_of": [progression.pickup, branch.refinement_report],
+            "excluded": [route.survey for route in all_routes if route != branch],
+        },
+    )
+    apply_reward(
+        trial,
+        rewards.trial,
+        progression.city,
+        {
+            "professions": [branch.profession],
+            "all_of": [branch.survey, branch.refinement_report],
+            "excluded": [route.trial for route in all_routes if route != branch],
+        },
+    )
+    guidance = quests[branch.guidance]
+    if guidance["scene_class"] != progression.city:
+        raise ValueError("The existing guidance must report in the trial's public city")
+    contact = guidance.get("turn_in_npc", guidance["npc"])
+    access = {
+        "professions": [branch.profession],
+        "min_level": progression.required_level,
+        "all_of": [branch.trial, branch.refinement_report],
+        "excluded": [route.guidance for route in all_routes if route != branch],
+    }
+    guidance.pop("turn_in_npc", None)
+    guidance.update(
+        npc=contact,
+        action={"complete_on_accept": True},
+        prerequisite_id=branch.trial,
+        access=access,
+    )
+    return {
+        "mission_id": branch.rank_report,
+        "scene_class": progression.city,
+        "npc": contact.unwrap(),
+        "prerequisite_id": branch.guidance,
+        "access": access,
+        "action": {"reach_cultivation": progression.rank_value, "cultivation_trial_id": branch.rank_trial},
+        "title_id": progression.title,
+    }
+
+
+def build_practice(routes, progression, practice, rewards):
+    """Configure the documented purchase chain and require its earned campaign report."""
+    cost = practice.silver_cost * len(practice.effects)
+    if cost != sum(reward.silver for _, reward in rewards):
+        raise ValueError("The four payouts must fund the documented practice purchases")
+    nodes = []
+    for route in routes:
+        for index, (node, bonus) in enumerate(zip(route.practice_nodes, practice.effects, strict=True)):
+            gate = {"prerequisite_id": route.practice_nodes[index - 1]} if index else {"mission_id": route.rank_report}
+            nodes.append(
+                {
+                    "node_id": node,
+                    "profession": route.profession,
+                    "min_level": progression.required_level,
+                    "silver_cost": practice.silver_cost,
+                    "bonus": bonus,
+                    **gate,
+                }
+            )
+    return nodes
+
+
+def build_world(profiles, policy):
+    """Attach the branches and keep both early payouts unique per role."""
+    progression = policy.progression
+    routes = policy.routes
+    professions = [route.profession for route in routes]
+    lessons = [route.refinement_report for route in routes]
     quests = profiles["quest"]
     for parent, quest in zip(quests, quests[1:], strict=False):
         if not {"prerequisite_id", "prerequisite_any_of"} & quest.keys():
             quest["prerequisite_id"] = parent["mission_id"]
     by_id = {row["mission_id"]: row for row in quests}
-    if route.rank_report in by_id:
-        raise ValueError(f"Mission {route.rank_report} already exists in the world")
-    (rank,) = (rank for rank in profiles["cultivation"]["ranks"] if rank["level"] == route.rank_value)
-    if route.rank_trial not in rank["trial_missions"]:
-        raise ValueError("The chosen personal trial does not earn this rank")
-    if by_id[route.refinement_report].get("prerequisite_id") != route.rank_trial:
-        raise ValueError("The paid weapon lesson must follow the configured trial")
-    if len({reward.mission for reward in policy.rewards}) != len(policy.rewards):
-        raise ValueError("Each quest can receive only one pilot payout")
-    for reward in policy.rewards:
-        quest = by_id[reward.mission]
-        access = dict(quest.get("access", {}))
-        if quest["scene_class"] != route.city or access.keys() - {"professions"}:
-            raise ValueError(f"Mission {reward.mission} has an unexpected existing admission")
-        if access.get("professions", [route.profession]) != [route.profession]:
-            raise ValueError(f"Mission {reward.mission} does not match the selected profession")
-        quest["access"] = {"professions": [route.profession], "all_of": reward.requires}
-        quest["experience"] = reward.experience
-        quest["silver"] = reward.silver
-    guidance = by_id[route.starter_guidance]
-    if guidance["scene_class"] != route.city or guidance.get("action") != {"complete_on_accept": True}:
-        raise ValueError("The existing starter guidance has an unexpected objective")
-    contact = guidance["npc"]
-    access = {
-        "professions": [route.profession],
-        "min_level": route.required_level,
-        "all_of": [route.guidance_prerequisite],
-        "excluded": route.excluded_guidance,
-    }
-    guidance["prerequisite_id"] = route.guidance_prerequisite
-    guidance["access"] = access
-    quests.append(
-        tomlkit.item(
-            {
-                "mission_id": route.rank_report,
-                "scene_class": route.city,
-                "npc": contact.unwrap(),
-                "prerequisite_id": route.starter_guidance,
-                "access": access,
-                "action": {"reach_cultivation": route.rank_value, "cultivation_trial_id": route.rank_trial},
-                "title_id": route.title,
-            }
-        )
+    (rank,) = (rank for rank in profiles["cultivation"]["ranks"] if rank["level"] == progression.rank_value)
+    early = {"professions": professions, "any_of": lessons}
+    apply_reward(by_id[progression.scout], policy.rewards.scout, progression.city, early)
+    apply_reward(
+        by_id[progression.pickup], policy.rewards.pickup, progression.city, early | {"all_of": [progression.scout]}
     )
-    roots = [node for node in practice if node.get("mission_id") == route.starter_guidance]
-    if len(roots) != 1 or any(
-        node["profession"] != route.profession or node["min_level"] != route.required_level for node in practice
-    ):
-        raise ValueError("The practice source must contain only the selected faction's paid opening nodes")
-    if sum(node["silver_cost"] for node in practice) != sum(reward.silver for reward in policy.rewards):
-        raise ValueError("The role must be able to fund the original practice prices through the new payouts")
-    roots[0]["mission_id"] = route.rank_report
+    reports = [
+        apply_route(by_id, route, policy.routes, progression, policy.rewards, rank["trial_missions"])
+        for route in routes
+    ]
+    quests.extend(tomlkit.item(report) for report in reports)
     profiles["quest"] = order_quests(quests)
-    profiles["practice"] = practice
-    return len(policy.rewards), route.rank_report
+    profiles["practice"] = build_practice(routes, progression, policy.practice, policy.rewards)
+    return [report["mission_id"] for report in reports]
 
 
 def build_combat(source, template, level):
-    """Keep the original combat profile and adopt only the checked XP progression.
-
-    Args:
-        source: Isolated combat profile with the original progression resolved.
-        template: Validated automatic progression source.
-        level: Expected ordinary level ceiling.
-
-    Raises:
-        ValueError: The curve omits or changes an existing level transition.
-    """
+    """Keep the original combat profile and adopt only the checked XP progression."""
     profiles = source["scenario"]["profiles"]
-    old = profiles["progression"]
+    old = profiles["progression"]["automatic"]
     new = template["scenario"]["profiles"]["progression"]["automatic"]
-    if isinstance(old, str):
-        raise ValueError("Load the original automatic progression before composing the pilot")
-    old = old["automatic"]
     if (
         new["max_auto_level"] != level
         or new["server_level"] != level
@@ -178,13 +243,9 @@ def build_combat(source, template, level):
 
 
 def main(argv=None):
-    """Write two local sibling profiles with no legacy save or live world changes.
-
-    Args:
-        argv: Optional local command-line arguments.
-    """
+    """Write two local sibling profiles with no legacy save or live world changes."""
     parser = argparse.ArgumentParser(description=__doc__)
-    for key in ("world", "combat", "level-template", "practice", "policy", "output", "combat-output"):
+    for key in ("world", "combat", "level-template", "policy", "output", "combat-output"):
         parser.add_argument(f"--{key}", type=Path, required=True)
     args = parser.parse_args(argv)
     for source, output in ((args.world, args.output), (args.combat, args.combat_output)):
@@ -193,18 +254,22 @@ def main(argv=None):
     world = tomlkit.parse(args.world.read_text(encoding="utf-8-sig"))
     combat = tomlkit.parse(args.combat.read_text(encoding="utf-8-sig"))
     policy = Pilot.model_validate(read_profile_document(args.policy))
-    count, mission = build_world(world["scenario"]["profiles"], policy, read_profile_document(args.practice))
+    reports = build_world(world["scenario"]["profiles"], policy)
     profiles = combat["scenario"]["profiles"]
     if isinstance(profiles["progression"], str):
         profiles["progression"] = read_profile_document(args.combat.parent / profiles["progression"])
     build_combat(combat, read_profile_document(args.level_template), policy.progression.required_level)
-    with args.output.open("x", encoding="utf-8") as world_output:
-        with args.combat_output.open("x", encoding="utf-8") as combat_output:
-            world_output.write(tomlkit.dumps(world))
-            combat_output.write(tomlkit.dumps(combat))
-    print(
-        json.dumps({"rank_report": mission, "changed_rewards": count, "max_level": policy.progression.required_level})
-    )
+    created = []
+    try:
+        for path, data in ((args.output, world), (args.combat_output, combat)):
+            with path.open("x", encoding="utf-8") as output:
+                created.append(path)
+                output.write(tomlkit.dumps(data))
+    except OSError:
+        for path in created:
+            path.unlink(missing_ok=True)
+        raise
+    print(json.dumps({"rank_reports": reports, "max_level": policy.progression.required_level}))
 
 
 if __name__ == "__main__":

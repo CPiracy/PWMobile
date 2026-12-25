@@ -23,7 +23,14 @@ LEGACY_COLUMNS = (
     "arrival_origin",
     "selected_successor",
 )
-PROOF_COLUMNS = ("reward_item_guid", "refined_item_guid", "verified_refinement_rank")
+MIGRATED_COLUMNS = (
+    "arrival_acknowledged",
+    "selected_option",
+    "selected_deltas",
+    "reward_item_guid",
+    "refined_item_guid",
+    "verified_refinement_rank",
+)
 
 
 def test_upgrade_preserves_completed_legacy_refinement_without_inventing_proof(tmp_path):
@@ -66,7 +73,7 @@ def test_upgrade_preserves_completed_legacy_refinement_without_inventing_proof(t
         assert case.stage(web, role) == TURNED_IN
 
     with closing(sqlite3.connect(case.database)) as database, database:
-        for column in PROOF_COLUMNS:
+        for column in MIGRATED_COLUMNS:
             database.execute(f"ALTER TABLE global_missions DROP COLUMN {column}")
         assert tuple(row[1] for row in database.execute("PRAGMA table_info(global_missions)")) == LEGACY_COLUMNS
         old_progress = database.execute("SELECT * FROM global_missions ORDER BY character_id, mission_id").fetchall()
@@ -79,13 +86,13 @@ def test_upgrade_preserves_completed_legacy_refinement_without_inventing_proof(t
     missions = [grant, lesson, successor]
     with case.start(bag=bag, mission=missions) as (web, game):
         with closing(web.connect()) as database:
-            assert (
-                tuple(row[1] for row in database.execute("PRAGMA table_info(global_missions)"))
-                == LEGACY_COLUMNS + PROOF_COLUMNS
-            )
-            rows = database.execute("SELECT * FROM global_missions ORDER BY character_id, mission_id").fetchall()
+            columns = LEGACY_COLUMNS + MIGRATED_COLUMNS
+            assert {row[1] for row in database.execute("PRAGMA table_info(global_missions)")} == set(columns)
+            rows = database.execute(
+                f"SELECT {', '.join(columns)} FROM global_missions ORDER BY character_id, mission_id"
+            ).fetchall()
             assert [tuple(row[: len(LEGACY_COLUMNS)]) for row in rows] == old_progress
-            assert all(tuple(row[len(LEGACY_COLUMNS) :]) == (None, None, None) for row in rows)
+            assert all(tuple(row[len(LEGACY_COLUMNS) :]) == (None,) * len(MIGRATED_COLUMNS) for row in rows)
             assert (
                 database.execute("SELECT level FROM lab_item_refinements WHERE guid = ?", (issued,)).fetchone()[0] == 1
             )

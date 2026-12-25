@@ -46,12 +46,16 @@ def build_reaches(policy, scenes):
             source = contact_point(scene, scene.spawn, npc, contact_radius)
             path = route_to(scene, source, goal, require_step=True, dry_only=True)
             contact_point(scene, path[-1], npc, contact_radius)
+            prerequisites = route.get("prerequisites", {})
+            route_ids = {str(mission_id) for ids in route["missions"].values() for mission_id in ids}
+            if not isinstance(prerequisites, dict) or not prerequisites.keys() <= route_ids:
+                raise ValueError(f"Reach prerequisites must refer to missions assigned at contact {npc.server_id}")
             for tier, ids in route["missions"].items():
                 payout = policy["payouts"][tier]
                 if payout.keys() != {"experience", "silver"}:
                     raise ValueError(f"Walking payout {tier!r} must define experience and silver")
                 for index, mission_id in enumerate(ids):
-                    previous = ids[index - 1] if index % size else None
+                    previous = prerequisites.get(str(mission_id), ids[index - 1] if index % size else None)
                     rows.append(
                         {
                             "mission_id": mission_id,

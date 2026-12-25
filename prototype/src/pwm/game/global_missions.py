@@ -6,7 +6,9 @@ from math import dist
 from time import time
 
 from pwm.config.mission_access import MissionAccess
+from pwm.config.mission_trade_cycle import TradePrerequisite
 from pwm.config.quests import ItemOperationTarget
+from pwm.db import mission_periods
 from pwm.db import missions as mission_store
 from pwm.db import refinement as refinement_store
 from pwm.db.errors import IntegrityError
@@ -674,6 +676,7 @@ class MissionProfile:
     turn_in_on_return: bool = False
     temporary_report: bool = False
     wait_for_world_reset: bool = False
+    trade_prerequisite: TradePrerequisite | None = None
 
     @property
     def arrival_contact(self):
@@ -754,6 +757,9 @@ class MissionProfile:
     def prerequisite_met(self, database, role_id):
         """Check the positive prerequisites and mission exclusions.
 
+        A paid trade terminal can come from the prior ordinary profile or
+        from the recurring family's journal after a profile switch.
+
         Args:
             database: Connection holding the current mission state.
             role_id: Character whose quest eligibility is being checked.
@@ -762,6 +768,11 @@ class MissionProfile:
             Whether a required precursor is turned in and all exclusions are clear.
         """
         prerequisites = self.prerequisites
+        if (trade := self.trade_prerequisite) is not None and not (
+            mission_is_turned_in(database, role_id, trade.mission_id)
+            or mission_periods.has_paid_step(database, role_id, trade.family_id, trade.mission_id)
+        ):
+            return False
         if self.refinement_prerequisite is not None and not self.refinement_prerequisite.met(
             database, role_id, prerequisites[0]
         ):
@@ -1993,6 +2004,7 @@ def parse_mission(profile, previous_mission_id):
         "silver",
         "prerequisite_id",
         "prerequisite_any_of",
+        "trade_prerequisite",
         "excluded_missions",
         "auto_accept_next",
         "start_professions",
@@ -2062,6 +2074,7 @@ def parse_mission(profile, previous_mission_id):
     if type(mission_id) is not int or not 1 <= mission_id <= MAX_MISSION_ID:
         raise ValueError("Invalid mission ID")
     access = MissionAccess.parse(profile["access"], mission_id) if "access" in profile else None
+    trade = TradePrerequisite.model_validate(profile["trade_prerequisite"]) if "trade_prerequisite" in profile else None
     auto_accept_next = profile.get("auto_accept_next")
     if auto_accept_next is not None and (
         type(auto_accept_next) is not int or not 1 <= auto_accept_next <= MAX_MISSION_ID
@@ -2085,6 +2098,12 @@ def parse_mission(profile, previous_mission_id):
         if profile["npc"] is not None
         else None
     )
+    if trade is not None and (
+        npc is None
+        or trade.mission_id in (*prerequisites, *excluded_missions, mission_id)
+        or "start_professions" in profile
+    ):
+        raise ValueError("A trade prerequisite requires a manual NPC follow-up with a distinct terminal step")
     start_professions = profile.get("start_professions", [])
     if (
         not isinstance(start_professions, list)
@@ -2859,6 +2878,7 @@ def parse_mission(profile, previous_mission_id):
         refinement_prerequisite=refinement_prerequisite,
         profession_items=dict(profession_items),
         access=access,
+        trade_prerequisite=trade,
         read_message=read_message,
         recover_reading_after_turn_in=recover_reading_after_turn_in,
         observe_sequence=observe_sequence,

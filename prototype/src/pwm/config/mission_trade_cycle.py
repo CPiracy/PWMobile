@@ -3,7 +3,7 @@
 from datetime import date, datetime, timezone
 from typing import Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import ConfigDict, Field, field_validator, model_validator
 
 from pwm.config.base import Model
 from pwm.config.profile_fields import Amount, Area, Balance, Id, ItemAmount
@@ -50,6 +50,14 @@ class TradeContact(Area):
 
     scene_id: Id
     npc_id: Id
+
+
+class TradePrerequisite(Model):
+    """A paid recurring terminal step that admits one ordinary follow-up."""
+
+    model_config = ConfigDict(frozen=True)
+    family_id: Id
+    mission_id: Id
 
 
 class TradeActivity(Model):

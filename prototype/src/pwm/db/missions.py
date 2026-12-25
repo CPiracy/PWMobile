@@ -7,7 +7,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base, Character
 from pwm.db.errors import IntegrityError
-from pwm.db.query import add_column, change_one, create_table, execute, run_ddl, table_columns, upsert
+from pwm.db.query import add_column, change_one, create_table, execute, run_ddl, table_columns, table_exists, upsert
 from pwm.db.roles import Role
 
 ACCEPTED = 1
@@ -133,6 +133,23 @@ def mission_stage(database, role_id, mission_id):
 def active_objective_count(database, role_id, mission_id):
     """Read the saved phase of an active objective, or None when it is inactive."""
     return _read(database, Progress.loot_count, _active(role_id, mission_id))
+
+
+def first_unfinished_mission(database, mission_ids):
+    """Find a saved ordinary mission that a replacement profile would strand.
+
+    Args:
+        database: Transaction used to validate the new profile.
+        mission_ids: Ordinary mission IDs replaced by the new mechanics.
+    Returns:
+        The lowest unfinished mission ID, or None if switching is safe.
+    """
+    if not table_exists(database, Progress.__tablename__):
+        return None
+    statement = select(func.min(Progress.mission_id)).where(
+        Progress.mission_id.in_(mission_ids), Progress.stage.in_((ACCEPTED, COMPLETED))
+    )
+    return execute(database, statement).scalar_one()
 
 
 def accept(database, role_id, mission_id, stage, deadline):

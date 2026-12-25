@@ -174,6 +174,23 @@ def latest(database, role_id, family_id):
     return PeriodState(row[0], row[1], date.fromisoformat(row[2]), row[3], row[4], row[5]) if row is not None else None
 
 
+def has_paid_step(database, role_id, family_id, mission_id):
+    """Check settled history across all attempts for an ordinary follow-up.
+
+    Args:
+        database: Transaction containing the character's mission history.
+        role_id: Character who earned the payment.
+        family_id: Rotation's persisted statistics ID.
+        mission_id: Required paid mission ID.
+    Returns:
+        Whether this character settled the specified step in that family.
+    """
+    completed = select(CompletedStep.mission_id).where(
+        CompletedStep.role_id == role_id, CompletedStep.family_id == family_id, CompletedStep.mission_id == mission_id
+    )
+    return execute(database, select(completed.exists())).scalar_one()
+
+
 def begin(database, role_id, family_id, day, root_mission_id, token_guid):
     """Start at the root only on an unused day after all earlier attempts finish.
 

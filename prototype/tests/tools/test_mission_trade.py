@@ -9,7 +9,6 @@ import pytest
 import test_compile_quest_trade_plan as fixture
 from quest_profile_balance import compare_profiles, profile_balance
 from quest_xp_supply import xp_profile_id
-from test_compile_quest_trade_plan import inputs as inputs
 
 from pwm.api.local_world import LocalWorldServer
 from pwm.config.mission_trade_cycle import TradeCycle
@@ -21,6 +20,7 @@ from pwm.game.global_missions import MissionProfile
 from pwm.game.global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance
 from pwm.game.mission_trade import TradeOffice
 from pwm.game.navigation import PoleGrid
+from test_compile_quest_trade_plan import inputs as inputs
 
 ACCOUNT = "courier"
 STATS = {"1:0": {"max_hp": 100, "max_mp": 50, "strength": 1, "dexterity": 1, "vitality": 1, "magic": 1}}
@@ -97,7 +97,7 @@ def serve(path, cycle, day=0, *, slots=1, clock=None, settings=None, quest=None)
                 **options,
             )
         with game:
-            yield game.trade_office if settings is not None else TradeOffice(game, cycle)
+            yield (game.trade_office or game) if settings is not None else TradeOffice(game, cycle)
 
 
 def status(office, role):
@@ -127,13 +127,12 @@ def test_native_trade_accepts_and_reports_rotated_root(tmp_path, cycle):
     from listeners import running_listeners
     from loopback_client import integer, position
     from protocol.fixture_fields import scalar_fields
-    from test_read_message_quest import acknowledge, packets_through_heartbeat, request_result
-
     from pwm.config.models import Settings
     from pwm.game.global_game import MOVE, SYNC_ATTRIBUTES
     from pwm.game.global_missions import MISSION_ACCEPT, MISSION_ACCEPT_RESULT, MISSION_COMMIT, MISSION_COMMIT_RESULT
     from pwm.game.global_shop import WALLET_FIELDS
     from pwm.protocol.global_wire import LOGIN_RESULT
+    from test_read_message_quest import acknowledge, packets_through_heartbeat, request_result
 
     case = wire.GlobalGameTest()
     with serve(tmp_path / "native-trade.db", cycle, settings=Settings()) as office:
@@ -181,8 +180,6 @@ def test_native_trade_resumes_across_configured_world_boundary(tmp_path, cycle):
     from attach_quest_dialogues import load_profile, toml_values
     from listeners import running_listeners
     from loopback_client import integer, position
-    from test_read_message_quest import packets_through_heartbeat, request_result
-
     from pwm.config.documents import ConfigFiles
     from pwm.game.global_game import ENTER_SCENE_OK, MOVE
     from pwm.game.global_missions import (
@@ -194,6 +191,7 @@ def test_native_trade_resumes_across_configured_world_boundary(tmp_path, cycle):
         MissionSyncList,
     )
     from pwm.protocol.global_wire import LOGIN_RESULT
+    from test_read_message_quest import packets_through_heartbeat, request_result
 
     definition = cycle.model_dump()
     definition["policy"]["calendar"] = "world_day"
@@ -314,6 +312,111 @@ def test_native_trade_rejects_ordinary_id_conflict_at_startup(tmp_path, cycle):
         serve(tmp_path / "collision.db", cycle, settings=Settings(), quest=[ordinary]),
     ):
         pytest.fail("The server opened conflicting ordinary and recurring missions")
+
+
+@pytest.mark.parametrize("stage", [1, 2])
+def test_native_trade_preserves_unfinished_ordinary_missions_during_profile_switch(tmp_path, cycle, stage):
+    """Keep the saved ordinary progress and rewards while an unfinished entry blocks switching."""
+    from pwm.config.models import Settings
+    from pwm.db import missions
+    from pwm.db.query import table_exists
+
+    path = tmp_path / "existing-world.db"
+    root = cycle.variants[0].root_mission_id
+    contact = {"data_id": 500, "position": list(POINTS[0]), "radius": 0.25}
+    ordinary = {
+        "mission_id": root,
+        "scene_class": 4,
+        "npc": contact,
+        "turn_in_npc": contact,
+        "action": {"complete_on_accept": True},
+        "silver": 3,
+    }
+    with serve(path, None, settings=Settings(), quest=[ordinary]) as game:
+        role = game.create_role(ACCOUNT, "ExistingCourier", {2: 0, 3: 1}, [])["id"]
+        with game.world.transaction(write=True) as db:
+            assert missions.accept(db, role, root, stage, None)
+            (legacy_token,) = add_items(db, role, game.bag, 501, 1, bound=True).values()
+            save_wallet_balance(db, role, SILVER_COIN, 37)
+    with (
+        pytest.raises(ValueError, match=rf"unfinished ordinary mission {root}"),
+        serve(path, cycle, settings=Settings()),
+    ):
+        pytest.fail("The recurring profile opened over a saved ordinary mission")
+    with serve(path, None, settings=Settings(), quest=[ordinary]) as game:
+        with game.world.transaction(write=True) as db:
+            assert missions.mission_stage(db, role, root) == stage
+            assert not table_exists(db, mission_periods.Attempt.__tablename__)
+            assert load_bag(db, role) == {0: legacy_token}
+            assert wallet_balance(db, role, SILVER_COIN, 0) == 37
+            assert missions.advance(db, role, root, stage, missions.TURNED_IN)
+    with serve(path, cycle, settings=Settings(), slots=2) as office:
+        with office.game.world.transaction() as db:
+            assert missions.mission_stage(db, role, root) == missions.TURNED_IN
+        assert status(office, role) == ({0: legacy_token}, 37, None)
+        assert office.begin(ACCOUNT, role, root, 600)
+        walk(office, role, 0, 1)
+        saved = status(office, role)
+        assert not office.report(ACCOUNT, role, root, 601, legacy_token.guid)
+        assert status(office, role) == saved
+        assert office.report(ACCOUNT, role, root, 601, saved[2].token_guid)
+        assert status(office, role)[0][0] == legacy_token
+
+
+def test_ordinary_follow_up_requires_legacy_or_recurring_terminal_payment(tmp_path, cycle):
+    """Keep the original report gated by an actual paid terminal step for each role."""
+    from pwm.config.models import Settings
+    from pwm.db import missions
+
+    variant = cycle.variants[0]
+    root = variant.root_mission_id
+    terminal = variant.steps[-1].mission_id
+    contact = {"data_id": 500, "position": list(POINTS[0]), "radius": 0.25}
+    ordinary = {
+        "mission_id": 20,
+        "scene_class": 4,
+        "npc": contact,
+        "turn_in_npc": contact,
+        "action": {"complete_on_accept": True},
+        "prerequisite_id": None,
+        "trade_prerequisite": {"family_id": cycle.statistics_id, "mission_id": terminal},
+    }
+    for wrong_cycle in (None, cycle):
+        wrong_gate = {"family_id": cycle.statistics_id, "mission_id": root}
+        with (
+            pytest.raises(ValueError, match="requires an enabled trade terminal step"),
+            serve(
+                tmp_path / "invalid-follow-up.db",
+                wrong_cycle,
+                settings=Settings(),
+                quest=[ordinary | {"trade_prerequisite": wrong_gate}],
+            ),
+        ):
+            pytest.fail("The ordinary report opened without the matching recurring terminal")
+    with serve(tmp_path / "follow-up.db", cycle, settings=Settings(), quest=[ordinary]) as office:
+        game = office.game
+        runner, legacy, other = [
+            game.create_role(ACCOUNT, name, {2: 0, 3: 1}, [])["id"] for name in ("Runner", "Legacy", "Other")
+        ]
+        follow_up = game.missions[20]
+        scene = game.scenes[4]
+        assert game.change_mission(ACCOUNT, runner, follow_up, commit=False, contact_scene=scene) is None
+        with game.world.transaction(write=True) as db:
+            assert missions.accept(db, legacy, terminal, missions.TURNED_IN, None)
+            assert mission_periods.begin(db, other, cycle.statistics_id + 1, EPOCH.date(), terminal, 500)
+            current = mission_periods.latest(db, other, cycle.statistics_id + 1)
+            assert mission_periods.advance(db, current, None, None)
+        assert game.change_mission(ACCOUNT, legacy, follow_up, commit=False, contact_scene=scene) is True
+        assert game.change_mission(ACCOUNT, other, follow_up, commit=False, contact_scene=scene) is None
+        assert office.begin(ACCOUNT, runner, root, 600)
+        for index, step in enumerate(variant.steps):
+            target = (index + 1) % len(POINTS)
+            walk(office, runner, index, target)
+            assert office.report(ACCOUNT, runner, step.mission_id, 600 + target, status(office, runner)[2].token_guid)
+        with game.world.transaction() as db:
+            assert missions.mission_stage(db, runner, terminal) is None
+        assert game.change_mission(ACCOUNT, runner, follow_up, commit=False, contact_scene=scene) is True
+        assert game.change_mission(ACCOUNT, runner, follow_up, commit=False, contact_scene=scene) is None
 
 
 @pytest.mark.parametrize("day,root", list(enumerate((31, 51, 71, 91))))

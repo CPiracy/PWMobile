@@ -26,6 +26,7 @@ from pwm.config.base import read_json_profile
 from pwm.config.craft import complete_craft
 from pwm.config.progress import ChatEnergy
 from pwm.config.recovery import valid_return
+from pwm.config.scenes import FeitianRoute as FeitianRouteProfile
 from pwm.db import chat_energy as energy_store
 from pwm.db import combat as combat_store
 from pwm.db import copy_rewards, floors, visits
@@ -673,6 +674,7 @@ NPC_RECOVERY_REQUEST = 10531
 AUTO_COMBAT_UPDATE = 11214
 STUCK = 12537
 TELEPORT_IN_SCENE = 11800
+CHANGE_SCENE_FEITIAN = 12687
 SYNC_CLIENT_MOVE_SERIAL = 11804
 LEAVE_COPY_SCENE = 10449
 CULTIVATION_TRIAL_ENTER = 12692
@@ -1798,6 +1800,28 @@ class MissionPortal:
 
 
 @dataclass(frozen=True)
+class FeitianRoute:
+    """One public destination and the supported area from which it may be reached."""
+
+    destination_scene: int
+    entrance: MissionArea
+    destination: tuple[float, float, float]
+
+    @classmethod
+    def parse(cls, row):
+        """Validate one configured route without requiring the destination to be loaded yet.
+
+        Args:
+            row: Profile row from an authored scene.
+
+        Returns:
+            Normalized route with an exact entrance and destination.
+        """
+        profile = FeitianRouteProfile.model_validate(row)
+        return cls(profile.destination_scene, parse_area(profile.source, profile.radius), tuple(profile.destination))
+
+
+@dataclass(frozen=True)
 class Scene:
     class_id: int
     spawn: tuple[float, float, float]
@@ -1838,6 +1862,7 @@ class Scene:
     wedding_scene_class: int | None = None
     wedding_booking_guest_id: int | None = None
     mission_portal: MissionPortal | dict[str, object] | list | tuple[MissionPortal, ...] | None = None
+    feitian_routes: tuple[FeitianRoute, ...] = field(default=(), kw_only=True)
     home_function_upgrade: HomeFunctionUpgrade | dict[str, int] | None = None
     home_stats: HomeStats | dict[str, int] | None = None
     home_furniture_id: int | None = None
@@ -2203,6 +2228,13 @@ class Scene:
             if any(portal.destination_scene == self.class_id for portal in portals):
                 raise ValueError("A cross-map mission portal requires a different scene")
             object.__setattr__(self, "mission_portal", portals[0] if len(portals) == 1 else portals)
+        routes = tuple(
+            route if isinstance(route, FeitianRoute) else FeitianRoute.parse(route) for route in self.feitian_routes
+        )
+        destinations = {route.destination_scene for route in routes}
+        if self.class_id in destinations or len(destinations) != len(routes):
+            raise ValueError("Feitian requires one route per different destination from this scene")
+        object.__setattr__(self, "feitian_routes", routes)
         if self.home_function_upgrade is not None and not isinstance(self.home_function_upgrade, HomeFunctionUpgrade):
             object.__setattr__(self, "home_function_upgrade", HomeFunctionUpgrade.parse(self.home_function_upgrade))
         if self.home_furniture_id is not None and (
@@ -4689,6 +4721,10 @@ class GameHandler(BaseRequestHandler):
         if message == TELEPORT_IN_SCENE:
             if self.scene_acknowledged and self.scene.mission_portal is not None:
                 self.use_mission_portal(catalog.only_argument(decoded, payload))
+            return
+        if message == CHANGE_SCENE_FEITIAN:
+            if self.scene_acknowledged and self.scene.feitian_routes:
+                self.use_feitian_route(catalog.only_argument(decoded, payload))
             return
         if message == global_practice.UPGRADE_REQUEST:
             if self.server.practice and self.scene_acknowledged and not self.role_selection_pending:
@@ -13603,6 +13639,46 @@ class GameHandler(BaseRequestHandler):
             position=self.position,
         )
 
+    def use_feitian_route(self, scene_class):
+        """Use a configured public route from the grounded, acknowledged character position.
+
+        Args:
+            scene_class: Destination selected by the client, or None for an invalid request.
+        """
+        scene, role_id = self.scene, self.role_id
+        route = next((route for route in scene.feitian_routes if route.destination_scene == scene_class), None)
+        if (
+            route is None
+            or self.role_selection_pending
+            or self.practice_aircraft is not None
+            or self.airbus_ride is not None
+            or self.copy_mount is not None
+            or self.server.active_handler(self.account, role_id) is not self
+            or not scene.reaches_objective(self.position, route.entrance)
+        ):
+            return
+        destination = self.server.scenes[route.destination_scene]
+        try:
+            with self.server.world.transaction(write=True) as database:
+                role = owned_role(database, self.account.id, role_id)
+                if (
+                    role is None
+                    or not role["hp"]
+                    or (role["scene_class"], role["scene_instance"]) != (scene.class_id, scene.instance)
+                    or role["ground_profile"] != scene.ground_profile
+                    or tuple(role[axis] for axis in "xyz") != self.position
+                    or not scene.ground.on_surface(self.position)
+                ):
+                    return
+                saved = self.server.save_copy_position(
+                    database, self.account.id, role, destination, position=route.destination
+                )
+        except storage_errors.Error as error:
+            record("game_feitian_write_rejected", role_id=role_id, reason=type(error).__name__)
+            return
+        self.enter_scene(saved, destination=destination, entry_position=route.destination)
+        record("game_feitian_used", role_id=role_id, scene=scene.class_id, destination_scene=scene_class)
+
     def start_maze_phase(self):
         """Save the first maze checkpoint before publishing the layout."""
         if (
@@ -15698,6 +15774,22 @@ class GlobalGameServer(ThreadingTCPServer):
         if home_scene is not None:
             self.restricted_recovery_maps.add(home_scene.class_id)
         for profile in profiles:
+            for route in profile.feitian_routes:
+                target = self.scenes.get(route.destination_scene)
+                if (
+                    target is None
+                    or any(
+                        not endpoint.require_ground_contact
+                        or not endpoint.supports_public_return
+                        or endpoint.phoenix_readiness
+                        or endpoint.class_id in self.restricted_recovery_maps
+                        for endpoint in (profile, target)
+                    )
+                    or not profile.ground.on_surface(route.entrance.position)
+                    or not target.ground.on_surface(route.destination)
+                    or not target.accepts_entry_position(route.destination, target.ground_profile)
+                ):
+                    raise ValueError(f"Feitian route {profile.class_id} to {route.destination_scene} requires public ground")
             for portal in profile.mission_portals:
                 if portal.destination_scene is None:
                     continue

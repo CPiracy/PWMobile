@@ -136,6 +136,15 @@ class Portal(Model):
     destination_scene: Id | None = None
 
 
+class FeitianRoute(Model):
+    """Public map transfer offered at an authored point."""
+
+    destination_scene: Id
+    source: Point
+    radius: Distance
+    destination: Point
+
+
 class Upgrade(Model):
     """Homestead replacement and material cost."""
 

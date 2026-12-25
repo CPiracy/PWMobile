@@ -1,0 +1,25 @@
+# The local timer table has no 56200 row. Use an authored 15-second wait at the guide.
+source_class = 592
+copy_class = 613
+professions = [9, 10, 11, 13]
+prerequisite_id = 5619
+contact = { server_id = 2022509, data_id = 22509, position = [135.7, 301.02, 243.17], radius = 0.8, level = 50 }
+
+[wait]
+mission_id = 5620
+seconds = 15
+experience = 1
+silver = 1
+
+[preparation]
+mission_id = 5621
+position = [136.75, 301.02, 238.75]
+radius = 0.8
+experience = 1
+silver = 1
+
+[trial]
+mission_id = 5622
+actor = { server_id = 55015622, data_id = 22527, position = [138.62, 301.02, 234.73], level = 1, hp = 85 }
+experience = 9
+silver = 14

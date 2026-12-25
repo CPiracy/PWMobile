@@ -52,3 +52,43 @@ uv run --project prototype --locked python experiments/attach_quest_item_followu
 Подключили все 11 предыдущих боевых остановок старта. Новые первые разрывы видны на 338, 358, 377, 2270, 2272, 2274 и 5616. Это три ранних ранга культивации, три более поздних отчёта о ранге и одна цель наблюдения. В сравнение входят 245 подтверждённых авторских задач, добавленных после профиля 1421.
 
 Соберите [диалоги](quest-dialogue-pack.md#диалоги-после-выполненной-цели) из 1597 в 1617, затем [суточные продолжения](quest-architecture.md#продолжения-суточных-заданий) в 1623. Для [боевой сборки](quest-encounter-pack.md#сборка) используйте `maps-v7-quests-1623.toml` и `lab-missions-v7-quests-1597.toml` как входную пару. Конечную пару сохраните как `maps-v7-quests-1666.toml` и `lab-missions-v7-quests-1666.toml`. Дополнения профиля и относительные пути сохраняют прежнюю структуру.
+
+## Третья волна и профиль 1687
+
+Сервер загрузил 1687 правил. В семи прежних докладах добавлены ссылки на следующее чтение. Остальные прежние квестовые определения совпали с профилем 1666. К старту окна было 1421 назначение, добавлено 266.
+
+| Группа | Проверено сервером | Опыт | Серебро |
+| --- | ---: | ---: | ---: |
+| [Первый ранг культивации](quest-cultivation-pack.md) | 3 | 0 | 30 |
+| [Одиночные боевые продолжения](../prototype/config/acceptance/quest-personal-defeat-followup-pack.toml) | 3 | 24 | 37 |
+| [Подтверждения чтения](../prototype/config/acceptance/quest-reading-followup-pack.toml) | 7 | 7 | 7 |
+| [Последовательности наблюдений](quest-observations.md) | 8 | 16 | 24 |
+| **Всего** | **21** | **47** | **98** |
+
+Отдельные проверки покрыли 22 личные победы для 463, 1862 и 7342, чтение после прежней сдачи без повторной выплаты и восстановление этапа наблюдения 5616 по TCP. Три испытания культивации также пройдены по TCP после обычной прокачки новых персонажей.
+
+Из 2747 серверных назначений CDN подключены 1675. Строгий запуск вернул код 2 без создания базы. Первые стартовые разрывы 1957–1959 ведут к улучшению оружия, 2270, 2272 и 2274 требуют более позднего уровня, 5617 требует составной боевой цели. Ещё 1065 назначений находятся вне списка первых разрывов.
+
+Начните с пары 1666. Все новые файлы находятся рядом с входами, `ARGS` остаётся прежним.
+
+```bash
+uv run --project prototype --locked python experiments/attach_quest_defeats.py \
+  --config "$V7/maps-v7-quests-1666.toml" --config "$V7/lab-missions-v7-quests-1666.toml" "${ARGS[@]}" \
+  --clears prototype/config/acceptance/quest-cultivation-pack.toml \
+  --output "$V7/maps-v7-quests-1669.toml" --combat-output "$V7/lab-missions-v7-quests-1669.toml"
+
+uv run --project prototype --locked python experiments/attach_quest_defeats.py \
+  --config "$V7/maps-v7-quests-1669.toml" --config "$V7/lab-missions-v7-quests-1669.toml" "${ARGS[@]}" \
+  --pack prototype/config/acceptance/quest-personal-defeat-followup-pack.toml \
+  --output "$V7/maps-v7-quests-1672.toml" --combat-output "$V7/lab-missions-v7-quests-1672.toml"
+
+uv run --project prototype --locked python experiments/attach_quest_stations.py \
+  --config "$V7/maps-v7-quests-1672.toml" --config "$V7/lab-missions-v7-quests-1672.toml" "${ARGS[@]}" \
+  --pack prototype/config/acceptance/quest-reading-followup-pack.toml --output "$V7/maps-v7-quests-1679.toml"
+
+uv run --project prototype --locked python experiments/attach_quest_observations.py \
+  --config "$V7/maps-v7-quests-1679.toml" --config "$V7/lab-missions-v7-quests-1672.toml" "${ARGS[@]}" \
+  --pack prototype/config/acceptance/quest-observation-pack.toml --output "$V7/maps-v7-quests-1687.toml"
+```
+
+Для запуска передайте карту 1687, боевой файл 1672 и прежние дополнительные профили.

@@ -2,11 +2,9 @@
 
 import re
 
-from sqlalchemy import select
-
 from pwm.db import mentoring
 from pwm.db import missions as mission_store
-from pwm.db.accounts import Character
+from pwm.db.accounts import character_owner
 from pwm.db.roles import owned_role
 from pwm.game.local_rules import require
 
@@ -90,11 +88,7 @@ def apply(database, game, policy, account_id, role_id, body=None):
     action = _validate(body)
     if action == "invite":
         apprentice_id = body["apprentice_id"]
-        target_account = database.execute(
-            select(Character.account_id).where(
-                Character.id == apprentice_id,
-            )
-        ).scalar_one_or_none()
+        target_account = character_owner(database, apprentice_id)
         require(target_account is not None and target_account != account_id, "mentor_apprentice_unavailable")
         require(
             owned_role(database, target_account, apprentice_id) is not None

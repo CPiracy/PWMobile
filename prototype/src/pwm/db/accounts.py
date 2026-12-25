@@ -150,6 +150,19 @@ def owned_character(database, account_id, character_id):
     return named(database, query).fetchone()
 
 
+def character_owner(database, character_id):
+    """Return the account owning the character, or None if it no longer exists.
+
+    Args:
+        database: Transaction containing the character row.
+        character_id: World character identifier.
+
+    Returns:
+        The stored account identifier when the character exists.
+    """
+    return execute(database, select(Character.account_id).where(Character.id == character_id)).scalar_one_or_none()
+
+
 def taken_names(database, candidates):
     """Look up normalized names without reserving any candidates."""
     query = select(Character.name_key).where(Character.name_key.in_(candidates))

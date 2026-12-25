@@ -1,0 +1,26 @@
+minimum_level = 9
+experience = 206
+silver = 140
+left_deltas = [0, 0, 0, 3, 0, 0]
+right_deltas = [3, 0, 0, 0, 0, 0]
+
+[[choices]]
+mission = 951
+profession = 0
+refinement = 1957
+left = 973
+right = 979
+
+[[choices]]
+mission = 953
+profession = 2
+refinement = 1958
+left = 975
+right = 981
+
+[[choices]]
+mission = 955
+profession = 4
+refinement = 1959
+left = 977
+right = 983

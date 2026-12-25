@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 from skills_examples import SKILLS
-from trade_examples import TRADE
+from trade_examples import TRADE, mission_trade_example
 
 from pwm.config.convert import convert_legacy
 from pwm.config.documents import ConfigFiles
@@ -44,6 +44,7 @@ def test_all_inline_profiles_match_original_loader(tmp_path, monkeypatch):
         },
         **SKILLS,
         **TRADE,
+        "mission_trade": mission_trade_example(),
         "progression": {"1": {"exp_required": 2, "stat_increases": {"strength": 1}}},
         "level_gate": {
             "max_auto_level": 1,
@@ -99,7 +100,7 @@ def test_all_inline_profiles_match_original_loader(tmp_path, monkeypatch):
         flags.extend(["--" + argument_name(key).replace("_", "-"), str(profile)])
     output = tmp_path / "all.toml"
     files = convert_legacy(output, flags, inline=Profiles.model_fields)
-    assert len(files.model.scenario.profiles.model_dump(exclude_none=True)) == 47
+    assert len(files.model.scenario.profiles.model_dump(exclude_none=True)) == 48
     options = dict(api_port=8060, game_port=0, allow_registration=False, require_game=False)
     _, original = parse_options(flags, database=None, **options)
     _, converted = parse_options([], database=":memory:", scenario=resolve_scenario(files), **options)

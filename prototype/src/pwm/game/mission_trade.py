@@ -1,25 +1,41 @@
 """Execute daily exchanges against a saved role, a grounded NPC and a specific bound item."""
 
-from datetime import datetime, timezone
+from contextlib import nullcontext
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
 
 from pwm.config.mission_trade_cycle import TradeCycle, entry_offer
 from pwm.db import mission_periods
 from pwm.db.roles import owned_role
 from pwm.db.wallet import save_wallet_balance, wallet_balance
-from pwm.game.global_inventory import add_items, consume_item_stack, load_bag
+from pwm.game.global_inventory import Stack, add_items, consume_item_stack, load_bag
 from pwm.game.global_missions import MAX_EXPERIENCE, MissionArea
 from pwm.game.global_shop import MAX_BALANCE, SILVER_COIN
+from pwm.game.global_world_time import calendar, world_day
+
+EPOCH_DATE = date(1970, 1, 1)
+
+
+@dataclass(frozen=True)
+class TradeReceipt:
+    """Committed character and inventory changes to publish to the owner."""
+
+    role: dict
+    bag_slots: dict[int, Stack | None]
+    silver_balance: int | None = None
+    advanced: bool = False
 
 
 class TradeOffice:
     """Apply a validated daily circuit without accepting offline review documents."""
 
-    def __init__(self, game, cycle):
+    def __init__(self, game, cycle, *, startup_database=None):
         """Check token isolation and bind the actual public merchants for the whole family.
 
         Args:
             game: World providing the clock, maps, inventory and progression.
             cycle: Validated exchange schedule with explicit local prices.
+            startup_database: Existing write transaction during ordinary startup.
 
         Raises:
             ValueError: A contact, inventory entry or reward channel is unusable.
@@ -57,10 +73,24 @@ class TradeOffice:
             ):
                 raise ValueError(f"Unverified public merchant for exchange {step.mission_id}")
             self.merchants[key] = actors[0].server_id
-        with game.world.transaction(write=True) as database:
+        startup = game.world.transaction(write=True) if startup_database is None else nullcontext(startup_database)
+        with startup as database:
             mission_periods.initialize(database)
 
-    def _at_contact(self, database, role, contact, actor_id):
+    def _calendar_time(self):
+        """Read the world clock once and select the configured calendar date.
+
+        Returns:
+            The UTC timestamp and the date used for this rotation's attempt key.
+        """
+        timestamp = self.game.world.clock()
+        now = datetime.fromtimestamp(timestamp, timezone.utc)
+        if self.cycle.policy.calendar == "world_day":
+            with calendar(self.game.world.settings.game):
+                return now, EPOCH_DATE + timedelta(days=world_day(timestamp))
+        return now, now.date()
+
+    def _at_contact(self, database, role, contact, actor_id, *, expected_scene=None):
         """Check the persisted position against the configured NPC, line and walkable area.
 
         Args:
@@ -68,6 +98,7 @@ class TradeOffice:
             role: Stored character or None for a mismatched account.
             contact: Selected giver or recipient.
             actor_id: Requested actor instance.
+            expected_scene: Acknowledged live scene for a request from the game connection.
 
         Returns:
             Whether the owner can reach this merchant without crossing invalid terrain.
@@ -86,12 +117,16 @@ class TradeOffice:
         area = MissionArea(tuple(contact.position), contact.radius)
         return (
             scene is not None
+            and (
+                expected_scene is None
+                or (scene.class_id, scene.instance) == (expected_scene.class_id, expected_scene.instance)
+            )
             and scene.accepts_saved_position(position, role["ground_profile"])
             and scene.reaches_objective(position, area)
         )
 
     def begin(self, account_id, role_id, mission_id, actor_id):
-        """Grant exactly one starting token for the selected UTC rotation.
+        """Report whether a role started the selected rotation.
 
         Args:
             account_id: Expected character owner.
@@ -100,34 +135,47 @@ class TradeOffice:
             actor_id: Merchant at the starting position.
 
         Returns:
-            True after both the admission and the bound item have been saved.
+            True when both the admission and the bound item were saved.
+        """
+        return self.start(account_id, role_id, mission_id, actor_id) is not None
+
+    def start(self, account_id, role_id, mission_id, actor_id, *, expected_scene=None):
+        """Grant exactly one starting token for the selected rotation.
+
+        Args:
+            account_id: Expected character owner.
+            role_id: Character starting the circuit.
+            mission_id: Requested root of the daily family.
+            actor_id: Merchant at the starting position.
+            expected_scene: Acknowledged live scene for a native request.
+
+        Returns:
+            Committed backpack changes, or None when admission was refused.
         """
         step = self.steps.get(mission_id) if type(mission_id) is int else None
         if type(role_id) is not int or role_id <= 0 or not step or step.predecessor_mission_id is not None:
-            return False
+            return None
         family = self.cycle.statistics_id
         with self.game.world.transaction(write=True) as database:
             role = owned_role(database, account_id, role_id)
-            if not self._at_contact(database, role, step.giver, actor_id):
-                return False
-            now = datetime.fromtimestamp(self.game.world.clock(), timezone.utc)
+            if not self._at_contact(database, role, step.giver, actor_id, expected_scene=expected_scene):
+                return None
+            now, day = self._calendar_time()
             prior = mission_periods.latest(database, role_id, family)
-            if prior and (prior.next_mission_id is not None or prior.start_day >= now.date()):
-                return False
             try:
-                offer = entry_offer(self.cycle, role_id, role["level"], now, prior)
+                offer = entry_offer(self.cycle, role_id, role["level"], now, prior, day=day)
             except ValueError:
-                return False
+                return None
             if offer.kind != "start_candidate" or offer.root_mission_id != mission_id:
-                return False
+                return None
             slots = add_items(database, role_id, self.game.bag, step.debit.item_id, 1, bound=True)
             if not slots:
-                return False
+                return None
             (item,) = slots.values()
-            if not mission_periods.begin(database, role_id, family, now.date(), mission_id, item.guid):
+            if not mission_periods.begin(database, role_id, family, day, mission_id, item.guid):
                 database.rollback()
-                return False
-            return True
+                return None
+            return TradeReceipt(role, slots)
 
     def active_step(self, database, role, mission_id, token_guid):
         """Check the original rotation and the exact step before travel or payment.
@@ -144,18 +192,51 @@ class TradeOffice:
         Returns:
             The matching period state or None if the schedule or item differs.
         """
-        current = mission_periods.latest(database, role["id"], self.cycle.statistics_id)
-        if current is None or (current.next_mission_id, current.token_guid) != (mission_id, token_guid):
+        if type(mission_id) is not int or mission_id <= 0 or type(token_guid) is not int or token_guid <= 0:
             return None
-        now = datetime.fromtimestamp(self.game.world.clock(), timezone.utc)
+        current = self._active_attempt(database, role, mission_id)
+        return current if current is not None and current.token_guid == token_guid else None
+
+    def active_mission(self, database, role):
+        """Read the single resumable exchange to include in the native quest log.
+
+        Args:
+            database: Read transaction holding the latest attempt.
+            role: Authenticated character whose quest log is requested.
+
+        Returns:
+            Active step ID, or None when no valid attempt is open.
+        """
+        current = self._active_attempt(database, role)
+        return current.next_mission_id if current is not None else None
+
+    def _active_attempt(self, database, role, mission_id=None):
+        """Check that the persisted rotation still owns the requested step.
+
+        Args:
+            database: Transaction containing the attempt.
+            role: Stored character used for admission checks.
+            mission_id: Expected step, or None to read any active step.
+
+        Returns:
+            Valid saved attempt, or None when no current attempt matches.
+        """
+        current = mission_periods.latest(database, role["id"], self.cycle.statistics_id)
+        if (
+            current is None
+            or current.next_mission_id is None
+            or (mission_id is not None and current.next_mission_id != mission_id)
+        ):
+            return None
+        now, day = self._calendar_time()
         try:
-            offer = entry_offer(self.cycle, role["id"], role["level"], now, current)
+            offer = entry_offer(self.cycle, role["id"], role["level"], now, current, day=day)
         except ValueError:
             return None
         return current if offer.kind == "resume" else None
 
     def report(self, account_id, role_id, mission_id, actor_id, token_guid):
-        """Replace one specific bound token and pay the step in a single transaction.
+        """Report whether a caller's exact token was exchanged.
 
         Args:
             account_id: Expected character owner.
@@ -167,42 +248,64 @@ class TradeOffice:
         Returns:
             True only if the step, inventory, experience and silver all changed together.
         """
-        step = self.steps.get(mission_id) if type(mission_id) is int else None
-        if type(role_id) is not int or role_id <= 0 or not step or type(token_guid) is not int or token_guid <= 0:
+        if type(token_guid) is not int or token_guid <= 0:
             return False
+        return self.exchange(account_id, role_id, mission_id, actor_id, token_guid=token_guid) is not None
+
+    def exchange(self, account_id, role_id, mission_id, actor_id, *, token_guid=None, expected_scene=None):
+        """Use the active attempt's token and pay the step in a single transaction.
+
+        Args:
+            account_id: Expected character owner.
+            role_id: Character reporting the current step.
+            mission_id: Current step of an existing attempt.
+            actor_id: Merchant receiving the exchange.
+            token_guid: Exact instance when the caller supplied one.
+            expected_scene: Acknowledged live scene for a native request.
+
+        Returns:
+            Committed changes, or None if the attempt or token could not be used.
+        """
+        step = self.steps.get(mission_id) if type(mission_id) is int else None
+        if type(role_id) is not int or role_id <= 0 or not step:
+            return None
+        if token_guid is not None and (type(token_guid) is not int or token_guid <= 0):
+            return None
         with self.game.world.transaction(write=True) as database:
             role = owned_role(database, account_id, role_id)
-            if not self._at_contact(database, role, step.recipient, actor_id):
-                return False
-            current = self.active_step(database, role, mission_id, token_guid)
-            if current is None:
-                return False
+            if not self._at_contact(database, role, step.recipient, actor_id, expected_scene=expected_scene):
+                return None
+            current = self._active_attempt(database, role, mission_id)
+            if current is None or (token_guid is not None and current.token_guid != token_guid):
+                return None
             held = load_bag(database, role_id)
-            slot = next((index for index, item in held.items() if item.guid == token_guid), None)
+            slot = next((index for index, item in held.items() if item.guid == current.token_guid), None)
             if (
                 slot is None
                 or not held[slot].bound
                 or held[slot].quantity != 1
                 or held[slot].item_id != step.debit.item_id
             ):
-                return False
+                return None
             balance = wallet_balance(database, role_id, SILVER_COIN, self.game.wallet_defaults[SILVER_COIN])
             if balance > MAX_BALANCE - step.silver or role["experience"] > MAX_EXPERIENCE - step.experience:
-                return False
+                return None
             consume_item_stack(database, role_id, slot, held[slot], 1)
             guid = None
+            slots = {slot: None}
             if step.grant:
                 changes = add_items(database, role_id, self.game.bag, step.grant.item_id, 1, bound=True)
                 if not changes:
                     database.rollback()
-                    return False
+                    return None
                 (item,) = changes.values()
                 guid = item.guid
+                slots.update(changes)
             if not mission_periods.advance(database, current, step.next_mission_id, guid):
                 database.rollback()
-                return False
+                return None
             if step.silver:
-                save_wallet_balance(database, role_id, SILVER_COIN, balance + step.silver)
-            if step.experience:
-                self.game.credit_experience(database, role, step.experience)
-            return True
+                balance += step.silver
+                save_wallet_balance(database, role_id, SILVER_COIN, balance)
+            updated = self.game.credit_experience(database, role, step.experience) if step.experience else role
+            return TradeReceipt(updated, slots, balance if step.silver else None, updated["level"] != role["level"])

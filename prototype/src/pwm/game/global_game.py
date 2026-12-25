@@ -461,6 +461,7 @@ from pwm.game.global_missions import (
     credit_item_operation,
     current_copy_event,
     interaction_mission_id,
+    mission_entry,
     mission_is_turned_in,
     mission_parameter,
     mission_snapshot,
@@ -578,6 +579,7 @@ from pwm.game.global_token_shop import (
 )
 from pwm.game.local_rules import RuleError, require
 from pwm.game.mesh_navigation import GroundMesh
+from pwm.game.mission_trade import TradeOffice
 from pwm.game.navigation import PoleGrid, wire_height
 from pwm.game.system_market import parse_system_market
 from pwm.protocol import catalog
@@ -5647,7 +5649,7 @@ class GameHandler(BaseRequestHandler):
                     self.sync_practice_counter_buff(int(self.server.world.clock() * 1000))
                 self.sync_achievement_level(role, snapshot=True)
             if (
-                self.server.missions
+                (self.server.missions or self.server.trade_office is not None)
                 and role is not None
                 and self.scene_acknowledged
                 and (
@@ -5770,7 +5772,7 @@ class GameHandler(BaseRequestHandler):
         elif message == MOVE and self.role_id is not None and (self.scene_acknowledged or len(self.server.scenes) == 1):
             self.move(payload, decoded=decoded)
         elif message in (MISSION_ACCEPT, MISSION_COMMIT):
-            if self.server.missions:
+            if self.server.missions or self.server.trade_office is not None:
                 self.mission_request(message, payload)
             else:
                 diagnose_request(self.server, message, "mission_not_found")
@@ -10728,6 +10730,54 @@ class GameHandler(BaseRequestHandler):
             self.sync_attributes(role)
             self.reply(UPDATE_COOLDOWN, cooldown_message(item.cooldown_id, item.cooldown_ms))
 
+    def trade_mission_request(self, office, mission_id, *, commit):
+        """Accept or settle a daily exchange at its configured public contact.
+
+        Args:
+            office: Trade profile and transaction service for this world.
+            mission_id: Step requested through the native quest command.
+            commit: Report the current step instead of starting the rotation.
+        """
+        step = office.steps[mission_id]
+        contact = step.recipient if commit else step.giver
+        receipt = None
+        if (
+            self.scene_acknowledged
+            and not self.role_selection_pending
+            and self.server.active_handler(self.account, self.role_id) is self
+            and self.scene.class_id == contact.scene_id
+            and self.scene.reaches_objective(self.position, MissionArea(tuple(contact.position), contact.radius))
+        ):
+            try:
+                perform = office.exchange if commit else office.start
+                receipt = perform(
+                    self.account.id,
+                    self.role_id,
+                    mission_id,
+                    office.merchants[contact.scene_id, contact.npc_id],
+                    expected_scene=self.scene,
+                )
+            except storage_errors.Error as error:
+                record("game_mission_trade_failed", role_id=self.role_id, reason=type(error).__name__)
+        if commit:
+            result = CommitMissionResult(mission_id=mission_id, result=int(receipt is not None))
+            self.reply(MISSION_COMMIT_RESULT, result.SerializeToString())
+        else:
+            result = AcceptMissionResult(result=int(receipt is not None))
+            if receipt is not None:
+                result.mission.CopyFrom(mission_entry(mission_id, COMPLETED, 1))
+            self.reply(MISSION_ACCEPT_RESULT, result.SerializeToString())
+        if receipt is not None:
+            self.publish_bag_slots(receipt.bag_slots)
+            if receipt.silver_balance is not None:
+                self.publish_wallet({SILVER_COIN: receipt.silver_balance})
+            if commit and step.experience:
+                self.publish_experience(receipt.role, step.experience, advanced=receipt.advanced, quest_turn_in=True)
+                if receipt.advanced:
+                    self.sync_mission_function_unlocks(receipt.role)
+            if commit:
+                self.sync_missions(send_list=True)
+
     def mission_request(self, message, payload):
         """Apply a mission action and publish its result to the client.
 
@@ -10742,6 +10792,10 @@ class GameHandler(BaseRequestHandler):
         """
         if (mission_id := requested_mission_id(payload, message)) is None:
             diagnose_request(self.server, message, "invalid_request")
+            return
+        office = getattr(self.server, "trade_office", None)
+        if office is not None and mission_id in office.steps:
+            self.trade_mission_request(office, mission_id, commit=message == MISSION_COMMIT)
             return
         quest = self.server.missions.get(mission_id)
         commit = message == MISSION_COMMIT
@@ -11186,37 +11240,46 @@ class GameHandler(BaseRequestHandler):
         now = self.server.world.clock()
         completed, active = (), ()
         levels = ()
+        office = self.server.trade_office
         recoverable = self.server.reading_recoveries.get(self.scene.class_id, ()) if restore_readings else ()
         if recoverable and self.server.active_handler(self.account, self.role_id) is not self:
             recoverable = ()
         restored = []
+        can_update = bool(self.server.progression_missions or recoverable)
         with self.server.world.transaction(
-            write=self.server.has_mission_timers or bool(self.server.progression_missions or recoverable)
+            write=self.server.has_mission_timers or can_update
         ) as database:
-            if self.server.progression_missions or recoverable:
-                role = owned_role(database, self.account.id, self.role_id)
-                if role is not None:
-                    levels = tuple(
-                        mission.mission_id
-                        for mission in self.server.progression_missions
-                        if mission.complete_progression_objective(
-                            database, role, self.server.cultivation_report_level(database, self.role_id, mission)
-                        )
+            needs_role = can_update or (send_list and office is not None)
+            role = owned_role(database, self.account.id, self.role_id) if needs_role else None
+            if role is not None and can_update:
+                levels = tuple(
+                    mission.mission_id
+                    for mission in self.server.progression_missions
+                    if mission.complete_progression_objective(
+                        database, role, self.server.cultivation_report_level(database, self.role_id, mission)
                     )
-                    for mission in recoverable:
-                        if (
-                            mission_stage(database, self.role_id, mission.mission_id) is None
-                            and self.server.personal_report_context_valid(database, role, mission, self)
-                            and mission.accept(database, self.role_id, now=now, automatic_parent=mission.prerequisites[0])
-                        ):
-                            restored.append(mission)
+                )
+                for mission in recoverable:
+                    if (
+                        mission_stage(database, self.role_id, mission.mission_id) is None
+                        and self.server.personal_report_context_valid(database, role, mission, self)
+                        and mission.accept(database, self.role_id, now=now, automatic_parent=mission.prerequisites[0])
+                    ):
+                        restored.append(mission)
             if self.server.has_mission_timers:
                 completed, active = mission_timers(
                     database, self.role_id, now, mission_ids=self.server.timed_mission_ids
                 )
             if send_list:
+                extra_entries = ()
+                if office is not None and role is not None and (pending := office.active_mission(database, role)):
+                    extra_entries = (mission_entry(pending, COMPLETED, 1),)
                 snapshot = mission_snapshot(
-                    database, self.server.missions, self.role_id, scene_class=self.scene.class_id
+                    database,
+                    self.server.missions,
+                    self.role_id,
+                    scene_class=self.scene.class_id,
+                    extra_entries=extra_entries,
                 )
         self.next_mission_deadline = min((deadline for _, deadline in active), default=None)
         if send_list:
@@ -14647,6 +14710,7 @@ class GlobalGameServer(ThreadingTCPServer):
         extra_scenes=(),
         progression=None,
         quest=None,
+        mission_trade=None,
         starting_stats=None,
         world_chat_cooldown=None,
         chat_energy=None,
@@ -14735,6 +14799,7 @@ class GlobalGameServer(ThreadingTCPServer):
             extra_scenes: Additional entrances, destinations, and copies.
             progression: Role progression rule profile.
             quest: Mission and copy-scene configuration.
+            mission_trade: Recurring trade schedule with grounded merchant contacts.
             starting_stats: Initial role attributes by profession and profile.
             world_chat_cooldown: Minimum interval between World messages.
             chat_energy: Public channel rates, reset allowance and earning limits.
@@ -14859,6 +14924,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.starting_stats = parse_starting_stats(starting_stats)
         self.title_luck_bonuses = parse_title_luck_bonuses(title_luck_bonuses, MAX_STAT)
         self.missions = parse_missions(quest)
+        self.trade_office = None
         if mount_spirit_mission is not None and (
             type(mount_spirit_mission) is not int
             or mount_spirit_mission not in self.missions
@@ -15935,6 +16001,10 @@ class GlobalGameServer(ThreadingTCPServer):
                 self.chat_relay = global_bigworld_chat.LocalRelay(profile.relay_directory, world_id, profile.peers)
             startup = self.world.transaction(write=True) if startup_database is None else nullcontext(startup_database)
             with startup as database:
+                if mission_trade is not None:
+                    self.trade_office = TradeOffice(self, mission_trade, startup_database=database)
+                    if any(mission_id > MAX_MISSION_ID for mission_id in self.trade_office.steps):
+                        raise ValueError("A trade mission ID must fit the native quest commands")
                 storage.initialize_game(self, database)
         except BaseException:
             self.server_close()

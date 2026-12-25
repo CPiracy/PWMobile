@@ -113,6 +113,73 @@ TRADE = {
 }
 
 
+def mission_trade_example():
+    """Provide one closed authored trade loop with four rotation variants."""
+    contact = {"scene_id": 11, "npc_id": 3, "position": [1, 2, 3], "radius": 4}
+    tokens = [{"item_id": key, "quantity": 1} for key in range(10, 20)]
+    variants = []
+    for root in (101, 111, 121, 131):
+        steps = [
+            {
+                "mission_id": root + index,
+                "logic_id": index + 10,
+                "limit_id": root + index,
+                "predecessor_mission_id": root + index - 1 if index else None,
+                "next_mission_id": root + index + 1 if index < 9 else None,
+                "giver": contact,
+                "recipient": contact,
+                "accept_group": 4,
+                "report_group": 5,
+                "option_group": 6,
+                "accept_lines": [1],
+                "report_lines": [2],
+                "option_lines": [3],
+                "debit": token,
+                "grant": tokens[index + 1] if index < 9 else None,
+                "payout_name": "trade",
+                "experience": 1,
+                "silver": 2,
+                "route_status": "in_scene_unverified",
+            }
+            for index, token in enumerate(tokens)
+        ]
+        variants.append(
+            {
+                "root_mission_id": root,
+                "start_grant": tokens[0],
+                "start_cost_silver": 0,
+                "steps": steps,
+                "total_experience": 10,
+                "total_silver": 20,
+            }
+        )
+    return {
+        "statistics_id": 1,
+        "activity": {
+            "source": "reviewed_activity_reference",
+            "activity_id": 1,
+            "activity_type": 1,
+            "entry_rule_id": 1,
+            "unlock_function_id": 1,
+            "minimum_level": 1,
+            "solo": True,
+        },
+        "policy": {
+            "epoch_utc": "2026-01-01",
+            "calendar": "world_day",
+            "variant_selection": "daily_rotation",
+            "max_daily_starts": 1,
+            "max_active_chains": 1,
+            "initial_token": "grant_on_accept",
+            "token_order": "reviewed_catalog_candidates",
+            "final_token": "consume",
+            "start_cost_silver": 0,
+            "payout": "balance_nominal",
+        },
+        "variants": variants,
+    }
+
+
 def complete_catalogues():
     """Build compatible synthetic catalogs with a paused Time Store and expired Mall.
 

@@ -1,0 +1,117 @@
+actor_base = 54720000
+slots_per_mission = 4
+spawn_radius = 2.5
+spawn_spacing = 0.5
+opponent_level = 4
+opponent_hp = 25
+mission_count = 11
+
+[[encounters]]
+mission_id = 5201
+scene_class = 11
+contact = 2005657
+opponent = 4224
+count = 1
+experience = 5
+silver = 8
+anchor = [107.64, 299.48, 72.14]
+
+[[encounters]]
+mission_id = 5202
+scene_class = 11
+contact = 2005657
+opponent = 20421
+count = 1
+experience = 5
+silver = 8
+anchor = [107.64, 299.48, 72.14]
+
+[[encounters]]
+mission_id = 5203
+scene_class = 11
+contact = 2005657
+opponent = 4407
+count = 1
+experience = 5
+silver = 8
+anchor = [107.64, 299.48, 72.14]
+
+[[encounters]]
+mission_id = 5204
+scene_class = 38
+contact = 2005670
+opponent = 15239
+count = 1
+experience = 5
+silver = 8
+anchor = [240.60000610351562, 299.42999267578125, 163.30999755859375]
+
+[[encounters]]
+mission_id = 5205
+scene_class = 38
+contact = 2005670
+opponent = 4607
+count = 1
+experience = 5
+silver = 8
+anchor = [240.60000610351562, 299.42999267578125, 163.30999755859375]
+
+[[encounters]]
+mission_id = 5206
+scene_class = 38
+contact = 2005670
+opponent = 4712
+count = 1
+experience = 5
+silver = 8
+anchor = [240.60000610351562, 299.42999267578125, 163.30999755859375]
+
+[[encounters]]
+mission_id = 5207
+scene_class = 38
+contact = 2005670
+opponent = 4843
+count = 1
+experience = 5
+silver = 8
+anchor = [240.60000610351562, 299.42999267578125, 163.30999755859375]
+
+[[encounters]]
+mission_id = 5208
+scene_class = 91
+contact = 2005662
+opponent = 4824
+count = 1
+experience = 5
+silver = 8
+anchor = [118.52999877929688, 306.1700134277344, 361.5299987792969]
+
+[[encounters]]
+mission_id = 5209
+scene_class = 91
+contact = 2005662
+opponent = 4912
+count = 1
+experience = 5
+silver = 8
+anchor = [118.52999877929688, 306.1700134277344, 361.5299987792969]
+
+[[encounters]]
+mission_id = 5210
+scene_class = 91
+contact = 2005662
+opponent = 16586
+count = 1
+experience = 5
+silver = 8
+anchor = [118.52999877929688, 306.1700134277344, 361.5299987792969]
+
+[[encounters]]
+mission_id = 5211
+scene_class = 91
+contact = 2005662
+opponent = 16606
+count = 1
+experience = 5
+silver = 8
+anchor = [118.52999877929688, 306.1700134277344, 361.5299987792969]

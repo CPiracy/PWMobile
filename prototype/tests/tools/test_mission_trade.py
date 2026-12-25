@@ -7,6 +7,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 import test_compile_quest_trade_plan as fixture
+from quest_profile_balance import compare_profiles, profile_balance
+from quest_xp_supply import xp_profile_id
 from test_compile_quest_trade_plan import inputs as inputs
 
 from pwm.api.local_world import LocalWorldServer
@@ -15,6 +17,7 @@ from pwm.db import mission_periods
 from pwm.db.wallet import wallet_balance
 from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
 from pwm.game.global_inventory import BagItem, BagProfile, add_items, consume_item_stack, load_bag
+from pwm.game.global_missions import MissionProfile
 from pwm.game.global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance
 from pwm.game.mission_trade import TradeOffice
 from pwm.game.navigation import PoleGrid
@@ -36,6 +39,34 @@ def cycle(inputs):
                 contact.update(scene_id=4, position=list(POINTS[contact["npc_id"] - 500]), radius=0.25)
     plan = fixture.compile_plan(inputs)
     return TradeCycle.model_validate(plan.model_dump(include=set(TradeCycle.model_fields)))
+
+
+@pytest.mark.parametrize("minimum", [1, 25])
+def test_recurring_budget_separates_rotations_from_one_time_experience(cycle, minimum):
+    """Keep moved quest IDs and their independent admission visible in profile comparisons."""
+    cycle.activity.minimum_level = minimum
+    quest = MissionProfile(4, 1, None, None, None, 2, None)
+    ordinary = {mission_id: MissionProfile(4, mission_id, None, None, None, 1, None)
+                for mission_id in cycle.mission_ids}
+    settings = {"starting_stats": STATS}
+    recurring = settings | {"mission_trade": cycle}
+    before = profile_balance(ordinary | {1: quest}, settings)
+    after = profile_balance({1: quest}, recurring)
+    budget = after["recurring_trade"]
+
+    assert after["models"]["1:0"]["quest_xp_bound"]["experience"] == 2
+    assert budget["models"]["1:0"]["admission"] == (
+        "ordinary_xp_possible" if minimum == 1 else "above_current_level_cap"
+    )
+    assert budget["max_daily_starts"] == budget["max_active_chains"] == 1
+    assert budget["consecutive_completed_days"] == 4
+    assert budget["full_rotation_experience"] == 164
+    assert budget["full_rotation_silver"] == 248
+    comparison = compare_profiles(before, after)
+    assert comparison["removed_missions"] == comparison["added_missions"] == []
+    assert comparison["moved_to_recurring"] == sorted(cycle.mission_ids)
+    primary = Scene(4, (0, 0, 0))
+    assert xp_profile_id(primary, settings) != xp_profile_id(primary, recurring)
 
 
 @contextmanager

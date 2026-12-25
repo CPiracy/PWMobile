@@ -19,6 +19,55 @@ from quest_xp_budget import live_progression_bound
 from quest_xp_supply import mission_numeric_gate, xp_profile_id
 
 
+def trade_budget(cycle, models):
+    """Price one full rotation, keeping its admission independent of its own rewards.
+
+    Args:
+        cycle: Resolved trade schedule with exact step prices and a daily quota.
+        models: Creation models with ordinary level capacity and one-time XP bounds.
+
+    Returns:
+        Configured quota, payouts per variant and ordinary progression evidence for admission.
+    """
+    minimum = cycle.activity.minimum_level
+    entries = {}
+    for model, state in models.items():
+        bound = state["quest_xp_bound"]
+        if bound is None:
+            reason = state["reason"]
+        elif state["maximum"] < minimum:
+            reason = "above_current_level_cap"
+        else:
+            reason = "ordinary_xp_possible" if bound["level"] >= minimum else "ordinary_xp_unproven"
+        entries[model] = {
+            "admission": reason,
+            "experience_threshold": state["experience_thresholds"].get(minimum),
+            "ordinary_quest_level_bound": bound["level"] if bound is not None else None,
+        }
+    variants = {
+        variant.root_mission_id: {
+            "experience": variant.total_experience,
+            "silver": variant.total_silver,
+            "turn_ins": len(variant.steps),
+        }
+        for variant in cycle.variants
+    }
+    return {
+        "family_id": cycle.statistics_id,
+        "calendar": cycle.policy.calendar,
+        "minimum_level": minimum,
+        "max_daily_starts": cycle.policy.max_daily_starts,
+        "max_active_chains": cycle.policy.max_active_chains,
+        "start_silver": cycle.policy.start_cost_silver,
+        "mission_ids": sorted(cycle.mission_ids),
+        "variants": variants,
+        "consecutive_completed_days": len(variants),
+        "full_rotation_experience": sum(row["experience"] for row in variants.values()),
+        "full_rotation_silver": sum(row["silver"] for row in variants.values()),
+        "models": entries,
+    }
+
+
 def profile_balance(missions, settings):
     """Measure one-time XP and possible turn-ins from level one for each creation model.
 
@@ -43,17 +92,23 @@ def profile_balance(missions, settings):
                 state["unconditional_level"],
                 include_candidates=True,
             )
-    return {
+    result = {
         "scope": "Positive quest conditions and configured level costs. Excludes outside XP, repeated awards, "
         "conditional level changes, inventory, terrain and action availability.",
         "mission_ids": sorted(missions),
         **capacity,
     }
+    if (cycle := settings.get("mission_trade")) is not None:
+        result["recurring_trade"] = trade_budget(cycle, capacity["models"])
+    return result
 
 
 def compare_profiles(previous, current):
     """Find changes in mounted IDs, optimistic XP and possible missions per creation model."""
     before_ids, after_ids = set(previous["mission_ids"]), set(current["mission_ids"])
+    before_recurring = set(previous.get("recurring_trade", {}).get("mission_ids", ()))
+    after_recurring = set(current.get("recurring_trade", {}).get("mission_ids", ()))
+    before_all, after_all = before_ids | before_recurring, after_ids | after_recurring
     before, after = previous["models"], current["models"]
     models = {}
     for model in sorted(before.keys() | after.keys()):
@@ -67,8 +122,10 @@ def compare_profiles(previous, current):
             "experience_delta": new_bound["experience"] - old_bound["experience"] if old_bound and new_bound else None,
         }
     return {
-        "added_missions": sorted(after_ids - before_ids),
-        "removed_missions": sorted(before_ids - after_ids),
+        "added_missions": sorted(after_all - before_all),
+        "removed_missions": sorted(before_all - after_all),
+        "moved_to_recurring": sorted((before_ids - after_ids) & after_recurring),
+        "moved_to_one_time": sorted((before_recurring - after_recurring) & after_ids),
         "models": models,
     }
 

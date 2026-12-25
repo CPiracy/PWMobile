@@ -47,6 +47,8 @@ def xp_profile_id(primary, settings):
     """
     fields = ("quest", "progression", "level_gate", "starting_stats", "combat", "bag", "cultivation", "practice")
     data = {field: settings.get(field) for field in fields}
+    if (cycle := settings.get("mission_trade")) is not None:
+        data["mission_trade"] = cycle.model_dump(mode="json")
     data["models"] = sorted(settings.get("creation_models") or ())
     data["scenes"] = [
         {

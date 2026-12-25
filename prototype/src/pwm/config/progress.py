@@ -105,6 +105,22 @@ class Cultivation(Model):
     mission_id: Id
 
 
+class CultivationRank(Model):
+    """One cultivation rank and the missions that can prove the transition."""
+
+    rank_id: Id
+    level: Id
+    camp: Literal[-1, 0, 1]
+    previous_rank: Id | None = None
+    trial_missions: Annotated[list[Id], Field(min_length=1)]
+
+
+class CultivationProgression(Model):
+    """Ordered rank definitions with explicit predecessor and camp constraints."""
+
+    ranks: Annotated[list[CultivationRank], Field(min_length=1)]
+
+
 class CurrencyExchange(Model):
     """Coin exchange terms and optional ingot operations."""
 

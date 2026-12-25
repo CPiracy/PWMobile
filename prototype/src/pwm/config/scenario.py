@@ -14,6 +14,7 @@ from pwm.config.progress import (
     BigWorldChat,
     ChatEnergy,
     Cultivation,
+    CultivationProgression,
     CurrencyExchange,
     LevelGate,
     ProfessionSex,
@@ -173,7 +174,7 @@ class Profiles(Model):
     starting_stats: dict[ProfessionSex, StartingStats] | Name | None = None
     title_luck_bonuses: dict[IdKey, Id] | Name | None = None
     practice: Practice | Name | None = None
-    cultivation: Cultivation | Name | None = None
+    cultivation: Cultivation | CultivationProgression | Name | None = None
     quest: (
         Quest | Annotated[list[Quest], Field(min_length=1)] | Name | Annotated[list[Name], Field(min_length=1)] | None
     ) = None

@@ -214,6 +214,7 @@ from pwm.game.global_craft import (
     save_craft_state,
     source_available,
 )
+from pwm.game.global_cultivation import CultivationRanks
 from pwm.game.global_delivery import ItemDelivery, exchange_festival_item
 from pwm.game.global_depot import (
     DEPOT_PACK,
@@ -4639,13 +4640,10 @@ class GameHandler(BaseRequestHandler):
                     self.enter_scene(role, destination=destination, practice_lobby=self.scene)
             return
         if message == CULTIVATION_TRIAL_ENTER:
-            if (
-                self.server.cultivation_mission is not None
-                and self.scene_acknowledged
-                and not self.role_selection_pending
-                and exact_arguments(decoded, payload, self.server.cultivation_target)
-            ):
-                self.enter_mission_copy_scene(self.server.cultivation_mission)
+            if self.scene_acknowledged and not self.role_selection_pending:
+                mission = self.server.cultivation_entry(self.role_id, self.scene.class_id, decoded, payload)
+                if mission is not None:
+                    self.enter_mission_copy_scene(mission)
             return
         if message in (global_phoenix.OPEN, global_phoenix.ANSWER) and self.server.phoenix_readiness is not None:
             return self.server.phoenix_readiness.handle(self.server, self, message, payload, decoded=decoded)
@@ -11176,11 +11174,12 @@ class GameHandler(BaseRequestHandler):
             if self.server.progression_missions:
                 role = owned_role(database, self.account.id, self.role_id)
                 if role is not None:
-                    cultivation = self.server.earned_cultivation_level(self.role_id, database=database)
                     levels = tuple(
                         mission.mission_id
                         for mission in self.server.progression_missions
-                        if mission.complete_progression_objective(database, role, cultivation)
+                        if mission.complete_progression_objective(
+                            database, role, self.server.cultivation_report_level(database, self.role_id, mission)
+                        )
                     )
             if self.server.has_mission_timers:
                 completed, active = mission_timers(
@@ -11239,6 +11238,7 @@ class GameHandler(BaseRequestHandler):
                 or not quest.copy_scene.admits(database, role)
                 or not quest.prerequisite_met(database, self.role_id)
                 or mission_stage(database, self.role_id, mission_id) != ACCEPTED
+                or not self.server.cultivation_trial_allowed(database, self.role_id, mission_id, entering=True)
             ):
                 return
         flying = (
@@ -14774,7 +14774,12 @@ class GlobalGameServer(ThreadingTCPServer):
         self.mission_function_unlocks = tuple(
             mission for mission in self.missions.values() if mission.unlock_function is not None
         )
-        self.cultivation_mission, self.cultivation_target = parse_cultivation(cultivation, self.missions)
+        if isinstance(cultivation, dict) and cultivation.keys() == {"ranks"}:
+            self.cultivation_ranks = CultivationRanks(cultivation["ranks"], self.missions)
+            self.cultivation_mission = self.cultivation_target = None
+        else:
+            self.cultivation_ranks = None
+            self.cultivation_mission, self.cultivation_target = parse_cultivation(cultivation, self.missions)
         self.timed_mission_ids = tuple(
             mission.mission_id for mission in self.missions.values() if mission.timed_objective
         )
@@ -19180,8 +19185,6 @@ class GlobalGameServer(ThreadingTCPServer):
         level = 0
         if self.practice_xiu_zhen is not None and self.practice_xiu_zhen[0] == role_id:
             level = self.practice_xiu_zhen[1]
-        if self.cultivation_mission is None or level >= self.cultivation_target:
-            return level
         return max(level, self.earned_cultivation_level(role_id, database=database))
 
     def earned_cultivation_level(self, role_id, *, database=None):
@@ -19194,11 +19197,76 @@ class GlobalGameServer(ThreadingTCPServer):
         Returns:
             The earned rank, or zero when no completed trial proves a rank.
         """
-        if self.cultivation_mission is not None:
+        if self.cultivation_ranks is not None:
+            with self.world.transaction() if database is None else nullcontext(database) as reader:
+                if (rank := self.cultivation_ranks.earned(reader, role_id)) is not None:
+                    return rank.level
+        elif self.cultivation_mission is not None:
             with self.world.transaction() if database is None else nullcontext(database) as reader:
                 if mission_stage(reader, role_id, self.cultivation_mission) in (COMPLETED, TURNED_IN):
                     return self.cultivation_target
         return 0
+
+    def cultivation_report_level(self, database, role_id, mission):
+        """Return the threshold earned for a cultivation report.
+
+        Args:
+            database: Open game database connection.
+            role_id: Current character.
+            mission: Progression mission whose proof is required.
+
+        Returns:
+            Matching level, or zero when no cultivation proof applies.
+        """
+        if mission.reach_cultivation is None:
+            return 0
+        if self.cultivation_ranks is not None:
+            return self.cultivation_ranks.report_level(database, role_id, mission)
+        return self.earned_cultivation_level(role_id, database=database)
+
+    def cultivation_entry(self, role_id, scene_class, decoded, payload):
+        """Find the already accepted trial selected by an exact cultivation request.
+
+        Args:
+            role_id: Character requesting entry.
+            scene_class: Current public scene class.
+            decoded: Decoded cultivation entry request.
+            payload: Original request bytes for exact argument validation.
+
+        Returns:
+            The unique authorized trial mission ID, if any.
+        """
+        if self.cultivation_ranks is None:
+            if self.cultivation_mission is not None and exact_arguments(decoded, payload, self.cultivation_target):
+                return self.cultivation_mission
+            return None
+        with self.world.transaction() as database:
+            return next(
+                (
+                    key
+                    for key, rank in self.cultivation_ranks.trials.items()
+                    if self.missions[key].copy_source_scene_class == scene_class
+                    and exact_arguments(decoded, payload, rank.level)
+                    and mission_stage(database, role_id, key) == ACCEPTED
+                ),
+                None,
+            )
+
+    def cultivation_trial_allowed(self, database, role_id, mission_id, *, entering=False):
+        """Verify the previous rank and the active assignment for a configured trial.
+
+        Args:
+            database: Open game database connection.
+            role_id: Current character.
+            mission_id: Mission the character is accepting or entering.
+            entering: Whether acceptance already occurred.
+
+        Returns:
+            Whether the trial can follow the character's earned rank.
+        """
+        return self.cultivation_ranks is None or self.cultivation_ranks.allows_trial(
+            database, role_id, mission_id, entering=entering
+        )
 
     def artifact_rating(self, role_id):
         """Read the active and archived contributions in a single snapshot."""
@@ -20674,7 +20742,11 @@ class GlobalGameServer(ThreadingTCPServer):
                 copy = quest.copy_scene
                 if copy is not None:
                     scene = self.scenes.get(role["scene_class"], self.scene)
-                    if not copy.admits(database, role) or (copy.events and scene.practice_recovery and role["hp"] == 0):
+                    if (
+                        not copy.admits(database, role)
+                        or not self.cultivation_trial_allowed(database, role_id, quest.mission_id)
+                        or (copy.events and scene.practice_recovery and role["hp"] == 0)
+                    ):
                         return None
                     room = self.scenes[copy.scene_class]
                     if (
@@ -20728,7 +20800,7 @@ class GlobalGameServer(ThreadingTCPServer):
             ):
                 return None
             if quest.progression_objective:
-                cultivation = self.earned_cultivation_level(role_id, database=database)
+                cultivation = self.cultivation_report_level(database, role_id, quest)
                 if not quest.progression_met(database, role, cultivation):
                     return None
                 quest.complete_progression_objective(database, role, cultivation)

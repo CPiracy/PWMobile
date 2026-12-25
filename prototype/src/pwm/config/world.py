@@ -84,7 +84,7 @@ def option_parser(*, database=None, api_port=8060, game_port=None, allow_registr
     parser.add_argument("--game-starting-stats", type=Path, help="JSON file with initial stats by profession and sex")
     parser.add_argument("--game-title-luck-bonuses", type=Path, help="JSON file with authored luck bonuses by title ID")
     parser.add_argument("--game-practice", type=Path, help="JSON file with a Practice rank or a list of rank profiles")
-    parser.add_argument("--game-cultivation", type=Path, help="JSON file linking a cultivation stage to a mission copy")
+    parser.add_argument("--game-cultivation", type=Path, help="JSON file defining trial-backed cultivation progression")
     parser.add_argument("--game-starter-rewards", type=Path, help="fixed rewards for CDN starter missions by bonus ID")
     parser.add_argument(
         "--game-guide-delivery-limits", type=int, nargs="+", help="reviewed predecessor-only delivery limit IDs"

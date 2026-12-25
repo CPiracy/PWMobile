@@ -32,6 +32,7 @@ from pwm.config.mission_rank_routes import (
 )
 from pwm.config.scenario import resolve_scenario
 from pwm.config.world import game_options, parse_options
+from pwm.game.global_cultivation import CultivationRanks
 from pwm.game.global_game import (
     ManualLevelGate,
     grow_role,
@@ -355,7 +356,11 @@ def progression_report(root, plan, primary, settings, policy, admissions, *, lev
         settings.get("creation_models"),
         missions,
     )
-    trial, trial_target = parse_cultivation(settings.get("cultivation"), missions)
+    configured_cultivation = settings.get("cultivation")
+    rank_graph = isinstance(configured_cultivation, dict) and configured_cultivation.keys() == {"ranks"}
+    if rank_graph:
+        CultivationRanks(configured_cultivation["ranks"], missions)
+    trial, trial_target = (None, None) if rank_graph else parse_cultivation(configured_cultivation, missions)
     trial_rank = resolve_trial_rank(root, policy, trial, trial_target, missions)
     cultivation = {
         "trial_mission_id": trial,
@@ -364,7 +369,8 @@ def progression_report(root, plan, primary, settings, policy, admissions, *, lev
         "camp_source": "XiuZhenLevel" if trial_rank else None,
         "earned_rank_binding": trial_rank,
         "practice_override_ignored": True,
-        "earned_trial_source": "completed_mission" if trial else None,
+        "earned_trial_source": "completed_mission" if trial or rank_graph else None,
+        **({"authored_ranks": configured_cultivation["ranks"]} if rank_graph else {}),
     }
     rank_ids = {key for key, goal in goals.items() if goal.kind == "cultivation_rank"}
     level_ids = {key for key, goal in goals.items() if goal.kind == "reach_level"}
@@ -395,7 +401,7 @@ def progression_report(root, plan, primary, settings, policy, admissions, *, lev
         row["ground"] = inspect_contact_ground(row["contacts"], scenes)
         blocked = set(row["blocked"]) | {row["role_progression"]["reason"]}
         blocked.update(record["reason"] for record in row["ground"].values() if record["reason"])
-        if not trial:
+        if not trial and not rank_graph:
             blocked.add("cultivation_progression_missing")
         if trial_rank is not None and cultivation_fact_met(
             row["binding"],

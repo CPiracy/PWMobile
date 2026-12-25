@@ -105,6 +105,14 @@ class Cultivation(Model):
     mission_id: Id
 
 
+class PublicCultivationTrial(Model):
+    """An assigned solo public battle with a minimum ordinary level for promotion."""
+
+    mission_id: Id
+    min_role_level: Id
+    professions: Annotated[list[Count], Field(min_length=1)]
+
+
 class CultivationRank(Model):
     """One cultivation rank and the missions that can prove the transition."""
 
@@ -113,6 +121,7 @@ class CultivationRank(Model):
     camp: Literal[-1, 0, 1]
     previous_rank: Id | None = None
     trial_missions: Annotated[list[Id], Field(min_length=1)]
+    public_trials: Annotated[list[PublicCultivationTrial], Field(min_length=1)] | None = None
 
 
 class CultivationProgression(Model):

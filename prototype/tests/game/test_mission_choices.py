@@ -147,6 +147,65 @@ class MissionChoiceTest(unittest.TestCase):
                             )
                         self.assertEqual(self.state(game, role), ([TURNED_IN, ACCEPTED, None], LEFT, 11))
 
+    def test_existing_successor_survives_enabling_the_choice(self):
+        """Keep ordinary predecessor progress and rewards across a profile switch."""
+        quests = profiles()
+        previous = [
+            quests[0],
+            *(dict(child, npc=child["turn_in_npc"], prerequisite_id=PRIOR) for child in quests[2:]),
+        ]
+        for child in previous[1:]:
+            del child["choice_prerequisite"]
+
+        def finish_dialogue(client, mission_id):
+            """Use the reporting NPC to complete and turn in the existing mission."""
+            client.send(10254, integer(1, mission_id) + integer(3, 3) + integer(4, 6003))
+            self.assertEqual(self.reply(client, 11827), {1: mission_id, 2: 0, 3: COMPLETED})
+            client.send(12895, integer(1, mission_id))
+            self.assertEqual(self.reply(client, 12550), {1: mission_id, 2: 1})
+
+        saved = []
+        with self.serve(flat_scene(), quest=previous, starting_stats=fixture.LAB_STARTING_STATS) as (web, game):
+            for index, heir in enumerate((LEFT, RIGHT)):
+                with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                    self.take(client, 10003)
+                    role = self.create(client, f"LegacyChoice{index}")
+                    self.assignment(client, role, CITY)
+                    client.send(11257, integer(1, PRIOR))
+                    self.assert_mission_entry(self.reply(client, 10482)[1], PRIOR, ACCEPTED)
+                    client.send(12895, integer(1, PRIOR))
+                    self.assertEqual(self.reply(client, 12550), {1: PRIOR, 2: 1})
+                    self.move(client, RECIPIENT)
+                    client.send(11257, integer(1, heir))
+                    self.assert_mission_entry(self.reply(client, 10482)[1], heir, ACCEPTED)
+                    if heir == RIGHT:
+                        finish_dialogue(client, heir)
+                    saved.append((role, heir, self.state(game, role)))
+
+        with self.serve(flat_scene(), quest=quests, starting_stats=fixture.LAB_STARTING_STATS) as (web, game):
+            for role, heir, before in saved:
+                with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role))
+                    self.reply(client, 12354)
+                    self.assignment(client, role, CITY)
+                    self.assertEqual(self.state(game, role), before)
+                    client.send(11257, integer(1, CHOICE))
+                    self.assertEqual(self.reply(client, 10482), {2: 0})
+                    for option in (0, 1):
+                        self.choose(client, option)
+                        self.barrier(client)
+                    self.assertEqual(self.state(game, role), before)
+                    if heir == LEFT:
+                        finish_dialogue(client, heir)
+                    client.send(12895, integer(1, heir))
+                    self.assertEqual(self.reply(client, 12550), {1: heir, 2: 0})
+                    balance = before[2] + (2 if heir == LEFT else 0)
+                    stages = [None, TURNED_IN, None] if heir == LEFT else [None, None, TURNED_IN]
+                    self.assertEqual(self.state(game, role), (stages, None, balance))
+                    with game.world.transaction() as database:
+                        self.assertIsNone(mission_store.selected_choice_outcome(database, role, CHOICE))
+
     def test_choice_and_rewards_are_atomic_and_immutable_across_restart(self):
         """Take different branches on distinct characters, retry and reconnect."""
         roles = []

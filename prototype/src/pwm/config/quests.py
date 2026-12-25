@@ -293,6 +293,8 @@ class RefinementTarget(Model):
 
     item_ids: Annotated[DistinctIds, Field(min_length=1)]
     level: Id
+    require_inputs: bool = False
+    grant_mission_id: MissionId | None = None
 
 
 class RefineGear(Model):

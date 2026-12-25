@@ -18,7 +18,7 @@ from pwm.db.missions import mission_stage as mission_stage
 from pwm.db.missions import mission_timers as mission_timers
 from pwm.db.roles import mission_access_role
 from pwm.game.global_equipment import EQUIPMENT_PACK
-from pwm.game.global_inventory import BACKPACK, positive_item_integer
+from pwm.game.global_inventory import BACKPACK, load_bag, positive_item_integer
 from pwm.game.global_shop import MAX_BALANCE
 from pwm.game.global_world_time import next_world_reset
 from pwm.protocol.catalog import command_type
@@ -608,6 +608,7 @@ class MissionRefineGear:
     item_ids: tuple[int, ...]
     level: int
     grant_mission_id: int | None = None
+    require_inputs: bool = False
 
 
 @dataclass(frozen=True)
@@ -964,6 +965,43 @@ class MissionProfile:
         if not mission_store.complete_refinement(database, role_id, self.mission_id, guid, level):
             raise IntegrityError("Could not complete the refinement objective")
         return True
+
+    def refinement_ready(self, database, role, bag):
+        """Check that the character can perform the required new refinement.
+
+        Args:
+            database: Open game database connection.
+            role: Stored character that wants to accept the mission.
+            bag: Configured items and refinement ladder.
+
+        Returns:
+            Whether the mission can be accepted with the current character and supplies.
+        """
+        target = self.refine_gear
+        if target is None or not target.require_inputs:
+            return True
+        role_id = role["id"]
+        grant_id = target.grant_mission_id
+        issued = mission_store.issued_item(database, role_id, grant_id) if grant_id is not None else None
+        if grant_id is not None and issued is None:
+            return False
+        rule = bag.refinement
+        material = sum(
+            stack.quantity for stack in load_bag(database, role_id).values() if stack.item_id == rule.material_id
+        )
+        ladder = (rule, *rule.ladder)[: target.level]
+        for item_id in target.item_ids:
+            ranks = refinement_store.refinement_levels(database, role_id, item_id, include_unranked=True)
+            for guid, level in ranks.items():
+                remaining = ladder[level or 0 :]
+                if (
+                    remaining
+                    and (issued is None or guid == issued)
+                    and role["level"] >= max(step.min_level for step in remaining)
+                    and material >= sum(step.material_quantity for step in remaining)
+                ):
+                    return True
+        return False
 
     def credit_defeat(self, database, role_id):
         """Apply progress for one qualifying defeat up to the configured objective.
@@ -1341,6 +1379,18 @@ def parse_missions(profile):
     for mission in missions.values():
         if mission.access is not None and (mission.start_professions or mission.choice_prerequisite is not None):
             raise ValueError("Mission access is not supported on starting or automatic choice missions")
+        if target := mission.refine_gear:
+            if target.require_inputs and mission.start_professions:
+                raise ValueError("A starting mission cannot require existing refinement supplies")
+            if target.grant_mission_id is not None:
+                source = missions.get(target.grant_mission_id)
+                if (
+                    source is None
+                    or order[source.mission_id] >= order[mission.mission_id]
+                    or not source.profession_items
+                    or not set(source.profession_items.values()) <= set(target.item_ids)
+                ):
+                    raise ValueError("A refinement objective requires its earlier compatible equipment grant")
         if gate := mission.refinement_prerequisite:
             step_id = gate.client_mission_id
             lesson = missions[mission.prerequisites[0]]
@@ -1351,6 +1401,7 @@ def parse_missions(profile):
                 or grant is None
                 or not grant.profession_items
                 or lesson.refine_gear is None
+                or lesson.refine_gear.grant_mission_id not in (None, gate.grant_mission_id)
                 or lesson.prerequisites != (grant.mission_id,)
                 or lesson.auto_accept_next is not None
                 or lesson.scene_class != mission.scene_class
@@ -2339,7 +2390,7 @@ def parse_mission(profile, previous_mission_id):
         values = action["refine_gear"]
         if (
             not isinstance(values, dict)
-            or values.keys() != {"item_ids", "level"}
+            or values.keys() - {"require_inputs", "grant_mission_id"} != {"item_ids", "level"}
             or not isinstance(values["item_ids"], list)
             or not values["item_ids"]
             or not all(map(positive_item_integer, values["item_ids"]))
@@ -2347,7 +2398,15 @@ def parse_mission(profile, previous_mission_id):
             or not positive_item_integer(values["level"])
         ):
             raise ValueError("A refinement objective requires distinct item IDs and a positive rank")
-        refine_gear = MissionRefineGear(tuple(values["item_ids"]), values["level"])
+        grant_id = values.get("grant_mission_id")
+        require_inputs = values.get("require_inputs", False)
+        if (
+            type(require_inputs) is not bool
+            or grant_id is not None
+            and (type(grant_id) is not int or not 1 <= grant_id <= MAX_MISSION_ID)
+        ):
+            raise ValueError("Invalid refinement objective supply requirements")
+        refine_gear = MissionRefineGear(tuple(values["item_ids"]), values["level"], grant_id, require_inputs)
     elif action.keys() == {"reach_level"}:
         reach_level = action["reach_level"]
         if not positive_item_integer(reach_level):

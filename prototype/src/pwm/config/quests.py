@@ -6,6 +6,7 @@ from pydantic import AfterValidator, ConfigDict, Field, model_validator
 
 from pwm.config.base import Model
 from pwm.config.mission_access import MissionAccess
+from pwm.config.mission_trade_cycle import TradePrerequisite
 from pwm.config.profile_fields import (
     Amount,
     Area,
@@ -454,6 +455,7 @@ class Quest(Model):
     silver: Balance | None = None
     prerequisite_id: MissionId | NullMarker | None = None
     prerequisite_any_of: list[MissionId] | None = None
+    trade_prerequisite: TradePrerequisite | None = None
     access: dict[str, int | list[int]] | None = None
     excluded_missions: DistinctMissionIds | None = None
     auto_accept_next: MissionId | NullMarker | None = None

@@ -16005,6 +16005,16 @@ class GlobalGameServer(ThreadingTCPServer):
                     self.trade_office = TradeOffice(self, mission_trade, startup_database=database)
                     if any(mission_id > MAX_MISSION_ID for mission_id in self.trade_office.steps):
                         raise ValueError("A trade mission ID must fit the native quest commands")
+                for quest in self.missions.values():
+                    if (gate := quest.trade_prerequisite) is None:
+                        continue
+                    step = self.trade_office.steps.get(gate.mission_id) if self.trade_office is not None else None
+                    if (
+                        step is None
+                        or step.next_mission_id is not None
+                        or gate.family_id != mission_trade.statistics_id
+                    ):
+                        raise ValueError(f"Mission {quest.mission_id} requires an enabled trade terminal step")
                 storage.initialize_game(self, database)
         except BaseException:
             self.server_close()

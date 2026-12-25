@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 
 from pwm.config.mission_trade_cycle import TradeCycle, entry_offer
-from pwm.db import mission_periods
+from pwm.db import mission_periods, missions
 from pwm.db.roles import owned_role
 from pwm.db.wallet import save_wallet_balance, wallet_balance
 from pwm.game.global_inventory import Stack, add_items, consume_item_stack, load_bag
@@ -38,7 +38,8 @@ class TradeOffice:
             startup_database: Existing write transaction during ordinary startup.
 
         Raises:
-            ValueError: A contact, inventory entry or reward channel is unusable.
+            ValueError: A contact, item or payout is unusable, or the save still
+                contains a payable ordinary mission in this family.
         """
         if type(cycle) is not TradeCycle or game.bag is None or SILVER_COIN not in game.wallet_defaults:
             raise ValueError("An exchange cycle requires an explicit schedule, backpack and silver wallet")
@@ -75,6 +76,10 @@ class TradeOffice:
             self.merchants[key] = actors[0].server_id
         startup = game.world.transaction(write=True) if startup_database is None else nullcontext(startup_database)
         with startup as database:
+            if (unfinished := missions.first_unfinished_mission(database, tuple(self.steps))) is not None:
+                raise ValueError(
+                    f"Finish unfinished ordinary mission {unfinished} on the previous profile before switching"
+                )
             mission_periods.initialize(database)
 
     def _calendar_time(self):

@@ -326,6 +326,7 @@ def complete_refinement(client, state, mission, web, game, walk_area):
             for item_id in rule.eligible_item_ids
             for guid, rank in refinement_levels(database, role, item_id).items()
         }
+        issued = mission_store.issued_item(database, role, goal.grant_mission_id) if goal.grant_mission_id else None
         assert mission_store.mission_stage(database, role, mission.mission_id) == mission_store.ACCEPTED, state
     target = next(
         (
@@ -338,6 +339,7 @@ def complete_refinement(client, state, mission, web, game, walk_area):
             and stack.bound
             and stack.quantity == 1
             and ranks.get(stack.guid, 0) == goal.level - 1
+            and (goal.grant_mission_id is None or stack.guid == issued)
         ),
         None,
     )
@@ -348,7 +350,12 @@ def complete_refinement(client, state, mission, web, game, walk_area):
     assert material is not None, (state, mission.mission_id, "missing earned refinement material", rule.material_id)
     material_slot, stone = material
     scene = game.scenes[mission.scene_class]
-    trainer = mission.npc.data_id if mission.npc and mission.npc == mission.turn_in_npc else rule.npc_data_id
+    mentors = {
+        quest.npc.data_id
+        for quest in game.refinement_missions
+        if quest.scene_class == scene.class_id and quest.npc and quest.npc == quest.turn_in_npc
+    }
+    trainer = mission.npc.data_id if mission.npc and mission.npc.data_id in mentors else rule.npc_data_id
     refiners = [npc for npc in scene.npcs if npc.data_id == trainer]
     assert refiners, (state, mission.mission_id, "missing refiner", scene.class_id, trainer)
     npc = min(refiners, key=lambda actor: math.dist(saved, actor.position))
@@ -1284,9 +1291,14 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             if mission.npc is not None:
                 saved = walk_area(client, state, scene, saved, mission.npc.area)
             before, balance = game.role(account, role), holdings(role, mission)
+            automatically_accepted = False
             if mission.prerequisites:
                 with web.transaction() as database:
                     assert mission.prerequisite_met(database, role), (state, mission.mission_id)
+                    automatically_accepted = (
+                        any(missions[parent].auto_accept_next == mission.mission_id for parent in mission.prerequisites)
+                        and mission_store.mission_stage(database, role, mission.mission_id) is not None
+                    )
                     if mission.area_prerequisite is not None:
                         assert mission.area_met(database, role), state
                         assert (
@@ -1301,7 +1313,9 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
                         ), state
             else:
                 assert state[4] is None and mission.mission_id in independent
-            if mission.npc is None and mission.client_accept is None and not mission.accept_in_arrival:
+            if automatically_accepted or (
+                mission.npc is None and mission.client_accept is None and not mission.accept_in_arrival
+            ):
                 assert mission.prerequisites and all(
                     missions[parent].auto_accept_next == mission.mission_id or mission.choice_prerequisite == parent
                     for parent in mission.prerequisites

@@ -391,6 +391,85 @@ def append_scene_actors(doc, actors):
         raise ValueError(f"No inline world profile for combat scenes {sorted(actors)}")
 
 
+def attach_refinement_followups(policy, rows, prior, scenes, bag):
+    """Issue fresh refinement supplies before the new starter lesson opens.
+
+    Args:
+        policy: Authored material, weapons and links to the starter cultivation trials.
+        rows: Newly generated quest rows, including the cultivation trials.
+        prior: Existing missions indexed by ID.
+        scenes: Mounted scenes indexed by class ID.
+        bag: Mounted inventory and refinement settings.
+
+    Raises:
+        ValueError: A quest, trainer, material, weapon or map route is incompatible.
+    """
+    rule = bag.refinement
+    material = policy["material_id"]
+    weapons = policy["weapons"]
+    if (
+        rule is None
+        or rule.material_id != material
+        or policy["min_level"] != rule.min_level
+        or any(
+            key not in rule.eligible_item_ids or not bag.items[key].bound or bag.items[key].max_stack != 1
+            for key in weapons.values()
+        )
+    ):
+        raise ValueError("The starter refinement supplies must use the mounted first-rank material and equipment")
+    authored = {row["mission_id"]: row for row in rows}
+    for spec in policy["quests"]:
+        key, grant, mentor = spec["id"], authored.get(spec["grant"]), prior.get(spec["lesson"])
+        if (
+            key in prior
+            or key in authored
+            or grant is None
+            or grant.get("auto_accept_next") is not None
+            or grant.get("items")
+            or grant.get("profession_items")
+            or mentor is None
+            or mentor.refine_gear is None
+            or mentor.npc is None
+            or mentor.npc != mentor.turn_in_npc
+            or mentor.scene_class != grant["scene_class"]
+            or grant["npc"]["data_id"] != spec["report_npc"]
+        ):
+            raise ValueError(f"Refinement follow-up {key} requires a new quest and matching public mentor")
+        scene = scenes[grant["scene_class"]]
+        professions = grant["action"]["copy_scene"]["professions"]
+        awards = {str(profession): weapons[str(profession)] for profession in professions}
+        trainer = next(npc for npc in scene.npcs if npc.data_id == mentor.npc.data_id and npc.force == 1)
+        recipient = next(npc for npc in scene.npcs if npc.data_id == spec["report_npc"] and npc.force == 1)
+        with cache_route_searches():
+            path = contact_point(scene, recipient.position, trainer, mentor.npc.area.radius)
+            contact_point(scene, path, recipient, grant["npc"]["radius"])
+        grant.update(
+            auto_accept_next=key,
+            items=[{"item_id": material, "quantity": rule.material_quantity}],
+            profession_items=awards,
+        )
+        follow_up = {
+            "mission_id": key,
+            "scene_class": scene.class_id,
+            "prerequisite_id": grant["mission_id"],
+            "npc": {"data_id": trainer.data_id, "position": list(trainer.position), "radius": mentor.npc.area.radius},
+            "turn_in_npc": grant["turn_in_npc"],
+            "can_abandon": False,
+            "action": {
+                "refine_gear": {
+                    "item_ids": list(awards.values()),
+                    "level": 1,
+                    "require_inputs": True,
+                    "grant_mission_id": grant["mission_id"],
+                }
+            },
+            "experience": policy["experience"],
+            "silver": policy["silver"],
+        }
+        authored[key] = follow_up
+        rows.append(follow_up)
+
+
 @contextmanager
 def staged_toml(path, content):
     """Stage a temporary TOML beside its input and remove any unused copy on exit."""
@@ -404,7 +483,7 @@ def staged_toml(path, content):
 
 
 @cache_catalog_reads()
-def attach_defeats(config, policy, output, combat_output, trials=None, *, clears=None):
+def attach_defeats(config, policy, output, combat_output, trials=None, *, clears=None, refinements=None):
     """Create a validated map and combat pair without modifying either base profile."""
     owner = config[0]
     combat_owner = ConfigFiles.load(config).owners[COMBAT_OWNER]
@@ -424,6 +503,8 @@ def attach_defeats(config, policy, output, combat_output, trials=None, *, clears
     else:
         rows, actors, targets = build_clear_trials(clears, scenes, base)
         bindings = []
+    if refinements is not None:
+        attach_refinement_followups(refinements, rows, base, scenes, options["bag"])
     if trials is not None:
         trial_rows, trial_actors, trial_targets = build_trials(trials, scenes, base)
         if actors.keys() & trial_actors.keys():
@@ -476,6 +557,7 @@ def main():
     packs.add_argument("--pack", type=Path)
     packs.add_argument("--clears", type=Path)
     parser.add_argument("--trials", type=Path)
+    parser.add_argument("--refinements", type=Path, help="Starter refinement rules to add to a new cultivation pack")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--combat-output", type=Path, required=True)
     parser.add_argument("--bindings", type=Path)
@@ -486,6 +568,10 @@ def main():
     inputs = {*config, (args.pack or args.clears).resolve()}
     if args.trials is not None:
         inputs.add(args.trials.resolve())
+    if args.refinements is not None:
+        if args.clears is None:
+            parser.error("--refinements requires a cultivation pack passed with --clears")
+        inputs.add(args.refinements.resolve())
     if {output, combat_output} & inputs:
         parser.error("Output files must be distinct from the original profiles and packs")
     if path is not None and (path in {*inputs, output, combat_output} or path.exists()):
@@ -497,8 +583,9 @@ def main():
     with (args.pack or args.clears).open("rb") as stream:
         policy = tomllib.load(stream)
     trials = tomllib.loads(args.trials.read_text(encoding="utf-8")) if args.trials else None
+    refinements = tomllib.loads(args.refinements.read_text(encoding="utf-8")) if args.refinements else None
     report, bindings = attach_defeats(
-        config, policy, output, combat_output, trials, clears=policy if args.clears else None
+        config, policy, output, combat_output, trials, clears=policy if args.clears else None, refinements=refinements
     )
     if path is not None:
         with path.open("x", encoding="utf-8") as stream:

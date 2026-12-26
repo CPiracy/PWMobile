@@ -159,6 +159,7 @@ REPLIES = {
     12485: (11665, lambda m: list(m.f5) == list(range(1, 7)) and list(m.f25) == [0] * 6),
     12493: (10621, lambda m: list(m.f2) == [871003] and list(m.f3) == [871004]),
     12497: (10954, lambda m: m.f1 == 242),
+    12498: (10391, lambda m: m.f1 == 6 and m.f2 > 0),
     12503: (12432, lambda m: m.f5 == 73),
     12537: (10937, lambda m: (m.f2, m.f3) == (2, 900901)),
     12547: (10339, lambda m: m.HasField("f1") and (m.f1, m.f2, m.f3, m.f4, m.f5, m.f6) == (0, 0, 8, 25, 0, 0)),

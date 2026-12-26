@@ -68,6 +68,7 @@ class Career:
     client: object
     clock: Clock
     role_id: int = ROLE_ID
+    account: str = ACCOUNT
 
     def request(self, opcode, *values):
         """Send the regular protocol command and drain its synchronous replies."""
@@ -76,7 +77,7 @@ class Career:
 
     def role(self):
         """Read the baseline role's latest authoritative state."""
-        return self.game.role(ACCOUNT, self.role_id)
+        return self.game.role(self.account, self.role_id)
 
     def scene(self):
         """Get the active public or personal map of the saved role."""
@@ -278,12 +279,12 @@ class Career:
 
 
 @contextmanager
-def selected(game, clock, role_id=ROLE_ID):
-    """Log into a mounted character through the ordinary selection screen."""
-    with CASE.connect(game, CASE.ticket(game.world, ACCOUNTS[ACCOUNT])[1]) as client:
+def selected(game, clock, role_id=ROLE_ID, *, account=ACCOUNT, ticket=fixture.TEST_KEY):
+    """Log into the copied career by its ordinary account and role selection."""
+    with CASE.connect(game, CASE.ticket(game.world, ticket)[1]) as client:
         client.socket.setsockopt(IPPROTO_TCP, TCP_NODELAY, 1)
         CASE.take(client, LOGIN_RESULT)
-        career = Career(game, client, clock, role_id)
+        career = Career(game, client, clock, role_id, account)
         career.acknowledge(career.request(11271, (1, role_id)), career.scene().class_id)
         yield career
 

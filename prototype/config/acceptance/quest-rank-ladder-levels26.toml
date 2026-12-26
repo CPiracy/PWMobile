@@ -1,0 +1,36 @@
+previous_rank = 2
+previous_report = 2245
+client_bridge = 2275
+attuned_approach = 2058
+
+[[steps]]
+rank_id = 3
+minimum_level = 29
+cultivation = 31
+trial_id = 1970
+report_id = 2246
+legacy_parent = 2111
+
+[[steps]]
+rank_id = 4
+minimum_level = 39
+cultivation = 41
+trial_id = 1971
+report_id = 2247
+legacy_parent = 1970
+
+[[steps]]
+rank_id = 5
+minimum_level = 49
+cultivation = 51
+trial_id = 1972
+report_id = 2248
+legacy_parent = 1971
+
+[[steps]]
+rank_id = 6
+minimum_level = 59
+cultivation = 61
+trial_id = 1973
+report_id = 2249
+legacy_parent = 1972

@@ -77,6 +77,7 @@ from pwm.game import (
     global_experience,
     global_fate_charms,
     global_fate_presets,
+    global_fireworks,
     global_guild_commissions,
     global_guild_signup,
     global_guild_supplies,
@@ -5601,6 +5602,8 @@ class GameHandler(BaseRequestHandler):
             MISSION_ACCEPT,
             MISSION_COMMIT,
             MISSION_OPERATE_NPC,
+            global_fireworks.LAUNCH,
+            global_fireworks.WATCH,
             MISSION_ABANDON,
             MISSION_SPECIAL_OPERATE,
             MISSION_STATE_REQUEST,
@@ -5992,6 +5995,8 @@ class GameHandler(BaseRequestHandler):
                 diagnose_request(self.server, message, "mission_not_found")
         elif message == MISSION_OPERATE_NPC:
             self.talk_to_mission_npc(payload, decoded)
+        elif message in (global_fireworks.LAUNCH, global_fireworks.WATCH) and self.scene_acknowledged:
+            global_fireworks.perform(self, message, payload, decoded)
         elif message == MISSION_ABANDON and self.server.missions:
             self.abandon_mission(payload)
         elif message == MISSION_SPECIAL_OPERATE and self.scene_acknowledged:
@@ -17117,6 +17122,7 @@ class GlobalGameServer(ThreadingTCPServer):
         }:
             raise ValueError("A public cultivation trial requires its own empowered combat target")
         local_mentor.validate(self.mentor, self.missions, self.scenes)
+        self.fireworks = global_fireworks.load_sites(self.scenes, self.missions)
         self.mentor_result_quests = {
             quest.mentor_result.kind: quest for quest in self.missions.values() if quest.mentor_result is not None
         }

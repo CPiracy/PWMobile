@@ -244,6 +244,21 @@ class GuildCircleAction(Model):
     guild_circle: GuildCircle
 
 
+class Fireworks(Model):
+    """Bind one festival command to a local actor and permitted effect IDs."""
+
+    kind: Literal["launch", "watch"]
+    npc_data_id: Id
+    radius: Distance
+    effects: Annotated[DistinctIds, Field(min_length=1)]
+
+
+class FireworksAction(Model):
+    """Require an actual fireworks operation rather than a nearby dialogue."""
+
+    fireworks: Fireworks
+
+
 class MentorResult(Model):
     """Count individual outcomes of one authorized game activity."""
 
@@ -740,6 +755,7 @@ class Quest(Model):
         | GuildCircleAction
         | LifeSkillRankAction
         | MentorResultAction
+        | FireworksAction
         | Loot
         | DefeatGroups
         | Capture

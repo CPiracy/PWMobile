@@ -14,6 +14,7 @@ from pwm.config.quests import (
     CommissionEncounter,
     DefeatGroup,
     DefeatGroups,
+    Fireworks,
     GuildCircle,
     ItemOperationTarget,
     LifeSkillRank,
@@ -812,6 +813,7 @@ class MissionProfile:
     guild_circle: GuildCircle | None = None
     life_skill_rank: LifeSkillRank | None = None
     mentor_result: MentorResult | None = None
+    fireworks: Fireworks | None = None
     trail: Trail | None = None
     area_in_arrival: bool = False
 
@@ -2884,6 +2886,7 @@ def parse_mission(profile, previous_mission_id):
     guild_commission = None
     guild_circle = None
     mentor_result = None
+    fireworks = None
     complete_on_accept = False
     countdown_seconds = None
     wait_for_world_reset = False
@@ -3011,6 +3014,10 @@ def parse_mission(profile, previous_mission_id):
         ):
             raise ValueError("A grouped defeat requires distinct targets and ordinary local acceptance and delivery")
         defeat_groups = tuple(groups)
+    elif action.keys() == {"fireworks"}:
+        fireworks = Fireworks.model_validate(action["fireworks"])
+        if not repeat_daily or prerequisites:
+            raise ValueError("A fireworks assignment requires an independent daily offer")
     elif action.keys() == {"mentor_result"}:
         mentor_result = MentorResult.model_validate(action["mentor_result"])
         if not repeat_daily or prerequisites:
@@ -3817,6 +3824,7 @@ def parse_mission(profile, previous_mission_id):
             loot is not None
             or guild_commission is not None
             or mentor_result is not None
+            or fireworks is not None
             or requires_interaction
             or copy_scene is not None
             and copy_scene.defeat_targets
@@ -3913,4 +3921,5 @@ def parse_mission(profile, previous_mission_id):
         guild_circle=guild_circle,
         life_skill_rank=life_skill_rank,
         mentor_result=mentor_result,
+        fireworks=fireworks,
     )

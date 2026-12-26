@@ -300,9 +300,9 @@ def finish_socket_lesson(career):
     career.commit(1964, False)
     loadout = career.game.training_socket.loadouts[str(career.role()["profession"])]
     with career.game.world.transaction() as connection:
-        bag = load_bag(connection, ROLE_ID).values()
+        bag = load_bag(connection, career.role_id).values()
         stone = next(item for item in bag if item.item_id == loadout.gem_id)
-        weapon = load_equipment(connection, ROLE_ID).get(0)
+        weapon = load_equipment(connection, career.role_id).get(0)
         spare = (
             next(item for item in bag if item.item_id == loadout.item_id)
             if weapon is None or weapon.item_id != loadout.item_id
@@ -312,7 +312,7 @@ def finish_socket_lesson(career):
         assert fields(career.request(11816, (1, spare.guid)), 10408)
     assert fields(career.request(10163, (1, 1), (2, 0), (3, stone.guid)), 11732) == [{1: 1}]
     with career.game.world.transaction() as connection:
-        assert gem_sockets.role_gem(connection, ROLE_ID) == loadout.gem_id
+        assert gem_sockets.role_gem(connection, career.role_id) == loadout.gem_id
     career.finish(1964)
     report = career.game.missions[1953]
     career.walk(report.npc.area)
@@ -325,7 +325,7 @@ def finish_attuned(career, with_survey):
     for key in (2000, 2346, 2347, 2001, 2002, 2273, 2274, 473, 479, 2055):
         career.finish(key)
     assert career.role()["level"] == 9
-    assert career.game.earned_cultivation_level(ROLE_ID) == 11
+    assert career.game.earned_cultivation_level(career.role_id) == 11
     higher = next(
         key
         for (scene_id, key), target in career.game.combat_targets.items()
@@ -344,7 +344,7 @@ def finish_attuned(career, with_survey):
     career.accept(2059, False)
     for key in (2058, 2059, 2245):
         career.finish(key)
-    assert career.game.earned_cultivation_level(ROLE_ID) == 21
+    assert career.game.earned_cultivation_level(career.role_id) == 21
     if with_survey:
         career.finish(1953)
         career.walk(career.game.missions[480].npc.area)

@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 from attach_quest_attuned_vein import VeinRoute, followups
+
 from pwm.game.global_game import Scene, SceneNpc
 from pwm.game.global_missions import MissionArea
 from pwm.game.navigation import PoleGrid

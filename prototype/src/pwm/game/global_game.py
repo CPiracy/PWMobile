@@ -11469,6 +11469,8 @@ class GameHandler(BaseRequestHandler):
         elif quest.pay_silver is not None:
             self.publish_completed_mission(quest.mission_id)
         self.publish_mission_turn_in(quest, result)
+        if quest.guild_commission is not None and global_mentor_results.GUILD_COMMISSION in self.server.mentor_result_quests:
+            self.sync_missions(send_list=True)
 
     def publish_mission_turn_in(self, quest, result):
         """Publish the rewards and follow-up for a committed mission turn-in.
@@ -22591,6 +22593,8 @@ class GlobalGameServer(ThreadingTCPServer):
                         if stack.guid in fate_before and fate_before[stack.guid] != fate_after.get(stack.guid)
                     }
                 )
+            if quest.guild_commission is not None:
+                self.guild_commissions.record_payout(database, role_id, quest)
             return role, slots, balances, follow_up, role["level"] != previous_level, title_acquired_at, grant
 
     def mission_copy_acceptance_met(self, database, role, quest):

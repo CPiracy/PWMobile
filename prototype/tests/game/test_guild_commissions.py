@@ -317,3 +317,89 @@ def test_guild_clear_does_not_inherit_another_roster_or_clear_after_reconnect(tm
             ]
             assert paid_completions(db, second, (key,)) == []
             assert [wallet_balance(db, role, SILVER_COIN, 0) for role in role_ids] == [17, 0]
+
+
+def test_paid_commission_credits_only_the_guild_enrolled_apprentice(tmp_path):
+    """Require a paid commission and retain its original guild enrollment identity."""
+    from pwm.config.models import Settings
+    from pwm.game import local_mentor
+
+    case = fixture.GlobalGameTest()
+    case.database = tmp_path / "mentor-guild.sqlite3"
+    source, extras, quest, combat = commission_profiles("fight")
+    order, lesson = quest["mission_id"], 5261
+    mentor_task = {
+        "mission_id": lesson,
+        "prerequisite_id": None,
+        "scene_class": PUBLIC,
+        "npc": {"data_id": source.npcs[0].data_id, "position": list(START), "radius": 0.25},
+        "repeat_daily": True,
+        "silver": 11,
+        "action": {"mentor_result": {"kind": "guild_commission", "count": 1}},
+    }
+    settings = Settings.model_validate({"game": {"mentor": {"mentor_min_level": 1, "missions": [lesson]}}})
+    tick = 1_000_000_000
+    day = 200000
+    with (
+        case.serve(
+            source,
+            extra_scenes=extras,
+            quest=[quest, mentor_task],
+            combat=combat,
+            starting_stats=fixture.LAB_STARTING_STATS,
+            game_factory=partial(GlobalGameServer, scene_players=True),
+            settings=settings,
+        ) as (web, game),
+        patch("pwm.game.global_game.time_ns", side_effect=lambda: tick),
+        case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client,
+    ):
+        web.clock = lambda: day
+        case.take(client, LOGIN_RESULT)
+        student = case.create(client, "GuildLearner")
+        case.read_scene(client, student)
+        send(case, client, ENTER_SCENE_OK, ((1, 1),))
+        mentor = game.create_role("second", "GuildTeacher", {2: 0, 3: 1}, [])["id"]
+        with web.transaction(write=True) as db:
+            guild.enroll_leader(db, "Lesson Guild", student, "guild-lesson", day)
+            offered = local_mentor.apply(
+                db,
+                game,
+                game.mentor,
+                "second",
+                mentor,
+                {"action": "invite", "apprentice_id": student, "request_key": "learning"},
+            )
+            pair = offered["relationships"][0]["id"]
+            local_mentor.apply(db, game, game.mentor, "local", student, {"action": "consent", "relationship_id": pair})
+            offered = local_mentor.apply(
+                db,
+                game,
+                game.mentor,
+                "second",
+                mentor,
+                {"action": "offer", "relationship_id": pair, "mission_id": lesson, "request_key": "assignment"},
+            )
+            offer = offered["offers"][0]["id"]
+            local_mentor.apply(db, game, game.mentor, "local", student, {"action": "enroll", "offer_id": offer})
+        enter(case, client, ENTER_BASE, BASE)
+        assert fields(send(case, client, MISSION_ACCEPT, ((1, order),)), MISSION_ACCEPT_RESULT)[0][2] == 1
+        enter(case, client, LEAVE_BASE, PUBLIC)
+        enter(case, client, MISSION_SPECIAL_OPERATE, COPY, order)
+        for target in TARGETS[0]:
+            tick += 2_000_000_000
+            send(case, client, USE_SKILL, ((1, SKILL), (2, target)))
+        with web.transaction() as db:
+            assert missions.mission_stage(db, student, order) == missions.COMPLETED
+            assert missions.active_objective_count(db, student, lesson) == 0
+        enter(case, client, LEAVE_COPY_SCENE, PUBLIC)
+        enter(case, client, ENTER_BASE, BASE)
+        assert fields(send(case, client, MISSION_COMMIT, ((1, order),)), MISSION_COMMIT_RESULT) == [{1: order, 2: 1}]
+        assert fields(send(case, client, MISSION_COMMIT, ((1, order),)), MISSION_COMMIT_RESULT) == [{1: order, 2: 0}]
+        with web.transaction() as db:
+            assert missions.mission_stage(db, student, lesson) == missions.COMPLETED
+            assert missions.mission_stage(db, mentor, lesson) is None
+            assert (lesson, missions.COMPLETED, 1) in [tuple(row) for row in missions.snapshot(db, student)]
+        enter(case, client, LEAVE_BASE, PUBLIC)
+        assert fields(send(case, client, MISSION_COMMIT, ((1, lesson),)), MISSION_COMMIT_RESULT) == [{1: lesson, 2: 1}]
+        with web.transaction() as db:
+            assert wallet_balance(db, student, SILVER_COIN, 0) == 28

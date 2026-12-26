@@ -8,6 +8,7 @@ from pwm.db import party as parties
 from pwm.db.errors import IntegrityError
 from pwm.db.roles import owned_role
 from pwm.db.visits import return_point
+from pwm.game import global_mentor_results
 from pwm.game.global_combat import load_shared_spawns
 from pwm.game.global_missions import (
     MISSION_PARAM,
@@ -241,6 +242,19 @@ class CommissionBoard:
             quest.mission_id,
             world_day(self.server.world.clock()),
             guild.membership(database, role_id),
+        )
+
+    def record_payout(self, database, role_id, quest):
+        """Store the room result when the owner actually receives the payout.
+
+        Args:
+            database: Transaction settling the verified ordinary quest.
+            role_id: Character receiving the reward.
+            quest: Active commission being paid.
+        """
+        entry = store.assignment(database, role_id, quest.mission_id)
+        global_mentor_results.record(
+            self.server, database, role_id, global_mentor_results.GUILD_COMMISSION, entry["room_id"]
         )
 
     def cancel(self, database, account_id, role_id, quest, entry):

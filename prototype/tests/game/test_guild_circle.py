@@ -6,9 +6,11 @@ from unittest.mock import patch
 
 import test_global_game as fixture
 from test_guild_commissions import BASE, COPY, ENTER_BASE, LEAVE_BASE, commission_profiles, enter, send
+from test_lucky_star_skill import BAG, CRAFT
 from test_personal_copy_trials import PUBLIC, SKILL, TARGETS, fields
 
 from pwm.db import guild, missions
+from pwm.db.craft import contribution_balance
 from pwm.db.wallet import wallet_balance
 from pwm.game.global_combat import USE_SKILL
 from pwm.game.global_game import ENTER_SCENE_OK, LEAVE_COPY_SCENE, GlobalGameServer
@@ -32,6 +34,8 @@ def test_guild_circle_requires_the_whole_day_roster_after_the_checked_guide(tmp_
     case = fixture.GlobalGameTest()
     case.database = tmp_path / "guild-circle.sqlite3"
     source, (base, room), first, combat = commission_profiles("fight")
+    first["action"]["guild_commission"]["contribution"] = 4
+    craft = CRAFT | {"rank_up": CRAFT["rank_up"] | {"starting_contribution": 0}}
     original_combat = combat["targets"]
     actor_rows = {npc.server_id: npc for npc in room.npcs}
     quests = []
@@ -79,6 +83,8 @@ def test_guild_circle_requires_the_whole_day_roster_after_the_checked_guide(tmp_
             extra_scenes=(base, room),
             quest=[*quests, circle],
             combat=combat,
+            bag=BAG,
+            craft=craft,
             starting_stats=fixture.LAB_STARTING_STATS,
             game_factory=partial(GlobalGameServer, scene_players=True),
         ) as (web, game),
@@ -117,3 +123,4 @@ def test_guild_circle_requires_the_whole_day_roster_after_the_checked_guide(tmp_
         with web.transaction() as db:
             assert missions.mission_stage(db, role, CIRCLE) == missions.TURNED_IN
             assert wallet_balance(db, role, SILVER_COIN, 0) == 3 * first["silver"] + 5
+            assert contribution_balance(db, role, 0) == 12

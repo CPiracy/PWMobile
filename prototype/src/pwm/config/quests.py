@@ -197,6 +197,7 @@ class CommissionEncounter(Model):
     rescue_radius: Distance | None = None
     duration_seconds: Annotated[int, Field(gt=0, le=3600)] = 1800
     daily_quota: Annotated[int, Field(gt=0, le=31)] = 3
+    contribution: Count = 0
 
     @model_validator(mode="after")
     def validate_route(self):

@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from pwm.db import guild, mentor_results, missions
+from pwm.db import craft, guild, mentor_results, missions
 from pwm.db import guild_commissions as store
 from pwm.db import party as parties
 from pwm.db.errors import IntegrityError
@@ -79,6 +79,8 @@ class CommissionBoard:
             ValueError: An entrance, actor or checked position is incompatible.
         """
         rule = quest.guild_commission
+        if rule.contribution and self.server.starting_contribution is None:
+            raise ValueError(f"Commission {quest.mission_id} requires an available Contribution balance")
         source = self.server.scenes.get(rule.entry_scene)
         scene = self.server.scenes.get(rule.scene_class)
         entrance = parse_mission_npc(rule.entry_npc.model_dump(exclude_none=True), rule.entry_scene)
@@ -261,13 +263,22 @@ class CommissionBoard:
             database: Transaction settling the verified ordinary quest.
             role_id: Character receiving the reward.
             quest: Active commission being paid.
+
+        Returns:
+            Whether the configured Contribution and result were recorded.
         """
+        if amount := quest.guild_commission.contribution:
+            balance = craft.contribution_balance(database, role_id, self.server.starting_contribution)
+            if balance + amount >= 2**31:
+                return False
+            craft.save_craft_contribution(database, role_id, balance + amount)
         entry = store.assignment(database, role_id, quest.mission_id)
         global_mentor_results.record(
             self.server, database, role_id, global_mentor_results.GUILD_COMMISSION, entry["room_id"]
         )
         if self.circle is not None and quest.mission_id in self.pool:
             self._update_circle(database, role_id, quest.guild_commission.daily_quota)
+        return True
 
     def _update_circle(self, database, role_id, quota):
         """Close a day's circle only after the full ordinary quota is actually paid.

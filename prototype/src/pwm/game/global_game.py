@@ -11487,6 +11487,10 @@ class GameHandler(BaseRequestHandler):
         elif quest.pay_silver is not None:
             self.publish_completed_mission(quest.mission_id)
         self.publish_mission_turn_in(quest, result)
+        if quest.guild_commission is not None and quest.guild_commission.contribution:
+            with self.server.world.transaction() as database:
+                contribution = contribution_balance(database, self.role_id, self.server.starting_contribution)
+            self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id, GUILD_CONTRIBUTION_FIELD: contribution}))
         if (
             quest.guild_commission is not None and (
                 self.server.guild_commissions.circle is not None
@@ -22641,8 +22645,9 @@ class GlobalGameServer(ThreadingTCPServer):
                         if stack.guid in fate_before and fate_before[stack.guid] != fate_after.get(stack.guid)
                     }
                 )
-            if quest.guild_commission is not None:
-                self.guild_commissions.record_payout(database, role_id, quest)
+            if quest.guild_commission is not None and not self.guild_commissions.record_payout(database, role_id, quest):
+                database.rollback()
+                return None
             return role, slots, balances, follow_up, role["level"] != previous_level, title_acquired_at, grant
 
     def mission_copy_acceptance_met(self, database, role, quest):

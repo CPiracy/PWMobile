@@ -96,6 +96,7 @@ class Target(Model):
     server_id: Id
     hp: Id
     experience: Balance | None = None
+    experience_levels: Annotated[list[Id], Field(min_length=2, max_length=2)] | None = None
     requires_mission: Id | NullMarker | None = None
     requires_defeated: list[Id] | None = None
     practice_counter_damage: Count | None = None

@@ -18850,7 +18850,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     if track_drop and not hp:
                         owners[actor.server_id] = owner
                     if ledger is not None:
-                        pools[actor.server_id] = (target.experience, target.hp, actor.position, ledger)
+                        pools[actor.server_id] = (target, actor.position, ledger)
             defeated = [actor for actor, hp, _ in impacts if not hp]
             remaining_hp = role["hp"]
             buff = None
@@ -18865,7 +18865,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 role_store.save_stats(database, role_id, hp=role["hp"], mp=role["mp"])
             peer_awards = []
             amount = sum(
-                self.combat_targets[scene.class_id, actor.server_id].experience
+                self.combat_targets[scene.class_id, actor.server_id].experience_for(role["level"])
                 for actor in defeated
                 if actor.server_id not in pools
             )
@@ -19023,7 +19023,7 @@ class GlobalGameServer(ThreadingTCPServer):
         Args:
             database: Open combat transaction containing the target defeat.
             scene: Current instance containing the targets.
-            pools: Experience, health, position and contribution rows per target.
+            pools: Target reward settings, position and contribution rows per target.
 
         Returns:
             Total per role and the scene entries eligible for notifications.
@@ -19042,11 +19042,13 @@ class GlobalGameServer(ThreadingTCPServer):
             recipients[role_id] = (peer, player, member)
             positions[role_id] = peer.position
         amounts = Counter()
-        for pool, hp, position, ledger in pools:
+        for target, position, ledger in pools:
             nearby = {
-                role_id: parties[role_id] for role_id, point in positions.items() if math.dist(position, point) <= 100
+                role_id: parties[role_id]
+                for role_id, point in positions.items()
+                if math.dist(position, point) <= 100 and target.experience_for(parties[role_id][1])
             }
-            amounts.update(global_experience.shares(pool, hp, ledger, nearby))
+            amounts.update(global_experience.shares(target.experience, target.hp, ledger, nearby))
         return amounts, recipients
 
     def scene_entry_flight(self, role, scene, *, transfer):

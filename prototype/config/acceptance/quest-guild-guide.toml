@@ -1,0 +1,13 @@
+# The client-only guild introduction opens a single circle guide.
+# The Lucky Star tutorial follows the circle and the native level and rank gates.
+guide = 1968
+circle = 1969
+skill_guide = 643
+skill_guide_scene = 6
+skill_id = 21
+skill_rank = 1
+
+# Reuse the local mentor board placement. Its assignment counts ten separate
+# paid orders, not the one-time tutorial or a daily circle receipt.
+mentor = 5261
+mentor_contact_quest = 5246

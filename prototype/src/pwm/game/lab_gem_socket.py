@@ -1,11 +1,12 @@
-"""Persist one authored gem socket on an equipment GUID."""
+"""Install and reclaim gems in authored equipment and native role slots."""
 
 from pwm.db import gem_sockets
 from pwm.db.gem_sockets import ROLE_SCHEMA as ROLE_SCHEMA
 from pwm.db.gem_sockets import SCHEMA as SCHEMA
-from pwm.game.global_inventory import MAX_BAG_GUID, consume_item_stack, owned_bag_stack
+from pwm.game.global_equipment import WEAPON_SLOT
+from pwm.game.global_inventory import MAX_BAG_GUID, add_items, consume_item_stack, load_bag, owned_bag_stack
 from pwm.game.local_rules import require
-from pwm.protocol.catalog import command_type, unsigned_arguments
+from pwm.protocol.catalog import command_type, single_values, unsigned_arguments
 
 OPERATE_GEM = 10163
 SYNC_GEM_SLOTS = 10356
@@ -13,6 +14,7 @@ OPERATE_GEM_RESULT = 11732
 OPEN_GEM = 242
 GEM_MIN_LEVEL = 243
 INLAY_GEM = 1
+REMOVE_GEM = 2
 WEAPON_GEM_SLOT = 0
 GEM_SLOT_COUNT = 96
 BLADEMASTER = 4
@@ -31,6 +33,25 @@ def role_socket_gem_guid(payload, *, decoded=None):
     args = unsigned_arguments(OPERATE_GEM, payload, 3, decoded=decoded)
     if args and args[:2] == (INLAY_GEM, WEAPON_GEM_SLOT) and 0 < args[2] <= MAX_BAG_GUID:
         return args[2]
+    return None
+
+
+def training_socket_order(payload, *, decoded=None):
+    """Decode insertion or withdrawal from the native training slot.
+
+    Args:
+        payload: Encoded operation, role slot, and optional source GUID.
+        decoded: Optional request model from the dispatcher.
+
+    Returns:
+        An operation and its source GUID, or None for an unsupported order.
+    """
+    if gem_guid := role_socket_gem_guid(payload, decoded=decoded):
+        return INLAY_GEM, gem_guid
+    fields = single_values(OPERATE_GEM, payload, decoded=decoded)
+    withdrawal = {1: REMOVE_GEM, 2: WEAPON_GEM_SLOT}
+    if fields in (withdrawal, withdrawal | {3: 2**64 - 1}):
+        return REMOVE_GEM, None
     return None
 
 
@@ -89,13 +110,180 @@ def inlay_role_gem(database, role, rule, gem_guid):
     if not role_socket_available(database, role, rule):
         return {}
     role_id = role["id"]
-    if not gem_sockets.wears_item(database, role_id, rule.item_id, WEAPON_GEM_SLOT):
+    if gem_sockets.worn_item_guid(database, role_id, rule.item_id, WEAPON_SLOT) is None:
         return {}
+    return _inlay_bound_gem(database, role_id, rule.gem_id, gem_guid)
+
+
+def _inlay_bound_gem(database, role_id, gem_id, gem_guid):
+    """Spend one owned bound stone and save a previously verified empty slot.
+
+    Args:
+        database: Caller-owned write transaction.
+        role_id: Owner of the empty slot and the stone.
+        gem_id: Stone accepted by the selected loadout.
+        gem_guid: Inventory stack selected by the player.
+
+    Returns:
+        The changed backpack slots, or an empty mapping for an invalid stone.
+
+    Raises:
+        IntegrityError: A required inventory or role slot write was suppressed.
+    """
     source = owned_bag_stack(database, role_id, gem_guid)
-    if source is None or not source[1].bound or source[1].item_id != rule.gem_id:
+    if source is None or not source[1].bound or source[1].item_id != gem_id:
         return {}
     changes = consume_item_stack(database, role_id, *source, 1)
-    gem_sockets.attach_to_role(database, role_id, rule.gem_id, gem_guid)
+    gem_sockets.attach_to_role(database, role_id, gem_id, gem_guid)
+    return changes
+
+
+def training_loadout(role, training):
+    """Select the lesson requirements for a profession and minimum level.
+
+    Args:
+        role: Current character attributes.
+        training: Authored native socket lessons.
+
+    Returns:
+        The eligible loadout, or None if the training is unavailable.
+    """
+    if role["level"] >= training.min_level:
+        return training.loadouts.get(str(role["profession"]))
+    return None
+
+
+def validate_training_socket(bag):
+    """Verify that every configured role can equip the supplied weapon and use its stone.
+
+    Args:
+        bag: The active backpack, with equipment metadata resolved.
+
+    Raises:
+        ValueError: A loadout lacks bound materials or a weapon available at the training level.
+    """
+    training = bag.training_socket
+    for profession, loadout in training.loadouts.items():
+        weapon = bag.items.get(loadout.item_id)
+        equipment = bag.equipment.get(loadout.item_id)
+        stone = bag.items.get(loadout.gem_id)
+        if (
+            weapon is None
+            or not weapon.bound
+            or weapon.max_stack != 1
+            or equipment is None
+            or equipment.slot != WEAPON_SLOT
+            or equipment.profession not in (-1, int(profession))
+            or not equipment.min_level <= training.min_level <= equipment.max_level
+            or stone is None
+            or not stone.bound
+            or loadout.gem_id in bag.equipment
+        ):
+            raise ValueError(f"Training socket loadout {profession} requires a bound weapon and a compatible bound gem")
+
+
+def training_attack_bonus(database, role_id, training, weapon):
+    """Look up the configured physical attack for the installed gem and worn weapon.
+
+    Args:
+        database: Transaction containing current role slots.
+        role_id: Equipment owner.
+        training: Authored weapon and gem pairs.
+        weapon: Character's worn weapon stack.
+
+    Returns:
+        The flat physical attack bonus, or zero without a matching pair.
+    """
+    gem_id = gem_sockets.role_gem(database, role_id)
+    if gem_id is None or not weapon.bound:
+        return 0
+    return next(
+        (
+            loadout.physical_attack_bonus
+            for loadout in training.loadouts.values()
+            if (loadout.item_id, loadout.gem_id) == (weapon.item_id, gem_id)
+        ),
+        0,
+    )
+
+
+def issue_training_kit(database, role_id, bag, loadout):
+    """Supply the eligible weapon and gem if the role lacks them.
+
+    A worn weapon or installed matching gem already satisfies supply. The
+    caller rolls back the acceptance and both grants if either one cannot fit.
+
+    Args:
+        database: Transaction recording quest acceptance.
+        role_id: Character receiving their training materials.
+        bag: Backpack catalog and capacity.
+        loadout: Profession's required weapon and gem.
+
+    Returns:
+        Updated slots, or None when the required grant cannot fit.
+
+    Raises:
+        IntegrityError: A required grant write was suppressed.
+    """
+    owned = {stack.item_id for stack in load_bag(database, role_id).values() if stack.bound}
+    if gem_sockets.worn_item_guid(database, role_id, loadout.item_id, WEAPON_SLOT) is not None:
+        owned.add(loadout.item_id)
+    if gem_sockets.role_gem(database, role_id) == loadout.gem_id:
+        owned.add(loadout.gem_id)
+    changes = {}
+    for item_id in (loadout.item_id, loadout.gem_id):
+        if item_id not in owned:
+            grant = add_items(database, role_id, bag, item_id, 1)
+            if grant is None:
+                return None
+            changes.update(grant)
+    return changes
+
+
+def inlay_training_gem(database, role_id, loadout, gem_guid):
+    """Inlay in the role's free weapon slot with verified worn equipment.
+
+    Args:
+        database: Transaction containing the slot and inventory changes.
+        role_id: Character performing the lesson.
+        loadout: Authored weapon and compatible gem.
+        gem_guid: Source stack selected in the native client.
+
+    Returns:
+        The changed slots and actual weapon GUID, or None for a refused order.
+
+    Raises:
+        IntegrityError: A required inventory or socket write was suppressed.
+    """
+    if gem_sockets.role_gem(database, role_id) is not None:
+        return None
+    weapon_guid = gem_sockets.worn_item_guid(database, role_id, loadout.item_id, WEAPON_SLOT)
+    if weapon_guid is not None and (changes := _inlay_bound_gem(database, role_id, loadout.gem_id, gem_guid)):
+        return changes, weapon_guid
+    return None
+
+
+def remove_training_gem(database, role_id, bag):
+    """Clear the native slot and return one existing bound gem to the backpack.
+
+    Args:
+        database: Transaction containing both the inventory and the slot.
+        role_id: Owner of the native slot.
+        bag: Backpack catalog and capacity.
+
+    Returns:
+        The changed slots, or None for an empty slot or an unavailable grant.
+
+    Raises:
+        IntegrityError: A required inventory or socket write was suppressed.
+    """
+    gem_id = gem_sockets.role_gem(database, role_id)
+    item = bag.items.get(gem_id)
+    if item is None or not item.bound:
+        return None
+    changes = add_items(database, role_id, bag, gem_id, 1)
+    if changes is not None:
+        gem_sockets.detach_from_role(database, role_id, gem_id)
     return changes
 
 

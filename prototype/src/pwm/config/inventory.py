@@ -5,7 +5,7 @@ from typing import Annotated
 from pydantic import Field, model_validator
 
 from pwm.config.base import Model
-from pwm.config.profile_fields import Balance, Count, Id, IdKey, Pair
+from pwm.config.profile_fields import Balance, Count, Id, IdKey, IndexKey, Pair
 
 FASHION_COLOR_SLOTS = 50
 
@@ -111,6 +111,21 @@ class GemSocket(Model):
     native_role_slot: bool | None = None
 
 
+class SocketLoadout(Model):
+    """Bound weapon and compatible role-slot gem for one profession."""
+
+    item_id: Id
+    gem_id: Id
+    physical_attack_bonus: Count = 0
+
+
+class TrainingSocket(Model):
+    """Reusable native weapon slot with its workshop loadouts."""
+
+    min_level: Id
+    loadouts: Annotated[dict[IndexKey, SocketLoadout], Field(min_length=1)]
+
+
 class Container(Model):
     """Equipped bag capacity and optional client display choices."""
 
@@ -170,6 +185,7 @@ class Backpack(Model):
     refinement: Refinement | None = None
     chat_frame: bool | None = None
     gem_socket: GemSocket | None = None
+    training_socket: TrainingSocket | None = None
     reward_box: RewardBox | None = None
     auto_sell: AutoSell | None = None
 

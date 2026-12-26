@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from itertools import chain
 
+from pwm.config.inventory import TrainingSocket
 from pwm.db import inventory
 from pwm.db.inventory import BAG_SCHEMA as BAG_SCHEMA
 from pwm.db.inventory import BAG_SPLIT_RECEIPTS_SCHEMA as BAG_SPLIT_RECEIPTS_SCHEMA
@@ -281,6 +282,7 @@ class BagProfile:
     equipment_set: EquipmentSetRule | None = None
     container: EquippedContainer | None = None
     gem_socket: GemSocketRule | None = None
+    training_socket: TrainingSocket | None = None
     physical_attack_base: tuple[int, int] | None = None
     reward_box: RewardBox | None = None
     auto_sell: dict[int, dict[int, tuple[int, int]]] = field(default_factory=dict)
@@ -329,7 +331,16 @@ def parse_bag(config):
     """
     if config is None or isinstance(config, BagProfile):
         return config
-    optional = {"refinement", "chat_frame", "container", "gem_socket", "reward_box", "auto_sell", "festival"}
+    optional = {
+        "refinement",
+        "chat_frame",
+        "container",
+        "gem_socket",
+        "training_socket",
+        "reward_box",
+        "auto_sell",
+        "festival",
+    }
     if not isinstance(config, dict) or config.keys() - optional != {"slots", "items"}:
         raise ValueError("A backpack profile requires slots and items")
     if not positive_item_integer(config["slots"]) or not isinstance(config["items"], dict):
@@ -423,6 +434,9 @@ def parse_bag(config):
             items[item_id] = BagItem(**entry)
     refinement = parse_refinement_rule(config["refinement"], items) if "refinement" in config else None
     gem_socket = parse_gem_socket_rule(config["gem_socket"], items) if "gem_socket" in config else None
+    training_socket = TrainingSocket.model_validate(config["training_socket"]) if "training_socket" in config else None
+    if gem_socket is not None and training_socket is not None:
+        raise ValueError("A backpack can mount only one gem socket profile")
     container = None
     equipment = {}
     if "container" in config:
@@ -453,6 +467,7 @@ def parse_bag(config):
         container=container,
         mount_ids_by_fashion=mount_ids_by_fashion,
         gem_socket=gem_socket,
+        training_socket=training_socket,
         reward_box=reward_box,
         festival=parse_festival(config["festival"], items) if "festival" in config else None,
         auto_sell=parse_sale_prices(config.get("auto_sell", {}), items),

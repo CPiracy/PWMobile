@@ -19,8 +19,9 @@ from pwm.config.mission_catalog import (
     read_mission_server_rows,
 )
 from pwm.config.mission_choices import ATTRIBUTES, NOTICES
-from pwm.game.global_missions import MissionArea, parse_missions
+from pwm.game.global_missions import MissionArea, parse_mission, parse_missions
 from quest_choice_battles import build_choice_battles
+from quest_menu_trials import build_menu_trials
 
 
 def validate_sources(root, pack):
@@ -142,6 +143,8 @@ def author_area_report(entry, contact, scene_class):
         row["choice_prerequisite"] = entry["after"]
     else:
         row["access"] = {"all_of": [entry["source_after"]]}
+        if minimum := entry.get("minimum_level"):
+            row["access"]["min_level"] = minimum
     return row
 
 
@@ -160,7 +163,7 @@ def author_choices(rows, pack):
     """
     by_id = {row["mission_id"]: row for row in rows}
     keys = [menu["id"] for menu in pack["menus"]]
-    heirs = [menu[side] for menu in pack["menus"] for side in ("left", "right")]
+    heirs = [heir for menu in pack["menus"] for heir in {menu["left"], menu["right"]}]
     if len(set(keys + heirs)) != len(keys + heirs) or set(keys) & by_id.keys():
         raise ValueError("A package requires distinct new menus and unduplicated heirs")
     menus, bridges, trials = {}, [], {}
@@ -215,11 +218,13 @@ def author_choices(rows, pack):
         }
         if notices := entry.get("notice_ids"):
             menu["action"]["choose_branch"]["notice_ids"] = notices
+        if entry["left"] == entry["right"]:
+            menu["action"]["choose_branch"]["shared_successor"] = True
         if others := entry.get("other_parents"):
             menu["prerequisite_any_of"] = [parent, *others]
         else:
             menu["prerequisite_id"] = parent if parent is not None else {"json_null": True}
-        for heir in (entry["left"], entry["right"]):
+        for heir in dict.fromkeys((entry["left"], entry["right"])):
             if heir in area_reports:
                 report = area_reports[heir]
                 if not report.get("selected") or report["after"] != key:
@@ -290,19 +295,21 @@ def compile_package(config, pack_path, battle_config, output, combat_output):
     pack = read_profile_document(pack_path)
     settings, primary, options = load_profile(config)
     root = settings["game_profession_cdn_root"]
-    validate_sources(root, pack)
+    graph = validate_sources(root, pack)
     scenes = {scene.class_id: scene for scene in (primary, *options["extra_scenes"])}
     automatic = (options.get("progression") or {}).get("automatic") or {}
     cap = automatic.get("max_auto_level", 1)
-    if any(
-        entry.get("minimum_level", 1) > cap for group in ("menus", "client_entries") for entry in pack.get(group, [])
-    ):
+    trial_policy = pack.get("trials", {})
+    gate_groups = [pack.get(group, []) for group in ("menus", "client_entries", "area_reports")]
+    gate_groups.extend(trial_policy.get(group, []) for group in ("starts", "outcomes"))
+    if any(entry.get("minimum_level", 1) > cap for group in gate_groups for entry in group):
         raise ValueError(f"The available level cap {cap} cannot reach this package's admissions")
     existing = parse_missions(options["quest"])
     world = tomlkit.parse(world_file.read_text(encoding="utf-8-sig"))
     combat = tomlkit.parse(combat_file.read_text(encoding="utf-8-sig"))
     profiles = world["scenario"]["profiles"]
-    menus, confirmations, trials = author_choices(profiles["quest"], pack)
+    starts, early_actors, early_targets = build_menu_trials(root, trial_policy, "starts", graph, scenes, existing, {})
+    menus, confirmations, trials = author_choices([*profiles["quest"], *map(tomlkit.item, starts)], pack)
     for menu in menus.values():
         contact = menu["npc"]
         scene = scenes[menu["scene_class"]]
@@ -311,9 +318,16 @@ def compile_package(config, pack_path, battle_config, output, combat_output):
             for npc in scene.npcs
         ):
             raise ValueError(f"Menu {menu['mission_id']} requires its active local NPC")
-    battles, actors, targets = (
-        build_choice_battles(root, battle_config, scenes, existing, trials) if trials else ([], {}, [])
-    )
+    if trial_policy:
+        prior = existing | {
+            row["mission_id"]: parse_mission(dict(row, prerequisite_id=None), None) for row in starts
+        }
+        selected = {key: parse_mission(row, None) for key, row in trials.items()}
+        battles, actors, targets = build_menu_trials(root, trial_policy, "outcomes", graph, scenes, prior, selected)
+    else:
+        battles, actors, targets = (
+            build_choice_battles(root, battle_config, scenes, existing, trials) if trials else ([], {}, [])
+        )
     with cache_route_searches():
         for report in confirmations:
             if area := report.get("area_prerequisite"):
@@ -324,10 +338,12 @@ def compile_package(config, pack_path, battle_config, output, combat_output):
                     origin = route[-1] if route else origin
                 npc = report["npc"]
                 route_to(scene, origin, MissionArea(tuple(npc["position"]), npc["radius"]), dry_only=True)
-    added = [*menus.values(), *confirmations, *battles]
+    added = [*starts, *menus.values(), *confirmations, *battles]
     profiles["quest"] = order_quests([*profiles["quest"], *map(tomlkit.item, added)])
+    for scene, residents in early_actors.items():
+        actors.setdefault(scene, []).extend(residents)
     append_scene_actors(world, actors)
-    combat["scenario"]["profiles"]["combat"]["targets"].extend(tomlkit.item(targets))
+    combat["scenario"]["profiles"]["combat"]["targets"].extend(tomlkit.item([*early_targets, *targets]))
     with staged_toml(world_file, world) as candidate, staged_toml(combat_file, combat) as battle:
         _, _, options = load_profile([candidate, battle, *support])
         missions = parse_missions(options["quest"])

@@ -1,0 +1,42 @@
+[trials]
+room = 188
+contact = 2005657
+actor_base = 55700000
+slots_per_trial = 16
+starts = [{ id = 2796, minimum_level = 38, hp = 42, experience = 0, silver = 200, skill_soul = 80 }]
+outcomes = [{ id = 2804, after = 2803, minimum_level = 38, hp = 54, experience = 0, silver = 200, skill_soul = 80 }]
+
+[[area_reports]]
+id = 2802
+after = 2801
+source_after = 2801
+source_scene = 93
+minimum_level = 38
+areas = [{ position = [89.75, 299.97, 60.75], radius = 2.0, seconds = 4.0 }]
+experience = 0
+silver = 200
+
+[[menus]]
+id = 2797
+after = 2796
+minimum_level = 38
+left = 2798
+right = 2799
+left_deltas = [0, 0, 0, 0, 3, 0]
+right_deltas = [0, 0, 0, 0, 0, 3]
+experience = 0
+silver = 200
+skill_soul = 80
+
+[[menus]]
+id = 2803
+after = 2802
+minimum_level = 38
+left = 2804
+right = 2804
+left_deltas = [3, 0, 0, 0, 0, 0]
+right_deltas = [0, 0, 0, 3, 0, 0]
+experience = 0
+silver = 200
+skill_soul = 80
+followups = [{ id = 2805, after = 2804 }]

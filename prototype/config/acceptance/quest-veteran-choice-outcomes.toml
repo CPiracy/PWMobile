@@ -1,0 +1,31 @@
+[trials]
+room = 188
+contact = 2005657
+actor_base = 55700000
+slots_per_trial = 16
+outcomes = [{ id = 3431, after = 3430, minimum_level = 119, hp = 90, experience = 0, silver = 0, skill_soul = 0 }]
+
+[[menus]]
+id = 2364
+after = 2363
+minimum_level = 85
+left = 2365
+right = 2366
+left_deltas = [0, 0, 0, 0, 0, 0]
+right_deltas = [0, 0, 0, 0, 0, 0]
+experience = 366975
+silver = 992
+skill_soul = 0
+
+[[menus]]
+id = 3430
+after = 3429
+minimum_level = 119
+left = 3431
+right = 3432
+left_deltas = [0, 0, 0, 0, 0, 0]
+right_deltas = [0, 0, 0, 0, 0, 0]
+experience = 0
+silver = 0
+skill_soul = 0
+followups = [{ id = 3433, after = 3432 }]

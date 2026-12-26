@@ -34,6 +34,7 @@ def test_private_trial_opens_general_refinement_tcp(tmp_path):
             lesson = game.missions[LESSON]
             travel(career, WORKSHOP)
             career.walk(lesson.npc.area)
+            purchase(career, STONE, 3)
             career.accept(LESSON, False)
             travel(career, 11)
             career.finish(BRANCH)
@@ -48,7 +49,6 @@ def test_private_trial_opens_general_refinement_tcp(tmp_path):
             career.walk(lesson.npc.area)
             career.accept(LESSON)
             career.commit(LESSON, False)
-            purchase(career, STONE, 3)
             weapon = next(item for item in supplies(career) if item.item_id == WEAPON)
             with game.world.transaction() as connection:
                 assert refinement.refinement_levels(connection, career.role_id, WEAPON)[weapon.guid] == 1

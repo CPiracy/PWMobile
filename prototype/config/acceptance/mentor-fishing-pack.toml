@@ -1,0 +1,33 @@
+contact_mission = 5243
+fishing_level = 60
+
+[shoal]
+scene_class = 11
+pos_id = 49
+index = 0
+position = [137, 299.1000061035156, 146]
+radius = 6
+item_id = 7206
+quantity = 1
+vigor = 10
+skill_level = 60
+skill_type = 1
+respawn_seconds = 2
+
+[[lessons]]
+mission_id = 5246
+count = 10
+experience = 4
+silver = 60
+
+[[lessons]]
+mission_id = 5247
+count = 30
+experience = 8
+silver = 180
+
+[[lessons]]
+mission_id = 5248
+count = 50
+experience = 12
+silver = 300

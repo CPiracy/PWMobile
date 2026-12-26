@@ -1,0 +1,75 @@
+[[copies]]
+class_id = 411
+native_source = 349
+exit_to = 349
+exit_position = [149.28, 299.84, 169.84]
+spawn = [149.28, 299.84, 169.84]
+move_speed = 3.6
+arrival_only = true
+
+[[actors]]
+scene_class = 349
+server_id = 75116689
+data_id = 6689
+position = [149.28, 299.84, 169.84]
+level = 200
+force = 1
+
+[[actors]]
+scene_class = 411
+server_id = 75116690
+data_id = 6689
+position = [149.28, 300.44, 172.34]
+level = 200
+force = 1
+
+[[actors]]
+scene_class = 411
+server_id = 75116691
+data_id = 6690
+position = [151.78, 299.84, 169.84]
+level = 200
+force = 1
+
+[[actors]]
+scene_class = 411
+server_id = 75116692
+data_id = 6690
+position = [146.78, 300.31, 169.84]
+level = 200
+force = 1
+
+[[missions]]
+mission_id = 2896
+native_logic = 7
+scene_class = 349
+prerequisite_id = 2894
+npc = {data_id = 6689, position = [149.28, 299.84, 169.84], radius = 0.8}
+native_copy = [349, 6689, 411]
+native_limit = {PreMisIDOr = [2895]}
+access = {min_level = 119}
+fixed_only = true
+
+[missions.action]
+arrival_scene = 411
+capture = {count = 1, seconds = 2, radius = 0.65, auto_report = true, actors = [{server_id = 75116690, data_id = 6689, position = [149.28, 300.44, 172.34] }]}
+
+[missions.pickup_prerequisite]
+pickup_mission_id = 2895
+scene_class = 349
+
+[[missions.pickup_prerequisite.targets]]
+count = 3
+objects = [
+    {object_id = 75228950, position = [189.548, 299.38, 175.817], radius = 0.65, seconds = 2},
+    {object_id = 75228951, position = [192.048, 299.32, 175.817], radius = 0.65, seconds = 2},
+    {object_id = 75228952, position = [187.048, 301.9, 175.817], radius = 0.65, seconds = 2},
+]
+
+[[approaches]]
+class_id = 349
+areas = [[189.548, 299.38, 175.817, 0.65], [192.048, 299.32, 175.817, 0.65], [187.048, 301.9, 175.817, 0.65], [149.28, 299.84, 169.84, 0.8]]
+
+[[approaches]]
+class_id = 411
+areas = [[149.28, 300.44, 172.34, 0.65], [151.78, 299.84, 169.84, 0.65], [146.78, 300.31, 169.84, 0.65]]

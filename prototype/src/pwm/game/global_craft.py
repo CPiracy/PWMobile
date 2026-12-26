@@ -162,7 +162,11 @@ def parse_rank_up(config):
             raise ValueError("Invalid LifeSkillLevelUp row ID")
         row_id = int(key)
         skill, level = divmod(row_id, 1000)
-        if str(row_id) != key or skill not in (FISHING, HERB_GATHERING, COOKING, PRODUCT_DRUG, LUCKY_STAR) or level == 0:
+        if (
+            str(row_id) != key
+            or skill not in (FISHING, HERB_GATHERING, COOKING, PRODUCT_DRUG, LUCKY_STAR)
+            or level == 0
+        ):
             raise ValueError("Invalid LifeSkillLevelUp row ID")
         try:
             cost = RankCost(**row)
@@ -338,7 +342,9 @@ def parse_craft(config, bag):
             raise ValueError("A fishing source requires an authored fishing level")
     elif type(profile.fishing_level) is not int or not 0 <= profile.fishing_level < 1000:
         raise ValueError("Invalid starting fishing level")
-    if profile.lucky_level is not None and (type(profile.lucky_level) is not int or not 0 <= profile.lucky_level < 1000):
+    if profile.lucky_level is not None and (
+        type(profile.lucky_level) is not int or not 0 <= profile.lucky_level < 1000
+    ):
         raise ValueError("Invalid starting Lucky Star level")
     return replace(
         profile,
@@ -487,6 +493,8 @@ def make_recipe(database, role_id, bag, recipe, *, grant=add_items):
             return None
         products.update(bonus)
     return changes | products
+
+
 def validate_rank_objectives(quests, profile):
     """Require a usable training path for every configured skill objective.
 
@@ -505,9 +513,13 @@ def validate_rank_objectives(quests, profile):
     for quest in quests:
         requirement = quest.life_skill_rank
         start = levels.get(requirement.skill_id)
-        if start is None or start >= requirement.rank or any(
-            requirement.skill_id * 1000 + rank not in profile.rank_up.rows
-            for rank in range(start + 1, requirement.rank + 1)
+        if (
+            start is None
+            or start >= requirement.rank
+            or any(
+                requirement.skill_id * 1000 + rank not in profile.rank_up.rows
+                for rank in range(start + 1, requirement.rank + 1)
+            )
         ):
             raise ValueError(f"Mission {quest.mission_id} lacks a closed path to its specified life skill rank")
 
@@ -537,7 +549,8 @@ def sync_rank_objectives(database, role, quests, profile, now):
             accepted.append(quest)
         requirement = quest.life_skill_rank
         if (
-            stage == mission_store.ACCEPTED and levels[requirement.skill_id] >= requirement.rank
+            stage == mission_store.ACCEPTED
+            and levels[requirement.skill_id] >= requirement.rank
             and quest.prerequisite_met(database, role_id)
             and quest.advance(database, role_id, mission_store.ACCEPTED, mission_store.COMPLETED)
         ):

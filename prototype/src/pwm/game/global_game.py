@@ -7439,7 +7439,8 @@ class GameHandler(BaseRequestHandler):
                 arguments in ((HERB_GATHERING,), (COOKING,), (PRODUCT_DRUG,))
                 or arguments == (FISHING,)
                 and profile.fishing_level is not None
-                or arguments == (LUCKY_STAR,) and profile.lucky_level is not None
+                or arguments == (LUCKY_STAR,)
+                and profile.lucky_level is not None
             ):
                 self.raise_life_skill(arguments[0])
             return
@@ -11383,7 +11384,9 @@ class GameHandler(BaseRequestHandler):
                 and self.server.active_handler(self.account, self.role_id) is self
             )
             personal_commit = commit and (
-                quest.read_message or quest.personal_level_report or quest.guild_circle is not None
+                quest.read_message
+                or quest.personal_level_report
+                or quest.guild_circle is not None
                 or quest.life_skill_rank is not None
             )
             if near_npc or client_accept or starter or arrival_accept or personal_commit:
@@ -11492,11 +11495,13 @@ class GameHandler(BaseRequestHandler):
                 contribution = contribution_balance(database, self.role_id, self.server.starting_contribution)
             self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id, GUILD_CONTRIBUTION_FIELD: contribution}))
         if (
-            quest.guild_commission is not None and (
+            quest.guild_commission is not None
+            and (
                 self.server.guild_commissions.circle is not None
                 or global_mentor_results.GUILD_COMMISSION in self.server.mentor_result_quests
             )
-            or quest.guild_circle is not None and self.server.life_skill_missions
+            or quest.guild_circle is not None
+            and self.server.life_skill_missions
         ):
             self.sync_missions(send_list=True)
 
@@ -22064,7 +22069,12 @@ class GlobalGameServer(ThreadingTCPServer):
                 return None
         elif commit and quest.turn_in_on_return and not (from_arrival and quest.arrival_scene is not None):
             return None
-        if quest.read_message or quest.personal_level_report or quest.guild_circle is not None or quest.life_skill_rank is not None:
+        if (
+            quest.read_message
+            or quest.personal_level_report
+            or quest.guild_circle is not None
+            or quest.life_skill_rank is not None
+        ):
             if (
                 not commit
                 or reading_handler is None
@@ -22645,7 +22655,9 @@ class GlobalGameServer(ThreadingTCPServer):
                         if stack.guid in fate_before and fate_before[stack.guid] != fate_after.get(stack.guid)
                     }
                 )
-            if quest.guild_commission is not None and not self.guild_commissions.record_payout(database, role_id, quest):
+            if quest.guild_commission is not None and not self.guild_commissions.record_payout(
+                database, role_id, quest
+            ):
                 database.rollback()
                 return None
             return role, slots, balances, follow_up, role["level"] != previous_level, title_acquired_at, grant

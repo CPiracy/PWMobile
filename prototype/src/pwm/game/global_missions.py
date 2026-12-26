@@ -1072,9 +1072,9 @@ class MissionProfile:
             return False
         if scene_delivery != self.deliver_on_arrival:
             return False
-        if (self.personal_level_report or self.life_skill_rank is not None or self.read_message and not scene_delivery) and self.prerequisites != (
-            automatic_parent,
-        ):
+        if (
+            self.personal_level_report or self.life_skill_rank is not None or self.read_message and not scene_delivery
+        ) and self.prerequisites != (automatic_parent,):
             return False
         if (
             not self.choice_successors_clear(database, role_id)
@@ -2562,7 +2562,8 @@ def parse_mission(profile, previous_mission_id):
         raise ValueError("Reading recovery must be boolean")
     life_skill_rank = (
         LifeSkillRank.model_validate(action["life_skill_rank"])
-        if isinstance(action, dict) and action.keys() == {"life_skill_rank"} else None
+        if isinstance(action, dict) and action.keys() == {"life_skill_rank"}
+        else None
     )
     personal_level_report = profile.get("personal_level_report", False)
     if type(personal_level_report) is not bool:

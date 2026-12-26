@@ -1,0 +1,53 @@
+# Local anniversary calendar. Day 1 delivers the letter on the public hub.
+# Days 2–14 open both independent assignments in each of the six cities.
+# Start on December 26, 2026 at 04:00 Moscow time. The daily boundary is server-owned.
+starts_at = 1798246800
+days = 14
+letter_id = 160
+letter_scene = 592
+actor_base = 73600000
+
+# The CDN selects the people, cities, command kinds and native locations.
+# Explicit pads below replace only ambiguous surfaces or unverified dry round trips.
+# Each replacement keeps the original mission, map and NPC. All heights are checked.
+[[locations]]
+scene = 4
+launch = 171
+watch = 177
+meeting = [50.64, 303.47, 38.35]
+launcher = [46.64, 303.14, 45.28]
+lookout = [44.98, 303.50, 32.69]
+
+[[locations]]
+scene = 38
+launch = 172
+watch = 178
+
+[[locations]]
+scene = 91
+launch = 173
+watch = 179
+meeting = [100.99, 306.46, 360.00]
+launcher = [108.99, 306.40, 360.00]
+lookout = [95.33, 306.39, 354.34]
+
+[[locations]]
+scene = 11
+launch = 174
+watch = 180
+meeting = [120.60, 299.48, 67.38]
+launcher = [128.33, 299.95, 69.45]
+lookout = [120.60, 299.48, 75.38]
+
+[[locations]]
+scene = 34
+launch = 175
+watch = 181
+launcher = [140.66, 305.03, 90.87]
+lookout = [138.32, 305.03, 96.53]
+
+[[locations]]
+scene = 6
+launch = 176
+watch = 182
+meeting = [164.49, 300.01, 205.00]

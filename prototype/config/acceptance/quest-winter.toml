@@ -1,0 +1,7 @@
+# Local winter program. Admission runs from December 20, 2026 04:00
+# to January 10, 2027 04:00 Moscow time. Accepted work may be reported later.
+[winter]
+offer_window = { starts_at = 1797728400, ends_at = 1799542800 }
+scene = 6
+coordinator = 20541
+server_id = 73520541

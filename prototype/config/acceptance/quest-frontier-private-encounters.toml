@@ -1,0 +1,45 @@
+[[area_reports]]
+id = 1845
+after = 1844
+source_after = 1844
+source_scene = 34
+minimum_level = 1
+areas = [{ position = [124.25, 299.48, 69.75], radius = 2.0, seconds = 3.0 }]
+experience = 0
+silver = 0
+
+[[area_reports]]
+id = 1846
+after = 1845
+source_after = 1845
+source_scene = 34
+minimum_level = 1
+areas = [{ position = [112.75, 299.48, 70.75], radius = 2.0, seconds = 3.0 }]
+experience = 0
+silver = 0
+
+[trials]
+room = 188
+contact = 2005657
+actor_base = 56190000
+slots_per_trial = 16
+
+[[trials.continuations]]
+id = 1847
+after = 1846
+followup = 1851
+minimum_level = 1
+hp = 56
+experience = 8
+silver = 12
+skill_soul = 0
+
+[[trials.continuations]]
+id = 7572
+after = 7571
+followup = 7573
+minimum_level = 1
+hp = 56
+experience = 8
+silver = 12
+skill_soul = 0

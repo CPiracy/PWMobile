@@ -55,6 +55,14 @@ def build_menu_trials(root, policy, group, graph, scenes, previous, menus):
             or counters.get(key) != [1] * len(models[key])
             or (group == "starts" and (parent is not None or incoming[key]))
             or (
+                group == "continuations"
+                and (
+                    parent is None
+                    or set(incoming[key]) != {parent}
+                    or (entry.get("followup") is not None and entry["followup"] not in graph[key][1].values())
+                )
+            )
+            or (
                 group == "outcomes"
                 and (known_menu is None or key not in known_menu.choice or parent not in incoming[key])
             )
@@ -90,7 +98,7 @@ def build_menu_trials(root, policy, group, graph, scenes, previous, menus):
         if group == "starts":
             row["access"]["min_level"] = entry.get("minimum_level", 1)
             row["prerequisite_id"] = {"json_null": True}
-        else:
+        elif group == "outcomes":
             row.pop("access")
             row["choice_prerequisite"] = entry["after"]
     return rows, actors, targets

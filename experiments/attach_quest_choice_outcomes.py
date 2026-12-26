@@ -460,7 +460,7 @@ def compile_package(config, pack_path, battle_config, output, combat_output, *, 
     cap = automatic.get("max_auto_level", 1)
     trial_policy = pack.get("trials", {})
     gate_groups = [pack.get(group, []) for group in ("menus", "client_entries", "area_reports", "reports", "journeys")]
-    gate_groups.extend(trial_policy.get(group, []) for group in ("starts", "outcomes"))
+    gate_groups.extend(trial_policy.get(group, []) for group in ("starts", "outcomes", "continuations"))
     if any(entry.get("minimum_level", 1) > cap for group in gate_groups for entry in group):
         raise ValueError(f"The available level cap {cap} cannot reach this package's admissions")
     existing = parse_missions(options["quest"])
@@ -496,6 +496,19 @@ def compile_package(config, pack_path, battle_config, output, combat_output, *, 
                 npc = report["npc"]
                 route_to(scene, origin, MissionArea(tuple(npc["position"]), npc["radius"]), dry_only=True)
     added = [*starts, *menus.values(), *confirmations, *battles]
+    if trial_policy.get("continuations"):
+        mounted = existing | {row["mission_id"]: parse_mission(row, None) for row in added}
+        continuations, continuing_actors, continuing_targets = build_menu_trials(
+            root, trial_policy, "continuations", graph, scenes, mounted, {}
+        )
+        rows = {row["mission_id"]: row for row in profiles["quest"]}
+        for entry in trial_policy["continuations"]:
+            if (followup := entry.get("followup")) is not None:
+                extend_report_route(rows[followup], [entry["id"]])
+        for scene, residents in continuing_actors.items():
+            actors.setdefault(scene, []).extend(residents)
+        targets.extend(continuing_targets)
+        added.extend(continuations)
     if pack.get("journeys"):
         routes = [Journey.model_validate(row) for row in pack["journeys"]]
         mounted = existing | {row["mission_id"]: parse_mission(row, None) for row in added}

@@ -497,7 +497,7 @@ def test_coin_exchange_diagnostics(monkeypatch, case, reason):
 )
 def test_mission_interaction_rejects_before_distance_check(monkeypatch, target, reason):
     """Report input and scene failures separately from a contact miss."""
-    from pwm.game.global_missions import mission_target_state
+    from pwm.game.global_missions import MissionArea, MissionProfile, mission_target_state
 
     events = Mock()
     monkeypatch.setattr("pwm.events.record", events)
@@ -507,8 +507,8 @@ def test_mission_interaction_rejects_before_distance_check(monkeypatch, target, 
         request_diagnostics=RequestDiagnostics(),
         copy_event_quests={},
         missions={
-            701: SimpleNamespace(requires_interaction=False, read_message=False),
-            703: SimpleNamespace(requires_interaction=True, scene_class=42, read_message=False),
+            701: MissionProfile(41, 701, None, None, MissionArea((1, 0, 0), 0.5), 1, None),
+            703: MissionProfile(42, 703, None, None, MissionArea((1, 0, 0), 0.5), 1, None, requires_interaction=True),
         },
     )
     handler.complete_mission_interaction(b"" if target is None else mission_target_state(target, COMPLETED))

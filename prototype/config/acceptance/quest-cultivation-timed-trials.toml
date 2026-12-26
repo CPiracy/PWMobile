@@ -1,0 +1,37 @@
+minimum_level = 99
+room = 188
+contact = 2005657
+actor_base = 55760000
+slots_per_trial = 16
+
+[[routes]]
+first_trial = 2281
+report = 2282
+action = 2283
+second_trial = 2284
+next_report = 2285
+source_scene = 4
+point = [127.75, 299.46, 69.75]
+radius = 5.0
+seconds = 6.0
+action_experience = 333089
+action_silver = 1032
+battle_experience = 1110296
+battle_silver = 3442
+hp = 54
+
+[[routes]]
+first_trial = 2287
+report = 2288
+action = 2289
+second_trial = 2290
+next_report = 2291
+source_scene = 4
+point = [93.75, 300.50, 57.75]
+radius = 5.0
+seconds = 6.0
+action_experience = 333089
+action_silver = 1032
+battle_experience = 1110296
+battle_silver = 3442
+hp = 60

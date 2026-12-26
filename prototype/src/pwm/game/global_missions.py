@@ -16,6 +16,7 @@ from pwm.config.quests import (
     DefeatGroups,
     Fireworks,
     GuildCircle,
+    HomeObjective,
     ItemOperationTarget,
     LifeSkillRank,
     MentorResult,
@@ -785,6 +786,7 @@ class MissionProfile:
     cultivation_trial_id: int | None = None
     pay_silver: int | None = None
     item_operation: ItemOperationTarget | None = None
+    home_objective: HomeObjective | None = None
     turn_in_on_defeat: bool = False
     arrival_report: bool = False
     transfer_profession: int | None = None
@@ -2079,6 +2081,7 @@ def parse_missions(profile):
             and not mission.deliver_on_arrival
             and mission.life_skill_rank is None
             and not mission.turn_in_on_survey
+            and mission.home_objective is None
         ):
             if not mission.prerequisites or any(
                 missions[prerequisite].auto_accept_next != mission.mission_id
@@ -2766,6 +2769,11 @@ def parse_mission(profile, previous_mission_id):
         type(auto_accept_next) is not int or not 1 <= auto_accept_next <= MAX_MISSION_ID
     ):
         raise ValueError("Invalid automatic follow-up ID")
+    home_objective = (
+        HomeObjective.model_validate(action["home_objective"])
+        if isinstance(action, dict) and action.keys() == {"home_objective"}
+        else None
+    )
     arrival_objective = isinstance(action, dict) and action.keys() - {"entry_area", "return_area"} == {"arrival_scene"}
     read_message = (
         isinstance(action, dict)
@@ -2822,6 +2830,7 @@ def parse_mission(profile, previous_mission_id):
         or (read_message and not deliver_on_arrival)
         or personal_level_report
         or (public_move and "turn_in_npc" not in profile)
+        or (home_objective is not None and home_objective.operation == "visit_self" and "turn_in_npc" not in profile)
         else (
             parse_mission_npc(profile["turn_in_npc"], scene_class, allow_area=True) if "turn_in_npc" in profile else npc
         )
@@ -2905,6 +2914,7 @@ def parse_mission(profile, previous_mission_id):
         or turn_in_on_defeat
         or action.keys() == {"mount_ride"}
         or checkpoint is not None
+        or home_objective is not None
     ):
         raise ValueError("A mission requires a turn-in NPC")
     loot = None
@@ -3338,6 +3348,9 @@ def parse_mission(profile, previous_mission_id):
             or turn_in_npc.data_id is None
         ):
             raise ValueError("A mission fee requires positive silver, an NPC and no silver reward")
+    elif home_objective is not None:
+        if start_professions or turn_in_on_interaction or can_abandon:
+            raise ValueError("A home objective requires a confirmed native action and a manual report")
     elif action.keys() == {"item_operation"}:
         item_operation = ItemOperationTarget.model_validate(action["item_operation"])
         if (item_operation.kind == "deliver" or item_operation.payment is not None) and (
@@ -3897,10 +3910,13 @@ def parse_mission(profile, previous_mission_id):
     ):
         raise ValueError("Mission profession items require canonical profession keys and positive item IDs")
     if repeat_daily and (
-        npc is None
-        or npc.scene_class != scene_class
-        or turn_in_npc is None
-        or turn_in_npc.scene_class != scene_class
+        (home_objective is None or npc is not None)
+        and (
+            npc is None
+            or npc.scene_class != scene_class
+            or turn_in_npc is None
+            or turn_in_npc.scene_class != scene_class
+        )
         or start_professions
         or auto_accept_next is not None
         or choice_prerequisite is not None
@@ -3914,6 +3930,7 @@ def parse_mission(profile, previous_mission_id):
             or guild_commission is not None
             or mentor_result is not None
             or fireworks is not None
+            or home_objective is not None
             or requires_interaction
             or copy_scene is not None
             and copy_scene.defeat_targets
@@ -3986,6 +4003,7 @@ def parse_mission(profile, previous_mission_id):
         cultivation_trial_id=cultivation_trial_id,
         pay_silver=pay_silver,
         item_operation=item_operation,
+        home_objective=home_objective,
         title_id=title_id,
         client_accept=client_accept,
         can_abandon=can_abandon,

@@ -760,6 +760,45 @@ class TrailRule(Model):
     hazards: list[TrailHazard] | None = None
 
 
+class HomeObjective(Model):
+    """Count a specific committed operation in an authorized personal home."""
+
+    operation: Literal[
+        "visit_self",
+        "visit_guest",
+        "unlock",
+        "produce",
+        "collect",
+        "craft",
+        "take",
+        "upgrade",
+        "study",
+        "fortune",
+        "pray",
+        "donate",
+    ]
+    count: Id = 1
+    target: Id | None = None
+
+    @model_validator(mode="after")
+    def validate_target(self):
+        """Use a selector only for a building, zone or production operation."""
+        if (self.operation in ("unlock", "upgrade")) != (self.target is not None) and self.operation not in (
+            "produce",
+            "collect",
+        ):
+            raise ValueError("A home objective selector must name a supported zone or facility")
+        if self.operation in ("visit_self", "unlock", "upgrade") and self.count != 1:
+            raise ValueError("A one-time home objective requires one successful operation")
+        return self
+
+
+class HomeAction(Model):
+    """Require an authoritative Homestead event."""
+
+    home_objective: HomeObjective
+
+
 class Quest(Model):
     """Preserve the authored acceptance, objective, delivery and reward fields."""
 
@@ -793,6 +832,7 @@ class Quest(Model):
         | PaySilver
         | ItemOperation
         | RefineGear
+        | HomeAction
         | ChooseBranch
     )
     experience: Balance | None = None

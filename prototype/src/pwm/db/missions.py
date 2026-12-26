@@ -218,6 +218,12 @@ def _last_daily_attempt(database, role_id, mission_id):
     return execute(database, statement).fetchone()
 
 
+def current_daily_attempt(database, role_id, mission_id):
+    """Return the accepted day of the current daily attempt, if recorded."""
+    row = _last_daily_attempt(database, role_id, mission_id)
+    return row[0] if row is not None else None
+
+
 def _daily_reopens(stage, previous, day):
     """Compare progress and payout history against the current calendar boundary.
 

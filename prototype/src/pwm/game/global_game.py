@@ -83,6 +83,7 @@ from pwm.game import (
     global_guild_supplies,
     global_guild_training,
     global_heavenfall,
+    global_home_quests,
     global_jump,
     global_league_ranking,
     global_limit_shop,
@@ -5608,12 +5609,28 @@ class GameHandler(BaseRequestHandler):
                 elif self.server.home_scene.home_function_upgrade is not None:
                     self.upgrade_home_function(payload, decoded=decoded)
             return
+        if message == global_home_quests.LEAVE_HOME and self.server.home_quests:
+            if (
+                not payload
+                and self.scene_acknowledged
+                and not self.role_selection_pending
+                and self.scene.class_id == self.server.home_scene.class_id
+                and self.server.active_handler(self.account, self.role_id) is self
+            ):
+                self.leave_scene()
+            return
         if message == ENTER_HOME and self.server.home_scene is not None:
             if (
                 self.scene_acknowledged
                 and not self.role_selection_pending
-                and self.scene.class_id == self.server.scene.class_id
+                and (
+                    self.scene.class_id == self.server.scene.class_id
+                    or self.server.home_quests
+                    and self.scene.class_id == self.server.home_scene.exit_to
+                    and self.scene.supports_public_return
+                )
                 and self.practice_aircraft is None
+                and self.airbus_ride is None
                 and self.server.active_handler(self.account, self.role_id) is self
             ):
                 self.enter_home(payload, decoded=decoded)
@@ -5703,7 +5720,7 @@ class GameHandler(BaseRequestHandler):
                             SYNC_CLIENT_MOVE_SERIAL, command_type(SYNC_CLIENT_MOVE_SERIAL)(f1=self.client_move_serial)
                         )
                     if self.server.home_scene is not None and self.scene.class_id == self.server.home_scene.class_id:
-                        self.sync_home_layout()
+                        self.sync_home_layout(entering=True)
                     phase = victory = None
                     copy_quest = self.server.copy_event_quests.get(self.scene.class_id)
                     if copy_quest is not None:
@@ -11524,6 +11541,7 @@ class GameHandler(BaseRequestHandler):
             or quest.airbus_prerequisite is not None
             or quest.guild_commission is not None
             or quest.legacy_admission is not None
+            or quest.home_objective is not None
         )
         operation = quest.item_operation if quest is not None else None
         item_hand_in = (
@@ -11589,7 +11607,13 @@ class GameHandler(BaseRequestHandler):
                 or quest.guild_circle is not None
                 or quest.life_skill_rank is not None
             )
-            if near_npc or client_accept or starter or arrival_accept or personal_commit:
+            at_own_home = (
+                quest.home_objective is not None
+                and npc is None
+                and self.scene.class_id == self.server.home_scene.class_id
+                and self.scene.instance == self.role_id
+            )
+            if near_npc or client_accept or starter or arrival_accept or personal_commit or at_own_home:
                 if commit and quest.timed_objective and self.mission_timer_due(self.server.world.clock()):
                     self.sync_missions()
                 if personal_commit:
@@ -14209,7 +14233,7 @@ class GameHandler(BaseRequestHandler):
         if begin:
             self.reply(DECORATION_OPENED, command_type(DECORATION_OPENED)(f1=guid, f2=1, f3=1))
 
-    def sync_home_layout(self, edit=None, *, craft=None, decoded=None):
+    def sync_home_layout(self, edit=None, *, craft=None, decoded=None, entering=False):
         """Publish a scene-home snapshot or its committed object update.
 
         A full snapshot includes configured functions and supplied furniture.
@@ -14219,12 +14243,15 @@ class GameHandler(BaseRequestHandler):
             edit: Optional editor operation from the confirmed master.
             craft: Optional Workshop request from the confirmed master.
             decoded: Optional request model from the dispatcher.
+            entering: Whether the active character has just acknowledged this scene.
         """
         owner = self.scene.instance
         profile = self.server.home_scene
         changed = edit is not None or craft is not None
+        visiting = entering and bool(self.server.home_quests)
+        updates = []
         try:
-            with self.server.world.transaction(write=changed) as database:
+            with self.server.world.transaction(write=changed or visiting) as database:
                 guid = personal_home(database, owner)
                 if guid is None:
                     return
@@ -14264,6 +14291,13 @@ class GameHandler(BaseRequestHandler):
                         return
                 if changed:
                     local_campaign.save(database, owner, layout)
+                if visiting or craft is not None:
+                    operation = (
+                        "craft" if craft is not None else "visit_self" if owner == self.role_id else "visit_guest"
+                    )
+                    updates = global_home_quests.credit(
+                        database, self.server.home_quests, self.role_id, operation, home_guid=guid
+                    )
                 ownership = (
                     home_furniture_ownership(owned) if message == SYNC_HOME_DATA and owner == self.role_id else b""
                 )
@@ -14273,6 +14307,7 @@ class GameHandler(BaseRequestHandler):
             record("game_home_layout_unavailable", role_id=self.role_id)
             return
         self.reply(message, payload + ownership)
+        self.publish_item_mission_progress(updates)
         if changed:
             self.server.broadcast_home_update(self, owner, message, payload)
 
@@ -16766,6 +16801,12 @@ class GlobalGameServer(ThreadingTCPServer):
             raise ValueError("Group-copy rewards require items configured for the backpack")
         validate_home(home_scene, home_min_level, self.scenes, self.bag)
         self.home_scene = home_scene
+        self.home_quests = {}
+        for quest_row in self.missions.values():
+            if rule := quest_row.home_objective:
+                if home_scene is None or (quest_row.npc is None and quest_row.scene_class != home_scene.class_id):
+                    raise ValueError(f"Mission {quest_row.mission_id} requires a mounted personal home")
+                self.home_quests.setdefault(rule.operation, []).append(quest_row)
         self.home_min_level = home_min_level or (1 if home_scene is not None else OPEN_HOME_LEVEL)
         self.has_practice_flight = any(profile.practice_flight is not None for profile in profiles)
         flight_rewards = [
@@ -16887,7 +16928,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 or (self.wedding_route is not None and profile is self.wedding_route[1])
             ):
                 raise ValueError(f"Invalid starting scene {profile.class_id}")
-        self.start_scenes = starting_routes(scene, self.scenes, self.missions)
+        mission_scenes = self.scenes if not self.home_quests else self.scenes | {home_scene.class_id: home_scene}
+        self.start_scenes = starting_routes(scene, mission_scenes, self.missions)
         if scene.arrival_only or any(
             profile.arrival_only
             and (
@@ -22711,6 +22753,29 @@ class GlobalGameServer(ThreadingTCPServer):
                 database, account_id, role, quest, contact_scene, commit=commit
             ):
                 return None
+            if quest.home_objective is not None:
+                account = self.world.account_for_session(account_id)
+                handler = self.active_handler(account, role_id) if account is not None else None
+                contact = quest.turn_in_npc if commit else quest.npc
+                if (
+                    handler is None
+                    or handler.scene is not contact_scene
+                    or not handler.scene_acknowledged
+                    or handler.role_selection_pending
+                    or not role["hp"]
+                ):
+                    return None
+                if contact is not None:
+                    if not self.saved_mission_contact_reached(database, role, contact_scene, contact):
+                        return None
+                elif (
+                    contact_scene.class_id != self.home_scene.class_id
+                    or role["scene_class"] != self.home_scene.class_id
+                    or contact_scene.instance != role_id
+                    or role["scene_instance"] != role_id
+                    or personal_home(database, role_id) is None
+                ):
+                    return None
             if quest.choice_alternative or quest.airbus_prerequisite is not None or quest.legacy_admission is not None:
                 contact = quest.turn_in_npc if commit else quest.npc
                 if commit and quest.choice_alternative:

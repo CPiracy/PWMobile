@@ -1,0 +1,43 @@
+actor_base = 73700000
+
+[[episodes]]
+id = 2686
+role = "defend"
+scene = 592
+room = 674
+interval = 5
+seconds = 25
+damage = 3
+opponents = [9360, 9361]
+enemy_hp = 48
+ward = 9302
+ward_hp = 18
+entry = [54.9, 299.32, 232.55]
+report = [54.01, 299.60, 233.66]
+arena = [55.7123, 299.37, 233.1205]
+
+[[episodes]]
+id = 2828
+role = "survive"
+scene = 38
+room = 324
+interval = 5
+seconds = 30
+damage = 4
+opponents = [6203, 6203]
+enemy_hp = 40
+entry = [296.0, 299.31, 80.0]
+arena = [296.0, 299.31, 80.0]
+continuation = 2811
+
+[[episodes]]
+id = 2811
+role = "survive"
+scene = 38
+room = 324
+interval = 5
+seconds = 30
+damage = 5
+opponents = [6203, 6203]
+enemy_hp = 48
+arena = [296.0, 299.31, 80.0]

@@ -1,0 +1,64 @@
+[[menus]]
+id = 4355
+after = 4354
+minimum_level = 245
+left = 4356
+right = 4357
+left_deltas = [0, 0, 0, 0, 0, 0]
+right_deltas = [0, 0, 0, 0, 0, 0]
+experience = 0
+silver = 0
+skill_soul = 0
+
+[[menus]]
+id = 4358
+after = 4356
+minimum_level = 245
+left = 4359
+right = 4360
+left_deltas = [0, 0, 0, 0, 0, 0]
+right_deltas = [0, 0, 0, 0, 0, 0]
+experience = 0
+silver = 0
+skill_soul = 0
+other_parents = [4357]
+
+[[menus]]
+id = 4361
+after = 4359
+minimum_level = 245
+left = 4362
+right = 4363
+left_deltas = [0, 0, 0, 0, 0, 0]
+right_deltas = [0, 0, 0, 0, 0, 0]
+experience = 0
+silver = 0
+skill_soul = 0
+other_parents = [4360]
+
+[[menus]]
+id = 4364
+after = 4362
+minimum_level = 245
+left = 4365
+right = 4366
+left_deltas = [0, 0, 0, 0, 0, 0]
+right_deltas = [0, 0, 0, 0, 0, 0]
+experience = 0
+silver = 0
+skill_soul = 0
+other_parents = [4363]
+
+[[menus]]
+id = 4367
+after = 4365
+minimum_level = 245
+left = 4368
+right = 4369
+left_deltas = [0, 0, 0, 0, 0, 0]
+right_deltas = [0, 0, 0, 0, 0, 0]
+experience = 0
+silver = 0
+skill_soul = 0
+other_parents = [4366]
+followups = [{ id = 4370, after = 4368 }]

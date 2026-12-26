@@ -1,0 +1,17 @@
+[[client_entries]]
+id = 4842
+minimum_level = 199
+contact_from = 4838
+after = [4840, 4841]
+
+[[menus]]
+id = 4839
+after = 4838
+minimum_level = 199
+left = 4840
+right = 4841
+left_deltas = [0, 0, 0, 0, 0, 0]
+right_deltas = [0, 0, 0, 0, 0, 0]
+experience = 0
+silver = 0
+skill_soul = 0

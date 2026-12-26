@@ -77,10 +77,11 @@ def validate_sources(root, pack):
                 or route["id"] not in graph[route["after"]][1].values()
             ):
                 raise ValueError(f"Menu {key} cannot add an unrelated successor route {route}")
-    for key in entries:
+    for entry in pack.get("client_entries", []):
+        key = entry["id"]
         client, _, (_, objective) = graph[key]
-        if not client or objective != 3 or incoming.get(key):
-            raise ValueError(f"Entry {key} needs a confirmed client dialogue without another predecessor")
+        if not client or objective != 3 or set(incoming[key]) != set(entry.get("after", [])):
+            raise ValueError(f"Entry {key} needs its complete mounted client dialogue admission")
     item_reports = {entry["id"]: entry for entry in pack.get("item_reports", [])}
     counters = progress_counts(root, set(item_reports))
     for key, entry in item_reports.items():
@@ -213,10 +214,14 @@ def author_choices(rows, pack):
             "mission_id": key,
             "scene_class": contact.get("scene_class", int(anchor["scene_class"])),
             "npc": contact,
-            "prerequisite_id": {"json_null": True},
             "access": {"min_level": entry["minimum_level"]},
             "action": {"speak": True},
         }
+        after = entry.get("after", [])
+        if after:
+            report["prerequisite_any_of"] = after
+        else:
+            report["prerequisite_id"] = {"json_null": True}
         bridges.append(report)
         by_id[key] = tomlkit.item(report)
     area_reports = {entry["id"]: entry for entry in pack.get("area_reports", [])}

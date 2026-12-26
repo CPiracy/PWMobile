@@ -10,11 +10,14 @@ from pwm.db.transaction import transaction
 from pwm.game import global_craft as craft
 
 
-def test_rank_write_refusal_preserves_deposited_contribution(tmp_path):
+@pytest.mark.parametrize("fishing", [None, 0, 4])
+def test_rank_write_refusal_preserves_deposited_contribution(tmp_path, fishing):
     """Keep the original balance if creating the first saved rank is refused."""
     path = tmp_path / "store.db"
     engine = Accounts(path).engine
     levels = {craft.HERB_GATHERING: 1, craft.COOKING: 2, craft.PRODUCT_DRUG: 3}
+    if fishing is not None:
+        levels[craft.FISHING] = fishing
     with closing(sqlite3.connect(path)) as db, db:
         db.execute("CREATE TABLE global_roles (character_id INTEGER PRIMARY KEY)")
         db.execute("INSERT INTO global_roles VALUES (1)")
@@ -33,4 +36,7 @@ def test_rank_write_refusal_preserves_deposited_contribution(tmp_path):
         assert craft.contribution_balance(db, 1, 0) == 17
         assert craft.craft_state(db, 1, 99) == (12, 4, 2)
         assert not db.execute("SELECT 1 FROM global_craft_contribution").fetchall()
-        assert db.execute("SELECT * FROM global_craft_ranks").fetchone() == (1, 1, 2, 17, 3)
+        ranks = db.execute(
+            "SELECT role_id, gathering, cooking, contribution, product_drug, fishing FROM global_craft_ranks"
+        ).fetchall()
+        assert ranks == [(1, 1, 2, 17, 3, fishing)]

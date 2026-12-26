@@ -1,0 +1,16 @@
+# A local investigation starting at the existing permit hand-in in city 11.
+# Use the city's checked private courtyard and combat room. Source scenes
+# 41, 42 and 39 have no mounted public route from this checkpoint.
+mission_count = 5
+actor_base = 55100000
+slots_per_trial = 16
+arenas = [{ room = 188, contact = 2005657 }]
+assignments = [
+    { id = 303, city = 11, contact = 2006387, destination = 330 },
+    { id = 304, city = 11, contact = 2006387, recipient = 2005657 },
+    # The map and the inspection are client transitions, each without a payout.
+    { id = 306, via = [305], room = 188, opponents = "cdn", hp = 16 },
+    { id = 593, room = 188, opponents = "cdn", hp = 20 },
+    # Supply both bound stones only on the last report, before the next socket lesson.
+    { id = 992, via = [594], room = 188, opponents = "cdn", hp = 24, items = [{ item_id = 5000, quantity = 1 }, { item_id = 5050, quantity = 1 }] },
+]

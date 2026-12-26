@@ -10,7 +10,7 @@ from pwm.config.combat import Combat
 from pwm.config.inventory import Bag
 from pwm.config.mission_trade_cycle import TradeCycle
 from pwm.config.practice import AirBus, Letter, Practice
-from pwm.config.profile_fields import Amount, Count, Id, IdKey, IndexKey, NullMarker, Point, VoucherCode
+from pwm.config.profile_fields import Amount, Count, Id, IdKey, IndexKey, NullMarker, Point, VoucherCode, Window
 from pwm.config.progress import (
     BigWorldChat,
     ChatEnergy,
@@ -47,27 +47,6 @@ class StoryTiming(Model):
         """
         if self.command == self.skip_command:
             raise ValueError("skip_command must differ from command")
-        return self
-
-
-class Window(Model):
-    """UTC interval with an exclusive upper bound."""
-
-    starts_at: NonNegativeInt
-    ends_at: Annotated[int, Field(lt=2**53)]
-
-    @model_validator(mode="after")
-    def increasing(self):
-        """Require an interval with positive duration.
-
-        Returns:
-            Validated interval.
-
-        Raises:
-            ValueError: End time is not after start time.
-        """
-        if self.ends_at <= self.starts_at:
-            raise ValueError("ends_at must be later than starts_at")
         return self
 
 

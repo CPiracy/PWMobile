@@ -20,6 +20,7 @@ from pwm.config.profile_fields import (
     NullMarker,
     Pair,
     Point,
+    Window,
 )
 from pwm.config.skills import Combine
 
@@ -762,6 +763,7 @@ class Quest(Model):
     client_accept: ClientAccept | None = None
     can_abandon: bool | None = None
     repeat_daily: bool | None = None
+    offer_window: Window | None = None
     skill_soul: Count | None = None
     unlock_function: Id | NullMarker | None = None
     unlock_function_min_level: Id | None = None

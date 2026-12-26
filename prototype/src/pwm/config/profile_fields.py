@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal
 
-from pydantic import Field
+from pydantic import Field, NonNegativeInt, model_validator
 
 from pwm.config.base import Model
 
@@ -16,6 +16,27 @@ Distance = Annotated[int | float, Field(gt=0)]
 VoucherCode = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
 Pair = Annotated[list[Count], Field(min_length=2, max_length=2)]
 Point = Annotated[list[int | float], Field(min_length=3, max_length=3)]
+
+
+class Window(Model):
+    """UTC interval with an exclusive upper bound."""
+
+    starts_at: NonNegativeInt
+    ends_at: Annotated[int, Field(lt=2**53)]
+
+    @model_validator(mode="after")
+    def increasing(self):
+        """Require an interval with positive duration.
+
+        Returns:
+            Validated interval.
+
+        Raises:
+            ValueError: End time is not after start time.
+        """
+        if self.ends_at <= self.starts_at:
+            raise ValueError("ends_at must be later than starts_at")
+        return self
 
 
 class Area(Model):

@@ -7,7 +7,7 @@ from time import time
 
 from pwm.config.mission_access import MissionAccess
 from pwm.config.mission_trade_cycle import TradePrerequisite
-from pwm.config.profile_fields import ItemAmount
+from pwm.config.profile_fields import ItemAmount, Window
 from pwm.config.quests import (
     CaptureGroup,
     ChoiceBranches,
@@ -745,6 +745,7 @@ class MissionProfile:
     client_accept: MissionClientAccept | None = None
     can_abandon: bool = False
     repeat_daily: bool = False
+    offer_window: Window | None = None
     unlock_function: int | None = None
     unlock_function_min_level: int = 1
     turn_in_on_interaction: bool = False
@@ -1095,6 +1096,10 @@ class MissionProfile:
         Raises:
             IntegrityError: A required new mission record was not stored.
         """
+        if self.offer_window is not None:
+            now = time() if now is None else now
+            if not self.offer_window.starts_at <= now < self.offer_window.ends_at:
+                return False
         if (
             self.entry_items or self.item_operation is not None and self.item_operation.has_entry
         ) and not confirmed_item_entry:
@@ -2546,6 +2551,7 @@ def parse_mission(profile, previous_mission_id):
         "client_accept",
         "can_abandon",
         "repeat_daily",
+        "offer_window",
         "skill_soul",
         "unlock_function",
         "unlock_function_min_level",
@@ -2598,6 +2604,7 @@ def parse_mission(profile, previous_mission_id):
     if type(can_abandon) is not bool:
         raise ValueError("Mission can_abandon must be a boolean")
     repeat_daily = profile.get("repeat_daily", False)
+    window = Window.model_validate(profile["offer_window"]) if "offer_window" in profile else None
     if type(repeat_daily) is not bool:
         raise ValueError("Mission repeat_daily must be a boolean")
     unlock_function = profile.get("unlock_function")
@@ -2852,7 +2859,7 @@ def parse_mission(profile, previous_mission_id):
             "profession_items",
         }
         if deliver_on_arrival:
-            allowed.update(("access", "turn_in_npc"))
+            allowed.update(("access", "turn_in_npc", "offer_window"))
             if access is None or prerequisites or recover_reading_after_turn_in:
                 raise ValueError("An arrival letter needs its own access rule and no automatic predecessor")
             if turn_in_npc and (turn_in_npc.scene_class != scene_class or turn_in_npc.area is None):
@@ -3750,6 +3757,7 @@ def parse_mission(profile, previous_mission_id):
         client_accept=client_accept,
         can_abandon=can_abandon,
         repeat_daily=repeat_daily,
+        offer_window=window,
         unlock_function=unlock_function,
         unlock_function_min_level=unlock_function_min_level,
         turn_in_on_interaction=turn_in_on_interaction,

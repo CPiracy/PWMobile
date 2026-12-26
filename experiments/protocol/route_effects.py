@@ -91,6 +91,7 @@ REPLIES = {
     11657: (12432, lambda m: m.f55 == 60),
     11690: (11555, lambda m: len(m.f2) == 8 and all(row.HasField("f4") and row.f4 == 0 for row in m.f2)),
     11710: (12432, lambda m: m.f55 == 47),
+    11758: (10954, lambda m: m.f1 == 11),
     11782: (10445, lambda m: m.f1 == 1),
     11788: (10408, lambda m: m.f3.f1 == 962564 and m.f3.f4 == 3),
     11794: (12900, recast_preview),

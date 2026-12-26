@@ -5119,7 +5119,11 @@ class GameHandler(BaseRequestHandler):
             return
         if message == global_guild_commissions.LEAVE_BASE and self.server.guild_commissions is not None:
             board = self.server.guild_commissions
-            if not body and self.scene.class_id == board.base.class_id and board.active_connection(self):
+            if (
+                self.scene.class_id == board.base.class_id
+                and board.active_connection(self)
+                and (not body or exact_arguments(decoded, payload, self.scene.class_id))
+            ):
                 board.leave(self)
             return
         if (

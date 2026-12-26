@@ -206,7 +206,10 @@ def test_guild_commission_uses_shared_damage_but_individual_payouts(tmp_path, ki
         assert fields(send(case, first, MISSION_ACCEPT, ((1, mission),)), MISSION_ACCEPT_RESULT) == [{2: 0}]
         day += DAY_SECONDS
         assert fields(send(case, first, MISSION_ACCEPT, ((1, mission),)), MISSION_ACCEPT_RESULT)[0][2] == 1
-        enter(case, first, LEAVE_BASE, PUBLIC)
+        assert not fields(send(case, first, LEAVE_BASE, ((1, COPY),)), ENTER_SCENE)
+        (returned,) = fields(send(case, first, LEAVE_BASE, ((1, BASE),)), ENTER_SCENE)
+        assert returned[1] == PUBLIC
+        send(case, first, ENTER_SCENE_OK, ((1, 1),))
         fresh = enter(case, first, MISSION_SPECIAL_OPERATE, COPY, mission)
         assert fresh[2] != entries[0][2]
         with web.transaction() as db:

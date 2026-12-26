@@ -10,8 +10,11 @@ from acceptance_navigation import cache_route_searches, route_to
 from attach_quest_arrival_returns import Journey, add_journey_followups, build_journeys
 from attach_quest_defeats import append_scene_actors, staged_toml
 from attach_quest_dialogues import load_profile
-from audit_mission_limits import load_tables
+from audit_mission_limits import limit_fields, load_tables
 from prepare_quest_level_nine import order_quests
+from quest_choice_battles import build_choice_battles
+from quest_menu_trials import build_menu_trials
+
 from pwm.config.base import read_profile_document
 from pwm.config.mission_catalog import (
     cache_catalog_reads,
@@ -23,8 +26,6 @@ from pwm.config.mission_catalog import (
 )
 from pwm.config.mission_choices import ATTRIBUTES, NOTICES
 from pwm.game.global_missions import MissionArea, parse_mission, parse_missions
-from quest_choice_battles import build_choice_battles
-from quest_menu_trials import build_menu_trials
 
 
 def validate_sources(root, pack, *, apk=None, schema=None):
@@ -107,9 +108,48 @@ def validate_sources(root, pack, *, apk=None, schema=None):
         ):
             raise ValueError(f"Item report {key} does not match the mounted delivery count")
     validate_report_sources(root, pack.get("reports", []), graph, apk, schema)
+    if pack.get("selected_reports"):
+        if apk is None or schema is None:
+            raise ValueError("Selected reports require the mounted mission limits")
+        (limits, _) = load_tables(apk, schema.read_text(encoding="utf-8-sig"), ("MisLimit",))["MisLimit"]
+        validate_selected_limits(pack, read_mission_server_rows(root), limits)
     if pack.get("area_reports"):
         validate_area_sources(root, pack["area_reports"], graph)
     return graph
+
+
+def validate_selected_limits(pack, base, limits):
+    """Verify source level substitutions, branch exclusivity and convergence.
+
+    Args:
+        pack: Reviewed local menu and report assignments.
+        base: Mounted server missions with their limit references.
+        limits: Numeric conditions from the matching local package.
+
+    Raises:
+        ValueError: A source prerequisite, sibling exclusion or level has changed.
+    """
+    menus = {entry["id"]: entry for entry in pack["menus"]}
+    expected = {}
+    for key, menu in menus.items():
+        conditions = {"LowLevel": menu["source_level"], "PreMisIDOr": [menu["after"]]}
+        if excluded := sorted(menus.keys() & set(menu.get("exclude", []))):
+            conditions["PreMisIDNot"] = excluded
+        expected[key] = conditions
+    for report in pack["selected_reports"]:
+        parents = report["menus"]
+        siblings = {menus[key][side] for key in parents for side in ("left", "right")} - {report["id"]}
+        levels = {menus[key]["source_level"] for key in parents}
+        if len(levels) != 1:
+            raise ValueError("A selected report needs one source gate across its menus")
+        conditions = {"LowLevel": levels.pop(), "PreMisIDOr": sorted(parents)}
+        if siblings:
+            conditions["PreMisIDNot"] = sorted(siblings)
+        expected[report["id"]] = conditions
+    for key, conditions in expected.items():
+        limit = limits.get(int(base[key]["LimitID"]), {})
+        if limit_fields(limit) != conditions:
+            raise ValueError(f"Mission {key} has different source conditions for the selected route")
 
 
 def validate_report_sources(root, reports, graph, apk, schema):
@@ -258,8 +298,54 @@ def extend_report_route(report, parents):
     report["prerequisite_any_of"] = sorted({prior, *parents})
 
 
+def bind_selected_reports(by_id, menus, declarations):
+    """Replace only named legacy reports whose two contacts still match the installed route.
+
+    Args:
+        by_id: Mutable mounted mission rows keyed by mission ID.
+        menus: Generated menu rows, including mutually exclusive branches.
+        declarations: Explicit consent to replace a particular older predecessor.
+
+    Raises:
+        ValueError: A report would allow an alternate entry or an unrelated branch.
+    """
+    allowed = {"mission_id", "scene_class", "action", "npc", "turn_in_npc", "prerequisite_id", "experience", "silver"}
+    for key, declaration in declarations.items():
+        report = by_id.get(key)
+        parents = declaration["menus"]
+        if (
+            not report
+            or report.keys() - allowed
+            or report.get("prerequisite_id") != declaration["replaces_parent"]
+            or report["action"] != {"speak": True}
+            or not report.get("npc", {}).get("data_id")
+            or not report.get("turn_in_npc", {}).get("data_id")
+            or not parents
+        ):
+            raise ValueError(f"Mission {key} is not the expected legacy speaking report")
+        for parent in parents:
+            menu = menus[parent]
+            branch = menu["action"]["choose_branch"]
+            if (
+                menu["scene_class"] != report["scene_class"]
+                or menu["npc"] != report["turn_in_npc"]
+                or len(parents) > 1
+                and (
+                    not branch.get("shared_successor")
+                    or not (set(parents) - {parent}).issubset(menu.get("excluded_missions", []))
+                )
+            ):
+                raise ValueError(f"Mission {key} requires exclusive choices at the installed reporting contact")
+        report["npc"] = {"json_null": True}
+        if len(parents) == 1:
+            report.update(prerequisite_id=parents[0], choice_prerequisite=parents[0])
+        else:
+            report.pop("prerequisite_id")
+            report.update(prerequisite_any_of=parents, merge_choices=True)
+
+
 def author_choices(rows, pack):
-    """Add each menu and annotate its existing heirs without replacing legacy routes.
+    """Keep installed routes unless the author explicitly replaces a verified report.
 
     Args:
         rows: Inline quest rules from the author world.
@@ -273,9 +359,20 @@ def author_choices(rows, pack):
     """
     by_id = {row["mission_id"]: row for row in rows}
     keys = [menu["id"] for menu in pack.get("menus", [])]
-    heirs = [heir for menu in pack.get("menus", []) for heir in {menu["left"], menu["right"]}]
-    if len(set(keys + heirs)) != len(keys + heirs) or set(keys) & by_id.keys():
-        raise ValueError("A package requires distinct new menus and unduplicated heirs")
+    heirs = {}
+    for menu in pack.get("menus", []):
+        for heir in {menu["left"], menu["right"]}:
+            heirs.setdefault(heir, []).append(menu["id"])
+    declared = pack.get("selected_reports", [])
+    replacements = {entry["id"]: entry for entry in declared}
+    if (
+        len(set(keys)) != len(keys)
+        or set(keys).intersection(by_id.keys() | heirs.keys())
+        or len(replacements) != len(declared)
+        or any(sorted(entry["menus"]) != sorted(heirs.get(key, [])) for key, entry in replacements.items())
+        or any(len(parents) > 1 and key not in replacements for key, parents in heirs.items())
+    ):
+        raise ValueError("A package requires distinct new menus and explicit parents for every shared report")
     menus, bridges, trials = {}, [], {}
     for entry in pack.get("client_entries", []):
         key = entry["id"]
@@ -361,6 +458,8 @@ def author_choices(rows, pack):
         }
         if notices := entry.get("notice_ids"):
             menu["action"]["choose_branch"]["notice_ids"] = notices
+        if excluded := entry.get("exclude"):
+            menu["excluded_missions"] = excluded
         if entry["left"] == entry["right"]:
             menu["action"]["choose_branch"]["shared_successor"] = True
         if others := entry.get("other_parents"):
@@ -368,6 +467,8 @@ def author_choices(rows, pack):
         else:
             menu["prerequisite_id"] = parent if parent is not None else {"json_null": True}
         for heir in dict.fromkeys((entry["left"], entry["right"])):
+            if heir in replacements:
+                continue
             if heir in reports:
                 report = reports[heir]
                 if report["after"] != key:
@@ -424,6 +525,7 @@ def author_choices(rows, pack):
                 raise ValueError(f"Menu {key} cannot preserve the existing payment route for {fee_id}")
             fee.pop("prerequisite_id")
             fee["prerequisite_any_of"] = sorted(outcomes)
+    bind_selected_reports(by_id, menus, replacements)
     return menus, bridges, trials
 
 

@@ -1,0 +1,84 @@
+# Imminent Calamity. Событийный порог 999 выше предела мира.
+# Наш вариант доступен с 79-го уровня после «Your Homestead I» (5575 → 5650).
+# Сцена 213 не содержит пророка 22548. Диалоги ведёт действующий контакт
+# финальных отчётов 6387 на карте 11. Награды за отчёты остаются прежними.
+# Четыре меню ничего не выдают. Каждую выплату защищает запись о сдаче.
+
+[[menus]]
+id = 5651
+after = 5650
+contact_from = 5652
+minimum_level = 79
+source_level = 999
+left = 5652
+right = 5653
+left_deltas = [0, 0, 0, 0, 0, 0]
+right_deltas = [0, 0, 0, 0, 0, 0]
+experience = 0
+silver = 0
+skill_soul = 0
+
+# Прежние последовательные сдачи 5652 → 5653 сохраняются. Если выполнены
+# обе, допустима только ветка последнего отчёта. Заново платить за них нельзя.
+[[menus]]
+id = 5654
+after = 5652
+exclude = [5655, 5653]
+minimum_level = 79
+source_level = 999
+left = 5656
+right = 5656
+left_deltas = [0, 0, 0, 0, 0, 0]
+right_deltas = [0, 0, 0, 0, 0, 0]
+experience = 0
+silver = 0
+skill_soul = 0
+
+[[menus]]
+id = 5655
+after = 5653
+exclude = [5654]
+minimum_level = 79
+source_level = 999
+left = 5656
+right = 5656
+left_deltas = [0, 0, 0, 0, 0, 0]
+right_deltas = [0, 0, 0, 0, 0, 0]
+experience = 0
+silver = 0
+skill_soul = 0
+
+[[menus]]
+id = 5657
+after = 5656
+minimum_level = 79
+source_level = 999
+left = 5658
+right = 5658
+left_deltas = [0, 0, 0, 0, 0, 0]
+right_deltas = [0, 0, 0, 0, 0, 0]
+experience = 0
+silver = 0
+skill_soul = 0
+
+# Разрешены только эти замены прежнего маршрута. Сборка сверяет исходные
+# условия с таблицами, а предыдущий допуск с установленным профилем.
+[[selected_reports]]
+id = 5652
+replaces_parent = 5633
+menus = [5651]
+
+[[selected_reports]]
+id = 5653
+replaces_parent = 5652
+menus = [5651]
+
+[[selected_reports]]
+id = 5656
+replaces_parent = 5653
+menus = [5654, 5655]
+
+[[selected_reports]]
+id = 5658
+replaces_parent = 5656
+menus = [5657]

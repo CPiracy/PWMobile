@@ -1,0 +1,88 @@
+# The native copy links and minimum levels are checked against local tables.
+# 3216 and 3220 get separate grounded contacts near the public spawn because
+# the incoming world does not publish the two guides. The old missions remain
+# playable in their existing maps.
+
+[[legs]]
+mission_id = 3216
+parent = 3215
+minimum_level = 105
+source = 34
+destination = 325
+native_source = 34
+native_npc = 6396
+actor = 3406396
+contact = [126.18, 305.03, 92.19]
+
+[[legs]]
+mission_id = 3220
+parent = 3219
+minimum_level = 105
+source = 34
+destination = 326
+native_source = 34
+native_npc = 6397
+actor = 3406397
+contact = [123.68, 304.91, 93.69]
+
+# The earlier profile delivers 3277 in 11 and 3381 in 6. Keep these public
+# handover maps with a local guide for 3278 and the proven contact for 3382.
+[[legs]]
+mission_id = 3278
+parent = 3277
+minimum_level = 115
+source = 11
+destination = 340
+native_source = 298
+native_npc = 6434
+actor = 1106434
+contact = [88.125, 300.54, 56.375]
+spawn = [68.42072, 319.07, 212.4]
+
+[[legs]]
+mission_id = 3382
+parent = 3381
+minimum_level = 208
+source = 6
+destination = 391
+native_source = 213
+native_npc = 6602
+contact = [216.0656, 300.03, 255.2329]
+
+# The first copy represents activating the portal at an original server
+# waypoint. Acknowledging the copy assignment alone pays nothing.
+[[legs]]
+mission_id = 3437
+parent = 3436
+minimum_level = 119
+source = 346
+destination = 399
+native_source = 346
+native_npc = 6637
+contact = [84.2, 286.83, 91.42]
+return_area = [86.375, 287.0, 92.125]
+
+# Select the lower POLE surface nearest the mounted entry height.
+[[legs]]
+mission_id = 3438
+parent = 3437
+minimum_level = 119
+source = 346
+destination = 400
+native_source = 346
+native_npc = 6638
+npc = 6637
+contact = [84.2, 286.83, 91.42]
+spawn = [86.18, 4.69, 175.7738]
+
+# The installed contact 6919 already presents the factory expedition.
+[[legs]]
+mission_id = 4344
+parent = 4343
+minimum_level = 250
+source = 213
+destination = 478
+native_source = 213
+native_npc = 6918
+npc = 6919
+contact = [344.37, 175.99, 139.26]

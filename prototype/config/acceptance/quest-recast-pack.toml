@@ -1,0 +1,27 @@
+[recast]
+min_level = 45
+
+[recast.recipe]
+material_id = 2026
+material_count = 1
+silver = 400
+min_value = 3
+max_value = 8
+
+[recast.equipment]
+7 = [42010, 52010, 62010, 71500, 96568, 96592, 260029, 280029]
+10 = [47010, 57010, 67010, 74500, 77500, 96580, 270029]
+
+[lesson]
+mission_id = 641
+prerequisite_id = 1944
+silver = 100
+skill_soul = 20
+
+[[supplies]]
+item_id = 2026
+vendor_slot = 75
+price = 8
+early_stock = 24
+min_level = 45
+bound = false

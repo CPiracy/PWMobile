@@ -71,6 +71,22 @@ def scenes():
     )
 
 
+def test_area_gates_a_manual_combat_copy():
+    """Allow one public receipt set to gate admission to a separately owned battle."""
+    plan = profiles()
+    plan[-1]["action"] = {
+        "copy_scene": {
+            "scene_class": PRIVATE,
+            "min_level": 1,
+            "excluded_missions": [],
+            "defeat_targets": [601],
+            "profession": 1,
+        }
+    }
+    quest = parse_missions(plan)[NEXT]
+    assert quest.copy_scene.scene_class == PRIVATE
+    assert quest.area_prerequisite.area_mission_id == STEP
+
 @pytest.mark.parametrize("seconds", [True, -1, None, "2", float("inf"), float("nan"), 2**31])
 def test_area_profile_rejects_invalid_duration(seconds):
     """Reject nonnumeric durations and values outside the supported clock range."""

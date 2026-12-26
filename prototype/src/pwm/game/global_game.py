@@ -12270,6 +12270,7 @@ class GameHandler(BaseRequestHandler):
                 or (quest.client_accept is not None and not quest.client_accept.admits(role))
                 or not quest.copy_scene.admits(database, role)
                 or not quest.prerequisite_met(database, self.role_id)
+                or not quest.area_met(database, self.role_id)
                 or mission_stage(database, self.role_id, mission_id) != ACCEPTED
                 or not self.server.cultivation_trial_allowed(database, self.role_id, mission_id, entering=True)
             ):

@@ -3761,7 +3761,6 @@ def parse_mission(profile, previous_mission_id):
             or client_accept is not None
             or pickup is not None
             or choice is not None
-            or copy_scene is not None
             or public_transfer
             or transfer_profession is not None
             or ("choice_prerequisite" in profile and (not speak or profile.get("choice_alternative")))

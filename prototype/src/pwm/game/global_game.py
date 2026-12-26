@@ -77,6 +77,7 @@ from pwm.game import (
     global_experience,
     global_fate_charms,
     global_fate_presets,
+    global_guild_commissions,
     global_guild_signup,
     global_guild_training,
     global_heavenfall,
@@ -5053,7 +5054,7 @@ class GameHandler(BaseRequestHandler):
         if message == SEND_PERSONAL_CHAT and self.server.scene_players:
             self.send_personal_chat(payload, decoded=decoded)
             return
-        if message == global_guild_signup.LEAVE_LOUNGE:
+        if message in (global_guild_signup.LEAVE_LOUNGE, global_guild_commissions.ENTER_BASE):
             if (
                 self.scene_acknowledged
                 and not self.role_selection_pending
@@ -5061,6 +5062,13 @@ class GameHandler(BaseRequestHandler):
                 and self.scene.class_id == global_guild_signup.LOUNGE
             ):
                 self.leave_scene()
+            elif not body and self.server.guild_commissions is not None:
+                self.server.guild_commissions.base_entry(self)
+            return
+        if message == global_guild_commissions.LEAVE_BASE and self.server.guild_commissions is not None:
+            board = self.server.guild_commissions
+            if not body and self.scene.class_id == board.base.class_id and board.active_connection(self):
+                board.leave(self)
             return
         if (
             message in (global_guild_signup.REQUEST, global_guild_signup.AGREE, global_guild_signup.REFUSE)
@@ -6030,6 +6038,9 @@ class GameHandler(BaseRequestHandler):
                 state = npc_message(replace(npc, server_id=wire_id), hp=current.hp, max_hp=current.max_hp)
                 self.write_reply(CREATE_NPC, state, expected_player=player)
             self.visible_shared_targets[npc.server_id] = wire_id, current
+        board = self.server.guild_commissions
+        if board is not None and self.scene.class_id in board.rooms:
+            board.publish_progress(self, player)
         if self.scene.copy_progress:
             cleared = shared_defeat_count(state for _, _, state in targets)
             if cleared != self.visible_copy_progress:
@@ -11239,7 +11250,9 @@ class GameHandler(BaseRequestHandler):
             return
         quest = self.server.missions.get(mission_id)
         commit = message == MISSION_COMMIT
-        checked_report = quest is not None and (quest.choice_alternative or quest.airbus_prerequisite is not None)
+        checked_report = quest is not None and (
+            quest.choice_alternative or quest.airbus_prerequisite is not None or quest.guild_commission is not None
+        )
         operation = quest.item_operation if quest is not None else None
         item_hand_in = (
             commit and operation is not None and (operation.kind == "deliver" or operation.payment is not None)
@@ -11514,7 +11527,10 @@ class GameHandler(BaseRequestHandler):
         abandoned = False
         if quest is not None and self.scene_acknowledged and self.role_id is not None:
             with self.server.world.transaction(write=True) as database:
-                abandoned = quest.abandon(database, self.account.id, self.role_id)
+                if quest.guild_commission is not None:
+                    abandoned = self.server.guild_commissions.abandon(database, self, quest)
+                else:
+                    abandoned = quest.abandon(database, self.account.id, self.role_id)
         result = MissionAbandonResult(mission_id=mission_id, result=int(abandoned))
         self.reply(MISSION_ABANDON_RESULT, result.SerializeToString())
         if abandoned:
@@ -11785,6 +11801,9 @@ class GameHandler(BaseRequestHandler):
             storage_errors.Error: The role state could not be read or saved.
         """
         quest = self.server.missions.get(mission_id)
+        if quest is not None and quest.guild_commission is not None:
+            self.server.guild_commissions.enter(self, quest)
+            return
         if quest is not None and (quest.arrival_scene is not None or quest.arrival_continuation):
             self.enter_mission_arrival_scene(quest)
             return
@@ -12017,6 +12036,9 @@ class GameHandler(BaseRequestHandler):
             diagnose_request(self.server, MISSION_OPERATE_NPC, "invalid_request")
             return
         quest = self.server.missions.get(fields[1])
+        if quest is not None and quest.guild_commission is not None:
+            self.server.guild_commissions.rescue(self, quest, fields[4])
+            return
         if quest is None or not quest.allow_npc_talk:
             diagnose_request(self.server, MISSION_OPERATE_NPC, "mission_not_available")
             return
@@ -13923,6 +13945,11 @@ class GameHandler(BaseRequestHandler):
         """
         if self.scene.exit_to is None or self.copy_victory is not None:
             return
+        board = self.server.guild_commissions
+        if board is not None and board.handles(self.scene.class_id):
+            if board.active_connection(self):
+                board.leave(self)
+            return
         role = self.server.role(self.account.id, self.role_id)
         if role is None:
             return
@@ -14485,6 +14512,10 @@ class GameHandler(BaseRequestHandler):
         home_guid = None
         home_can_settle = False
         scene = destination or self.server.scenes.get(saved_class, self.server.scene)
+        board = self.server.guild_commissions
+        if destination is None and board is not None and board.handles(saved_class):
+            role, scene = board.restore(self.account.id, role)
+            saved_class = role["scene_class"]
         if arrival_return is not None:
             scene, entry_position = arrival_return
         if scene.arrival_only:
@@ -16592,6 +16623,10 @@ class GlobalGameServer(ThreadingTCPServer):
                 if item is None or item.pickup_bound is None or drop.quantity > item.max_stack:
                     raise ValueError("A victory drop requires a pickup-enabled bag item and a valid stack size")
             self.shared_targets.setdefault(scene_class, {})[actor_id] = target
+        commissions = [quest for quest in self.missions.values() if quest.guild_commission is not None]
+        self.guild_commissions = global_guild_commissions.CommissionBoard(self, commissions) if commissions else None
+        if self.guild_commissions is not None:
+            self.restricted_recovery_maps.update(self.guild_commissions.rooms | {self.guild_commissions.base.class_id})
         abyssal_tickets = {profile.abyssal_ticket_item for profile in profiles} - {None}
         if len(abyssal_tickets) > 1 or (
             abyssal_tickets and (self.bag is None or not abyssal_tickets.issubset(self.bag.items))
@@ -18653,6 +18688,8 @@ class GlobalGameServer(ThreadingTCPServer):
         Returns:
             Whether the action belongs to a current admission or an ordinary map.
         """
+        if self.guild_commissions is not None and self.guild_commissions.handles(scene.class_id):
+            return self.guild_commissions.permit(database, role, scene)
         if scene.arrival_only:
             return scene.instance == role["id"] and self.can_restore_arrival(database, role, scene)
         if not self.group_admission or scene.class_id not in self.visit_maps:
@@ -19048,9 +19085,11 @@ class GlobalGameServer(ThreadingTCPServer):
         """
         seen = visible_shared or {}
         group_room = self.group_admission and scene.class_id in self.visit_maps
+        board = self.guild_commissions
+        guild_room = board is not None and scene.class_id in board.rooms
         if (
             target_id == role_id
-            or (not group_room and not scene.arrival_only and self.scenes.get(scene.class_id) is not scene)
+            or (not (group_room or guild_room or scene.arrival_only) and self.scenes.get(scene.class_id) is not scene)
             or (target_id not in seen and (scene.class_id, target_id) not in self.combat_targets)
         ):
             return None
@@ -19060,6 +19099,9 @@ class GlobalGameServer(ThreadingTCPServer):
             if role is None or not role["hp"] or (role["scene_class"] or self.scene.class_id) != scene.class_id:
                 return None
             if scene.arrival_only and not self.permits_room_action(database, role, scene):
+                return None
+            commission = board.attack_context(database, role, scene) if guild_room else None
+            if guild_room and commission is None:
                 return None
             if group_room:
                 root = self.assigned_copy(database, role)
@@ -19282,6 +19324,8 @@ class GlobalGameServer(ThreadingTCPServer):
                     if ledger is not None:
                         pools[actor.server_id] = (target, actor.position, ledger)
             defeated = [actor for actor, hp, _ in impacts if not hp]
+            if commission is not None:
+                board.hit(database, scene, commission, defeated)
             remaining_hp = role["hp"]
             buff = None
             if npc not in defeated:
@@ -21768,6 +21812,10 @@ class GlobalGameServer(ThreadingTCPServer):
             role = owned_role(database, account_id, role_id)
             if role is None:
                 return None
+            if quest.guild_commission is not None and not self.guild_commissions.mission_change_allowed(
+                database, account_id, role, quest, contact_scene, commit=commit
+            ):
+                return None
             if quest.choice_alternative or quest.airbus_prerequisite is not None:
                 contact = quest.turn_in_npc if commit else quest.npc
                 if commit and quest.choice_alternative:
@@ -22031,6 +22079,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 if not quest.accept(database, role_id, now=self.world.clock(), confirmed_item_entry=item_entry):
                     return None
                 self.reset_open_defeat_targets(database, role_id, quest)
+                if quest.guild_commission is not None:
+                    self.guild_commissions.assign(database, role_id, quest)
                 if item_entry:
                     if loadout is not None:
                         slots = lab_gem_socket.issue_training_kit(database, role_id, self.bag, loadout)

@@ -7,7 +7,7 @@ from time import time
 
 from pwm.config.mission_access import MissionAccess
 from pwm.config.mission_trade_cycle import TradePrerequisite
-from pwm.config.quests import CaptureGroup, ChoiceBranches, ItemOperationTarget
+from pwm.config.quests import CaptureGroup, ChoiceBranches, CommissionEncounter, ItemOperationTarget
 from pwm.db import airbus as airbus_store
 from pwm.db import mission_periods
 from pwm.db import missions as mission_store
@@ -693,6 +693,7 @@ class MissionProfile:
     wait_for_world_reset: bool = False
     trade_prerequisite: TradePrerequisite | None = None
     airbus_prerequisite: int | None = None
+    guild_commission: CommissionEncounter | None = None
 
     @property
     def arrival_contact(self):
@@ -747,6 +748,8 @@ class MissionProfile:
             Native mission list entry with the appropriate objective state.
         """
         destination = self.copy_scene.scene_class if self.copy_scene is not None else self.arrival_scene
+        if self.guild_commission is not None:
+            destination = self.guild_commission.scene_class
         if self.arrival_continuation:
             destination = self.scene_class
         if (
@@ -2468,6 +2471,7 @@ def parse_mission(profile, previous_mission_id):
     area = None
     requires_interaction = False
     copy_scene = None
+    guild_commission = None
     complete_on_accept = False
     countdown_seconds = None
     wait_for_world_reset = False
@@ -2569,6 +2573,10 @@ def parse_mission(profile, previous_mission_id):
         if values.get("personal_targets") and (values["per_defeat"] != 1 or turn_in_on_defeat):
             raise ValueError("An open personal defeat requires one credit per target and ordinary turn-in")
         loot = MissionLoot(**values)
+    elif action.keys() == {"guild_commission"}:
+        guild_commission = CommissionEncounter.model_validate(action["guild_commission"])
+        if not repeat_daily or prerequisites or scene_class == guild_commission.scene_class:
+            raise ValueError("A guild commission requires an independent daily assignment on its base")
     elif action.keys() == {"copy_scene"}:
         values = action["copy_scene"]
         optional_copy_fields = {
@@ -3212,12 +3220,13 @@ def parse_mission(profile, previous_mission_id):
         or start_professions
         or auto_accept_next is not None
         or choice_prerequisite is not None
-        or can_abandon
+        or can_abandon and (guild_commission is None or guild_commission.kind != "clear")
         or unlock_function is not None
         or "client_accept" in profile
         or any((turn_in_on_defeat, turn_in_on_interaction, turn_in_on_move, turn_in_on_return, public_move))
         or not (
             loot is not None
+            or guild_commission is not None
             or requires_interaction
             or copy_scene is not None
             and copy_scene.defeat_targets
@@ -3300,4 +3309,5 @@ def parse_mission(profile, previous_mission_id):
         deliver_on_arrival=deliver_on_arrival,
         observe_sequence=observe_sequence,
         personal_level_report=personal_level_report,
+        guild_commission=guild_commission,
     )

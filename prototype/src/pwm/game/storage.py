@@ -20,6 +20,7 @@ from pwm.db import (
     gem_sockets,
     gifts,
     ground_items,
+    guild_commissions,
     guild_training,
     homestead,
     inventory,
@@ -129,6 +130,8 @@ def _initialize_progress(server, database):
         or any(rule.required_mission for rule in server.practice_pills.values())
     ):
         initialize_missions(database)
+    if server.guild_commissions is not None:
+        ensure_tables(database, guild_commissions.Room, guild_commissions.Assignment, guild_commissions.BaseOrigin)
     if server.talismans:
         ensure_tables(database, talismans.Activation)
     initialize_artifacts(database, server.artifacts)

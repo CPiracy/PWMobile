@@ -182,6 +182,37 @@ class Copy(Model):
     copy_scene: Instance
 
 
+class CommissionEncounter(Model):
+    """Describe the distinct contacts, roster and entrance of a guild commission."""
+
+    kind: Literal["fight", "rescue", "clear"]
+    scene_class: Id
+    entry_scene: Id
+    entry_npc: Contact
+    spawn: Point
+    targets: Annotated[DistinctIds, Field(min_length=1)]
+    rescue_actor_id: Id | None = None
+    rescue_radius: Distance | None = None
+    duration_seconds: Annotated[int, Field(gt=0, le=3600)] = 1800
+    daily_quota: Annotated[int, Field(gt=0, le=31)] = 3
+
+    @model_validator(mode="after")
+    def validate_route(self):
+        """Require distinct scenes and a real actor for the rescue objective."""
+        rescue_fields = (self.rescue_actor_id is not None, self.rescue_radius is not None)
+        if self.scene_class == self.entry_scene or self.entry_npc.scene_class not in (None, self.entry_scene):
+            raise ValueError("A guild commission requires a separate entrance and encounter")
+        if rescue_fields != (self.kind == "rescue",) * 2 or self.rescue_actor_id in self.targets:
+            raise ValueError("A rescue requires a separate actor and interaction radius")
+        return self
+
+
+class GuildCommission(Model):
+    """An independent daily assignment owned by the role's current guild."""
+
+    guild_commission: CommissionEncounter
+
+
 class Counter(Model):
     """Progress awarded for each matching NPC defeat."""
 
@@ -534,6 +565,7 @@ class Quest(Model):
     npc: Contact | NullMarker
     action: (
         Copy
+        | GuildCommission
         | Loot
         | Capture
         | Reach

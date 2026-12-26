@@ -20,11 +20,13 @@ from protocol.fixture_fields import scalar_fields
 from test_read_message_quest import packets_through_heartbeat, request_result
 
 from pwm.config.mission_trade_cycle import entry_offer
-from pwm.db import mission_periods, missions, titles
+from pwm.db import gem_sockets, mission_periods, missions, titles
 from pwm.db.wallet import wallet_balance
 from pwm.game.global_combat import SHOW_DAMAGE, USE_SKILL
+from pwm.game.global_equipment import load_equipment
 from pwm.game.global_game import ENTER_SCENE_OK, MOVE
 from pwm.game.global_ground_items import DROP_ITEM_INFO, PICKUP_ITEM, PICKUP_RESULT
+from pwm.game.global_inventory import load_bag
 from pwm.game.global_missions import (
     MISSION_ACCEPT,
     MISSION_ACCEPT_RESULT,
@@ -286,7 +288,39 @@ def selected(game, clock, role_id=ROLE_ID):
         yield career
 
 
-def finish_attuned(career):
+def finish_socket_lesson(career):
+    """Prove the level-15 floor and complete one native inlay before earning Attuned."""
+    quest = career.game.missions[1964]
+    career.train(14)
+    career.walk(quest.npc.area)
+    career.accept(1964, False)
+    career.train(15)
+    career.walk(quest.npc.area)
+    career.accept(1964)
+    career.commit(1964, False)
+    loadout = career.game.training_socket.loadouts[str(career.role()["profession"])]
+    with career.game.world.transaction() as connection:
+        bag = load_bag(connection, ROLE_ID).values()
+        stone = next(item for item in bag if item.item_id == loadout.gem_id)
+        weapon = load_equipment(connection, ROLE_ID).get(0)
+        spare = (
+            next(item for item in bag if item.item_id == loadout.item_id)
+            if weapon is None or weapon.item_id != loadout.item_id
+            else None
+        )
+    if spare is not None:
+        assert fields(career.request(11816, (1, spare.guid)), 10408)
+    assert fields(career.request(10163, (1, 1), (2, 0), (3, stone.guid)), 11732) == [{1: 1}]
+    with career.game.world.transaction() as connection:
+        assert gem_sockets.role_gem(connection, ROLE_ID) == loadout.gem_id
+    career.finish(1964)
+    report = career.game.missions[1953]
+    career.walk(report.npc.area)
+    career.accept(1953)
+    career.commit(1953, False)
+
+
+def finish_attuned(career, with_survey):
     """Reach level 19 with combat, fight for the new rank and collect its report."""
     for key in (2000, 2346, 2347, 2001, 2002, 2273, 2274, 473, 479, 2055):
         career.finish(key)
@@ -303,12 +337,20 @@ def finish_attuned(career):
     for key in (2058, 2059):
         career.walk(career.game.missions[key].npc.area)
         career.accept(key, False)
+    if with_survey:
+        finish_socket_lesson(career)
     career.train(19)
     career.walk(career.game.missions[2059].npc.area)
     career.accept(2059, False)
     for key in (2058, 2059, 2245):
         career.finish(key)
     assert career.game.earned_cultivation_level(ROLE_ID) == 21
+    if with_survey:
+        career.finish(1953)
+        career.walk(career.game.missions[480].npc.area)
+        career.accept(480, False)
+        career.train(20)
+        career.finish(480)
 
 
 def finish_milestones(career):
@@ -341,6 +383,7 @@ def finish_milestones(career):
 def test_mounted_late_progression_tcp(tmp_path):
     """Start at an earned level four, prove all later gates and restart the world."""
     profile = load_profile()
+    with_survey = os.getenv("PWM_REQUIRE_VEIN") == "1"
     source = Path(os.environ["PWM_LEVEL_NINE_START_DB"]).resolve(strict=True)
     database = tmp_path / "levels.sqlite3"
     with (
@@ -360,7 +403,7 @@ def test_mounted_late_progression_tcp(tmp_path):
             for destination in (38, 91):
                 career.transfer(destination)
                 career.transfer(11)
-            finish_attuned(career)
+            finish_attuned(career, with_survey)
             finish_milestones(career)
             ending = career.role(), career.holdings()
 
@@ -369,6 +412,9 @@ def test_mounted_late_progression_tcp(tmp_path):
             assert game.earned_cultivation_level(ROLE_ID) == 21
             for key in (2058, 2059, 2245, 581, 692, 1952):
                 assert career.stage(key) == missions.TURNED_IN
+            if with_survey:
+                for key in (1964, 1953, 480):
+                    assert career.stage(key) == missions.TURNED_IN
             with game.world.transaction() as connection:
                 assert {104, 151} <= {key for key, _ in titles.load_titles(connection, ROLE_ID)}
                 saved = mission_periods.latest(connection, ROLE_ID, game.trade_office.cycle.statistics_id)

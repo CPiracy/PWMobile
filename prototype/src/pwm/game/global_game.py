@@ -15516,7 +15516,12 @@ class GlobalGameServer(ThreadingTCPServer):
             if (
                 refinement is None
                 or not set(target.item_ids).issubset(refinement.eligible_item_ids)
-                or target.level > 1 + len(refinement.ladder)
+                or any(target.level > len(refinement.steps_for(item)) for item in target.item_ids)
+                or target.equipped_slots
+                and any(
+                    item not in self.bag.equipment or self.bag.equipment[item].slot not in target.equipped_slots
+                    for item in target.item_ids
+                )
             ):
                 raise ValueError(f"Mission {mission.mission_id} requires a supported refinement rank and items")
         self.festivals = resolve_festivals(self.bag, world.settings.events)
@@ -22938,7 +22943,13 @@ class GlobalGameServer(ThreadingTCPServer):
                     mission.mission_id
                     for mission in self.refinement_missions
                     if mission.complete_refinement_objective(
-                        database, role, stack.item_id, stack.guid, previous_level, level
+                        database,
+                        role,
+                        stack.item_id,
+                        stack.guid,
+                        previous_level,
+                        level,
+                        equipped_slot=slot if pack == EQUIPMENT_PACK else None,
                     )
                 ]
                 if (

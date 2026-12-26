@@ -181,10 +181,11 @@ def refinement_state(database, role, guid, rule, *, improve=False, request=None)
         require(pack == request.pack, "refinement_item_unavailable", 404)
     level = rank or 0
     state = {"guid": guid, "item_id": item_id, "level": level}
-    if not improve or level >= 1 + len(rule.ladder):
+    steps = rule.steps_for(item_id)
+    if not improve or level >= len(steps):
         return state, {}, None
 
-    step = rule.ladder[level - 1] if level else rule
+    step = steps[level]
     require(role["level"] >= step.min_level, "refinement_level_required")
     materials = {
         slot: stack
@@ -238,8 +239,13 @@ def refine_automatically(database, role, guid, rule, target_level, request_id):
         return json.loads(receipt[1]), {}, None
 
     require(rule.allow_auto, "refinement_auto_unavailable", 404)
-    require(1 <= target_level <= 1 + len(rule.ladder), "invalid_refinement_target_level", 400)
+    require(
+        1 <= target_level <= max(len(rule.steps_for(key)) for key in rule.eligible_item_ids),
+        "invalid_refinement_target_level",
+        400,
+    )
     state, changes, upgraded = refinement_state(database, role, guid, rule)
+    require(target_level <= len(rule.steps_for(state["item_id"])), "invalid_refinement_target_level", 400)
     previous_level = state["level"]
     reason = "target_reached"
     while state["level"] < target_level:

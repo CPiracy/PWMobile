@@ -128,11 +128,23 @@ class RefinementRule:
     allow_auto: bool = False
     physical_attack_bonus_by_rank: tuple[int, ...] = ()
     item_ids: tuple[int, ...] = ()
+    extra_ladder_by_item: dict[int, tuple[RefinementStep, ...]] = field(default_factory=dict)
 
     @property
     def eligible_item_ids(self):
         """Return the targets of the shared refinement rule."""
         return self.item_ids or (self.item_id,)
+
+    def steps_for(self, item_id):
+        """Return the effective refinement ladder for a catalog item.
+
+        Args:
+            item_id: Catalog item whose optional extra ranks are requested.
+
+        Returns:
+            The shared steps followed by the item's configured extra steps.
+        """
+        return (self, *self.ladder, *self.extra_ladder_by_item.get(item_id, ()))
 
 
 @dataclass(frozen=True)
@@ -549,6 +561,32 @@ def parse_reward_box(config, items):
     return RewardBox(item_id, tuple(choices), tuple(quantities), allow_stack)
 
 
+def parse_refinement_steps(steps):
+    """Validate the authored material and role level requirements for higher ranks.
+
+    Args:
+        steps: Ordered requirements for each additional rank.
+
+    Returns:
+        The immutable validated requirements.
+
+    Raises:
+        ValueError: A step or the ladder itself is invalid.
+    """
+    if not isinstance(steps, list) or not 1 <= len(steps) < MAX_ITEM_INTEGER:
+        raise ValueError("Invalid backpack refinement ladder")
+    result = []
+    for step in steps:
+        if (
+            not isinstance(step, dict)
+            or step.keys() != {"material_quantity", "min_level"}
+            or not all(map(positive_item_integer, step.values()))
+        ):
+            raise ValueError("Invalid backpack refinement step")
+        result.append(RefinementStep(**step))
+    return tuple(result)
+
+
 def parse_refinement_rule(config, items):
     """Validate an authored rank ladder for an eligible target and material.
 
@@ -565,7 +603,7 @@ def parse_refinement_rule(config, items):
     step_fields = {"material_quantity", "min_level"}
     fields = {"material_id"} | step_fields
     npc_fields = {"npc_data_id", "npc_radius"}
-    optional = {"ladder", "allow_transfer", "allow_auto", "physical_attack_bonus_by_rank"}
+    optional = {"ladder", "extra_ladder_by_item", "allow_transfer", "allow_auto", "physical_attack_bonus_by_rank"}
     if not isinstance(config, dict):
         raise ValueError("Invalid backpack refinement rule")
     target_fields = config.keys() & {"item_id", "item_ids"}
@@ -591,19 +629,12 @@ def parse_refinement_rule(config, items):
         or not all(map(positive_item_integer, base.values()))
     ):
         raise ValueError("Invalid backpack refinement rule")
-    ladder = []
-    if "ladder" in config:
-        steps = config["ladder"]
-        if not isinstance(steps, list) or not 1 <= len(steps) < MAX_ITEM_INTEGER:
-            raise ValueError("Invalid backpack refinement ladder")
-        for step in steps:
-            if (
-                not isinstance(step, dict)
-                or step.keys() != step_fields
-                or not all(map(positive_item_integer, step.values()))
-            ):
-                raise ValueError("Invalid backpack refinement step")
-            ladder.append(RefinementStep(**step))
+    ladder = parse_refinement_steps(config["ladder"]) if "ladder" in config else ()
+    extra = config.get("extra_ladder_by_item", {})
+    id_lookup = {str(item_id): item_id for item_id in target_ids}
+    if not isinstance(extra, dict) or extra.keys() - id_lookup.keys():
+        raise ValueError("Extra refinement steps require an eligible item ID")
+    extra_ladder_by_item = {id_lookup[key]: parse_refinement_steps(steps) for key, steps in extra.items()}
     attack_bonuses = config.get("physical_attack_bonus_by_rank", ())
     if "physical_attack_bonus_by_rank" in config and (
         not isinstance(attack_bonuses, list)
@@ -615,10 +646,11 @@ def parse_refinement_rule(config, items):
         item_id=config.get("item_id"),
         **base,
         item_ids=tuple(config.get("item_ids", ())),
-        ladder=tuple(ladder),
+        ladder=ladder,
         allow_transfer=allow_transfer,
         allow_auto=allow_auto,
         physical_attack_bonus_by_rank=tuple(attack_bonuses),
+        extra_ladder_by_item=extra_ladder_by_item,
     )
     if rule.material_id not in items or any(
         item_id == rule.material_id or (item := items.get(item_id)) is None or not item.bound or item.max_stack != 1

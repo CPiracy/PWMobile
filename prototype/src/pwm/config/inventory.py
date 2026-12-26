@@ -79,6 +79,7 @@ class Refinement(RefinementStep):
     npc_data_id: Id | None = None
     npc_radius: Id | None = None
     ladder: list[RefinementStep] | None = None
+    extra_ladder_by_item: dict[IdKey, Annotated[list[RefinementStep], Field(min_length=1)]] | None = None
     allow_transfer: bool | None = None
     allow_auto: bool | None = None
     physical_attack_bonus_by_rank: list[Count] | None = None

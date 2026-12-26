@@ -616,6 +616,7 @@ class MissionRefineGear:
     level: int
     grant_mission_id: int | None = None
     require_inputs: bool = False
+    equipped_slots: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1014,7 +1015,9 @@ class MissionProfile:
             database, role["id"], ACCEPTED, COMPLETED
         )
 
-    def complete_refinement_objective(self, database, role, item_id, guid, previous_level, level):
+    def complete_refinement_objective(
+        self, database, role, item_id, guid, previous_level, level, *, equipped_slot=None
+    ):
         """Credit a qualifying rank increase in the caller's refinement transaction.
 
         Args:
@@ -1024,6 +1027,7 @@ class MissionProfile:
             guid: Actual upgraded item instance.
             previous_level: Rank before the refinement order.
             level: Successfully saved rank after the order.
+            equipped_slot: The stored worn slot, or None for a backpack item.
 
         Returns:
             Whether the objective newly completed.
@@ -1038,6 +1042,8 @@ class MissionProfile:
             or not role["hp"]
             or role["scene_class"] != self.scene_class
             or item_id not in target.item_ids
+            or target.equipped_slots
+            and equipped_slot not in target.equipped_slots
             or not previous_level < target.level <= level
             or mission_stage(database, role_id, self.mission_id) != ACCEPTED
             or not self.prerequisite_met(database, role_id)
@@ -1074,8 +1080,8 @@ class MissionProfile:
         material = sum(
             stack.quantity for stack in load_bag(database, role_id).values() if stack.item_id == rule.material_id
         )
-        ladder = (rule, *rule.ladder)[: target.level]
         for item_id in target.item_ids:
+            ladder = rule.steps_for(item_id)[: target.level]
             ranks = refinement_store.refinement_levels(database, role_id, item_id, include_unranked=True)
             for guid, level in ranks.items():
                 remaining = ladder[level or 0 :]
@@ -2674,7 +2680,7 @@ def parse_mission(profile, previous_mission_id):
         values = action["refine_gear"]
         if (
             not isinstance(values, dict)
-            or values.keys() - {"require_inputs", "grant_mission_id"} != {"item_ids", "level"}
+            or values.keys() - {"require_inputs", "grant_mission_id", "equipped_slots"} != {"item_ids", "level"}
             or not isinstance(values["item_ids"], list)
             or not values["item_ids"]
             or not all(map(positive_item_integer, values["item_ids"]))
@@ -2684,13 +2690,20 @@ def parse_mission(profile, previous_mission_id):
             raise ValueError("A refinement objective requires distinct item IDs and a positive rank")
         grant_id = values.get("grant_mission_id")
         require_inputs = values.get("require_inputs", False)
+        slots = values.get("equipped_slots", [])
         if (
             type(require_inputs) is not bool
             or grant_id is not None
             and (type(grant_id) is not int or not 1 <= grant_id <= MAX_MISSION_ID)
+            or not isinstance(slots, list)
+            or ("equipped_slots" in values and not slots)
+            or any(type(slot) is not int or not 0 <= slot < 2**31 for slot in slots)
+            or len(set(slots)) != len(slots)
         ):
             raise ValueError("Invalid refinement objective supply requirements")
-        refine_gear = MissionRefineGear(tuple(values["item_ids"]), values["level"], grant_id, require_inputs)
+        refine_gear = MissionRefineGear(
+            tuple(values["item_ids"]), values["level"], grant_id, require_inputs, tuple(slots)
+        )
     elif action.keys() == {"reach_level"}:
         reach_level = action["reach_level"]
         if not positive_item_integer(reach_level):

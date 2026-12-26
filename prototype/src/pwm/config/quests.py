@@ -338,6 +338,7 @@ class RefinementTarget(Model):
     level: Id
     require_inputs: bool = False
     grant_mission_id: MissionId | None = None
+    equipped_slots: Annotated[list[Count], Field(min_length=1), AfterValidator(require_distinct_ids)] | None = None
 
 
 class RefineGear(Model):

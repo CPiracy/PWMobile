@@ -172,8 +172,7 @@ def validate_checkpoint(scene, quest, earlier):
     else:
         supported = (
             scene.practice_jump
-            and scene.practice_flight is None
-            and (not scene.arrival_only or scene.jump_landing is None)
+            and (not scene.arrival_only or scene.practice_flight is None and scene.jump_landing is None)
             and surface(scene.ground, landing.position) is not None
             and surface(scene.ground, target.departure.position) is not None
         )

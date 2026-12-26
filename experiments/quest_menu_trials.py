@@ -1,8 +1,27 @@
 """Build numeric combat prerequisites and outcomes for an authored menu pack."""
 
+import csv
+
 from attach_quest_defeats import build_clear_trials
-from pwm.config.mission_catalog import predecessor_links, progress_counts
+from pwm.config.mission_catalog import localized_rows, predecessor_links, progress_counts
 from quest_campaign import mounted_opponents
+
+
+def combat_variant(root, mission_id, variant):
+    """Require the catalog's peaceful contact and the requested enemy to name the same actor."""
+    column = "TarNpcDataID0"
+    original = localized_rows(root, "MisDictionary", {mission_id}, (column,), integers=True)[mission_id][column]
+    ids = {original, str(variant)}
+    paths = sorted((root / "UpdateResPackage/ResData").glob("*/Table/NpcAttr_JD.txt"))
+    if not paths or len(ids) != 2:
+        raise ValueError(f"Trial {mission_id} needs a distinct mounted actor variant")
+    for path in paths:
+        with path.open(encoding="utf-8-sig", newline="") as stream:
+            rows = csv.DictReader(stream, delimiter="\t", quoting=csv.QUOTE_NONE)
+            names = {row["Id"]: row["Name"] for row in rows if row["Id"] in ids}
+        if names.keys() != ids or len(set(names.values())) != 1 or not all(names.values()):
+            raise ValueError(f"Trial {mission_id} actor variant differs in {path}")
+    return [variant]
 
 
 def build_menu_trials(root, policy, group, graph, scenes, previous, menus):
@@ -13,7 +32,18 @@ def build_menu_trials(root, policy, group, graph, scenes, previous, menus):
     by_id = {entry["id"]: entry for entry in entries}
     incoming = predecessor_links(graph, by_id)
     counters = progress_counts(root, set(by_id))
-    models = mounted_opponents(root, [dict(entry, opponents="cdn") for entry in entries])
+    models = mounted_opponents(
+        root,
+        [
+            dict(
+                entry,
+                opponents=combat_variant(root, entry["id"], entry["combat_variant"])
+                if "combat_variant" in entry
+                else "cdn",
+            )
+            for entry in entries
+        ],
+    )
     trials = []
     jobs = sorted({job for scene in scenes.values() for job in scene.start_professions})
     for key, entry in by_id.items():

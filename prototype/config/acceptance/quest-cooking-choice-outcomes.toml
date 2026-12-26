@@ -1,0 +1,49 @@
+[[menus]]
+id = 3234
+after = 3233
+minimum_level = 100
+left = 3235
+right = 3236
+left_deltas = [0, 0, 0, 0, 0, 0]
+right_deltas = [0, 0, 0, 0, 0, 0]
+experience = 990053
+silver = 1161
+skill_soul = 0
+
+[[item_reports]]
+id = 3235
+after = 3234
+item_id = 6202
+count = 20
+experience = 2970157
+silver = 3481
+
+[[item_reports]]
+id = 3238
+after = 3236
+contact_from = 3233
+selected = false
+item_id = 6202
+count = 20
+experience = 2970157
+silver = 3481
+
+[[area_reports]]
+id = 3236
+after = 3234
+source_after = 3234
+source_scene = 6
+selected = true
+areas = [{ position = [126.75, 299.46, 72.25], radius = 2.0, seconds = 2.0 }]
+experience = 2970157
+silver = 3481
+
+[[area_reports]]
+id = 3237
+after = 3235
+source_after = 3235
+source_scene = 6
+contact_from = 3233
+areas = [{ position = [126.75, 299.46, 72.25], radius = 2.0, seconds = 2.0 }]
+experience = 2970157
+silver = 3481

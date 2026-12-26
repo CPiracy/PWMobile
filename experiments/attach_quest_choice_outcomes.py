@@ -15,6 +15,7 @@ from pwm.config.mission_catalog import (
     cache_catalog_reads,
     localized_rows,
     predecessor_links,
+    progress_counts,
     read_mission_links,
     read_mission_server_rows,
 )
@@ -80,6 +81,17 @@ def validate_sources(root, pack):
         client, _, (_, objective) = graph[key]
         if not client or objective != 3 or incoming.get(key):
             raise ValueError(f"Entry {key} needs a confirmed client dialogue without another predecessor")
+    item_reports = {entry["id"]: entry for entry in pack.get("item_reports", [])}
+    counters = progress_counts(root, set(item_reports))
+    for key, entry in item_reports.items():
+        client, _, (_, objective) = graph[key]
+        if (
+            client
+            or objective != 4
+            or key not in graph[entry["after"]][1].values()
+            or counters.get(key) != [entry["count"]]
+        ):
+            raise ValueError(f"Item report {key} does not match the mounted delivery count")
     if pack.get("area_reports"):
         validate_area_sources(root, pack["area_reports"], graph)
     return graph
@@ -148,6 +160,30 @@ def author_area_report(entry, contact, scene_class):
     return row
 
 
+def author_item_report(entry, contact, scene_class):
+    """Make the selected hand-in debit the required items at its reporting contact."""
+    row = {
+        "mission_id": entry["id"],
+        "scene_class": scene_class,
+        "npc": contact,
+        "prerequisite_id": entry["after"],
+        "action": {
+            "item_operation": {
+                "kind": "deliver",
+                "item_id": entry["item_id"],
+                "count": entry["count"],
+                "source_id": contact["data_id"],
+                "scene_class": scene_class,
+            },
+        },
+        "experience": entry["experience"],
+        "silver": entry["silver"],
+    }
+    if entry.get("selected", True):
+        row["choice_prerequisite"] = entry["after"]
+    return row
+
+
 def author_choices(rows, pack):
     """Add each menu and annotate its existing heirs without replacing legacy routes.
 
@@ -184,12 +220,25 @@ def author_choices(rows, pack):
         bridges.append(report)
         by_id[key] = tomlkit.item(report)
     area_reports = {entry["id"]: entry for entry in pack.get("area_reports", [])}
+    item_reports = {entry["id"]: entry for entry in pack.get("item_reports", [])}
+    if item_reports.keys() & (by_id.keys() | set(keys) | area_reports.keys()):
+        raise ValueError("An authored item report must be a new quest")
+    for key, entry in item_reports.items():
+        if entry.get("selected", True) != (key in heirs):
+            raise ValueError(f"Item report {key} must declare whether it is an outcome")
+        if key not in heirs:
+            anchor = by_id[entry.get("contact_from", entry["after"])]
+            contact = (anchor.get("turn_in_npc") or anchor["npc"]).unwrap()
+            bridge = author_item_report(entry, contact, int(anchor["scene_class"]))
+            bridges.append(bridge)
+            by_id[key] = tomlkit.item(bridge)
     if set(area_reports) & (by_id.keys() | set(keys)):
         raise ValueError("An authored area action would replace an existing mission")
     for entry in area_reports.values():
         if not entry.get("selected"):
-            anchor = by_id[entry["after"]]
-            bridge = author_area_report(entry, anchor["turn_in_npc"].unwrap(), int(anchor["scene_class"]))
+            anchor = by_id[entry.get("contact_from", entry["after"])]
+            contact = (anchor.get("turn_in_npc") or anchor["npc"]).unwrap()
+            bridge = author_area_report(entry, contact, int(anchor["scene_class"]))
             bridges.append(bridge)
             by_id[entry["id"]] = tomlkit.item(bridge)
     for entry in pack["menus"]:
@@ -225,7 +274,12 @@ def author_choices(rows, pack):
         else:
             menu["prerequisite_id"] = parent if parent is not None else {"json_null": True}
         for heir in dict.fromkeys((entry["left"], entry["right"])):
-            if heir in area_reports:
+            if heir in item_reports:
+                report = item_reports[heir]
+                if report["after"] != key:
+                    raise ValueError(f"Menu {key} cannot select item report {heir}")
+                bridges.append(author_item_report(report, contact, scene_class))
+            elif heir in area_reports:
                 report = area_reports[heir]
                 if not report.get("selected") or report["after"] != key:
                     raise ValueError(f"Menu {key} cannot select area report {heir}")
@@ -259,14 +313,17 @@ def author_choices(rows, pack):
         for route in entry.get("followups", []):
             report = by_id[route["id"]]
             prior = report.get("prerequisite_id")
-            if (
-                report["action"] != {"speak": True}
-                or not isinstance(prior, int)
-                or "prerequisite_any_of" in report
-            ):
+            if report["action"] != {"speak": True} or not isinstance(prior, int) or "prerequisite_any_of" in report:
                 raise ValueError(f"Menu {key} cannot extend the prior admission for {route['id']}")
             report.pop("prerequisite_id")
             report["prerequisite_any_of"] = sorted({prior, route["after"]})
+        if fee_id := entry.get("continuing_fee"):
+            fee = by_id[fee_id]
+            outcomes = {entry["left"], entry["right"]}
+            if fee["action"].keys() != {"pay_silver"} or fee.get("prerequisite_id") not in outcomes:
+                raise ValueError(f"Menu {key} cannot preserve the existing payment route for {fee_id}")
+            fee.pop("prerequisite_id")
+            fee["prerequisite_any_of"] = sorted(outcomes)
     return menus, bridges, trials
 
 
@@ -319,9 +376,7 @@ def compile_package(config, pack_path, battle_config, output, combat_output):
         ):
             raise ValueError(f"Menu {menu['mission_id']} requires its active local NPC")
     if trial_policy:
-        prior = existing | {
-            row["mission_id"]: parse_mission(dict(row, prerequisite_id=None), None) for row in starts
-        }
+        prior = existing | {row["mission_id"]: parse_mission(dict(row, prerequisite_id=None), None) for row in starts}
         selected = {key: parse_mission(row, None) for key, row in trials.items()}
         battles, actors, targets = build_menu_trials(root, trial_policy, "outcomes", graph, scenes, prior, selected)
     else:

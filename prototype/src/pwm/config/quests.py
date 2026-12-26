@@ -379,6 +379,7 @@ class ItemOperationTarget(Model):
     issue_at_accept: bool = False
     entry_injury: Id | None = None
     count_by: Literal["items", "operations"] = "items"
+    min_rank: Id | None = None
 
     @property
     def has_entry(self):
@@ -409,6 +410,8 @@ class ItemOperationTarget(Model):
                 raise ValueError("An engraving objective accepts any supported slot attribute")
         elif not self.training_socket and (self.item_id is None or self.source_id is None):
             raise ValueError("An item operation requires its item and source")
+        if self.min_rank is not None and (self.kind != "engrave" or self.count != 1):
+            raise ValueError("An engraving rank objective requires one verified result")
         if self.issue_at_accept and self.kind not in ("deliver", "heal") and not self.training_socket:
             raise ValueError("Only a delivery, recovery or socket lesson can issue its starting items on acceptance")
         if self.entry_injury is not None and (self.kind != "heal" or not self.issue_at_accept):

@@ -37,12 +37,18 @@ def test_native_engraving_loads_saved_slot_progress_and_completes_two_lessons(tm
         "silver": 11,
         "action": {"item_operation": {"kind": "engrave", "count_by": "operations", "count": 1}},
     }
-    second = first | {"mission_id": SECOND, "prerequisite_id": FIRST, "silver": 13}
+    second = first | {
+        "mission_id": SECOND,
+        "prerequisite_id": FIRST,
+        "silver": 13,
+        "action": {"item_operation": first["action"]["item_operation"] | {"min_rank": 1}},
+    }
     settings = Settings.model_validate(
         {
             "game": {
                 "engraving": {
                     "min_level": 1,
+                    "min_cultivation": 1,
                     "rules": [
                         {
                             "equipment_slot": SLOT,
@@ -53,7 +59,7 @@ def test_native_engraving_loads_saved_slot_progress_and_completes_two_lessons(tm
                                     "material_id": MATERIAL,
                                     "material_count": 1,
                                     "silver": 7,
-                                    "experience": 50,
+                                    "experience": 75,
                                     "gain": 25,
                                     "value": 5,
                                 }
@@ -100,7 +106,7 @@ def test_native_engraving_loads_saved_slot_progress_and_completes_two_lessons(tm
     with serve() as (world, game):
         role = game.create_role("local", "Engraving Witness", {2: 0, 3: 4, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
         assert game.grant_item("local", role, WEAPON, 1)
-        assert game.grant_item("local", role, MATERIAL, 2)
+        assert game.grant_item("local", role, MATERIAL, 3)
         with world.transaction(write=True) as database:
             stacks = {stack.item_id: stack for stack in load_bag(database, role).values()}
             save_wallet_balance(database, role, SILVER_COIN, 100)
@@ -119,7 +125,7 @@ def test_native_engraving_loads_saved_slot_progress_and_completes_two_lessons(tm
             assert fields(send(client, MISSION_COMMIT, FIRST), MISSION_COMMIT_RESULT)[0][2] == 0
         with world.transaction() as database:
             (remaining,) = load_bag(database, role).values()
-            assert (remaining.item_id, remaining.quantity) == (MATERIAL, 1)
+            assert (remaining.item_id, remaining.quantity) == (MATERIAL, 2)
             assert wallet_balance(database, role, SILVER_COIN, 0) == starting + 11 - 7
 
     with serve() as (world, game):
@@ -128,6 +134,9 @@ def test_native_engraving_loads_saved_slot_progress_and_completes_two_lessons(tm
             row = snapshot.f1[SLOT].f1[0]
             assert (row.f1, row.f2, row.f3) == (ATTRIBUTE, 0, 25)
             assert fields(send(client, MISSION_ACCEPT, SECOND), MISSION_ACCEPT_RESULT)[0][2] == 1
+            partial_result = fields(send(client, ENGRAVE, SLOT, ATTRIBUTE), RESULT)
+            assert partial_result == [{1: 0, 2: SLOT, 3: ATTRIBUTE, 4: 50, 5: 0, 6: 0}]
+            assert fields(send(client, MISSION_COMMIT, SECOND), MISSION_COMMIT_RESULT)[0][2] == 0
             upgraded = fields(send(client, AUTO, SLOT, ATTRIBUTE, 1), RESULT)
             assert upgraded == [{1: 0, 2: SLOT, 3: ATTRIBUTE, 4: 0, 5: 1, 6: 0}]
             assert game.physical_attack_report(role)["effective"] == (110, 130)
@@ -136,4 +145,4 @@ def test_native_engraving_loads_saved_slot_progress_and_completes_two_lessons(tm
         with world.transaction() as database:
             assert not load_bag(database, role)
             assert missions.mission_stage(database, role, SECOND) == missions.TURNED_IN
-            assert wallet_balance(database, role, SILVER_COIN, 0) == starting + 10
+            assert wallet_balance(database, role, SILVER_COIN, 0) == starting + 3

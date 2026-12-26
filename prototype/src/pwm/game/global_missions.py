@@ -1094,7 +1094,18 @@ class MissionProfile:
 
 
 def credit_item_operation(
-    database, missions, role_id, *, kind, item_id, count, source_id, operation_id, mission_id=None, scene_class=None
+    database,
+    missions,
+    role_id,
+    *,
+    kind,
+    item_id,
+    count,
+    source_id,
+    operation_id,
+    mission_id=None,
+    scene_class=None,
+    rank=None,
 ):
     """Apply one confirmed item mutation to its active objectives.
 
@@ -1112,6 +1123,7 @@ def credit_item_operation(
         operation_id: Server-issued identity stable on replay of the mutation.
         mission_id: Explicit target quest for an NPC hand-in.
         scene_class: Actual scene, when relevant to the operation.
+        rank: Resulting rank after a confirmed engraving.
 
     Returns:
         The changed mission IDs, capped counts and completion flags.
@@ -1136,6 +1148,7 @@ def credit_item_operation(
         )
         and (rule.scene_class is None or rule.scene_class == scene_class)
         and (rule.payment is None or mission_id is not None)
+        and (rule.min_rank is None or (rank is not None and rank >= rule.min_rank))
     ]
     if not objectives or not mission_store.record_item_operation(database, role_id, kind, operation_id):
         return []
@@ -1276,7 +1289,14 @@ def validate_item_operation_sources(
             item = bag.items.get(operation.item_id) if bag is not None else None
             valid = item is not None and item.restore_resource == "hp" and operation.scene_class in scenes
         elif operation.kind == "engrave":
-            valid = bool(engraving) and (operation.scene_class is None or operation.scene_class in scenes)
+            valid = (
+                bool(engraving)
+                and (operation.scene_class is None or operation.scene_class in scenes)
+                and (
+                    operation.min_rank is None
+                    or any(len(rule.ranks) >= operation.min_rank for rule in engraving.values())
+                )
+            )
         elif operation.training_socket:
             valid = (
                 bag is not None

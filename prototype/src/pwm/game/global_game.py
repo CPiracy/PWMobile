@@ -7109,7 +7109,8 @@ class GameHandler(BaseRequestHandler):
                     and role["level"] >= profile.min_level
                     and self.account.game_socket is self.request
                     and self.server.permits_room_action(database, role, self.scene)
-                    and self.server.cultivation_level(self.role_id, database=database) >= profile.min_cultivation
+                    and max(1, self.server.cultivation_level(self.role_id, database=database))
+                    >= profile.min_cultivation
                 ):
                     result = global_engraving.apply(
                         database,
@@ -7130,6 +7131,7 @@ class GameHandler(BaseRequestHandler):
                         count=1,
                         operation_id=uuid4().hex,
                         scene_class=self.scene.class_id,
+                        rank=result[0],
                     )
         except storage_errors.Error:
             result = None

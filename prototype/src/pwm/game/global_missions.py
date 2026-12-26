@@ -846,6 +846,7 @@ class MissionProfile:
     fireworks: Fireworks | None = None
     trail: Trail | None = None
     area_in_arrival: bool = False
+    auto_report_stations: bool = False
 
     @property
     def area_after_entry(self):
@@ -864,7 +865,9 @@ class MissionProfile:
     @property
     def manual_arrival_report(self):
         """Whether the private objective leaves a separate public hand-in."""
-        return self.arrival_station_activity or (self.trail is not None and self.trail.manual_report)
+        return (self.arrival_station_activity and not self.auto_report_stations) or (
+            self.trail is not None and self.trail.manual_report
+        )
 
     @property
     def trail_scene(self):
@@ -2753,6 +2756,7 @@ def parse_mission(profile, previous_mission_id):
         "legacy_admission",
         "area_prerequisite",
         "area_in_arrival",
+        "auto_report_stations",
         "refinement_prerequisite",
         "choice_prerequisite",
         "choice_alternative",
@@ -2911,6 +2915,9 @@ def parse_mission(profile, previous_mission_id):
         and isinstance(raw_area, dict)
         and raw_area.get("area_mission_id") == mission_id
     )
+    auto_report_stations = profile.get("auto_report_stations", False)
+    if type(auto_report_stations) is not bool or auto_report_stations and not arrival_station_activity:
+        raise ValueError("An automatic station result requires dedicated private mission stations")
     manual_arrival_report = manual_trail_report or arrival_station_activity
     capture_report = arrival_objective and "capture" in action and "turn_in_npc" in profile
     turn_in_npc = (
@@ -4154,6 +4161,7 @@ def parse_mission(profile, previous_mission_id):
         legacy_admission=legacy,
         area_prerequisite=area_prerequisite,
         area_in_arrival=area_in_arrival,
+        auto_report_stations=auto_report_stations,
         choice=choice,
         choice_prerequisite=choice_prerequisite,
         choice_alternative=choice_alternative,

@@ -855,6 +855,7 @@ class Quest(Model):
     pickup_chain: Annotated[list[PickupPrerequisiteProfile], Field(min_length=2)] | None = None
     legacy_admission: LegacyReport | None = None
     area_in_arrival: bool | None = None
+    auto_report_stations: bool | None = None
     turn_in_npc: Destination | None = None
     silver: Balance | None = None
     prerequisite_id: MissionId | NullMarker | None = None

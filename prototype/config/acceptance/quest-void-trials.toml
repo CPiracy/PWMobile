@@ -1,0 +1,504 @@
+[[actors]]
+scene_class = 455
+server_id = 45516831
+data_id = 6831
+position = [21.91, 81.03, 126.72]
+level = 239
+force = 3
+
+[[actors]]
+scene_class = 455
+server_id = 45526845
+data_id = 6845
+position = [23.91, 80.98, 126.72]
+level = 200
+force = 1
+
+[[actors]]
+scene_class = 455
+server_id = 45516832
+data_id = 6832
+position = [22.91, 80.98, 125.72]
+level = 239
+force = 3
+
+[[actors]]
+scene_class = 455
+server_id = 45526832
+data_id = 6832
+position = [24.01, 80.98, 125.72]
+level = 239
+force = 3
+
+[[actors]]
+scene_class = 455
+server_id = 45536832
+data_id = 6832
+position = [25.11, 81.06, 125.72]
+level = 239
+force = 3
+
+[[actors]]
+scene_class = 455
+server_id = 45546832
+data_id = 6832
+position = [26.21, 81.02, 125.72]
+level = 239
+force = 3
+
+[[actors]]
+scene_class = 455
+server_id = 45556832
+data_id = 6832
+position = [27.31, 81.03, 125.72]
+level = 239
+force = 3
+
+[[actors]]
+scene_class = 455
+server_id = 45566832
+data_id = 6832
+position = [28.41, 81.03, 125.72]
+level = 239
+force = 3
+
+[[actors]]
+scene_class = 455
+server_id = 45576832
+data_id = 6832
+position = [22.91, 80.98, 127.72]
+level = 239
+force = 3
+
+[[actors]]
+scene_class = 455
+server_id = 45586832
+data_id = 6832
+position = [24.01, 80.98, 127.72]
+level = 239
+force = 3
+
+[[actors]]
+scene_class = 455
+server_id = 45596832
+data_id = 6832
+position = [25.11, 81.06, 127.72]
+level = 239
+force = 3
+
+[[actors]]
+scene_class = 455
+server_id = 45606832
+data_id = 6832
+position = [26.21, 81.02, 127.72]
+level = 239
+force = 3
+
+[[actors]]
+scene_class = 455
+server_id = 45616832
+data_id = 6832
+position = [27.31, 81.03, 127.72]
+level = 239
+force = 3
+
+[[actors]]
+scene_class = 455
+server_id = 45626832
+data_id = 6832
+position = [28.41, 81.03, 127.72]
+level = 239
+force = 3
+
+[[actors]]
+scene_class = 455
+server_id = 45516835
+data_id = 6835
+position = [29.91, 81.06, 126.72]
+level = 239
+force = 3
+
+[[actors]]
+scene_class = 592
+server_id = 59219254
+data_id = 9254
+position = [138.4, 301.02, 245.12]
+level = 549
+force = 1
+
+[[actors]]
+scene_class = 660
+server_id = 66019255
+data_id = 9255
+position = [139.67, 301.02, 245.71]
+level = 549
+force = 1
+
+[[actors]]
+scene_class = 660
+server_id = 66029254
+data_id = 9254
+position = [141.67, 301.02, 245.71]
+level = 549
+force = 1
+
+[[actors]]
+scene_class = 660
+server_id = 66039259
+data_id = 9259
+position = [145.67, 301.02, 245.71]
+level = 549
+force = 7
+
+[[actors]]
+scene_class = 660
+server_id = 66019256
+data_id = 9256
+position = [138.67, 301.02, 244.71]
+level = 549
+force = 3
+
+[[actors]]
+scene_class = 660
+server_id = 66029256
+data_id = 9256
+position = [139.62, 301.02, 244.71]
+level = 549
+force = 3
+
+[[actors]]
+scene_class = 660
+server_id = 66039256
+data_id = 9256
+position = [140.57, 301.02, 244.71]
+level = 549
+force = 3
+
+[[actors]]
+scene_class = 660
+server_id = 66049256
+data_id = 9256
+position = [141.52, 301.02, 244.71]
+level = 549
+force = 3
+
+[[actors]]
+scene_class = 660
+server_id = 66059256
+data_id = 9256
+position = [138.67, 301.02, 246.71]
+level = 549
+force = 3
+
+[[actors]]
+scene_class = 660
+server_id = 66069256
+data_id = 9256
+position = [139.62, 301.02, 246.71]
+level = 549
+force = 3
+
+[[actors]]
+scene_class = 660
+server_id = 66079256
+data_id = 9256
+position = [140.57, 301.02, 246.71]
+level = 549
+force = 3
+
+[[actors]]
+scene_class = 660
+server_id = 66089256
+data_id = 9256
+position = [141.52, 301.02, 246.71]
+level = 549
+force = 3
+
+[[copies]]
+class_id = 455
+native_source = 6
+exit_to = 213
+exit_position = [338.9, 176.0, 138.63]
+arrival_only = true
+spawn = [19.91, 81.03, 126.72]
+move_speed = 3.6
+
+[[copies]]
+class_id = 660
+native_source = 592
+exit_to = 592
+exit_position = [138.4, 301.02, 245.12]
+arrival_only = true
+spawn = [137.67, 301.02, 245.71]
+move_speed = 3.6
+
+[[missions]]
+mission_id = 4222
+prerequisite_id = 4221
+scene_class = 11
+npc = {data_id = 6387, position = [108.4, 299.18, 43.19], radius = 0.8}
+native_logic = 18
+action = {position = [317.35, 299.28, 312.0], radius = 0.65, requires_interaction = true}
+client_bridge = true
+turn_in_on_interaction = true
+auto_accept_next = 4223
+access = {min_level = 239}
+
+[[missions]]
+mission_id = 4223
+prerequisite_id = 4222
+scene_class = 91
+npc = {json_null = true}
+native_logic = 18
+action = {position = [315.56, 299.37, 335.75], radius = 0.65, requires_interaction = true}
+client_bridge = true
+turn_in_on_interaction = true
+auto_accept_next = 4224
+native_limit = {LowLevel = 239}
+
+[[missions]]
+mission_id = 4224
+prerequisite_id = 4223
+scene_class = 4
+npc = {json_null = true}
+native_logic = 18
+action = {position = [146.7, 299.09, 326.93], radius = 0.65, requires_interaction = true}
+client_bridge = true
+turn_in_on_interaction = true
+auto_accept_next = 4225
+native_limit = {LowLevel = 239}
+
+[[missions]]
+mission_id = 4225
+prerequisite_id = 4224
+scene_class = 349
+npc = {json_null = true}
+native_logic = 18
+action = {position = [136.18, 299.09, 387.0], radius = 0.65, requires_interaction = true}
+client_bridge = true
+turn_in_on_interaction = true
+auto_accept_next = 4226
+native_limit = {LowLevel = 239}
+
+[[missions]]
+mission_id = 4226
+prerequisite_id = 4225
+scene_class = 213
+npc = {json_null = true}
+native_logic = 18
+action = {position = [338.9, 176.0, 138.63], radius = 0.65, requires_interaction = true}
+client_bridge = true
+turn_in_on_interaction = true
+auto_accept_next = 4227
+native_limit = {LowLevel = 239}
+
+[[missions]]
+mission_id = 4227
+prerequisite_id = 4226
+scene_class = 213
+npc = {json_null = true}
+native_logic = 14
+action = {position = [338.9, 176.0, 138.63], radius = 0.75, requires_interaction = true, interaction_seconds = 6}
+client_bridge = true
+turn_in_on_interaction = true
+auto_accept_next = 4228
+native_limit = {LowLevel = 239}
+
+[[missions]]
+mission_id = 4228
+prerequisite_id = 4227
+scene_class = 213
+npc = {json_null = true}
+native_logic = 7
+action = {arrival_scene = 455, entry_area = {position = [338.9, 176.0, 138.63], radius = 0.8}}
+native_copy = [213, 5609, 455]
+native_limit = {LowLevel = 239}
+auto_accept_next = 4229
+turn_in_npc = {data_id = 6919, position = [344.37, 175.99, 139.26], radius = 0.8}
+auto_report_stations = true
+area_in_arrival = true
+area_prerequisite = {area_mission_id = 4228, scene_class = 455, areas = [{position = [21.91, 81.03, 126.72], radius = 0.55, seconds = 2}, {position = [23.91, 80.98, 126.72], radius = 0.55, seconds = 0}]}
+
+[[missions]]
+mission_id = 4229
+prerequisite_id = 4228
+scene_class = 455
+npc = {json_null = true}
+native_logic = 2
+action = {loot = {npc_data_id = 6832, count = 12, per_defeat = 1}}
+turn_in_on_defeat = true
+native_limit = {LowLevel = 239}
+native_defeat_count = 12
+auto_accept_next = 4230
+
+[[missions]]
+mission_id = 4230
+prerequisite_id = 4229
+scene_class = 455
+npc = {json_null = true}
+native_logic = 2
+action = {loot = {npc_data_id = 6835, count = 1, per_defeat = 1}}
+turn_in_on_defeat = true
+native_limit = {LowLevel = 239}
+native_defeat_count = 1
+
+[[missions]]
+mission_id = 4982
+prerequisite_id = 4981
+scene_class = 592
+npc = {data_id = 9254, position = [138.4, 301.02, 245.12], radius = 1.4}
+native_logic = 7
+action = {arrival_scene = 660}
+native_copy = [592, 9254, 660]
+native_limit = {}
+access = {min_level = 571}
+auto_accept_next = 4983
+turn_in_npc = {data_id = 9254, position = [138.4, 301.02, 245.12], radius = 1.4}
+auto_report_stations = true
+area_in_arrival = true
+area_prerequisite = {area_mission_id = 4982, scene_class = 660, areas = [{position = [139.67, 301.02, 245.71], radius = 0.55, seconds = 0}, {position = [141.67, 301.02, 245.71], radius = 0.55, seconds = 0}, {position = [145.67, 301.02, 245.71], radius = 0.55, seconds = 0}]}
+
+[[missions]]
+mission_id = 4983
+prerequisite_id = 4982
+scene_class = 660
+npc = {json_null = true}
+native_logic = 2
+action = {loot = {npc_data_id = 9256, count = 8, per_defeat = 1}}
+turn_in_on_defeat = true
+native_limit = {LowLevel = 571}
+native_defeat_count = 8
+
+[[combat_targets]]
+scene_class = 455
+server_id = 45516832
+requires_mission = 4229
+hp = 3650
+
+[[combat_targets]]
+scene_class = 455
+server_id = 45526832
+requires_mission = 4229
+hp = 3650
+
+[[combat_targets]]
+scene_class = 455
+server_id = 45536832
+requires_mission = 4229
+hp = 3650
+
+[[combat_targets]]
+scene_class = 455
+server_id = 45546832
+requires_mission = 4229
+hp = 3650
+
+[[combat_targets]]
+scene_class = 455
+server_id = 45556832
+requires_mission = 4229
+hp = 3650
+
+[[combat_targets]]
+scene_class = 455
+server_id = 45566832
+requires_mission = 4229
+hp = 3650
+
+[[combat_targets]]
+scene_class = 455
+server_id = 45576832
+requires_mission = 4229
+hp = 3650
+
+[[combat_targets]]
+scene_class = 455
+server_id = 45586832
+requires_mission = 4229
+hp = 3650
+
+[[combat_targets]]
+scene_class = 455
+server_id = 45596832
+requires_mission = 4229
+hp = 3650
+
+[[combat_targets]]
+scene_class = 455
+server_id = 45606832
+requires_mission = 4229
+hp = 3650
+
+[[combat_targets]]
+scene_class = 455
+server_id = 45616832
+requires_mission = 4229
+hp = 3650
+
+[[combat_targets]]
+scene_class = 455
+server_id = 45626832
+requires_mission = 4229
+hp = 3650
+
+[[combat_targets]]
+scene_class = 455
+server_id = 45516835
+requires_mission = 4230
+hp = 9800
+
+[[combat_targets]]
+scene_class = 660
+server_id = 66019256
+requires_mission = 4983
+hp = 5120
+
+[[combat_targets]]
+scene_class = 660
+server_id = 66029256
+requires_mission = 4983
+hp = 5120
+
+[[combat_targets]]
+scene_class = 660
+server_id = 66039256
+requires_mission = 4983
+hp = 5120
+
+[[combat_targets]]
+scene_class = 660
+server_id = 66049256
+requires_mission = 4983
+hp = 5120
+
+[[combat_targets]]
+scene_class = 660
+server_id = 66059256
+requires_mission = 4983
+hp = 5120
+
+[[combat_targets]]
+scene_class = 660
+server_id = 66069256
+requires_mission = 4983
+hp = 5120
+
+[[combat_targets]]
+scene_class = 660
+server_id = 66079256
+requires_mission = 4983
+hp = 5120
+
+[[combat_targets]]
+scene_class = 660
+server_id = 66089256
+requires_mission = 4983
+hp = 5120
+
+[[approaches]]
+class_id = 455
+areas = [[21.91, 81.03, 126.72, 0.55], [23.91, 80.98, 126.72, 0.55]]
+
+[[approaches]]
+class_id = 660
+areas = [[139.67, 301.02, 245.71, 0.55], [141.67, 301.02, 245.71, 0.55], [145.67, 301.02, 245.71, 0.55]]

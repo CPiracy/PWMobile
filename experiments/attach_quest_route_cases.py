@@ -20,6 +20,7 @@ from pwm.config.documents import ConfigFiles
 from pwm.config.mission_catalog import (
     cache_catalog_reads,
     localized_rows,
+    progress_counts,
     read_mission_links,
     read_mission_server_rows,
 )
@@ -81,8 +82,10 @@ def authored_missions(rows, references, links, tables, limits=None):
         )
         native_logic = row.get("native_logic")
         client_choice = row.get("client_choice", False)
+        client_bridge = row.get("client_bridge", False)
         if (
-            is_client != client_choice
+            is_client != (client_choice or client_bridge)
+            or client_bridge and (client_choice or native_logic not in (14, 18, 21, 25, 27))
             or native_logic is not None
             and objective != native_logic
             or client_choice
@@ -106,7 +109,10 @@ def authored_missions(rows, references, links, tables, limits=None):
                 "fixed_only",
                 "native_limit",
                 "native_copy",
+                "native_copy_table",
+                "native_defeat_count",
                 "client_choice",
+                "client_bridge",
                 "verify_client_area",
                 "profession_awards",
                 "empty_tool_slot",
@@ -128,7 +134,10 @@ def authored_missions(rows, references, links, tables, limits=None):
             expected["PreMisIDNot"] = excluded
         expected.update(row.get("native_limit", {}))
         if native_copy := row.get("native_copy"):
-            copy = tables["MisCopyScene"][int(reference["LogicID0"])]
+            copy_table = row.get("native_copy_table", "MisCopyScene")
+            if copy_table != ("MisMultiCopyScene" if objective == 15 else "MisCopyScene"):
+                raise ValueError(f"Mission {key} has an incompatible native copy table")
+            copy = tables[copy_table][int(reference["LogicID0"])]
             if [
                 copy["m_EnterSceneID"],
                 copy["m_EnterNpcDataID"],
@@ -222,6 +231,46 @@ def verify_client_actions(root, rows, links, references, tables):
             raise ValueError(f"Client action {key} has incompatible area evidence")
 
 
+def verify_client_bridges(root, rows, links, references, tables):
+    """Match explicit local proofs to the native client mechanism and target map."""
+    timed = {
+        row["mission_id"]: int(references[row["mission_id"]]["LogicID0"])
+        for row in rows
+        if row.get("client_bridge") and row["native_logic"] == 14
+    }
+    actions = (
+        localized_rows(root, "MisAction", set(timed.values()), ("TarSceneID", "ActionTime"))
+        if timed else {}
+    )
+    for row in rows:
+        if not row.get("client_bridge"):
+            continue
+        key = row["mission_id"]
+        _, _, (_, kind) = links[key]
+        action = row["action"]
+        if kind == 14:
+            native = actions[timed[key]]
+            valid = (
+                action.get("interaction_seconds") == float(native["ActionTime"])
+                and row["scene_class"] == int(native["TarSceneID"])
+            )
+        elif kind == 18:
+            photo = tables["MisTakePhoto"][int(references[key]["LogicID0"])]
+            valid = (
+                photo["m_NeedSceneClassId"] == row["scene_class"]
+                and action.get("requires_interaction") is True
+                and action.keys() == {"position", "radius", "requires_interaction"}
+            )
+        elif kind == 21:
+            valid = type(action.get("quiz_answer")) is int
+        elif kind == 25:
+            valid = action.get("world_chat") is True
+        else:
+            valid = kind == 27 and action.get("movement_checkpoint", {}).get("mode") == "jump"
+        if not valid:
+            raise ValueError(f"Client mission {key} lacks a checked native bridge")
+
+
 def copy_profile(root, row):
     """Prepare a fresh numbered scene using its mounted POLE and authorized exit."""
     key = row["class_id"]
@@ -266,6 +315,21 @@ def prepare_scenes(root, profiles, scenes, pack):
         for row in (profiles["scene"], *profiles["extra_scene"])
         if isinstance(row, dict)
     }
+    for row in pack.get("public_maps", ()):
+        key = row["class_id"]
+        if key in scenes or key in layout_index or row.keys() != {"class_id", "spawn"}:
+            raise ValueError(f"Unexpected new public map {key}")
+        native = localized_rows(root, "SceneClass", {key}, ("Type", "CopySceneID", "ScenePolesInfo"))[key]
+        if native["Type"] not in ("0", "1") or native["CopySceneID"] != "0":
+            raise ValueError(f"Scene {key} is not a native public map")
+        path, ground = mounted_ground(root, native, key)
+        layout = row | {
+            "spawn": list(ground.resolve_entry(row["spawn"])),
+            "ground_poles": str(path),
+            "require_ground_contact": True,
+        }
+        profiles["extra_scene"].append(layout)
+        layout_index[key] = profiles["extra_scene"][-1]
     altered = {row["scene_class"] for row in pack.get("actors", [])} | {
         row["class_id"] for row in pack.get("scene_changes", [])
     }
@@ -291,9 +355,12 @@ def prepare_scenes(root, profiles, scenes, pack):
             "allow_pole_swim",
             "player_data_ids",
             "practice_flight",
+            "feitian_routes",
         }:
             raise ValueError(f"Route scene {key} has an unsupported scene change")
-        for field in row.keys() - {"class_id"}:
+        if "feitian_routes" in row:
+            profile["feitian_routes"] = [*profile.get("feitian_routes", ()), *row["feitian_routes"]]
+        for field in row.keys() - {"class_id", "feitian_routes"}:
             if field in profile:
                 raise ValueError(f"Route scene {key} already defines {field}")
             profile[field] = row[field]
@@ -385,6 +452,7 @@ def attach(configs, pack, apk, schema, outputs):
     if pack.keys() - {
         "missions",
         "copies",
+        "public_maps",
         "scene_changes",
         "actors",
         "combat_targets",
@@ -402,16 +470,30 @@ def attach(configs, pack, apk, schema, outputs):
         raise FileExistsError("All route outputs must be distinct unused paths")
     launch, primary, options = load_profile(configs)
     root = Path(launch["game_profession_cdn_root"])
+    table_names = ["MisLimit", "MisBonus", "MisCopyScene"]
+    if any(row.get("native_copy_table") == "MisMultiCopyScene" for row in pack["missions"]):
+        table_names.append("MisMultiCopyScene")
+    if any(row.get("client_bridge") and row["native_logic"] == 18 for row in pack["missions"]):
+        table_names.append("MisTakePhoto")
     tables = {
         name: rows
         for name, (rows, _) in load_tables(
             apk,
             schema.read_text(encoding="utf-8-sig"),
-            ("MisLimit", "MisBonus", "MisCopyScene"),
+            table_names,
         ).items()
     }
     references, links = read_mission_server_rows(root), read_mission_links(root)
     verify_client_actions(root, pack["missions"], links, references, tables)
+    verify_client_bridges(root, pack["missions"], links, references, tables)
+    defeats = {row["mission_id"]: row for row in pack["missions"] if "native_defeat_count" in row}
+    if defeats:
+        counts = progress_counts(root, defeats.keys())
+        for key, row in defeats.items():
+            expected = row["native_defeat_count"]
+            loot = row["action"].get("loot", {})
+            if counts.get(key) != [expected] or loot.get("count") != expected:
+                raise ValueError(f"Mission {key} has a different native defeat count")
     rows = authored_missions(pack["missions"], references, links, tables)
     previous = parse_missions(options["quest"])
     added = {row["mission_id"] for row in rows}

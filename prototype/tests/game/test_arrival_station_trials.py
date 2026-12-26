@@ -55,3 +55,22 @@ def test_owned_station_trial_rejects_an_unrelated_receipt_path(change):
     first = {"mission_id": 4338, "scene_class": SOURCE, "npc": CONTACT, "action": {"complete_on_accept": True}}
     with pytest.raises(ValueError):
         parse_missions([first, puzzle(4339, 4338, 479) | change])
+
+
+def test_last_station_can_open_the_configured_battle_without_leaving():
+    """An automatic station result can admit a child in the same private scene."""
+    first = {"mission_id": 4981, "scene_class": SOURCE, "npc": CONTACT, "action": {"complete_on_accept": True}}
+    entrance = puzzle(4982, 4981, 660) | {"auto_report_stations": True, "auto_accept_next": 4983}
+    battle = {
+        "mission_id": 4983,
+        "prerequisite_id": 4982,
+        "scene_class": 660,
+        "npc": None,
+        "action": {"loot": {"npc_data_id": 9256, "count": 8, "per_defeat": 1}},
+        "turn_in_on_defeat": True,
+    }
+    mission = parse_missions([first, entrance, battle])[4982]
+    assert mission.arrival_station_activity
+    assert mission.auto_report_stations
+    assert mission.auto_accept_next == 4983
+    assert not mission.manual_arrival_report

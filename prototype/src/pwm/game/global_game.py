@@ -12842,7 +12842,7 @@ class GameHandler(BaseRequestHandler):
             return diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
         scene = self.scene
         definition = quest.area_definition()
-        completed = False
+        completed, rewards = False, None
         with self.server.world.transaction(write=True) as database:
             receipts = mission_store.area_receipts(database, self.role_id, prerequisite.area_mission_id)
             if quest.arrival_station_activity:
@@ -12917,6 +12917,11 @@ class GameHandler(BaseRequestHandler):
             )
             if recorded and quest.arrival_station_activity and quest.area_met(database, self.role_id):
                 completed = quest.advance(database, self.role_id, ACCEPTED, COMPLETED)
+                if completed and quest.auto_report_stations:
+                    rewards = self.server.change_mission(
+                        self.account.id, self.role_id, quest, commit=True, database=database
+                    )
+                    completed = rewards is not None
                 if not completed:
                     database.rollback()
                     recorded = False
@@ -12924,6 +12929,9 @@ class GameHandler(BaseRequestHandler):
         if recorded:
             if completed:
                 self.publish_completed_mission(quest.mission_id)
+            if rewards is not None:
+                record("game_mission_turned_in", role_id=self.role_id, mission_id=quest.mission_id)
+                self.publish_mission_turn_in(quest, rewards)
             record(
                 "game_mission_area_confirmed",
                 role_id=self.role_id,

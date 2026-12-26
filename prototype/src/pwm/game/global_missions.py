@@ -526,6 +526,7 @@ class MissionLoot:
     count: int
     per_defeat: int
     personal_targets: bool = False
+    auto_report: bool = False
     additional_npc_data_ids: tuple[int, ...] = ()
 
     @property
@@ -775,6 +776,7 @@ class MissionProfile:
     turn_in_on_public_move: bool = False
     turn_in_on_survey: bool = False
     airborne_survey: bool = False
+    auto_report_capture: bool = False
     reach_level: int | None = None
     ready_for_ascension: int | None = None
     reach_cultivation: int | None = None
@@ -2045,7 +2047,7 @@ def parse_missions(profile):
                 or target.accept_in_arrival
                 or target.turn_in_on_public_move
                 or target.turn_in_on_survey
-                or (target.pickup_steps and not target.speak)
+                or (target.pickup_steps and not target.speak and not target.auto_report_capture)
             ):
                 raise ValueError("An automatic follow-up must be a later mission requiring its predecessor")
         if mission.mount_ride is not None and any(
@@ -2837,13 +2839,15 @@ def parse_mission(profile, previous_mission_id):
     if type(turn_in_on_interaction) is not bool:
         raise ValueError("Mission turn_in_on_interaction must be a boolean")
     arrival_scene = profile.get("enter_scene_on_turn_in")
+    loot_action = action.get("loot") if isinstance(action, dict) else None
+    auto_report_defeat = isinstance(loot_action, dict) and loot_action.get("auto_report") is True
     if "enter_scene_on_turn_in" in profile and (
-        not turn_in_on_interaction
+        not (turn_in_on_interaction or auto_report_defeat)
         or type(arrival_scene) is not int
         or not 0 < arrival_scene < 2**31
         or arrival_scene == scene_class
     ):
-        raise ValueError("enter_scene_on_turn_in requires an interaction and a different scene")
+        raise ValueError("enter_scene_on_turn_in requires a verified objective and a different scene")
     if not isinstance(action, dict):
         raise ValueError("Expected a mission action object")
     if personal_level_report:
@@ -2877,6 +2881,8 @@ def parse_mission(profile, previous_mission_id):
             raise ValueError(
                 "A personal level report requires one automatic predecessor, no contact or experience reward"
             )
+    capture_action = action.get("capture")
+    auto_report_capture = isinstance(capture_action, dict) and capture_action.get("auto_report") is True
     survey = set(action) == {"survey"}
     airborne_survey = False
     copy_action = action.get("copy_scene")
@@ -2889,6 +2895,8 @@ def parse_mission(profile, previous_mission_id):
         or personal_level_report
         or life_skill_rank is not None
         or automatic_trial
+        or auto_report_capture
+        or auto_report_defeat
         or survey
         or turn_in_on_move
         or public_move
@@ -3002,13 +3010,24 @@ def parse_mission(profile, previous_mission_id):
         fields = {"npc_data_id", "count", "per_defeat"}
         if (
             not isinstance(values, dict)
-            or values.keys() - {"personal_targets", "additional_npc_data_ids"} != fields
+            or values.keys() - {"auto_report", "personal_targets", "additional_npc_data_ids"} != fields
             or not all(positive_item_integer(values[field]) for field in fields)
             or type(values.get("personal_targets", False)) is not bool
+            or type(values.get("auto_report", False)) is not bool
         ):
             raise ValueError("A mission loot objective requires positive npc_data_id, count and per_defeat")
         if values.get("personal_targets") and (values["per_defeat"] != 1 or turn_in_on_defeat):
             raise ValueError("An open personal defeat requires one credit per target and ordinary turn-in")
+        if auto_report_defeat and (
+            not values.get("personal_targets")
+            or repeat_daily
+            or npc is not None
+            or not prerequisites
+            or turn_in_npc is not None
+            or turn_in_on_interaction
+            or turn_in_on_move
+        ):
+            raise ValueError("Automatic open defeat reporting needs a one-time personal battle after a prerequisite")
         kinds = values.get("additional_npc_data_ids", [])
         if (
             not isinstance(kinds, list)
@@ -3231,12 +3250,11 @@ def parse_mission(profile, previous_mission_id):
         if (
             not prerequisites
             or can_abandon
-            or npc is None
-            or npc.scene_class != scene_class
-            or turn_in_npc != npc
+            or (auto_report_capture and (npc is not None or turn_in_npc is not None or repeat_daily))
+            or (not auto_report_capture and (npc is None or npc.scene_class != scene_class or turn_in_npc != npc))
             or profile.keys() & {"client_accept", "pickup_prerequisite", "area_prerequisite"}
         ):
-            raise ValueError("A capture requires a prior report and one manual contact in the same scene")
+            raise ValueError("A capture requires a prior report and a consistent delivery mode")
         capture = CaptureGroup.model_validate(action["capture"])
         objects = tuple(
             PickupObject(
@@ -3913,6 +3931,7 @@ def parse_mission(profile, previous_mission_id):
         turn_in_on_public_move=public_move,
         turn_in_on_survey=survey,
         airborne_survey=airborne_survey,
+        auto_report_capture=auto_report_capture,
         public_walk_scene=walk_scene,
         turn_in_on_defeat=turn_in_on_defeat,
         trail=trail,

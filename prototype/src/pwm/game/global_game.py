@@ -12586,6 +12586,7 @@ class GameHandler(BaseRequestHandler):
         completed = False
         accepted = False
         slots = {}
+        capture_reward = None
         with self.server.world.transaction(write=True) as database:
             role = owned_role(database, self.account.id, self.role_id)
             obj, reason = self.server.pickup_contact(database, role, quest, pickup, scene, self.position, target_index)
@@ -12623,6 +12624,11 @@ class GameHandler(BaseRequestHandler):
                 elif (item := pickup.consume_item) is not None:
                     slots = spend_material(database, self.role_id, item.item_id, item.quantity)
                 completed = quest.owns_pickup_step and quest.advance(database, self.role_id, ACCEPTED, COMPLETED)
+                if completed and quest.auto_report_capture:
+                    capture_reward = self.server.change_mission(
+                        self.account.id, self.role_id, quest, commit=True, database=database
+                    )
+                    completed = capture_reward is not None
                 if slots is not None and pickup.accept_on_completion:
                     accepted = quest.accept(database, self.role_id, now=now, require_record=True)
                 if (
@@ -12650,6 +12656,8 @@ class GameHandler(BaseRequestHandler):
             )
             if completed:
                 self.publish_completed_mission(quest.mission_id)
+                if capture_reward is not None:
+                    self.publish_mission_turn_in(quest, capture_reward)
             elif accepted:
                 record("game_mission_accepted", role_id=self.role_id, mission_id=quest.mission_id)
                 self.publish_mission_acceptance(quest, include_state=True)
@@ -17022,8 +17030,13 @@ class GlobalGameServer(ThreadingTCPServer):
                 self.arrival_defeat_quests.setdefault(quest.scene_class, []).append(quest)
             if quest.enter_scene_on_turn_in is not None:
                 destination = self.scenes.get(quest.enter_scene_on_turn_in)
-                if destination is None or not destination.accepts_turn_in_from(quest.scene_class):
-                    raise ValueError("Interaction destination must return to the mission scene")
+                auto_defeat = quest.loot is not None and quest.loot.auto_report
+                if destination is None or not (
+                    destination.supports_public_return
+                    if auto_defeat
+                    else destination.accepts_turn_in_from(quest.scene_class)
+                ):
+                    raise ValueError("The objective's destination must allow its configured return")
             register_copy_route(quest, self.scenes, self.copy_event_quests, self.copy_leave_positions)
             if quest.turn_in_on_return:
                 visited_scene = quest.arrival_scene if quest.copy_scene is None else quest.copy_scene.scene_class
@@ -20160,14 +20173,23 @@ class GlobalGameServer(ThreadingTCPServer):
                         and (result := mission.credit_defeat(database, role_id)) is not None
                     ):
                         progress.append((mission.mission_id, *result, (0, False)))
-                        if mission.turn_in_on_defeat and result[1] == COMPLETED:
+                        if (mission.turn_in_on_defeat or mission.loot.auto_report) and result[1] == COMPLETED:
                             reward = self.change_mission(
-                                account_id, role_id, mission, commit=True, from_defeat=True, database=database
+                                account_id,
+                                role_id,
+                                mission,
+                                commit=True,
+                                from_defeat=mission.turn_in_on_defeat,
+                                from_open_defeat=mission.loot.auto_report,
+                                database=database,
                             )
                             if reward is None:
                                 database.rollback()
                                 return None
                             turn_ins.append((mission, reward))
+                            if mission.enter_scene_on_turn_in is not None:
+                                destination = self.scenes[mission.enter_scene_on_turn_in]
+                                return_route = destination, destination.spawn
             if defeated:
                 defeated_ids = {actor.server_id for actor in defeated}
                 for actor in scene_npcs:
@@ -22488,6 +22510,7 @@ class GlobalGameServer(ThreadingTCPServer):
         from_mount=None,
         from_move=False,
         from_defeat=False,
+        from_open_defeat=False,
         database=None,
         contact_scene=None,
         choice_selection=None,
@@ -22514,6 +22537,7 @@ class GlobalGameServer(ThreadingTCPServer):
             from_mount: Newly mounted skin when completing an automatic training ride.
             from_move: Whether a validated saved walk, jump, or flight completes the movement objective.
             from_defeat: Whether a verified final defeat completes the private objective.
+            from_open_defeat: Whether the last personal open target was defeated.
             database: Optional existing write transaction for a checked movement, mount transition or defeat.
             contact_scene: Acknowledged live scene for a checked contact or transfer.
             choice_selection: Explicit successor selected for a branch-choice mission.
@@ -22545,6 +22569,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 or from_mount is not None
                 or from_move
                 or from_defeat
+                or from_open_defeat
                 or choice_selection is not None
                 or database is not None
             ):
@@ -22569,6 +22594,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 or from_mount is not None
                 or from_move
                 or from_defeat
+                or from_open_defeat
                 or choice_selection is not None
                 or database is not None
                 or (quest.personal_level_report and self.missions.get(quest.mission_id) is not quest)
@@ -22829,7 +22855,15 @@ class GlobalGameServer(ThreadingTCPServer):
                 return None
             if commit and quest.mount_ride is not None and from_mount is None:
                 return None
-            if commit and quest.enter_scene_on_turn_in is not None and not from_interaction:
+            if from_open_defeat and (
+                not commit
+                or quest.loot is None
+                or not quest.loot.auto_report
+                or not role["hp"]
+                or role["scene_class"] != quest.scene_class
+            ):
+                return None
+            if commit and quest.enter_scene_on_turn_in is not None and not (from_interaction or from_open_defeat):
                 return None
             if from_interaction and (
                 not commit

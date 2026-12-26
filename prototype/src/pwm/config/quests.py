@@ -281,6 +281,7 @@ class Counter(Model):
     per_defeat: Id
     personal_targets: bool | None = None
     additional_npc_data_ids: list[Id] | None = None
+    auto_report: bool | None = None
 
 
 class Loot(Model):
@@ -317,6 +318,7 @@ class CaptureGroup(Model):
     radius: Distance
     seconds: Id
     actors: list[CaptureActor]
+    auto_report: bool = False
 
     @model_validator(mode="after")
     def validate_targets(self):

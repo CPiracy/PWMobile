@@ -11367,7 +11367,7 @@ class GameHandler(BaseRequestHandler):
                 and self.scene.instance == self.role_id
                 and self.server.active_handler(self.account, self.role_id) is self
             )
-            personal_commit = commit and (quest.read_message or quest.personal_level_report)
+            personal_commit = commit and (quest.read_message or quest.personal_level_report or quest.guild_circle is not None)
             if near_npc or client_accept or starter or arrival_accept or personal_commit:
                 if commit and quest.timed_objective and self.mission_timer_due(self.server.world.clock()):
                     self.sync_missions()
@@ -11469,7 +11469,10 @@ class GameHandler(BaseRequestHandler):
         elif quest.pay_silver is not None:
             self.publish_completed_mission(quest.mission_id)
         self.publish_mission_turn_in(quest, result)
-        if quest.guild_commission is not None and global_mentor_results.GUILD_COMMISSION in self.server.mentor_result_quests:
+        if quest.guild_commission is not None and (
+            self.server.guild_commissions.circle is not None
+            or global_mentor_results.GUILD_COMMISSION in self.server.mentor_result_quests
+        ):
             self.sync_missions(send_list=True)
 
     def publish_mission_turn_in(self, quest, result):
@@ -12127,6 +12130,10 @@ class GameHandler(BaseRequestHandler):
         fields = catalog.single_values(MISSION_OPERATE_NPC, payload, decoded=decoded)
         if not fields or fields.keys() != {1, 3, 4} or fields[3] != 3:
             diagnose_request(self.server, MISSION_OPERATE_NPC, "invalid_request")
+            return
+        board = self.server.guild_commissions
+        if board is not None and board.circle is not None and fields[1] == board.circle.guild_circle.guide_mission_id:
+            board.greet(self, fields[4])
             return
         quest = self.server.missions.get(fields[1])
         if quest is not None and quest.guild_commission is not None:
@@ -16855,6 +16862,8 @@ class GlobalGameServer(ThreadingTCPServer):
                     raise ValueError("A victory drop requires a pickup-enabled bag item and a valid stack size")
             self.shared_targets.setdefault(scene_class, {})[actor_id] = target
         commissions = [quest for quest in self.missions.values() if quest.guild_commission is not None]
+        if not commissions and any(quest.guild_circle is not None for quest in self.missions.values()):
+            raise ValueError("A guild circle requires its commissioned board")
         self.guild_commissions = global_guild_commissions.CommissionBoard(self, commissions) if commissions else None
         if self.guild_commissions is not None:
             self.restricted_recovery_maps.update(self.guild_commissions.rooms | {self.guild_commissions.base.class_id})
@@ -22021,7 +22030,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 return None
         elif commit and quest.turn_in_on_return and not (from_arrival and quest.arrival_scene is not None):
             return None
-        if quest.read_message or quest.personal_level_report:
+        if quest.read_message or quest.personal_level_report or quest.guild_circle is not None:
             if (
                 not commit
                 or reading_handler is None
@@ -22052,6 +22061,10 @@ class GlobalGameServer(ThreadingTCPServer):
         with self.world.transaction(write=True) if database is None else nullcontext(database) as database:
             role = owned_role(database, account_id, role_id)
             if role is None:
+                return None
+            if quest.guild_circle is not None and not self.guild_commissions.circle_claimable(
+                database, role, reading_handler
+            ):
                 return None
             if quest.guild_commission is not None and not self.guild_commissions.mission_change_allowed(
                 database, account_id, role, quest, contact_scene, commit=commit

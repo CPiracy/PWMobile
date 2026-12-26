@@ -8,7 +8,14 @@ from time import time
 from pwm.config.mission_access import MissionAccess
 from pwm.config.mission_trade_cycle import TradePrerequisite
 from pwm.config.profile_fields import ItemAmount
-from pwm.config.quests import CaptureGroup, ChoiceBranches, CommissionEncounter, ItemOperationTarget, MentorResult
+from pwm.config.quests import (
+    CaptureGroup,
+    ChoiceBranches,
+    CommissionEncounter,
+    GuildCircle,
+    ItemOperationTarget,
+    MentorResult,
+)
 from pwm.db import airbus as airbus_store
 from pwm.db import mission_periods
 from pwm.db import missions as mission_store
@@ -781,6 +788,7 @@ class MissionProfile:
     airbus_prerequisite: int | None = None
     guild_commission: CommissionEncounter | None = None
     movement_checkpoint: MovementCheckpoint | None = None
+    guild_circle: GuildCircle | None = None
     mentor_result: MentorResult | None = None
 
     @property
@@ -2663,6 +2671,7 @@ def parse_mission(profile, previous_mission_id):
     requires_interaction = False
     copy_scene = None
     guild_commission = None
+    guild_circle = None
     mentor_result = None
     complete_on_accept = False
     countdown_seconds = None
@@ -2769,6 +2778,10 @@ def parse_mission(profile, previous_mission_id):
         mentor_result = MentorResult.model_validate(action["mentor_result"])
         if not repeat_daily or prerequisites:
             raise ValueError("A mentor result requires an independent daily assignment")
+    elif action.keys() == {"guild_circle"}:
+        guild_circle = GuildCircle.model_validate(action["guild_circle"])
+        if repeat_daily or prerequisites or npc is None or npc.scene_class != scene_class:
+            raise ValueError("A guild circle requires a one-time introduction at its base contact")
     elif action.keys() == {"guild_commission"}:
         guild_commission = CommissionEncounter.model_validate(action["guild_commission"])
         if not repeat_daily or prerequisites or scene_class == guild_commission.scene_class:
@@ -3550,5 +3563,6 @@ def parse_mission(profile, previous_mission_id):
         personal_level_report=personal_level_report,
         guild_commission=guild_commission,
         movement_checkpoint=checkpoint,
+        guild_circle=guild_circle,
         mentor_result=mentor_result,
     )

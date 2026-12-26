@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from pwm.db import guild, missions
+from pwm.db import guild, mentor_results, missions
 from pwm.db import guild_commissions as store
 from pwm.db import party as parties
 from pwm.db.errors import IntegrityError
@@ -52,6 +52,16 @@ class CommissionBoard:
         self.pool = tuple(quest.mission_id for quest in quests if quest.guild_commission.kind != "clear")
         if len({self.quests[key].guild_commission.daily_quota for key in self.pool}) > 1:
             raise ValueError("The guild commission pool needs one daily quota")
+        circles = [mission for mission in server.missions.values() if mission.guild_circle is not None]
+        if len(circles) > 1:
+            raise ValueError("The commission board has one native introduction")
+        self.circle = circles[0] if circles else None
+        if self.circle is not None and (
+            not self.pool
+            or not self._has_contact(self.base, self.circle.npc)
+            or self.circle.guild_circle.guide_mission_id in server.missions
+        ):
+            raise ValueError("A guild circle needs the local guide and its issuing board")
         self.contacted = {}
         self.templates = {}
         reserved = set()
@@ -256,6 +266,90 @@ class CommissionBoard:
         global_mentor_results.record(
             self.server, database, role_id, global_mentor_results.GUILD_COMMISSION, entry["room_id"]
         )
+        if self.circle is not None and quest.mission_id in self.pool:
+            self._update_circle(database, role_id, quest.guild_commission.daily_quota)
+
+    def _update_circle(self, database, role_id, quota):
+        """Close a day's circle only after the full ordinary quota is actually paid.
+
+        Args:
+            database: Transaction settling a commission.
+            role_id: Owner of the separately credited job.
+            quota: Number of distinct ordinary jobs needed on the same day.
+        """
+        day = world_day(self.server.world.clock())
+        member = guild.membership(database, role_id)
+        token = member["membership_id"]
+        count = mentor_results.daily_guild_jobs(database, role_id, day, token, self.pool)
+        if count < quota:
+            return
+        mentor_results.save_result(database, role_id, "guild_circle", day + 1, day, member)
+        entry = store.assignment(database, role_id, self.circle.mission_id)
+        if self.same_membership(entry, member) and day >= entry["accepted_day"]:
+            self.circle.advance(database, role_id, missions.ACCEPTED, missions.COMPLETED)
+
+    def greet(self, handler, actor_id):
+        """Start the one-time circle guide after meeting the guild manager.
+
+        Args:
+            handler: Connection submitting the configured local guide interaction.
+            actor_id: Actual scene actor named in the interaction.
+        """
+        quest = self.circle
+        if not self.active_connection(handler) or handler.scene.class_id != self.base.class_id:
+            return
+        if not any(npc.server_id == actor_id and npc.data_id == quest.npc.data_id for npc in handler.scene.npcs):
+            return
+        server, account, key = self.server, handler.account.id, handler.role_id
+        now = server.world.clock()
+        day = world_day(now)
+        with server.world.transaction(write=True) as database:
+            role = owned_role(database, account, key)
+            if not server.saved_mission_contact_reached(database, role, handler.scene, quest.npc):
+                return
+            member = guild.membership(database, key)
+            stage = missions.mission_stage(database, key, quest.mission_id)
+            if stage == missions.TURNED_IN:
+                return
+            if stage is not None:
+                entry = store.assignment(database, key, quest.mission_id)
+                if self.same_membership(entry, member) or not missions.abandon(
+                    database, account, key, quest.mission_id
+                ):
+                    return
+            if not quest.accept(database, key, now=now):
+                return
+            store.assign(database, key, quest.mission_id, day, member)
+            finished = mentor_results.guild_circle_result(database, key, day, member["membership_id"]) is not None
+            if finished:
+                quest.advance(database, key, missions.ACCEPTED, missions.COMPLETED)
+        handler.publish_mission_acceptance(quest, include_state=True)
+        if finished:
+            handler.publish_completed_mission(quest.mission_id)
+
+    def circle_claimable(self, database, role, handler):
+        """Confirm the one-time personal report belongs to the current enrollment.
+
+        Args:
+            database: Transaction handling the ordinary mission payout.
+            role: Authenticated character requesting the reward.
+            handler: Active scene context of the explicit report.
+
+        Returns:
+            Whether the saved role, guild membership and proof allow reporting.
+        """
+        if handler is None or not self.active_connection(handler) or not role["hp"]:
+            return False
+        scene = handler.scene
+        if (
+            role["scene_class"] != scene.class_id
+            or scene.class_id in self.rooms
+            or role["scene_instance"] not in (scene.instance, None)
+            or not scene.accepts_saved_position(tuple(role[axis] for axis in "xyz"), role["ground_profile"])
+        ):
+            return False
+        entry = store.assignment(database, role["id"], self.circle.mission_id)
+        return self.same_membership(entry, guild.membership(database, role["id"]))
 
     def cancel(self, database, account_id, role_id, quest, entry):
         """Remove an unclaimed attempt while retaining older paid completions.

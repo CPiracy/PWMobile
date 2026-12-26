@@ -215,6 +215,18 @@ class GuildCommission(Model):
     guild_commission: CommissionEncounter
 
 
+class GuildCircle(Model):
+    """A one-time guide following the local guild introduction."""
+
+    guide_mission_id: MissionId
+
+
+class GuildCircleAction(Model):
+    """A guide objective for one complete guild commission circle."""
+
+    guild_circle: GuildCircle
+
+
 class MentorResult(Model):
     """Count individual outcomes of one authorized game activity."""
 
@@ -629,6 +641,7 @@ class Quest(Model):
     action: (
         Copy
         | GuildCommission
+        | GuildCircleAction
         | MentorResultAction
         | Loot
         | Capture

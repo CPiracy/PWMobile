@@ -1,9 +1,10 @@
 """Store durable game results and the exact mentor enrollments they can satisfy."""
 
-from sqlalchemy import BigInteger, ForeignKey, Text, UniqueConstraint, insert, select
+from sqlalchemy import BigInteger, ForeignKey, Text, UniqueConstraint, func, insert, select
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
+from pwm.db.guild_commissions import Room
 from pwm.db.mentoring import TaskOffer
 from pwm.db.missions import DailyAttempt
 from pwm.db.query import change_one, execute, named, upsert
@@ -112,3 +113,52 @@ def save_result(database, role_id, kind, key, day, membership=None):
             index_elements=[EarnedResult.character_id, EarnedResult.kind, EarnedResult.result_key]
         ).returning(EarnedResult.id),
     ).scalar_one_or_none()
+
+
+def daily_guild_jobs(database, role_id, day, membership, mission_ids):
+    """Count distinct paid ordinary jobs in the current guild enrollment.
+
+    Args:
+        database: Transaction containing the final commission payout.
+        role_id: Character whose guild circle is checked.
+        day: World day of the jobs.
+        membership: Current enrollment token held throughout the jobs.
+        mission_ids: Ordinary commissions that participate in the circle.
+
+    Returns:
+        Number of distinct confirmed jobs.
+    """
+    statement = (
+        select(func.count(func.distinct(Room.mission_id)))
+        .select_from(EarnedResult)
+        .join(Room, Room.id == EarnedResult.result_key)
+        .where(
+            EarnedResult.kind == "guild_commission",
+            EarnedResult.character_id == role_id,
+            EarnedResult.earned_day == day,
+            EarnedResult.guild_membership == membership,
+            Room.mission_id.in_(mission_ids),
+        )
+    )
+    return execute(database, statement).scalar_one()
+
+
+def guild_circle_result(database, role_id, day, membership):
+    """Read the recorded daily circle for this exact guild enrollment.
+
+    Args:
+        database: Transaction accepting a guide or recording a payout.
+        role_id: Owner of the guild circle.
+        day: Game day of its completion.
+        membership: Guild enrollment token required for the guide.
+
+    Returns:
+        The actual saved result ID or None.
+    """
+    statement = select(EarnedResult.id).where(
+        EarnedResult.character_id == role_id,
+        EarnedResult.kind == "guild_circle",
+        EarnedResult.earned_day == day,
+        EarnedResult.guild_membership == membership,
+    )
+    return execute(database, statement).scalar_one_or_none()

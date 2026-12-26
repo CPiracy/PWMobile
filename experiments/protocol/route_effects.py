@@ -46,16 +46,19 @@ REPLIES = {
     10508: (10481, lambda m: any(row.f1 == 19 and row.f4 == 100 for row in m.f1)),
     10531: (12432, lambda m: (m.f2, m.f3) == (49, 61)),
     10579: (12914, lambda m: 875702 in m.f1),
+    10594: (10551, lambda m: m.f1 in (1, 2)),
     10628: (11938, lambda m: m.HasField("f1") and m.f1 == 0 and m.f2 == -1),
     10631: (10540, lambda m: (m.f1, m.f2) == (2, 85072)),
     10640: (11727, lambda m: m.f2.f4 == 104 and list(m.f2.f3) == [i == 4 for i in range(50)]),
     10657: (10408, lambda m: (m.f1, m.f2) == (1, 14) and m.f3.HasField("f4") and m.f3.f4 == 0),
     10668: (12432, lambda m: m.f80 == 3240),
     10677: (12640, lambda m: m.HasField("f1") and not m.f1),
+    10701: (11176, lambda m: list(m.f1) == list(m.f2) == [1] and m.f5 > 0 and m.f6 == 1),
     10707: (11112, lambda m: m.f1.f1 > 0 and (m.f1.f3, m.f1.f4) == (1, 1)),
     10775: (11665, lambda m: m.f1 == -1 and not m.f5),
     10776: (10253, lambda m: m.f1.f1 == 6000 and m.f1.f4 == 1),
     10792: (10289, lambda m: m.f1 == 1),
+    10832: (10954, lambda m: m.f1 == 11),
     10879: (12560, lambda m: m.f1 == "Allowed to owner" and m.f5.f1 != m.f6.f1),
     10941: (12432, lambda m: m.f51 == 202),
     10944: (10721, lambda m: m.HasField("f2") and not m.f2),
@@ -63,6 +66,7 @@ REPLIES = {
     10990: (11872, lambda m: m.f1 and m.f2 > 0),
     11001: (12346, lambda m: m.f1 == 1),
     11034: (12333, lambda m: m.f1 == 6),
+    11049: (11716, lambda m: m.f1 and m.f2 == 4),
     11064: (12299, lambda m: m.f2 == -1),
     11120: (10408, lambda m: (m.f3.f1, m.f3.f4) == (73190, 1)),
     11124: (10767, lambda m: (m.f1, m.f2) == (1, 3)),
@@ -82,6 +86,7 @@ REPLIES = {
     11431: (10443, lambda m: len(m.f1) == 59 and m.HasField("f2") and m.f2 == 0),
     11498: (10408, lambda m: m.f2 == 2 and m.f3.HasField("f4") and m.f3.f4 == 0),
     11520: (12789, lambda m: m.f2 == 1 and any(r.f1 == 13 and r.f3 == 3 for r in m.f1)),
+    11532: (10814, lambda m: m.f1 > 0 and m.f2 > 0 and (m.f3, m.f4, m.f5) == (24503, 0, 16100) and m.f6 > 0),
     11557: (11962, lambda m: len(m.f6) == 1 and m.f6[0] > 0),
     11566: (11370, lambda m: m.f1 == 40932),
     11593: (10339, lambda m: m.HasField("f1") and (m.f1, m.f2, m.f3, m.f4, m.f5, m.f6) == (0, 0, 8, 0, 1, 0)),
@@ -103,8 +108,14 @@ REPLIES = {
     11816: (10408, lambda m: (m.f1, m.f2, m.f3.f1) == (1, 14, 962563)),
     11829: (12128, lambda m: 1 in m.f3),
     11830: (
-        10408, lambda m: (m.f1, m.f3.f1, m.f3.f2) == (1, 62010, 1)
-        and list(m.f3.f23) == [7] and len(m.f3.f24) == 1 and 3 <= m.f3.f24[0] <= 6 and list(m.f3.f25) == [1]
+        10408,
+        lambda m: (
+            (m.f1, m.f3.f1, m.f3.f2) == (1, 62010, 1)
+            and list(m.f3.f23) == [7]
+            and len(m.f3.f24) == 1
+            and 3 <= m.f3.f24[0] <= 6
+            and list(m.f3.f25) == [1]
+        ),
     ),
     11841: (11827, lambda m: m.f1 == 6171 and m.f3 == 2),
     11849: (10574, lambda m: m.HasField("f2") and m.f2 == 0),
@@ -133,6 +144,7 @@ REPLIES = {
     12245: (11665, lambda m: list(m.f5) == [1]),
     12272: (10236, lambda m: m.f1 == 2 and any(len(r.f5) == 50 and r.f5[5] for r in m.f3)),
     12293: (11972, lambda m: len(m.f1) > 0 and len(m.f1) == len(m.f2)),
+    12306: (10408, lambda m: (m.f3.f1, m.f3.f4) == (16413, 1)),
     12339: (11910, lambda m: (m.f1, m.f2) == (1, 5)),
     12343: (11348, lambda m: m.f3 == 4),
     12356: (10333, lambda m: m.f1.f104 == 60),
@@ -142,11 +154,7 @@ REPLIES = {
     12393: (10408, lambda m: (m.f3.f1, m.f3.f4) == (70101, 1)),
     12396: (
         10158,
-        lambda m: list(m.f7) == [2]
-        and list(m.f9) == [38]
-        and list(m.f16) == [200]
-        and m.HasField("f13")
-        and not m.f13,
+        lambda m: list(m.f7) == [2] and list(m.f9) == [38] and list(m.f16) == [200] and m.HasField("f13") and not m.f13,
     ),
     12404: (12900, recast_preview),
     12411: (11138, lambda m: any(row.f3 and row.f3[0].f2 == 1 for row in m.f1)),
@@ -194,6 +202,7 @@ REPLIES = {
     12920: (10800, lambda m: m.f1 == 2),
     12926: (10248, lambda m: m.f1 == 1),
     12994: (11665, lambda m: list(m.f5) == [1, 2, 3]),
+    13011: (10259, lambda m: list(m.f1) == [0] and list(m.f3) == [101] and list(m.f4) == [1]),
     13018: (10954, lambda m: (m.f1, m.f2, m.f10) == (42, 17, 1)),
     13022: (12044, lambda m: m.f1 > 0),
     13032: (10954, lambda m: m.f1 == 12 and m.HasField("f7") and (m.f6, m.f7, m.f8) == (51, 0, 60)),

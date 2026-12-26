@@ -14,7 +14,7 @@ from pwm.db import homestead, missions
 from pwm.game import global_home_quests, local_campaign
 from pwm.game.global_game import ENTER_SCENE_OK, GlobalGameServer, Scene
 from pwm.game.global_homestead import ENTER_HOME
-from pwm.game.global_inventory import add_items, load_bag, parse_bag
+from pwm.game.global_inventory import UPDATE_ITEM, add_items, load_bag, parse_bag
 from pwm.game.global_missions import MISSION_ACCEPT, MISSION_ACCEPT_RESULT, MISSION_COMMIT, MISSION_COMMIT_RESULT
 from pwm.protocol.catalog import command_type
 from pwm.protocol.global_wire import LOGIN_RESULT
@@ -233,3 +233,24 @@ def test_owner_unlock_credits_one_active_home_objective_over_tcp(tmp_path):
             assert missions.mission_stage(db, role, key) == missions.COMPLETED
         assert request_result(client, MISSION_COMMIT, key, MISSION_COMMIT_RESULT)[2] == 1
         assert request_result(client, MISSION_COMMIT, key, MISSION_COMMIT_RESULT)[2] == 0
+        with game.world.transaction(write=True) as db:
+            assert add_items(db, role, bag, SEED, 1)
+            assert add_items(db, role, bag, DONOR, 2)
+            donor = next(item.guid for item in load_bag(db, role).values() if item.item_id == DONOR)
+        work = global_home_quests
+        for request, values, response in (
+            (work.PRODUCTION, (guid, role, GUID, work.START_PRODUCTION, SEED), work.PRODUCTION_STATE),
+            (work.STUDY_GEOMANCY, (1,), work.FORTUNE_EQUIPMENT),
+            (work.TELL_FORTUNE, (), work.FORTUNE_RESULT),
+            (work.PRAY, (guid,), work.PRAYER_RESULT),
+            (work.DONATE, (donor, 1), UPDATE_ITEM),
+        ):
+            assert response in dict(send(client, request, *values))
+        client.send(work.LEAVE_HOME)
+        case.expect_scene(client, role, flat_scene())
+        with game.world.transaction() as db:
+            state = local_campaign.load(db, role, 0).data[work.STATE_KEY]
+            assert state["contribution"] == profile.donation_contribution
+            assert state["studies"] == [profile.study_item]
+            assert state["atmosphere"] == 1000
+            assert str(GUID) in state["production"]

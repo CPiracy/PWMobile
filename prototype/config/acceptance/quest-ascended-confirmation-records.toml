@@ -1,0 +1,18 @@
+menus = []
+
+[[client_entries]]
+id = 4844
+minimum_level = 199
+source_objective = 13
+contact_from = 4842
+after = [4842]
+followup = 4843
+
+[[reports]]
+id = 4384
+after = 4383
+followup = 4385
+source_objective = 13
+minimum_level = 299
+experience = 0
+silver = 0

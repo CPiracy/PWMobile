@@ -43,7 +43,7 @@ def validate_sources(root, pack, *, apk=None, schema=None):
     """
     graph = read_mission_links(root)
     keys = {menu["id"] for menu in pack["menus"]}
-    effects = localized_rows(root, "MisChoose", keys, (*ATTRIBUTES, *NOTICES), integers=True)
+    effects = localized_rows(root, "MisChoose", keys, (*ATTRIBUTES, *NOTICES), integers=True) if keys else {}
     entries = {entry["id"] for entry in pack.get("client_entries", [])}
     independent = {menu["id"] for menu in pack["menus"] if "after" not in menu}
     roots = entries | independent
@@ -84,8 +84,16 @@ def validate_sources(root, pack, *, apk=None, schema=None):
     for entry in pack.get("client_entries", []):
         key = entry["id"]
         client, _, (_, objective) = graph[key]
-        if not client or objective != 3 or set(incoming[key]) != set(entry.get("after", [])):
+        expected = entry.get("source_objective", 3)
+        if (
+            not client
+            or expected not in (3, 13)
+            or objective != expected
+            or set(incoming[key]) != set(entry.get("after", []))
+        ):
             raise ValueError(f"Entry {key} needs its complete mounted client dialogue admission")
+        if (followup := entry.get("followup")) is not None and followup not in graph[key][1].values():
+            raise ValueError(f"Entry {key} cannot add an unrelated successor route {followup}")
     item_reports = {entry["id"]: entry for entry in pack.get("item_reports", [])}
     counters = progress_counts(root, set(item_reports))
     for key, entry in item_reports.items():
@@ -116,8 +124,16 @@ def validate_report_sources(root, reports, graph, apk, schema):
     for entry in reports:
         key = entry["id"]
         client, _, (_, objective) = graph[key]
-        if client or objective != (12 if key in timed else 3) or key not in graph[entry["after"]][1].values():
+        expected = 12 if key in timed else entry.get("source_objective", 3)
+        if (
+            client
+            or (key not in timed and expected not in (3, 13))
+            or objective != expected
+            or key not in graph[entry["after"]][1].values()
+        ):
             raise ValueError(f"Report {key} does not match the mounted transition")
+        if (followup := entry.get("followup")) is not None and followup not in graph[key][1].values():
+            raise ValueError(f"Report {key} cannot add an unrelated successor route {followup}")
         if key in timed:
             reference = [int(base[key][f"LogicID{i}"]) for i in range(3) if int(base[key][f"LogicID{i}"]) > 0]
             if len(reference) != 1 or timers.get(reference[0], {}).get("m_CountDownTime") != entry["seconds"]:
@@ -232,6 +248,15 @@ def author_report(entry, contact, scene_class):
     return row
 
 
+def extend_report_route(report, parents):
+    """Keep the installed dialogue's entrance when making a new report optional."""
+    prior = report.get("prerequisite_id")
+    if report["action"] != {"speak": True} or not isinstance(prior, int) or "prerequisite_any_of" in report:
+        raise ValueError(f"Cannot extend the prior admission for {report['mission_id']}")
+    report.pop("prerequisite_id")
+    report["prerequisite_any_of"] = sorted({prior, *parents})
+
+
 def author_choices(rows, pack):
     """Add each menu and annotate its existing heirs without replacing legacy routes.
 
@@ -271,6 +296,8 @@ def author_choices(rows, pack):
             report["prerequisite_id"] = {"json_null": True}
         bridges.append(report)
         by_id[key] = tomlkit.item(report)
+        if (followup := entry.get("followup")) is not None:
+            extend_report_route(by_id[followup], [key])
     area_reports = {entry["id"]: entry for entry in pack.get("area_reports", [])}
     item_reports = {entry["id"]: entry for entry in pack.get("item_reports", [])}
     reports = {entry["id"]: entry for entry in pack.get("reports", [])}
@@ -287,6 +314,8 @@ def author_choices(rows, pack):
             bridge = author_report(entry, contact, int(anchor["scene_class"]))
             bridges.append(bridge)
             by_id[key] = tomlkit.item(bridge)
+            if (followup := entry.get("followup")) is not None:
+                extend_report_route(by_id[followup], [key])
     for key, entry in item_reports.items():
         if entry.get("selected", True) != (key in heirs):
             raise ValueError(f"Item report {key} must declare whether it is an outcome")
@@ -385,13 +414,8 @@ def author_choices(rows, pack):
             else:
                 trials[key] = menu
         for route in entry.get("followups", []):
-            report = by_id[route["id"]]
-            prior = report.get("prerequisite_id")
-            if report["action"] != {"speak": True} or not isinstance(prior, int) or "prerequisite_any_of" in report:
-                raise ValueError(f"Menu {key} cannot extend the prior admission for {route['id']}")
-            report.pop("prerequisite_id")
             after = route["after"] if isinstance(route["after"], list) else [route["after"]]
-            report["prerequisite_any_of"] = sorted({prior, *after})
+            extend_report_route(by_id[route["id"]], after)
         if fee_id := entry.get("continuing_fee"):
             fee = by_id[fee_id]
             outcomes = {entry["left"], entry["right"]}

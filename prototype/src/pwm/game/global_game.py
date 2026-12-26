@@ -11605,7 +11605,13 @@ class GameHandler(BaseRequestHandler):
                     if (
                         mission_stage(database, self.role_id, mission.mission_id) is None
                         and self.server.personal_report_context_valid(database, role, mission, self)
-                        and mission.accept(database, self.role_id, now=now, automatic_parent=mission.prerequisites[0])
+                        and mission.accept(
+                            database,
+                            self.role_id,
+                            now=now,
+                            automatic_parent=None if mission.deliver_on_arrival else mission.prerequisites[0],
+                            scene_delivery=mission.deliver_on_arrival,
+                        )
                     ):
                         restored.append(mission)
             if self.server.has_mission_timers:
@@ -15458,7 +15464,7 @@ class GlobalGameServer(ThreadingTCPServer):
         )
         self.reading_recoveries = {}
         for mission in self.missions.values():
-            if mission.recover_reading_after_turn_in:
+            if mission.recover_reading_after_turn_in or mission.deliver_on_arrival:
                 self.reading_recoveries.setdefault(mission.scene_class, []).append(mission)
         self.has_story_timers = any(
             mission.copy_scene is not None and mission.copy_scene.time_limit_seconds
@@ -21580,6 +21586,8 @@ class GlobalGameServer(ThreadingTCPServer):
             if quest.read_message and (
                 mission_stage(database, role_id, quest.mission_id) != COMPLETED
                 or not self.personal_report_context_valid(database, role, quest, reading_handler)
+                or quest.turn_in_npc is not None
+                and not self.saved_mission_contact_reached(database, role, reading_handler.scene, quest.turn_in_npc)
             ):
                 return None
             if quest.personal_level_report and (

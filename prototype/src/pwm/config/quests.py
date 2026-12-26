@@ -441,6 +441,7 @@ class ReadMessage(Model):
 
     read_message: bool
     recover_reading_after_turn_in: bool = False
+    deliver_on_arrival: bool = False
 
     @model_validator(mode="after")
     def requires_reading(self):
@@ -454,6 +455,8 @@ class ReadMessage(Model):
         """
         if not self.read_message:
             raise ValueError("A reading objective requires read_message=true")
+        if self.deliver_on_arrival and self.recover_reading_after_turn_in:
+            raise ValueError("A letter can only have one delivery route")
         return self
 
 

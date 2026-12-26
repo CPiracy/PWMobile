@@ -676,6 +676,7 @@ class MissionProfile:
     profession_items: dict[str, int] = field(default_factory=dict, hash=False)
     read_message: bool = False
     recover_reading_after_turn_in: bool = False
+    deliver_on_arrival: bool = False
     observe_sequence: tuple[AreaTarget, ...] = ()
     personal_level_report: bool = False
     access: MissionAccess | None = None
@@ -869,7 +870,15 @@ class MissionProfile:
         return all(recorded.get(index) == definition for index in range(len(prerequisite.areas)))
 
     def accept(
-        self, database, role_id, *, now=None, automatic_parent=None, confirmed_item_entry=False, require_record=False
+        self,
+        database,
+        role_id,
+        *,
+        now=None,
+        automatic_parent=None,
+        confirmed_item_entry=False,
+        require_record=False,
+        scene_delivery=False,
     ):
         """Start an eligible mission and record its optional countdown.
 
@@ -880,6 +889,7 @@ class MissionProfile:
             automatic_parent: Turned-in mission opening an automatic follow-up or an opted-in reading recovery.
             confirmed_item_entry: The explicit NPC entry is issuing its items in this transaction.
             require_record: Roll back the enclosing action if eligible progress could not be stored.
+            scene_delivery: The server has acknowledged the recipient on the configured public map.
 
         Returns:
             True if a new mission record was created.
@@ -891,7 +901,11 @@ class MissionProfile:
             return False
         if (self.arrival_entry is not None or self.temporary_report) and automatic_parent not in self.prerequisites:
             return False
-        if (self.read_message or self.personal_level_report) and self.prerequisites != (automatic_parent,):
+        if scene_delivery != self.deliver_on_arrival:
+            return False
+        if (self.personal_level_report or self.read_message and not scene_delivery) and self.prerequisites != (
+            automatic_parent,
+        ):
             return False
         if (
             not self.choice_successors_clear(database, role_id)
@@ -1640,7 +1654,11 @@ def parse_missions(profile):
             parent = missions.get(mission.choice_prerequisite)
             if parent is None or parent.choice is None or mission.mission_id not in parent.choice:
                 raise ValueError("A selected successor requires its declaring choice mission")
-        if mission.read_message and missions[mission.prerequisites[0]].auto_accept_next != mission.mission_id:
+        if (
+            mission.read_message
+            and not mission.deliver_on_arrival
+            and missions[mission.prerequisites[0]].auto_accept_next != mission.mission_id
+        ):
             raise ValueError("A read-message mission requires its automatic predecessor")
         if mission.temporary_report:
             parent = missions[mission.prerequisites[0]]
@@ -1701,6 +1719,7 @@ def parse_missions(profile):
             and not mission.start_professions
             and mission.client_accept is None
             and not mission.accept_in_arrival
+            and not mission.deliver_on_arrival
         ):
             if not mission.prerequisites or any(
                 missions[prerequisite].auto_accept_next != mission.mission_id
@@ -2281,10 +2300,13 @@ def parse_mission(profile, previous_mission_id):
     arrival_objective = isinstance(action, dict) and action.keys() - {"entry_area"} == {"arrival_scene"}
     read_message = (
         isinstance(action, dict)
-        and action.keys() - {"recover_reading_after_turn_in"} == {"read_message"}
+        and action.keys() - {"recover_reading_after_turn_in", "deliver_on_arrival"} == {"read_message"}
         and action["read_message"] is True
     )
     recover_reading_after_turn_in = action.get("recover_reading_after_turn_in", False) if read_message else False
+    deliver_on_arrival = action.get("deliver_on_arrival", False) if read_message else False
+    if type(deliver_on_arrival) is not bool:
+        raise ValueError("Arrival delivery must be boolean")
     if type(recover_reading_after_turn_in) is not bool:
         raise ValueError("Reading recovery must be boolean")
     personal_level_report = profile.get("personal_level_report", False)
@@ -2322,7 +2344,7 @@ def parse_mission(profile, previous_mission_id):
     turn_in_npc = (
         None
         if (arrival_objective and not turn_in_on_return)
-        or read_message
+        or (read_message and not deliver_on_arrival)
         or personal_level_report
         or (public_move and "turn_in_npc" not in profile)
         else (
@@ -2453,8 +2475,16 @@ def parse_mission(profile, previous_mission_id):
             "title_id",
             "profession_items",
         }
-        if npc is not None or len(prerequisites) != 1 or can_abandon or profile.keys() - allowed:
-            raise ValueError("A read-message mission requires one automatic predecessor and no other contact or action")
+        if deliver_on_arrival:
+            allowed.update(("access", "turn_in_npc"))
+            if access is None or prerequisites or recover_reading_after_turn_in:
+                raise ValueError("An arrival letter needs its own access rule and no automatic predecessor")
+            if turn_in_npc and (turn_in_npc.scene_class != scene_class or turn_in_npc.area is None):
+                raise ValueError("The letter recipient must be reachable in the delivery scene")
+        elif len(prerequisites) != 1:
+            raise ValueError("A read-message mission requires one automatic predecessor")
+        if npc is not None or can_abandon or profile.keys() - allowed:
+            raise ValueError("A reading mission cannot have another contact or action")
     elif action.keys() == {"mount_ride"}:
         values = action["mount_ride"]
         if (
@@ -3173,6 +3203,7 @@ def parse_mission(profile, previous_mission_id):
         airbus_prerequisite=airbus_prerequisite,
         read_message=read_message,
         recover_reading_after_turn_in=recover_reading_after_turn_in,
+        deliver_on_arrival=deliver_on_arrival,
         observe_sequence=observe_sequence,
         personal_level_report=personal_level_report,
     )

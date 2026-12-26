@@ -479,3 +479,108 @@ def test_read_message_uses_its_own_public_scene_after_a_different_city_parent(tm
             assert state_updates(client, state) == [{1: READ, 2: 0, 3: 2}]
             assert request_result(client, MISSION_COMMIT, READ, MISSION_COMMIT_RESULT) == {1: READ, 2: 1}
             assert rewards(web, game, role) == (7, 11)
+
+
+def delivered_reading(**access):
+    """Provide an arrival letter without a fictitious automatic parent."""
+    prior, letter = profiles()
+    del prior["auto_accept_next"]
+    letter.update(
+        prerequisite_id=None,
+        action={"read_message": True, "deliver_on_arrival": True},
+        access=access,
+    )
+    return [prior, letter]
+
+
+@pytest.mark.parametrize("problem", ["no_access", "prior", "recovery", "nonboolean", "next"])
+def test_arrival_letter_requires_an_independent_checked_trigger(problem):
+    """Reject ambiguous delivery policies instead of treating them as rewards on login."""
+    plan = delivered_reading(min_level=20)
+    letter = plan[1]
+    if problem == "no_access":
+        letter.pop("access")
+    elif problem == "prior":
+        letter["prerequisite_id"] = PRIOR
+    elif problem == "recovery":
+        letter["action"]["recover_reading_after_turn_in"] = True
+    elif problem == "nonboolean":
+        letter["action"]["deliver_on_arrival"] = 1
+    else:
+        plan[0]["auto_accept_next"] = READ
+    with pytest.raises(ValueError):
+        parse_missions(plan)
+
+
+@pytest.mark.parametrize(
+    ("access", "first", "second"),
+    [
+        ({"min_level": 1}, True, True),
+        ({"min_level": 2}, False, False),
+        ({"all_of": [PRIOR]}, False, True),
+    ],
+)
+def test_letter_appears_only_on_eligible_scene_entry(tmp_path, access, first, second):
+    """Gate delivery, explicit reading and a single payment on a real role."""
+    source, other = scenes()
+    case = fixture.GlobalGameTest()
+    case.database = tmp_path / "inbox.sqlite3"
+    options = dict(quest=delivered_reading(**access), extra_scenes=(other,), starting_stats=fixture.LAB_STARTING_STATS)
+    with case.serve(source, **options) as (web, game):
+        with case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
+            case.take(client, 10003)
+            role = case.create(client, "Reader")
+            case.read_scene(client, role, class_id=CITY)
+            assert saved_stage(web, role) is None
+            acknowledge(client)
+            assert saved_stage(web, role) == (mission_store.ACCEPTED if first else None)
+            assert request_result(client, MISSION_ACCEPT, READ, MISSION_ACCEPT_RESULT)[2] == 0
+            assert request_result(client, MISSION_ACCEPT, PRIOR, MISSION_ACCEPT_RESULT)[2] == 1
+            assert request_result(client, MISSION_COMMIT, PRIOR, MISSION_COMMIT_RESULT)[2] == 1
+            assert saved_stage(web, role) == (mission_store.ACCEPTED if first else None)
+        with case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
+            select(case, client, role)
+            acknowledge(client)
+            assert saved_stage(web, role) == (mission_store.ACCEPTED if second else None)
+            assert request_result(client, MISSION_COMMIT, READ, MISSION_COMMIT_RESULT)[2] == 0
+            state = integer(1, READ) + integer(2, 0) + integer(3, mission_store.COMPLETED)
+            assert state_updates(client, state, state) == ([{1: READ, 2: 0, 3: 2}] if second else [])
+            assert request_result(client, MISSION_COMMIT, READ, MISSION_COMMIT_RESULT)[2] == int(second)
+            assert request_result(client, MISSION_COMMIT, READ, MISSION_COMMIT_RESULT)[2] == 0
+            assert rewards(web, game, role) == ((7, 11) if second else (0, 0))
+    with case.serve(source, **options) as (web, game):
+        with case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
+            select(case, client, role)
+            acknowledge(client)
+            assert saved_stage(web, role) == (mission_store.TURNED_IN if second else None)
+            assert request_result(client, MISSION_COMMIT, READ, MISSION_COMMIT_RESULT)[2] == 0
+
+
+def test_secret_letter_cannot_be_submitted_away_from_recipient(tmp_path):
+    """Require the actual recipient after reading at a different location."""
+    source, other = scenes()
+    case = fixture.GlobalGameTest()
+    case.database = tmp_path / "recipient.sqlite3"
+    plan = delivered_reading(min_level=1)
+    plan[1]["turn_in_npc"] = plan[0]["npc"]
+    options = dict(quest=plan, extra_scenes=(other,), starting_stats=fixture.LAB_STARTING_STATS)
+    with case.serve(source, **options) as (web, game):
+        with case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
+            case.take(client, 10003)
+            role = case.create(client, "Postman")
+            case.read_scene(client, role, class_id=CITY)
+            acknowledge(client)
+            state = integer(1, READ) + integer(2, 0) + integer(3, mission_store.COMPLETED)
+            assert state_updates(client, state) == [{1: READ, 2: 0, 3: 2}]
+        game.save_position("local", role, (0.75, 4.0, 0.25), scene=source, ground_profile=source.ground_profile)
+        with case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
+            select(case, client, role)
+            acknowledge(client)
+            assert request_result(client, MISSION_COMMIT, READ, MISSION_COMMIT_RESULT)[2] == 0
+            assert rewards(web, game, role) == (0, 0)
+        game.save_position("local", role, SPAWN, scene=source, ground_profile=source.ground_profile)
+        with case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
+            select(case, client, role)
+            acknowledge(client)
+            assert request_result(client, MISSION_COMMIT, READ, MISSION_COMMIT_RESULT)[2] == 1
+            assert rewards(web, game, role) == (7, 11)

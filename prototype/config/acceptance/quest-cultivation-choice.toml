@@ -1,0 +1,30 @@
+trial = 1974
+previous_report = 2249
+previous_rank = 6
+minimum_level = 69
+
+[[menus]]
+id = 2268
+after = 1974
+minimum_level = 69
+left = 2250
+right = 2251
+left_deltas = [0, 0, 0, 0, 0, 0]
+right_deltas = [0, 0, 0, 0, 0, 0]
+notice_ids = [40025, 40025]
+
+[[reports]]
+id = 2250
+camp = 0
+rank_id = 7
+level = 71
+title = 157
+next_trial = 2237
+
+[[reports]]
+id = 2251
+camp = 1
+rank_id = 8
+level = 72
+title = 158
+next_trial = 2244

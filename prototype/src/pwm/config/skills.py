@@ -117,6 +117,13 @@ class Source(Model):
     respawn_seconds: Id | NullMarker | None = None
 
 
+class AdditionalSource(Source):
+    """Gathering group with its explicitly configured output."""
+
+    item_id: Id
+    quantity: Id
+
+
 class Byproduct(ItemAmount):
     """Optional item granted in addition to the main product."""
 
@@ -167,6 +174,7 @@ class Craft(Model):
     cooking_level: Count
     potion_level: Count | None = None
     source: Source
+    additional_sources: list[AdditionalSource] | None = None
     recipe: Recipe
     additional_recipes: list[AdditionalRecipe] | None = None
     rank_up: RankUp | NullMarker | None = None

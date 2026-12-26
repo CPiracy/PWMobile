@@ -124,6 +124,12 @@ class CraftProfile:
     potion_level: int = 0
     additional_recipes: tuple[Recipe, ...] = ()
     vigor_cap: int | None = None
+    additional_sources: tuple[GatherSource, ...] = ()
+
+    @property
+    def sources(self):
+        """Return the original resource group and the additional configured groups."""
+        return (self.source, *self.additional_sources)
 
     @property
     def recipes(self):
@@ -232,6 +238,43 @@ def parse_recipe(config, bag):
     return replace(recipe, byproduct=byproduct)
 
 
+def parse_source(config, bag):
+    """Load one native gathering group and check its configured inventory output."""
+    try:
+        source = GatherSource(**config)
+    except TypeError as error:
+        raise ValueError("Invalid gathering profile") from error
+    if (
+        not all(
+            map(
+                positive_item_integer,
+                (
+                    source.scene_class,
+                    source.pos_id,
+                    source.item_id,
+                    source.quantity,
+                    source.vigor,
+                    source.skill_level,
+                ),
+            )
+        )
+        or type(source.index) is not int
+        or not 0 <= source.index < 4
+        or type(source.rich) is not bool
+        or not isinstance(source.position, (list, tuple))
+        or len(source.position) != 3
+        or not all(type(value) in (float, int) and -1e6 <= value <= 1e6 for value in source.position)
+        or type(source.radius) not in (float, int)
+        or not 0 < source.radius <= 1e6
+        or bag is None
+        or source.item_id not in bag.items
+    ):
+        raise ValueError("Invalid gather point")
+    if source.respawn_seconds is not None and not positive_item_integer(source.respawn_seconds):
+        raise ValueError("Gather respawn seconds must be a positive integer")
+    return source
+
+
 def parse_craft(config, bag):
     """Resolve the gathering source and all network-selectable production recipes.
 
@@ -249,9 +292,14 @@ def parse_craft(config, bag):
         return None
     try:
         profile = CraftProfile(**config)
-        source = GatherSource(**profile.source)
     except TypeError as error:
         raise ValueError("Invalid gathering and recipe profile") from error
+    source = parse_source(profile.source, bag)
+    if not isinstance(profile.additional_sources, (tuple, list)):
+        raise ValueError("Additional gathering sources must be a sequence")
+    additional_sources = tuple(parse_source(row, bag) for row in profile.additional_sources)
+    if len({row.pos_id for row in (source, *additional_sources)}) != 1 + len(additional_sources):
+        raise ValueError("Gathering sources require distinct native group IDs")
     recipe = parse_recipe(profile.recipe, bag)
     if not isinstance(profile.additional_recipes, (tuple, list)):
         raise ValueError("Additional recipes must be a sequence")
@@ -259,20 +307,7 @@ def parse_craft(config, bag):
     if len({row.item_id for row in (recipe, *additional)}) != 1 + len(additional):
         raise ValueError("Craft recipes require distinct native product IDs")
     if (
-        not all(
-            map(
-                positive_item_integer,
-                (
-                    profile.min_role_level,
-                    source.scene_class,
-                    source.pos_id,
-                    source.item_id,
-                    source.quantity,
-                    source.vigor,
-                    source.skill_level,
-                ),
-            )
-        )
+        not positive_item_integer(profile.min_role_level)
         or not nonnegative_amount(profile.starting_vigor)
         or not all(
             type(level) is int and 0 <= level < 1000
@@ -288,24 +323,12 @@ def parse_craft(config, bag):
         not positive_item_integer(profile.vigor_cap) or profile.vigor_cap < profile.starting_vigor
     ):
         raise ValueError("The default vigor cap must cover the starting vigor")
-    if source.respawn_seconds is not None and not positive_item_integer(source.respawn_seconds):
-        raise ValueError("Gather respawn seconds must be a positive integer")
-    if (
-        type(source.index) is not int
-        or not 0 <= source.index < 4
-        or type(source.rich) is not bool
-        or not isinstance(source.position, (list, tuple))
-        or len(source.position) != 3
-        or not all(type(value) in (float, int) and -1e6 <= value <= 1e6 for value in source.position)
-        or type(source.radius) not in (float, int)
-        or not 0 < source.radius <= 1e6
-    ):
-        raise ValueError("Invalid gather point")
     if source.item_id != recipe.material_id:
         raise ValueError("The gathering source must provide material for the primary recipe")
     return replace(
         profile,
         source=source,
+        additional_sources=additional_sources,
         recipe=recipe,
         additional_recipes=additional,
         rank_up=parse_rank_up(profile.rank_up),

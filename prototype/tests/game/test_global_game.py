@@ -3617,6 +3617,61 @@ class GlobalGameTest(LoopbackCase):
                 self.take(client, 12432)
                 self.flush_commands(client)
 
+    def test_additional_gather_groups_appear_and_deplete_independently(self):
+        """Publish both native gather groups and keep their collection state separate."""
+        scene = Scene(93, (118, 273, 303))
+        bag = {"slots": 4, "items": {str(key): {"max_stack": 99, "bound": False} for key in (7100, 7102, 6200, 6202)}}
+        source = {
+            "scene_class": 93,
+            "pos_id": 7,
+            "index": 0,
+            "position": list(scene.spawn),
+            "radius": 3,
+            "item_id": 7100,
+            "quantity": 10,
+            "vigor": 10,
+            "skill_level": 1,
+        }
+        recipe = {
+            "item_id": 6200,
+            "quantity": 1,
+            "material_id": 7100,
+            "material_quantity": 5,
+            "vigor": 5,
+            "skill_level": 1,
+        }
+        profile = {
+            "starting_vigor": 40,
+            "min_role_level": 1,
+            "gather_level": 1,
+            "cooking_level": 1,
+            "source": source,
+            "additional_sources": [dict(source, pos_id=22, item_id=7102, respawn_seconds=10)],
+            "recipe": recipe,
+            "additional_recipes": [dict(recipe, item_id=6202, material_id=7102)],
+        }
+        with (
+            self.serve(scene, bag=bag, craft=profile, starting_stats=LAB_STARTING_STATS) as (web, game),
+            self.connect(game, self.ticket(web, TEST_KEY)[1]) as client,
+        ):
+            self.take(client, 10003)
+            role = self.create(client, "GatherGroups")
+            self.read_scene(client, role, class_id=93)
+            client.send(10276, integer(1, 1))
+            self.take(client, 11606)
+            self.take(client, 12432)
+            self.take(client, 12331)
+            self.assertEqual(self.take(client, 12143), {1: 7, 2: 0, 3: 1})
+            self.assertEqual(self.take(client, 12143), {1: 22, 2: 0, 3: 1})
+            self.take(client, 12432)
+            for group, material in ((22, 7102), (7, 7100)):
+                client.send(12377, integer(1, group) + integer(2, 0))
+                packet = dict(scalar_fields(self.take(client, 10408)[3]))
+                self.assertEqual((packet[1], packet[4]), (material, 10))
+                self.take(client, 12432)
+                self.take(client, 12062)
+                self.assertEqual(self.take(client, 10161), {1: group, 2: 0})
+
     def test_gather_respawn_persists_deadline_and_rolls_back_recollection(self):
         scene = Scene(93, (118, 273, 303))
         bag = {

@@ -345,7 +345,7 @@ def _initialize_deliveries(server, database):
     if server.auction is not None:
         global_auction.initialize_auction(database)
     if server.craft is not None:
-        if server.craft.source.scene_class not in server.scenes:
+        if any(source.scene_class not in server.scenes for source in server.craft.sources):
             raise ValueError("Gather source scene is missing from the game profile")
         initialize_craft(database)
     elif server.guild_training is not None:

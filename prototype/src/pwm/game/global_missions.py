@@ -1297,11 +1297,10 @@ def validate_item_operation_sources(missions, scenes, craft, exchange, combat_ta
                 for contact in contacts
             )
         elif operation.kind == "gather":
-            source = craft.source if craft is not None else None
-            valid = (
-                source is not None
-                and (source.pos_id, source.item_id) == (operation.source_id, operation.item_id)
+            valid = craft is not None and any(
+                (source.pos_id, source.item_id) == (operation.source_id, operation.item_id)
                 and operation.scene_class in (None, source.scene_class)
+                for source in craft.sources
             )
         elif operation.kind == "craft":
             valid = (

@@ -3416,7 +3416,7 @@ class GameHandler(BaseRequestHandler):
         self.store_trade_sequence = None
         self.craft_sequence = None
         self.treasure_sequence = None
-        self.gather_source_visible = False
+        self.visible_gather_groups = set()
         self.item_combine_sequence = None
         self.decompose_sequence = None
         self.reward_box_sequence = None
@@ -5500,7 +5500,7 @@ class GameHandler(BaseRequestHandler):
                     self.scene_acknowledged = True
                     self.role_selection_pending = False
                     if first_ack:
-                        self.gather_source_visible = False
+                        self.visible_gather_groups.clear()
                     if first_ack and self.server.bag is not None:
                         self.entry_bag_updates = set()
                 record("game_scene_acknowledged", role_id=self.role_id, scene=self.scene.class_id)
@@ -7089,7 +7089,6 @@ class GameHandler(BaseRequestHandler):
             role: Character state for the current operation.
         """
         profile = self.server.craft
-        source = profile.source
         ranks_available = role["level"] >= profile.min_role_level
         with self.server.craft_lock, self.server.world.transaction() as database:
             if ranks_available or profile.ap_caps.get(role["level"], profile.vigor_cap) is not None:
@@ -7105,10 +7104,11 @@ class GameHandler(BaseRequestHandler):
                 if levels[PRODUCT_DRUG] or any(recipe.skill_type == PRODUCT_DRUG for recipe in profile.recipes):
                     fields[3] = levels[PRODUCT_DRUG]
                 self.reply(LIFE_SKILL_LEVELS, encode_attributes(fields, message=LIFE_SKILL_LEVELS))
-            if self.scene.class_id == source.scene_class and source_available(
-                database, source, self.scene.instance, self.server.world.clock()
-            ):
-                self.publish_gather_source(source, {self.scene.instance}, available=True)
+            for source in profile.sources:
+                if self.scene.class_id == source.scene_class and source_available(
+                    database, source, self.scene.instance, self.server.world.clock()
+                ):
+                    self.publish_gather_source(source, {self.scene.instance}, available=True)
 
     def publish_gather_source(self, source, instances, *, available):
         """Publish a changed gathering node to the current scene entry.
@@ -7125,14 +7125,17 @@ class GameHandler(BaseRequestHandler):
                 or self.scene.instance not in instances
                 or self.account.game_socket is not self.request
                 or not self.server.session_valid(self.account, self.token)
-                or self.gather_source_visible == available
+                or (source.pos_id in self.visible_gather_groups) == available
             ):
                 return
             message, payload = (
                 (CREATE_GATHER, source.spawn_packet()) if available else (DELETE_GATHER, source.point_packet())
             )
             self.write_reply(message, payload, expected_player=self.scene_player)
-            self.gather_source_visible = available
+            if available:
+                self.visible_gather_groups.add(source.pos_id)
+            else:
+                self.visible_gather_groups.discard(source.pos_id)
 
     def use_life_skill(self, message, payload, sequence, *, decoded=None):
         """Process a sequenced gathering or crafting request for this role.
@@ -7156,16 +7159,16 @@ class GameHandler(BaseRequestHandler):
             if profile.rank_up is not None and arguments in ((HERB_GATHERING,), (COOKING,), (PRODUCT_DRUG,)):
                 self.raise_life_skill(arguments[0])
             return
-        source = profile.source
         gather = message == GATHER
         arguments = catalog.unsigned_arguments(message, payload, 2 if gather else 3, decoded=decoded)
         if arguments is None:
             return
         if gather:
+            source = next((source for source in profile.sources if arguments == (source.pos_id, source.index)), None)
             if (
-                arguments != (source.pos_id, source.index)
+                source is None
                 or self.scene.class_id != source.scene_class
-                or math.dist(self.position, source.position) > source.radius
+                or (math.dist(self.position, source.position) > source.radius)
             ):
                 return
             cost = source.vigor
@@ -18088,7 +18091,7 @@ class GlobalGameServer(ThreadingTCPServer):
             self.phoenix_readiness.advance(self)
         if self.shared_targets:
             self.advance_shared_respawns()
-        if self.craft is not None and self.craft.source.respawn_seconds is not None:
+        if self.craft is not None and any(source.respawn_seconds is not None for source in self.craft.sources):
             self.advance_gather_respawns()
         now = monotonic()
         heartbeat_due = now >= self.next_heartbeat
@@ -18213,13 +18216,18 @@ class GlobalGameServer(ThreadingTCPServer):
 
     def advance_gather_respawns(self):
         """Restore elapsed gathering nodes before publishing their availability."""
-        source = self.craft.source
         try:
             with self.craft_lock:
                 with self.world.transaction(write=True) as database:
-                    instances = craft_store.restore_due_sources(database, source, self.world.clock())
-                if instances:
-                    self.broadcast_gather_source(source, instances, available=True)
+                    now = self.world.clock()
+                    restored = [
+                        (source, craft_store.restore_due_sources(database, source, now))
+                        for source in self.craft.sources
+                        if source.respawn_seconds is not None
+                    ]
+                for source, instances in restored:
+                    if instances:
+                        self.broadcast_gather_source(source, instances, available=True)
         except storage_errors.Error as error:
             record("gather_respawn_failed", error=type(error).__name__)
 

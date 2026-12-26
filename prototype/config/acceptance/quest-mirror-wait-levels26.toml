@@ -1,0 +1,26 @@
+briefing = 5102
+source_pair = 5103
+wait = 5108
+minimum_level = 80
+source_class = 11
+contact = 2005657
+room = 188
+field_actor_base = 55312000
+trial_actor_base = 55325000
+
+[field]
+id = 5104
+opponent = 17105
+count = 3
+hp = 160
+anchor = [106.25, 299.86, 80.75]
+
+[[trials]]
+id = 5105
+opponents = [6354, 3241]
+hp = 230
+
+[[trials]]
+id = 5106
+opponents = [5031, 3243, 17106]
+hp = 280

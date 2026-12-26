@@ -409,7 +409,7 @@ def check_approach(scene, point, radius):
         ValueError: Neither supported approach can reach the contact and walk back.
     """
     stops = sorted(
-        {scene.spawn, scene.recovery_point or scene.spawn},
+        {tuple(scene.spawn), tuple(scene.recovery_point or scene.spawn)},
         key=lambda start: dist(start, point),
     )
     for start in stops:

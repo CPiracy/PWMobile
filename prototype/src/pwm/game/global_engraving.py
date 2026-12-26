@@ -51,9 +51,7 @@ def order(message, payload, decoded):
 
 def result_message(slot, attribute, rank, experience, *, accepted):
     """Report a normal engraving result or the client's rejection code."""
-    return command_type(RESULT)(
-        f1=0 if accepted else -1, f2=slot, f3=attribute, f4=experience, f5=rank, f6=0
-    )
+    return command_type(RESULT)(f1=0 if accepted else -1, f2=slot, f3=attribute, f4=experience, f5=rank, f6=0)
 
 
 def snapshot(database, role_id):
@@ -70,7 +68,7 @@ def _advance(rank, experience, ranks, levels):
     """Calculate the full price of a single application or a native auto order."""
     needed = Counter()
     silver = 0
-    for rule in ranks[rank:rank + (levels or 1)]:
+    for rule in ranks[rank : rank + (levels or 1)]:
         remaining = rule.experience - experience
         applications = (remaining + rule.gain - 1) // rule.gain if levels else 1
         experience += applications * rule.gain
@@ -127,8 +125,11 @@ def attack_bonus(database, role_id, profession, rules, equipped, attributes):
     for key, (rank, _) in engraving.slot_progress(database, role_id).items():
         slot, attribute = key
         if (
-            attribute in totals and slot in equipped and (rule := rules.get(key)) is not None
-            and profession in rule.professions and 0 < rank <= len(rule.ranks)
+            attribute in totals
+            and slot in equipped
+            and (rule := rules.get(key)) is not None
+            and profession in rule.professions
+            and 0 < rank <= len(rule.ranks)
         ):
             totals[attribute] += rule.ranks[rank - 1].value
     return tuple(totals.values())

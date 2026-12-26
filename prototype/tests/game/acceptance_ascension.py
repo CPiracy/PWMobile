@@ -15,6 +15,7 @@ from acceptance_navigation import cache_route_searches
 from acceptance_profile import load_profile, serve_profile
 from acceptance_veteran_reports import inventory
 from attach_quest_ascension import AscensionPack
+
 from pwm.config.base import read_profile_document
 from pwm.db import missions
 from pwm.game.global_game import GET_EXPERIENCE, LEAVE_COPY_SCENE, MANUAL_LEVEL_UP

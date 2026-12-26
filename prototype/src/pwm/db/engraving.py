@@ -12,7 +12,9 @@ class EngravingSlot(Base):
 
     __tablename__ = "global_engraving_slot"
 
-    character_id: Mapped[int] = mapped_column(ForeignKey("global_roles.character_id", ondelete="CASCADE"), primary_key=True)
+    character_id: Mapped[int] = mapped_column(
+        ForeignKey("global_roles.character_id", ondelete="CASCADE"), primary_key=True
+    )
     equipment_slot: Mapped[int] = mapped_column(CheckConstraint("equipment_slot >= 0"), primary_key=True)
     attribute_id: Mapped[int] = mapped_column(CheckConstraint("attribute_id > 0"), primary_key=True)
     rank: Mapped[int] = mapped_column(CheckConstraint("rank >= 0"))

@@ -7103,19 +7103,33 @@ class GameHandler(BaseRequestHandler):
             with self.server.world.transaction(write=True) as database:
                 role = owned_role(database, self.account.id, self.role_id)
                 if (
-                    rule is not None and role is not None and role["hp"] != 0 and role["level"] >= profile.min_level
+                    rule is not None
+                    and role is not None
+                    and role["hp"] != 0
+                    and role["level"] >= profile.min_level
                     and self.account.game_socket is self.request
                     and self.server.permits_room_action(database, role, self.scene)
                     and self.server.cultivation_level(self.role_id, database=database) >= profile.min_cultivation
                 ):
                     result = global_engraving.apply(
-                        database, role, rule, levels, self.server.wallet_defaults[SILVER_COIN],
+                        database,
+                        role,
+                        rule,
+                        levels,
+                        self.server.wallet_defaults[SILVER_COIN],
                         kitbag=self.server.kitbag_items is not None,
                     )
                 if result is not None:
                     updates = credit_item_operation(
-                        database, self.server.missions, self.role_id, kind="engrave", item_id=None, source_id=None,
-                        count=1, operation_id=uuid4().hex, scene_class=self.scene.class_id,
+                        database,
+                        self.server.missions,
+                        self.role_id,
+                        kind="engrave",
+                        item_id=None,
+                        source_id=None,
+                        count=1,
+                        operation_id=uuid4().hex,
+                        scene_class=self.scene.class_id,
                     )
         except storage_errors.Error:
             result = None
@@ -18924,7 +18938,11 @@ class GlobalGameServer(ThreadingTCPServer):
                     effect = bar.practice_upgrades[canonical_id].effect
             if self.engraving:
                 bonuses = global_engraving.attack_bonus(
-                    database, role_id, role["profession"], self.engraving, load_equipment(database, role_id),
+                    database,
+                    role_id,
+                    role["profession"],
+                    self.engraving,
+                    load_equipment(database, role_id),
                     global_engraving.PHYSICAL_ATTACK + global_engraving.MAGIC_ATTACK,
                 )
                 if any(bonuses):

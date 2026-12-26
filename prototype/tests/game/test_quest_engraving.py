@@ -29,23 +29,53 @@ def test_native_engraving_loads_saved_slot_progress_and_completes_two_lessons(tm
     scene = Scene(PUBLIC, START, npcs=(SceneNpc(600, CONTACT, START, 1, 1),))
     npc = {"data_id": CONTACT, "position": list(START), "radius": 1}
     first = {
-        "mission_id": FIRST, "scene_class": PUBLIC, "prerequisite_id": None, "npc": npc, "turn_in_npc": npc,
-        "silver": 11, "action": {"item_operation": {"kind": "engrave", "count_by": "operations", "count": 1}},
+        "mission_id": FIRST,
+        "scene_class": PUBLIC,
+        "prerequisite_id": None,
+        "npc": npc,
+        "turn_in_npc": npc,
+        "silver": 11,
+        "action": {"item_operation": {"kind": "engrave", "count_by": "operations", "count": 1}},
     }
     second = first | {"mission_id": SECOND, "prerequisite_id": FIRST, "silver": 13}
-    settings = Settings.model_validate({
-        "game": {"engraving": {"min_level": 1, "rules": [{
-            "equipment_slot": SLOT, "attribute_id": ATTRIBUTE, "professions": [4],
-            "ranks": [{"material_id": MATERIAL, "material_count": 1, "silver": 7,
-                       "experience": 50, "gain": 25, "value": 5}],
-        }]}}
-    })
+    settings = Settings.model_validate(
+        {
+            "game": {
+                "engraving": {
+                    "min_level": 1,
+                    "rules": [
+                        {
+                            "equipment_slot": SLOT,
+                            "attribute_id": ATTRIBUTE,
+                            "professions": [4],
+                            "ranks": [
+                                {
+                                    "material_id": MATERIAL,
+                                    "material_count": 1,
+                                    "silver": 7,
+                                    "experience": 50,
+                                    "gain": 25,
+                                    "value": 5,
+                                }
+                            ],
+                        }
+                    ],
+                }
+            }
+        }
+    )
     bag = BagProfile(
-        12, {WEAPON: BagItem(1, True), MATERIAL: BagItem(99, True)},
-        {WEAPON: EquipmentRule(SLOT, 0, 9, -1, physical_attack_bonus=(5, 20))}, physical_attack_base=(100, 110),
+        12,
+        {WEAPON: BagItem(1, True), MATERIAL: BagItem(99, True)},
+        {WEAPON: EquipmentRule(SLOT, 0, 9, -1, physical_attack_bonus=(5, 20))},
+        physical_attack_base=(100, 110),
     )
     serve = partial(
-        case.serve, scene, settings=settings, quest=[first, second], bag=bag,
+        case.serve,
+        scene,
+        settings=settings,
+        quest=[first, second],
+        bag=bag,
         starting_stats=fixture.LAB_STARTING_STATS,
     )
 

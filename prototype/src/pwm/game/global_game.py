@@ -79,6 +79,7 @@ from pwm.game import (
     global_fate_presets,
     global_guild_commissions,
     global_guild_signup,
+    global_guild_supplies,
     global_guild_training,
     global_heavenfall,
     global_jump,
@@ -5109,6 +5110,9 @@ class GameHandler(BaseRequestHandler):
         if message == SEND_PERSONAL_CHAT and self.server.scene_players:
             self.send_personal_chat(payload, decoded=decoded)
             return
+        if message in (global_guild_supplies.REQUEST_BOARD, global_guild_supplies.DELIVER, global_guild_supplies.CLAIM):
+            self.guild_supply_request(message, decoded, payload)
+            return
         if message in (global_guild_signup.LEAVE_LOUNGE, global_guild_commissions.ENTER_BASE):
             if (
                 self.scene_acknowledged
@@ -8705,6 +8709,39 @@ class GameHandler(BaseRequestHandler):
             else:
                 self.reply(MAIL_DELETE, command_type(MAIL_DELETE)(f1=update))
                 self.mail_expirations.pop(update, None)
+
+    def guild_supply_request(self, message, decoded, payload):
+        """Publish committed personal supply progress from the active guild base.
+
+        Args:
+            message: Native board, delivery or reward request number.
+            decoded: Parsed request.
+            payload: Original bytes used for exact validation.
+        """
+        board = self.server.guild_supplies
+        if board is None or not self.server.guild_commissions.active_connection(self):
+            return
+        try:
+            with self.server.world.transaction(write=message != global_guild_supplies.REQUEST_BOARD) as database:
+                result = board.handle(database, self, message, decoded, payload)
+        except storage_errors.Error:
+            record("game_guild_supply_write_rejected", role_id=self.role_id)
+            return
+        if result is None:
+            return
+        if result.slot is not None:
+            self.publish_bag_slots(result.inventory)
+            slot = result.snapshot.f1[result.slot]
+            self.reply(global_guild_supplies.CHANGED, command_type(global_guild_supplies.CHANGED)(f1=slot))
+        elif result.contribution is not None:
+            self.reply(global_guild_supplies.PAID, command_type(global_guild_supplies.PAID)(f1=result.snapshot.f3))
+        else:
+            self.reply(global_guild_supplies.BOARD, result.snapshot)
+        if result.contribution is not None:
+            self.reply(
+                SYNC_ATTRIBUTES, encode_attributes({1: self.role_id, GUILD_CONTRIBUTION_FIELD: result.contribution})
+            )
+            self.publish_item_mission_progress(result.objectives)
 
     def sync_bag(self):
         """Publish the selected role's inventory and active item cooldowns.
@@ -16903,6 +16940,8 @@ class GlobalGameServer(ThreadingTCPServer):
         if not commissions and any(quest.guild_circle is not None for quest in self.missions.values()):
             raise ValueError("A guild circle requires its commissioned board")
         self.guild_commissions = global_guild_commissions.CommissionBoard(self, commissions) if commissions else None
+        supplies = world.settings.game.guild_supplies
+        self.guild_supplies = global_guild_supplies.SupplyBoard(self, supplies) if supplies is not None else None
         if self.guild_commissions is not None:
             self.restricted_recovery_maps.update(self.guild_commissions.rooms | {self.guild_commissions.base.class_id})
         abyssal_tickets = {profile.abyssal_ticket_item for profile in profiles} - {None}

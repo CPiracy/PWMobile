@@ -18,7 +18,7 @@ from pydantic import (
 )
 
 from pwm.config.base import Model, Name
-from pwm.config.profile_fields import Balance, Count, Distance, Id, IdKey, Point
+from pwm.config.profile_fields import Balance, Count, Distance, Id, IdKey, ItemAmount, Point
 from pwm.config.scenario import Scenario
 from pwm.config.trade import stall_percent
 
@@ -206,6 +206,44 @@ class Recast(Model):
     rules: Annotated[list[RecastRule], Field(min_length=1)]
 
 
+class SupplySlot(ItemAmount):
+    """One stack accepted at the guild's supply desk."""
+
+    contribution: Id
+
+
+class SupplyMilestone(Model):
+    """A claimable bonus for the number of different slots filled today."""
+
+    delivered: Id
+    contribution: Id
+
+
+class GuildSupplies(Model):
+    """Personal daily orders at an existing guild base contact."""
+
+    npc_id: Id
+    radius: Distance
+    minimum_level: Id
+    slots: Annotated[list[SupplySlot], Field(min_length=1, max_length=8)]
+    rewards: Annotated[list[SupplyMilestone], Field(min_length=1, max_length=3)]
+
+    @model_validator(mode="after")
+    def validate_order(self):
+        """Check that the last bonus requires every advertised supply.
+
+        Returns:
+            This validated daily board.
+
+        Raises:
+            ValueError: Milestones repeat, regress or end before the last item.
+        """
+        counts = [reward.delivered for reward in self.rewards]
+        if counts != sorted(set(counts)) or counts[-1] != len(self.slots):
+            raise ValueError("Guild supply milestones must increase and end at the final slot")
+        return self
+
+
 class Game(Model):
     """World rules independent of content records."""
 
@@ -219,6 +257,7 @@ class Game(Model):
     ground_seconds: Annotated[PositiveInt, Field(le=2**31 - 1)] | None = None
     pickup_protection_seconds: Annotated[NonNegativeInt, Field(le=2**31 - 1)] | None = None
     mentor: MentorPilot | None = None
+    guild_supplies: GuildSupplies | None = None
     treasure_maps: list[TreasureMap] = Field(default_factory=list)
     engraving: Engraving | None = None
     recast: Recast | None = None

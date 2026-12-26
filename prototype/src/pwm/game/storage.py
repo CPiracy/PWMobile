@@ -21,6 +21,7 @@ from pwm.db import (
     gifts,
     ground_items,
     guild_commissions,
+    guild_supplies,
     guild_training,
     homestead,
     inventory,
@@ -133,6 +134,8 @@ def _initialize_progress(server, database):
         initialize_missions(database)
     if server.guild_commissions is not None:
         ensure_tables(database, guild_commissions.Room, guild_commissions.Assignment, guild_commissions.BaseOrigin)
+    if server.guild_supplies is not None:
+        ensure_tables(database, guild_supplies.SupplyDay)
     if server.guild_commissions is not None or server.mentor_result_quests:
         ensure_tables(database, mentor_results.EarnedResult)
     if server.mentor_result_quests:

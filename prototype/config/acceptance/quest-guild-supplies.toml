@@ -1,0 +1,28 @@
+# Stone of Madness. Read the contact, level gate and contribution rates
+# from the installed game data. The selection of eight goods is local.
+mentor = 5262
+mentor_contact_quest = 5261
+activity = 2011
+npc_server_id = 300099999
+
+# Fill the board with ordinary provisions, two charms and three rare goods.
+# The grade selects the contribution row. The three milestone bonuses are
+# independent of these individual receipts.
+orders = [
+    { item_id = 7100, quantity = 1, grade = 1 },
+    { item_id = 7000, quantity = 1, grade = 1 },
+    { item_id = 705, quantity = 1, grade = 1 },
+    { item_id = 2411, quantity = 1, grade = 2 },
+    { item_id = 2412, quantity = 1, grade = 2 },
+    { item_id = 2301, quantity = 1, grade = 3 },
+    { item_id = 2302, quantity = 1, grade = 3 },
+    { item_id = 2303, quantity = 1, grade = 3 },
+]
+
+# Local silver prices for rare supplies missing from the regular vendor.
+# Existing provisions and charms retain their original stock and prices.
+supplies = [
+    { item_id = 2301, vendor_slot = 67, price = 25, early_stock = 4000, bound = false, min_level = 40 },
+    { item_id = 2302, vendor_slot = 68, price = 30, early_stock = 4000, bound = false, min_level = 40 },
+    { item_id = 2303, vendor_slot = 69, price = 35, early_stock = 4000, bound = false, min_level = 40 },
+]

@@ -39,7 +39,7 @@ def begin_circle(career, quest):
     career.acknowledge(career.request(LEAVE_BASE), origin)
 
 
-def prepare_mentor(game, student, teacher, *, enroll):
+def prepare_mentor(game, student, teacher, *, enroll, assignment=MENTOR):
     """Position a disposable career at the mentor's supported contact.
 
     Args:
@@ -47,8 +47,9 @@ def prepare_mentor(game, student, teacher, *, enroll):
         student: Owner of the assignment.
         teacher: Instructor previously qualified by the baseline introduction.
         enroll: Whether to publish and accept the native assignment through its local board.
+        assignment: Listening task to enroll at the mentor's contact.
     """
-    quest = game.missions[MENTOR]
+    quest = game.missions[assignment]
     scene = game.scenes[quest.scene_class]
     with game.world.transaction(write=True) as db:
         assert roles.update_role_position(db, "first", student, quest.npc.area.position, scene, scene.ground_profile)
@@ -70,7 +71,12 @@ def prepare_mentor(game, student, teacher, *, enroll):
             game.mentor,
             "second",
             teacher,
-            {"action": "offer", "relationship_id": pair, "mission_id": MENTOR, "request_key": "ten-jobs"},
+            {
+                "action": "offer",
+                "relationship_id": pair,
+                "mission_id": assignment,
+                "request_key": f"mentor-{assignment}",
+            },
         )
         proposal = state["offers"][0]["id"]
         local_mentor.apply(db, game, game.mentor, "first", student, {"action": "enroll", "offer_id": proposal})

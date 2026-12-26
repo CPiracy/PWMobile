@@ -1,0 +1,30 @@
+# The previous task recovers the hammer at the Etherblade training workshop.
+# Stage the charm close by. The source route is on 92 and still determines
+# the delay and radius. This client bridge grants no additional reward.
+[[area_reports]]
+id = 2348
+after = 2347
+source_after = 2347
+source_scene = 92
+minimum_level = 1
+areas = [{ position = [124.25, 299.48, 69.75], radius = 2.0, seconds = 2.0 }]
+experience = 0
+silver = 0
+
+# Defend the craftsman by intercepting the hostile spirit in a private room.
+# The mounted target slot supplies the enemy. Use the same price and health
+# as the other one-opponent defense in this local training map.
+[trials]
+room = 188
+contact = 2005657
+actor_base = 74190000
+slots_per_trial = 16
+
+[[trials.continuations]]
+id = 2349
+after = 2348
+minimum_level = 1
+hp = 56
+experience = 8
+silver = 12
+skill_soul = 0

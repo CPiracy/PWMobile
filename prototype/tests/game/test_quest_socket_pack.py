@@ -10,6 +10,8 @@ import test_global_game as fixture
 import test_global_practice as practice
 from loopback_client import SPAWN, assert_game_config, integer
 from protocol.fixture_fields import scalar_fields
+from test_mission_item_operations_tcp import packets_for
+
 from pwm.db import gem_sockets, missions
 from pwm.db.wallet import wallet_balance
 from pwm.game.global_game import Scene, SceneNpc
@@ -17,7 +19,6 @@ from pwm.game.global_inventory import load_bag
 from pwm.game.global_item_data import backpack_from_tables
 from pwm.game.global_missions import parse_mission, parse_missions
 from pwm.game.global_shop import SILVER_COIN
-from test_mission_item_operations_tcp import packets_for
 
 PACK = Path(__file__).resolve().parents[2] / "config/acceptance/quest-socket-pack.toml"
 CONTACTS = {468: (6191, (4, 0, 0)), 479: (5657, (8, 0, 0)), 591: (6387, (12, 0, 0)), 992: (5657, (8, 0, 0))}

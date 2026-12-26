@@ -6,10 +6,11 @@ from unittest.mock import patch
 import pytest
 import test_global_game as fixture
 from protocol.fixture_fields import integer, scalar_fields
+from test_read_message_quest import packets_through_heartbeat
+
 from pwm.config.combat import Combat
 from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
 from pwm.protocol.global_wire import LOGIN_RESULT
-from test_read_message_quest import packets_through_heartbeat
 
 
 @pytest.mark.parametrize("reward_path", ["personal", "shared", "split"])

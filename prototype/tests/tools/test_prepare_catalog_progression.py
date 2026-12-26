@@ -2,6 +2,7 @@ import unittest
 
 import pytest
 from prepare_catalog_progression import catalog_progression, extend_catalog_progression
+
 from pwm.game.global_game import AutomaticProgression
 
 

@@ -1,0 +1,61 @@
+socket_lesson = 745
+socket_parent = 690
+rank_report = 1954
+rank_parent = 793
+rank_id = 6
+rank_trial = 1973
+
+[[reports]]
+mission_id = 691
+predecessor = 745
+level = 50
+offer = { scene_class = 34, actor_id = 359, server_id = 55310100, position = [209.52, 320.87, 235.66] }
+
+[[reports]]
+mission_id = 796
+predecessor = 774
+level = 55
+offer = { scene_class = 92, actor_id = 2116, server_id = 55310101, position = [66.25, 296.01, 316.25] }
+
+[[reports]]
+mission_id = 795
+predecessor = 1954
+level = 60
+offer = { scene_class = 38, actor_id = 1578 }
+
+[[reports]]
+mission_id = 7533
+predecessor = 7514
+level = 61
+offer = { scene_class = 38, actor_id = 1638 }
+
+[[reports]]
+mission_id = 7534
+predecessor = 7532
+level = 62
+offer = { scene_class = 4, actor_id = 184, server_id = 55310102, position = [193.39, 300.54, 212.15] }
+
+[[reports]]
+mission_id = 7535
+predecessor = 7566
+level = 63
+offer = { scene_class = 4, actor_id = 205 }
+
+[[reports]]
+mission_id = 7581
+predecessor = 7580
+level = 65
+offer = { scene_class = 4, actor_id = 205 }
+recipient = { scene_class = 91, actor_id = 979 }
+
+[[reports]]
+mission_id = 7632
+predecessor = 7631
+level = 70
+offer = { scene_class = 11, actor_id = 1322 }
+
+[[reports]]
+mission_id = 7683
+predecessor = 7682
+level = 75
+offer = { scene_class = 11, actor_id = 1322 }

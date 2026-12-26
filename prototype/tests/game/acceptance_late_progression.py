@@ -289,6 +289,28 @@ def selected(game, clock, role_id=ROLE_ID, *, account=ACCOUNT, ticket=fixture.TE
         yield career
 
 
+def mount_training_gem(career):
+    """Equip the workshop weapon and install its issued stone through native commands."""
+    loadout = career.game.training_socket.loadouts[str(career.role()["profession"])]
+    with career.game.world.transaction() as connection:
+        bag = load_bag(connection, career.role_id).values()
+        stone = next(item for item in bag if item.item_id == loadout.gem_id)
+        weapon = load_equipment(connection, career.role_id).get(0)
+        old_gem = gem_sockets.role_gem(connection, career.role_id)
+        spare = (
+            next(item for item in bag if item.item_id == loadout.item_id)
+            if weapon is None or weapon.item_id != loadout.item_id
+            else None
+        )
+    if spare is not None:
+        assert fields(career.request(11816, (1, spare.guid)), 10408)
+    if old_gem is not None:
+        assert fields(career.request(10163, (1, 2), (2, 0), (3, 2**64 - 1)), 11732) == [{1: 2}]
+    assert fields(career.request(10163, (1, 1), (2, 0), (3, stone.guid)), 11732) == [{1: 1}]
+    with career.game.world.transaction() as connection:
+        assert gem_sockets.role_gem(connection, career.role_id) == loadout.gem_id
+
+
 def finish_socket_lesson(career):
     """Prove the level-15 floor and complete one native inlay before earning Attuned."""
     quest = career.game.missions[1964]
@@ -299,21 +321,7 @@ def finish_socket_lesson(career):
     career.walk(quest.npc.area)
     career.accept(1964)
     career.commit(1964, False)
-    loadout = career.game.training_socket.loadouts[str(career.role()["profession"])]
-    with career.game.world.transaction() as connection:
-        bag = load_bag(connection, career.role_id).values()
-        stone = next(item for item in bag if item.item_id == loadout.gem_id)
-        weapon = load_equipment(connection, career.role_id).get(0)
-        spare = (
-            next(item for item in bag if item.item_id == loadout.item_id)
-            if weapon is None or weapon.item_id != loadout.item_id
-            else None
-        )
-    if spare is not None:
-        assert fields(career.request(11816, (1, spare.guid)), 10408)
-    assert fields(career.request(10163, (1, 1), (2, 0), (3, stone.guid)), 11732) == [{1: 1}]
-    with career.game.world.transaction() as connection:
-        assert gem_sockets.role_gem(connection, career.role_id) == loadout.gem_id
+    mount_training_gem(career)
     career.finish(1964)
     report = career.game.missions[1953]
     career.walk(report.npc.area)

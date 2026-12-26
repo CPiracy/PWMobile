@@ -53,3 +53,13 @@ MisKillMonster[27710] и [27711], MisLimit[2771], контакты и обе к�
     PWM_ACCEPTANCE_PROFILE="$GROUPED_COPY_WORLD:$GROUPED_COPY_COMBAT:$MASK:$VENDOR:$SHOPS:$STONE_EXCHANGES"       python -m pytest -q -s prototype/tests/game/acceptance_g1_grouped_copy.py
 
 На 2546 и пакете трёх испытаний сборка загружает 2550 обычных правил. Сетевой сценарий подтверждает отказ ранней атаки, четыре разные победы, восстановление счётчиков 4 и 0 после входа, ещё четыре победы, возврат и единственный отчёт.
+
+## Трое замёрзших жителей и морозный дух
+
+Выплата за существующую 3292 автоматически выдаёт 3293. Роль добирается по общественным маршрутам в сцену 298, находит три разных экземпляра модели 6511 и две секунды помогает каждому. Сохранённые подтверждения учитываются отдельно. За последним спасением следует выплата и выдача 3294. Победа над личным противником 6514 автоматически завершает эту цепь.
+
+Количество жителей и модель духа сверены с локальными таблицами и карточкой цели. Положение закреплено на сухой тропе вблизи исходного маркера 3294. Исходная 3292 сохраняет выдачу и отчёт входного профиля. Её предыдущий результат и стадию готовности к отчёту задаёт тестовая фикстура. Сам отчёт, переброски 11→6→298, три подтверждения, бой и обе выплаты проходят через обычные запросы TCP.
+
+    python experiments/attach_quest_automatic_battles.py         --config "$WORLD" --config "$COMBAT" --config "$MASK" --config "$VENDOR"         --config "$SHOPS" --config "$STONE_EXCHANGES"         --pack prototype/config/acceptance/quest-frozen-villagers.toml         --apk "$APK" --schema "$SCHEMA"         --output "$FROZEN_WORLD" --combat-output "$FROZEN_COMBAT"
+
+    PWM_ACCEPTANCE_PROFILE="$FROZEN_WORLD:$FROZEN_COMBAT:$MASK:$VENDOR:$SHOPS:$STONE_EXCHANGES"         python -m pytest -q -s prototype/tests/game/acceptance_g1_frozen_villagers.py

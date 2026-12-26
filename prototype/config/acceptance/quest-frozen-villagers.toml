@@ -1,0 +1,13 @@
+actor_base = 74300000
+
+[[chains]]
+first = 3293
+battle = 3294
+scene = 298
+start = [337.19, 300.01, 102.35]
+observation = [158.36, 303.31, 209.09]
+enemy_base = [158.3591, 303.31, 209.0935]
+enemy_health = 48
+prior = 3292
+rescued_model = 6511
+hold_seconds = 2

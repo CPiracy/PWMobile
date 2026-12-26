@@ -116,6 +116,29 @@ class SurveyTest(TestCase):
                 client.send(MISSION_SPECIAL_OPERATE, integer(1, FOLLOW_UP))
                 self.assertEqual(fields(self.replies(client), 10954)[0][1], ROOM)
 
+    def test_strict_preflight_checks_terrain_with_the_same_flight_policy_as_runtime(self):
+        """Only authorize an airborne center with actual clearance and a flight controller."""
+        from pwm.config.acceptance import acceptance_gaps
+
+        for enabled, airborne, height, valid in (
+            (True, True, 3.5, True),
+            (True, True, 8.5, True),
+            (True, True, 8.51, False),
+            (True, True, 2.4, False),
+            (False, True, 3.5, False),
+            (True, False, 3.5, False),
+            (False, False, 2.5, True),
+        ):
+            with self.subTest(flight=enabled, airborne=airborne, height=height):
+                flight = {"aircraft_id": 100, "profession": 1} if enabled else None
+                scene = replace(PUBLIC, practice_flight=flight)
+                area = {"position": [1.25, height, 0.25], "radius": 0.2, "airborne": airborne}
+                quest = {"mission_id": SURVEY, "scene_class": scene.class_id, "npc": None, "action": {"survey": area}}
+                gaps = [entry for entry in acceptance_gaps(scene, {"quest": [quest]}) if f"Mission {SURVEY}:" in entry]
+                self.assertEqual(
+                    gaps, [] if valid else [f"Mission {SURVEY}: unsupported objective center in scene {scene.class_id}"]
+                )
+
     def test_airborne_survey_requires_native_takeoff_and_an_actual_flight_step(self):
         aircraft = 100
         waypoint = (1.25, 3.5, 0.25)

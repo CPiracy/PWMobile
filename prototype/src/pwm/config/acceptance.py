@@ -375,7 +375,14 @@ def acceptance_gaps(
                 centers.append(("acceptance", mission.npc.scene_class, mission.npc.area))
             if mission.action is not None:
                 objective_scene = mission.public_walk_scene or mission.scene_class
-                centers.append(("objective", objective_scene, mission.action))
+                if mission.airborne_survey:
+                    target_scene = registered.get(objective_scene)
+                    if target_scene is not None and not target_scene.supports_air_objective(mission.action.position):
+                        gaps.append(
+                            f"Mission {mission.mission_id}: unsupported objective center in scene {objective_scene}"
+                        )
+                else:
+                    centers.append(("objective", objective_scene, mission.action))
                 destinations.add(objective_scene)
             if mission.visit_before_speech is not None:
                 centers.append(("dialogue waypoint", mission.scene_class, mission.visit_before_speech))

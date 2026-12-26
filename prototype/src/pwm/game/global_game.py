@@ -2358,6 +2358,23 @@ class Scene:
             or self.wedding_scene_class is not None
         )
 
+    def supports_air_objective(self, point):
+        """Check flight authorization and terrain clearance for a public objective.
+
+        Args:
+            point: Target coordinates in this scene.
+
+        Returns:
+            Whether the configured aircraft can occupy the point in flight.
+        """
+        flight = self.practice_flight
+        return (
+            self.supports_public_return
+            and self.require_ground_contact
+            and flight is not None
+            and practice_air_position(self.ground, point, highest=flight.highest_surface)
+        )
+
     def accepts_saved_position(self, position, ground_profile):
         if self.require_ground_contact:
             if ground_profile != self.ground_profile:
@@ -13010,9 +13027,7 @@ class GameHandler(BaseRequestHandler):
             return
         quest = self.server.gesture_quests.get((self.scene.class_id, gesture))
         if quest is not None and self.finish_mission_interaction(quest, SINGLE_INTERACT):
-            self.reply(
-                SINGLE_INTERACT_RESULT, command_type(SINGLE_INTERACT_RESULT)(f1=gesture, f2=self.role_id)
-            )
+            self.reply(SINGLE_INTERACT_RESULT, command_type(SINGLE_INTERACT_RESULT)(f1=gesture, f2=self.role_id))
 
     def finish_mission_interaction(self, quest, message):
         """Validate reachability and apply a configured mission interaction."""
@@ -17043,10 +17058,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 if scene is None or not scene.supports_public_return or not scene.require_ground_contact:
                     raise ValueError("A survey requires a checked public scene")
                 if quest.airborne_survey:
-                    flight = scene.practice_flight
-                    if flight is None or not practice_air_position(
-                        scene.ground, quest.action.position, highest=flight.highest_surface
-                    ):
+                    if not scene.supports_air_objective(quest.action.position):
                         raise ValueError("An airborne survey requires a reachable authorized flight objective")
                     self.air_survey_quests.setdefault(quest.scene_class, []).append(quest)
                 else:

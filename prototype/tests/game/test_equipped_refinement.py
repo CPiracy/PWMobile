@@ -8,7 +8,13 @@ import test_mission_refinement as refinement
 from protocol.fixture_fields import integer, scalar_fields
 from pwm.game.global_game import Scene, SceneNpc
 from pwm.game.global_inventory import EquipmentRule, parse_bag
-from pwm.game.global_missions import ACCEPTED, COMPLETED, MISSION_ACCEPT, MISSION_COMMIT
+from pwm.game.global_missions import ACCEPTED, COMPLETED, MISSION_ACCEPT, MISSION_COMMIT, parse_mission
+
+
+def test_default_worn_slots_preserve_earlier_refinement_lessons():
+    """Keep the normal workshop valid after resolving unset slot selectors."""
+    row = refinement.MISSION | {"action": {"refine_gear": refinement.TARGET | {"equipped_slots": None}}}
+    assert parse_mission(row, None).refine_gear.equipped_slots == ()
 
 
 @pytest.mark.parametrize(("item", "slot"), [(refinement.FIRST, 2), (refinement.SECOND, 10), (refinement.FIRST, None)])

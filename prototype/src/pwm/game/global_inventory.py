@@ -630,7 +630,9 @@ def parse_refinement_rule(config, items):
     ):
         raise ValueError("Invalid backpack refinement rule")
     ladder = parse_refinement_steps(config["ladder"]) if "ladder" in config else ()
-    extra = config.get("extra_ladder_by_item", {})
+    extra = config.get("extra_ladder_by_item")
+    if extra is None:
+        extra = {}
     id_lookup = {str(item_id): item_id for item_id in target_ids}
     if not isinstance(extra, dict) or extra.keys() - id_lookup.keys():
         raise ValueError("Extra refinement steps require an eligible item ID")

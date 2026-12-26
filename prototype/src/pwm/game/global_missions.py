@@ -2690,19 +2690,22 @@ def parse_mission(profile, previous_mission_id):
             raise ValueError("A refinement objective requires distinct item IDs and a positive rank")
         grant_id = values.get("grant_mission_id")
         require_inputs = values.get("require_inputs", False)
-        slots = values.get("equipped_slots", [])
+        slots = values.get("equipped_slots")
         if (
             type(require_inputs) is not bool
             or grant_id is not None
             and (type(grant_id) is not int or not 1 <= grant_id <= MAX_MISSION_ID)
-            or not isinstance(slots, list)
-            or ("equipped_slots" in values and not slots)
-            or any(type(slot) is not int or not 0 <= slot < 2**31 for slot in slots)
-            or len(set(slots)) != len(slots)
+            or slots is not None
+            and (
+                not isinstance(slots, list)
+                or not slots
+                or any(type(slot) is not int or not 0 <= slot < 2**31 for slot in slots)
+                or len(set(slots)) != len(slots)
+            )
         ):
             raise ValueError("Invalid refinement objective supply requirements")
         refine_gear = MissionRefineGear(
-            tuple(values["item_ids"]), values["level"], grant_id, require_inputs, tuple(slots)
+            tuple(values["item_ids"]), values["level"], grant_id, require_inputs, tuple(slots or ())
         )
     elif action.keys() == {"reach_level"}:
         reach_level = action["reach_level"]

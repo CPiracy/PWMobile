@@ -246,6 +246,21 @@ class CombatTarget:
     min_solo_drop_level: int = 0
     loot: Loot | None = None
     power_combo: PowerCombo | None = None
+    experience_levels: tuple[int, int] | None = None
+
+    def experience_for(self, level):
+        """Return the configured pool when a role is eligible to earn it.
+
+        Args:
+            level: Saved ordinary level of a potential recipient.
+
+        Returns:
+            The full experience pool, or zero outside the inclusive bounds.
+        """
+        if self.experience_levels is None:
+            return self.experience
+        minimum, maximum = self.experience_levels
+        return self.experience if minimum <= level <= maximum else 0
 
     def victory_drop_options(self):
         """List the possible item rewards for validation at startup."""
@@ -473,6 +488,7 @@ def parse_combat(profile, scenes, missions, *, loot=None):
         "requires_mission",
         "requires_defeated",
         "experience",
+        "experience_levels",
         "practice_counter_damage",
         "practice_counter_buff",
         "shared_respawn_ms",
@@ -494,6 +510,15 @@ def parse_combat(profile, scenes, missions, *, loot=None):
         experience = entry.get("experience", 0)
         if type(experience) is not int or not 0 <= experience <= MAX_EXPERIENCE:
             raise ValueError("Invalid combat target experience")
+        levels = entry.get("experience_levels")
+        if "experience_levels" in entry and (
+            not experience
+            or not isinstance(levels, list)
+            or len(levels) != 2
+            or not all(map(positive_item_integer, levels))
+            or levels[0] > levels[1]
+        ):
+            raise ValueError("Combat experience levels require positive experience and ordered bounds")
         counter = entry.get("practice_counter_damage", 0)
         if type(counter) is not int or not 0 <= counter <= MAX_ITEM_INTEGER:
             raise ValueError("Invalid practice counter damage")
@@ -622,6 +647,7 @@ def parse_combat(profile, scenes, missions, *, loot=None):
             minimum,
             reward,
             combo,
+            tuple(levels) if levels is not None else None,
         )
     if unused:
         raise ValueError(f"No combat targets for loot IDs: {sorted(unused)}")

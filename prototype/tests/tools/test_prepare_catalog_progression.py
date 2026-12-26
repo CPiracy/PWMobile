@@ -1,7 +1,7 @@
 import unittest
 
-from prepare_catalog_progression import catalog_progression
-
+import pytest
+from prepare_catalog_progression import catalog_progression, extend_catalog_progression
 from pwm.game.global_game import AutomaticProgression
 
 
@@ -82,3 +82,53 @@ class CatalogProgressionTest(unittest.TestCase):
         for row in ({}, {"m_ExpNeed": 0}, {"m_ExpNeed": 10.5}):
             with self.subTest(row=row), self.assertRaisesRegex(ValueError, "LevelUp.*754"):
                 catalog_progression(self.rows | {754: row}, self.policy)
+
+
+def test_extend_catalog_preserves_early_rows_and_each_professions_last_stats():
+    """Use raw later thresholds while retaining all existing transition settings."""
+    first = {"max_hp": 10}
+    final = {"0": {"max_hp": 7}, "9": {"max_mp": 3}}
+    base = {
+        "automatic": {
+            "max_auto_level": 3,
+            "server_level": 3,
+            "show_achievement_level": True,
+            "levels": {
+                "1": {"exp_required": 50, "stat_increases_by_profession": {"0": first, "9": first}},
+                "2": {"exp_required": 100, "stat_increases_by_profession": final},
+            },
+        }
+    }
+    rows = {level: {"m_ExpNeed": level * 50} for level in range(1, 7)}
+
+    extended = extend_catalog_progression(base, rows, 5)["automatic"]
+
+    assert extended == {
+        **base["automatic"],
+        "max_auto_level": 5,
+        "server_level": 5,
+        "levels": {
+            **base["automatic"]["levels"],
+            "3": {"exp_required": 150, "stat_increases_by_profession": final},
+            "4": {"exp_required": 200, "stat_increases_by_profession": final},
+        },
+    }
+    assert set(base["automatic"]["levels"]) == {"1", "2"}
+
+
+@pytest.mark.parametrize("conflict", ["changed_cost", "missing_job", "missing_threshold"])
+def test_extend_catalog_rejects_a_gap_or_incompatible_previous_curve(conflict):
+    """Require every profession to keep its complete mounted experience curve."""
+    rows = {level: {"m_ExpNeed": level * 50} for level in range(1, 7)}
+    base = catalog_progression(
+        rows,
+        {"professions": [0, 9], "max_auto_level": 3, "server_level": 3, "default_stat_increases": {"max_hp": 10}},
+    )
+    if conflict == "changed_cost":
+        rows[1]["m_ExpNeed"] += 1
+    elif conflict == "missing_job":
+        del base["automatic"]["levels"]["2"]["stat_increases_by_profession"]["9"]
+    else:
+        del rows[4]
+    with pytest.raises(ValueError):
+        extend_catalog_progression(base, rows, 5)

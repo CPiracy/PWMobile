@@ -3,6 +3,7 @@
 
 import argparse
 import json
+from copy import deepcopy
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
@@ -15,10 +16,65 @@ from pwm.game.global_game import (
     parse_progression,
 )
 
-EARLY_PROFILE = (
-    Path(__file__).with_name("progression_profiles")
-    / "global-17990-jd-conquest-early.json"
-)
+EARLY_PROFILE = Path(__file__).with_name("progression_profiles") / "global-17990-jd-conquest-early.json"
+
+
+def catalog_experience(level_rows, level):
+    """Return the exact native cost for leaving a saved character level.
+
+    Args:
+        level_rows: APK LevelUp rows indexed by current level.
+        level: Current character level.
+
+    Returns:
+        Positive experience threshold stored for the current level.
+
+    Raises:
+        ValueError: The table does not supply a valid threshold.
+    """
+    needed = level_rows.get(level, {}).get("m_ExpNeed")
+    if type(needed) is not int or not 1 <= needed <= MAX_EXPERIENCE:
+        raise ValueError(f"LevelUp[{level}] requires a positive m_ExpNeed")
+    return needed
+
+
+def extend_catalog_progression(base, level_rows, maximum):
+    """Extend a contiguous mounted curve and retain existing career transitions.
+
+    Args:
+        base: Loaded map's authored automatic progression profile.
+        level_rows: APK LevelUp rows indexed by current level.
+        maximum: New automatic level cap, also raising the advertised cap if needed.
+
+    Returns:
+        An independent progression profile with raw XP costs and the final authored
+        stat increases carried forward for each profession.
+
+    Raises:
+        ValueError: The previous curve differs from the native table, a profession
+            lacks a transition, or the requested cap cannot be reached.
+    """
+    if set(base) != {"automatic"}:
+        raise ValueError("An extension requires an automatic progression profile")
+    automatic = deepcopy(base["automatic"])
+    parsed = AutomaticProgression.parse(automatic)
+    current = parsed.max_auto_level
+    if type(maximum) is not int or not current < maximum <= MAX_STAT or maximum not in level_rows:
+        raise ValueError("The new automatic level cap must extend the existing catalog curve")
+    costs = {level: catalog_experience(level_rows, level) for level in range(1, maximum)}
+    early = set(range(1, current))
+    if any(
+        set(rules) != early or any(cost != costs[level] for level, (cost, _) in rules.items())
+        for rules in parsed.rules.values()
+    ):
+        raise ValueError("Every profession must preserve all existing catalog XP thresholds")
+    levels = automatic["levels"]
+    increases = levels[str(current - 1)]["stat_increases_by_profession"]
+    for level in range(current, maximum):
+        levels[str(level)] = {"exp_required": costs[level], "stat_increases_by_profession": deepcopy(increases)}
+    automatic.update(max_auto_level=maximum, server_level=max(parsed.server_level, maximum))
+    AutomaticProgression.parse(automatic)
+    return {"automatic": automatic}
 
 
 def catalog_progression(level_rows, policy):
@@ -68,9 +124,7 @@ def catalog_progression(level_rows, policy):
     keys = [str(profession) for profession in professions]
     levels = {}
     for level in range(1, auto):
-        needed = level_rows.get(level, {}).get("m_ExpNeed")
-        if type(needed) is not int or not 1 <= needed <= MAX_EXPERIENCE:
-            raise ValueError(f"LevelUp[{level}] requires a positive m_ExpNeed")
+        needed = catalog_experience(level_rows, level)
         measured = early.get(str(level), {}).get("stat_increases_by_profession", {})
         levels[str(level)] = {
             "exp_required": min(needed, ceiling),

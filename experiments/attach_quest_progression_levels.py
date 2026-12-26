@@ -136,7 +136,12 @@ def place_camps(pack, scenes, root, used_models):
         for target in camp.targets:
             source = models[target.data_id]
             level, kind, force = (int(source[field]) for field in ("Level", "NpcType", "ForceId"))
-            point = grounded_position(scene, target.position)
+            try:
+                point = grounded_position(scene, target.position)
+            except ValueError as exc:
+                raise ValueError(
+                    f"Invalid ground for target {target.server_id} in scene {scene.class_id}: {target.position}"
+                ) from exc
             if (
                 target.server_id in occupied_ids
                 or point in occupied_points[scene.class_id]

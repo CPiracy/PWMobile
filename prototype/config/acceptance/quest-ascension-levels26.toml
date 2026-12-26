@@ -1,0 +1,245 @@
+ordinary_report = 1878
+maximum_level = 799
+respawn_ms = 8000
+
+[mentor]
+scene_class = 11
+actor_id = 1309
+
+[[phases]]
+stage = 1
+boundary = 120
+gate_mission = 1879
+milestones = [
+    814, 817, 818, 819, 820, 821, 822, 823, 824, 825, 826, 827, 828, 829, 830, 831,
+    832, 833, 834, 835, 836, 837, 838, 839, 840, 841, 842, 844, 845, 846, 847, 848,
+]
+
+[[phases]]
+stage = 2
+boundary = 260
+gate_mission = 8146
+milestones = [
+    849, 850, 851, 852, 853, 854, 855, 856, 857, 858, 859, 860, 861, 862, 863, 864,
+    865, 866, 867, 868, 869, 870, 871, 872, 873, 874, 875, 876, 877, 878, 879, 880,
+]
+
+[[phases]]
+stage = 3
+boundary = 420
+gate_mission = 880
+milestones = [
+    881, 882, 883, 884, 885, 886, 887, 888, 889, 890, 891, 892, 893, 894, 895, 896,
+    897, 898, 922, 923, 924, 925, 926, 927, 928, 929, 930, 931, 932, 933,
+]
+
+[[phases]]
+stage = 4
+boundary = 600
+gate_mission = 933
+milestones = [
+    934, 935, 936, 937, 938, 950, 1885, 1886, 1887, 1888,
+    1889, 1890, 1891, 1892, 1893, 1894, 1895, 1896, 1897, 1898,
+]
+
+[[checkpoints]]
+mission_id = 1879
+predecessor = 1878
+minimum_level = 120
+contact = { scene_class = 11, actor_id = 1309 }
+position = [143.25, 300.67, 72.25]
+radius = 0.9
+
+[[checkpoints]]
+mission_id = 8131
+predecessor = 848
+minimum_level = 260
+contact = { scene_class = 11, actor_id = 1309 }
+
+[[checkpoints]]
+mission_id = 8132
+predecessor = 8131
+minimum_level = 260
+contact = { scene_class = 4, actor_id = 205 }
+position = [193.39, 300.54, 212.15]
+radius = 0.9
+
+[[checkpoints]]
+mission_id = 8146
+predecessor = 8132
+source_predecessor = 8145
+minimum_level = 260
+completed = [8133, 8143, 8147]
+contact = { scene_class = 6, actor_id = 690 }
+position = [209.75, 300.19, 198.25]
+radius = 0.9
+
+[[camps]]
+scene_class = 38
+levels = [120, 149]
+health = 500
+experience = 100000000
+targets = [
+    { server_id = 55310201, data_id = 18005, position = [311.25, 299.41, 140.75] },
+    { server_id = 55310202, data_id = 18105, position = [312.25, 299.46, 143.75] },
+]
+
+[[camps]]
+scene_class = 38
+levels = [150, 179]
+health = 515
+experience = 98000000
+targets = [
+    { server_id = 55310203, data_id = 4928, position = [313.25, 300.07, 146.75] },
+    { server_id = 55310204, data_id = 7573, position = [314.75, 300.59, 149.75] },
+]
+
+[[camps]]
+scene_class = 38
+levels = [180, 209]
+health = 530
+experience = 440000000
+targets = [
+    { server_id = 55310205, data_id = 4464, position = [316.25, 299.90, 152.75] },
+    { server_id = 55310206, data_id = 4933, position = [322.25, 299.0, 152.75] },
+]
+
+[[camps]]
+scene_class = 38
+levels = [210, 239]
+health = 545
+experience = 875000000
+targets = [
+    { server_id = 55310207, data_id = 4318, position = [323.25, 299.02, 154.25] },
+    { server_id = 55310208, data_id = 4366, position = [328.75, 299.05, 157.75] },
+]
+
+[[camps]]
+scene_class = 38
+levels = [240, 259]
+health = 560
+experience = 650000000
+targets = [
+    { server_id = 55310209, data_id = 7689, position = [332.25, 299.14, 163.25] },
+    { server_id = 55310210, data_id = 7804, position = [332.25, 299.22, 166.75] },
+]
+
+[[camps]]
+scene_class = 4
+levels = [260, 299]
+health = 575
+experience = 525000000
+targets = [
+    { server_id = 55310211, data_id = 8855, position = [59.75, 303.02, 42.75] },
+    { server_id = 55310212, data_id = 8858, position = [59.75, 302.71, 46.25] },
+]
+
+[[camps]]
+scene_class = 4
+levels = [300, 339]
+health = 590
+experience = 1100000000
+targets = [
+    { server_id = 55310213, data_id = 8857, position = [59.75, 301.75, 53.25] },
+    { server_id = 55310214, data_id = 7697, position = [60.25, 301.78, 56.75] },
+]
+
+[[camps]]
+scene_class = 4
+levels = [340, 379]
+health = 605
+experience = 1600000000
+targets = [
+    { server_id = 55310215, data_id = 8774, position = [63.75, 302.16, 62.25] },
+    { server_id = 55310216, data_id = 8813, position = [66.75, 302.18, 63.75] },
+]
+
+[[camps]]
+scene_class = 4
+levels = [380, 419]
+health = 620
+experience = 1600000000
+targets = [
+    { server_id = 55310217, data_id = 8849, position = [73.75, 302.27, 64.25] },
+    { server_id = 55310218, data_id = 9940, position = [77.25, 302.07, 64.25] },
+]
+
+[[camps]]
+scene_class = 34
+levels = [420, 464]
+health = 635
+experience = 790000000
+targets = [
+    { server_id = 55310219, data_id = 18062, position = [131.25, 305.03, 106.75] },
+    { server_id = 55310220, data_id = 17123, position = [131.25, 305.06, 110.25] },
+]
+
+[[camps]]
+scene_class = 34
+levels = [465, 509]
+health = 650
+experience = 1600000000
+targets = [
+    { server_id = 55310221, data_id = 8954, position = [131.75, 305.29, 113.25] },
+    { server_id = 55310222, data_id = 12603, position = [132.75, 306.89, 117.25] },
+]
+
+[[camps]]
+scene_class = 34
+levels = [510, 554]
+health = 665
+experience = 1600000000
+targets = [
+    { server_id = 55310223, data_id = 12691, position = [135.75, 310.43, 122.25] },
+    { server_id = 55310224, data_id = 12731, position = [137.75, 309.26, 122.75] },
+]
+
+[[camps]]
+scene_class = 34
+levels = [555, 599]
+health = 680
+experience = 1600000000
+targets = [
+    { server_id = 55310225, data_id = 12921, position = [141.75, 306.33, 124.25] },
+    { server_id = 55310226, data_id = 12954, position = [146.25, 305.70, 126.75] },
+]
+
+[[camps]]
+scene_class = 92
+levels = [600, 649]
+health = 695
+experience = 1060000000
+targets = [
+    { server_id = 55310227, data_id = 18098, position = [61.25, 297.37, 316.25] },
+    { server_id = 55310228, data_id = 17131, position = [68.75, 293.17, 313.75] },
+]
+
+[[camps]]
+scene_class = 92
+levels = [650, 699]
+health = 710
+experience = 1600000000
+targets = [
+    { server_id = 55310229, data_id = 15646, position = [70.75, 291.91, 310.75] },
+    { server_id = 55310230, data_id = 15704, position = [75.75, 288.03, 310.75] },
+]
+
+[[camps]]
+scene_class = 92
+levels = [700, 749]
+health = 725
+experience = 1600000000
+targets = [
+    { server_id = 55310231, data_id = 15791, position = [80.25, 289.92, 310.25] },
+    { server_id = 55310232, data_id = 15854, position = [85.25, 293.22, 310.25] },
+]
+
+[[camps]]
+scene_class = 92
+levels = [750, 798]
+health = 740
+experience = 1600000000
+targets = [
+    { server_id = 55310233, data_id = 24634, position = [90.25, 296.73, 310.25] },
+    { server_id = 55310234, data_id = 24638, position = [94.75, 297.43, 309.75] },
+]

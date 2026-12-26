@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal
 
-from pydantic import Field, NonNegativeInt, PositiveInt
+from pydantic import Field, NonNegativeInt, PositiveInt, model_validator
 
 from pwm.config.base import Model, Name
 from pwm.config.profile_fields import Count, Distance, Id, ItemAmount, NullMarker, Point
@@ -40,9 +40,27 @@ class Flight(Model):
     """Practice aircraft and its movement limits."""
 
     aircraft_id: Id
-    profession: Count
+    profession: Count | None = None
+    professions: Annotated[list[Count], Field(min_length=1)] | None = None
+    highest_surface: bool | None = None
     fast_step_limit: Distance | None = None
     tutorial_reward: FlightReward | None = None
+
+    @model_validator(mode="after")
+    def distinct_professions(self):
+        """Require one unambiguous single or grouped flight admission.
+
+        Returns:
+            The validated flight configuration.
+
+        Raises:
+            ValueError: Profession restrictions are absent, repeated or conflicting.
+        """
+        if (self.profession is None) == (self.professions is None):
+            raise ValueError("Flight requires exactly one profession restriction")
+        if self.professions is not None and len(set(self.professions)) != len(self.professions):
+            raise ValueError("Flight professions must be distinct")
+        return self
 
 
 class PetFood(Model):

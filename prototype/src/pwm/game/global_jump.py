@@ -160,6 +160,8 @@ class JumpAttempt:
     started: float
     started_at: float
     received: float
+    checkpoint_id: int | None = None
+    highest_report_y: float = -math.inf
 
     def advance(self, report, now, *, ground_contact=False):
         """Accept the next bounded jump report.
@@ -211,6 +213,7 @@ class JumpAttempt:
         ):
             return False
         self.report, self.received = report, now
+        self.highest_report_y = max(self.highest_report_y, report.position[1])
         return True
 
     def matches_move(self, payload, position, serial, now, *, decoded=None):

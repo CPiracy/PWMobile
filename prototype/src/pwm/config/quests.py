@@ -268,6 +268,19 @@ class Reach(Area):
     allow_npc_talk: bool | None = None
 
 
+class MovementCheckpoint(Area):
+    """A private landing target or airborne region."""
+
+    mode: Literal["jump", "fly"]
+    departure: Area | None = None
+
+
+class MoveCheckpoint(Model):
+    """Complete the current private route checkpoint with a checked movement."""
+
+    movement_checkpoint: MovementCheckpoint
+
+
 class Arrival(Model):
     """Travel to a registered private arrival scene before automatic turn-in."""
 
@@ -275,6 +288,7 @@ class Arrival(Model):
     departure_radius: Distance | None = None
     entry_area: Area | None = None
     return_area: Area | None = None
+    movement_checkpoint: MovementCheckpoint | None = None
 
 
 class Wait(Model):
@@ -576,6 +590,7 @@ class Quest(Model):
         | ObserveSequence
         | Immediate
         | Arrival
+        | MoveCheckpoint
         | MountRide
         | ReachLevel
         | ReadyForAscension

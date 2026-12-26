@@ -1,0 +1,62 @@
+# Original server routes on the existing POLE surfaces. The public contacts
+# use short grounded approaches from the base map spawns. The copy spawn
+# comes from SceneClass, and MisCopyScene fixes the source, copy and NPC IDs.
+# The shared ScriptID 3302 is provenance only and supplies no completion.
+# Each authored X/Z is projected onto its checked POLE surface at assembly.
+# The jump targets are local to the copy spawn; the original MisAcrossBox
+# sequence describes a different layout. Report payouts stay as in the
+# incoming profile and the intermediate MisBonus rows have no fixed rewards.
+
+[[routes]]
+source = 92
+copy_scene = 360
+copy_logic = 28670
+parent = 2866
+legacy_parent = 2879
+report = 2882
+npc = 6530
+actor = 9206530
+contact_xz = [56.875, 314.875]
+mode = "jump"
+minimum_level = 1
+radius = 0.35
+takeoff_radius = 0.35
+steps = [
+    {id = 2867, xz = [195.875, 283.875]},
+    {id = 2881, xz = [197.125, 283.875]},
+    {id = 2883, xz = [198.375, 284.125]},
+    {id = 2884, xz = [199.125, 285.375]},
+    {id = 2885, xz = [198.375, 286.625]},
+    {id = 2886, xz = [197.125, 287.125]},
+    {id = 2887, xz = [195.875, 286.875]},
+    {id = 2888, xz = [194.625, 286.375]},
+]
+
+[[routes]]
+source = 4
+copy_scene = 283
+copy_logic = 32020
+parent = 3201
+legacy_parent = 3118
+report = 3212
+npc = 5953
+actor = 405953
+contact_xz = [58.875, 34.875]
+mode = "fly"
+minimum_level = 50
+radius = 0.35
+# AircraftBase 100 has a zero profession restriction vector in the local
+# source. It is an aircraft loan for this room, without a wardrobe grant.
+aircraft = 100
+height = 2.0
+steps = [
+    {id = 3202, xz = [168.875, 222.875]},
+    {id = 3203, xz = [170.125, 222.875]},
+    {id = 3204, xz = [171.375, 222.375]},
+    {id = 3205, xz = [171.875, 221.125]},
+    {id = 3206, xz = [170.625, 220.375]},
+    {id = 3207, xz = [169.375, 220.875]},
+    {id = 3208, xz = [168.125, 220.375]},
+    {id = 3209, xz = [166.875, 220.875]},
+    {id = 3210, xz = [166.125, 222.125]},
+]

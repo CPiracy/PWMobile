@@ -39,9 +39,22 @@ class FlightTutorialReward:
 @dataclass(frozen=True)
 class PracticeFlight:
     aircraft_id: int
-    profession: int
+    profession: int | None = None
     fast_step_limit: float | None = None
     tutorial_reward: FlightTutorialReward | None = None
+    professions: tuple[int, ...] = ()
+    highest_surface: bool = False
+
+    def admits(self, profession):
+        """Check whether the current profession can use the configured aircraft.
+
+        Args:
+            profession: Stored character profession.
+
+        Returns:
+            Whether the profession is listed in this flight profile.
+        """
+        return profession in (self.professions or (self.profession,))
 
     @classmethod
     def parse(cls, profile):
@@ -54,15 +67,25 @@ class PracticeFlight:
         Raises:
             ValueError: The profile contains invalid or unsupported values.
         """
-        required = {"aircraft_id", "profession"}
+        allowed = {"aircraft_id", "profession", "professions", "highest_surface", "fast_step_limit", "tutorial_reward"}
         if (
             not isinstance(profile, dict)
-            or not required <= profile.keys() <= required | {"fast_step_limit", "tutorial_reward"}
-            or not positive_item_integer(profile["aircraft_id"])
-            or type(profile["profession"]) is not int
-            or profile["profession"] < 0
+            or profile.keys() - allowed
+            or not positive_item_integer(profile.get("aircraft_id"))
+            or len(profile.keys() & {"profession", "professions"}) != 1
+            or type(profile.get("highest_surface", False)) is not bool
         ):
-            raise ValueError("Practice flight requires an aircraft ID and eligible profession")
+            raise ValueError("Practice flight requires an aircraft ID and eligible professions")
+        professions = profile.get("professions", [profile.get("profession")])
+        if (
+            not isinstance(professions, list)
+            or not professions
+            or any(type(value) is not int or not 0 <= value < 2**31 for value in professions)
+            or len(set(professions)) != len(professions)
+        ):
+            raise ValueError("Practice flight professions must be distinct nonnegative integers")
+        if "professions" in profile:
+            profile = profile | {"professions": tuple(professions)}
         if "fast_step_limit" in profile:
             step = profile["fast_step_limit"]
             if type(step) not in (int, float) or not AIR_STEP_LIMIT < step <= FAST_AIR_STEP_LIMIT:
@@ -186,20 +209,29 @@ def fast_flight_request(payload, *, decoded=None):
     return None
 
 
-def practice_surface(ground, position):
-    """Resolve a single unconditional surface in the authored flight area."""
+def practice_surface(ground, position, *, highest=False):
+    """Resolve an unconditional surface for the authored flight area.
+
+    Args:
+        ground: POLE geometry for the active scene.
+        position: Position providing the horizontal coordinates.
+        highest: Whether a flight route explicitly uses the topmost surface.
+
+    Returns:
+        The validated surface or None where the chosen policy cannot resolve it.
+    """
     x, _, z = position
-    heights = set(ground.surfaces_at(x, z))
-    if len(heights) != 1:
+    heights = ground.surfaces_at(x, z)
+    if not heights or not highest and len(set(heights)) != 1:
         return None
-    (height,) = heights
+    height = max(heights)
     try:
         return ground.resolve_entry((x, height, z))
     except ValueError:
         return None
 
 
-def practice_air_position(ground, position):
+def practice_air_position(ground, position, *, highest=False):
     """Check clearance in a cell with one unambiguous ground surface.
 
     The client reaches the surface before sending its final landing request.
@@ -208,15 +240,16 @@ def practice_air_position(ground, position):
     Args:
         ground: Surface geometry for the practice scene.
         position: Candidate coordinates in world units.
+        highest: Whether flight is restricted to clearance above the topmost POLE surface.
 
     Returns:
         True when the position lies on or up to six units above the surface.
     """
-    surface = practice_surface(ground, position)
+    surface = practice_surface(ground, position, highest=highest)
     return surface is not None and 0 <= position[1] - surface[1] <= 6
 
 
-def practice_air_move(ground, start, end, *, step_limit=AIR_STEP_LIMIT):
+def practice_air_move(ground, start, end, *, step_limit=AIR_STEP_LIMIT, highest=False):
     """Check a flight step's distance and sample its entire path.
 
     Args:
@@ -224,6 +257,7 @@ def practice_air_move(ground, start, end, *, step_limit=AIR_STEP_LIMIT):
         start: Current world coordinates.
         end: Proposed world coordinates.
         step_limit: Maximum distance for the pilot's current flight mode.
+        highest: Whether each sample must lie above the topmost POLE surface.
     Returns:
         Whether the path satisfies the distance and surface checks.
     """
@@ -232,6 +266,6 @@ def practice_air_move(ground, start, end, *, step_limit=AIR_STEP_LIMIT):
         return False
     steps = max(8, ceil(distance * 4))
     return all(
-        practice_air_position(ground, tuple(a + (b - a) * step / steps for a, b in zip(start, end)))
+        practice_air_position(ground, tuple(a + (b - a) * step / steps for a, b in zip(start, end)), highest=highest)
         for step in range(1, steps + 1)
     )

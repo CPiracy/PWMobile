@@ -39,6 +39,7 @@ from pwm.game.global_missions import (
     validate_mission_rewards,
     validate_public_walk,
 )
+from pwm.game.movement_routes import movement_routes
 
 
 def report_scene_coverage(root, registered, home, missions):
@@ -262,6 +263,7 @@ def acceptance_gaps(
     if options.get("recovery_cast_ms") is None and recovery_routes_enabled(scenes):
         gaps.append("Missing SkillXmlBase 9009 LoadTime or recovery_cast_fallback_ms")
     missions = parse_missions(options.get("quest") or None)
+    movement_routes(missions, registered, scene_players=options.get("scene_players", False))
     gaps.extend(mount_ride_issues(missions, bag, registered))
     parse_cultivation(options.get("cultivation"), missions)
     admissions, copy_maps, visit_maps = scene_instance_routes(registered, missions)

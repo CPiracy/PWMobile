@@ -620,6 +620,45 @@ class MissionRefineGear:
 
 
 @dataclass(frozen=True)
+class MovementCheckpoint:
+    """One verified landing or airborne arrival in a private movement route."""
+
+    mode: str
+    landing: MissionArea
+    departure: MissionArea | None = None
+
+
+def parse_movement_checkpoint(config):
+    """Read an indexed course target with a ground departure only for jumps.
+
+    Args:
+        config: Authored mode, position, radius and optional ground departure.
+
+    Returns:
+        The validated target and departure geometry.
+
+    Raises:
+        ValueError: A movement mode or area is incompatible.
+    """
+    if not isinstance(config, dict):
+        raise ValueError("A movement checkpoint requires an area and mode")
+    mode = config.get("mode")
+    required = {"mode", "position", "radius"}
+    if mode not in ("jump", "fly") or config.keys() != (required | {"departure"} if mode == "jump" else required):
+        raise ValueError("A movement checkpoint requires an airborne target or a jump with a departure area")
+    landing = parse_area(config["position"], config["radius"])
+    if mode == "fly":
+        return MovementCheckpoint(mode, landing)
+    departure = config["departure"]
+    if not isinstance(departure, dict) or departure.keys() != {"position", "radius"}:
+        raise ValueError("A jump requires a departure position and radius")
+    departure = parse_area(departure["position"], departure["radius"])
+    if dist(departure.position, landing.position) <= departure.radius + landing.radius:
+        raise ValueError("A jump departure must be outside its landing area")
+    return MovementCheckpoint(mode, landing, departure)
+
+
+@dataclass(frozen=True)
 class MissionProfile:
     scene_class: int
     mission_id: int
@@ -694,6 +733,7 @@ class MissionProfile:
     trade_prerequisite: TradePrerequisite | None = None
     airbus_prerequisite: int | None = None
     guild_commission: CommissionEncounter | None = None
+    movement_checkpoint: MovementCheckpoint | None = None
 
     @property
     def arrival_contact(self):
@@ -750,7 +790,7 @@ class MissionProfile:
         destination = self.copy_scene.scene_class if self.copy_scene is not None else self.arrival_scene
         if self.guild_commission is not None:
             destination = self.guild_commission.scene_class
-        if self.arrival_continuation:
+        if self.arrival_continuation or (self.movement_checkpoint is not None and self.arrival_scene is None):
             destination = self.scene_class
         if (
             destination is not None
@@ -797,12 +837,13 @@ class MissionProfile:
 
         A paid trade terminal can come from the prior ordinary profile or
         from the recurring family's journal after a profile switch.
+        A previously recorded report can retain its original prerequisite.
         A successor already started before its choice was configured keeps
         that admission while there is no recorded choice for its parent.
         A choice alternative also retains its ordinary predecessor and contact
         until the player starts the declaring choice.
-        A contact accepted before a readiness report was added keeps its old
-        admission only while that report has no saved stage.
+        A contact accepted before a route was added keeps its prior admission
+        only while the new predecessor has no saved stage.
 
         Args:
             database: Connection holding the current mission state.
@@ -1534,19 +1575,21 @@ def parse_missions(profile):
         mission = parse_mission(entry, prerequisite_id)
         if mission.mission_id in missions:
             raise ValueError("Duplicate mission ID")
-        if any(prerequisite not in missions for prerequisite in mission.prerequisites):
+        if any(prerequisite not in missions for prerequisite in mission.prerequisites) or (
+            mission.legacy_predecessor_id is not None and mission.legacy_predecessor_id not in missions
+        ):
             raise ValueError("A mission prerequisite must refer to an earlier mission")
         if mission.legacy_predecessor_id is not None:
             report = missions.get(mission.prerequisite_id)
-            if (
-                not mission.speak
-                or report is None
-                or report.ready_for_ascension is None
-                or report.scene_class != mission.scene_class
-                or report.prerequisites != (mission.legacy_predecessor_id,)
-                or mission.mission_id not in report.excluded_missions
+            if report is None or not (
+                report.movement_checkpoint is not None
+                and report.auto_accept_next == mission.mission_id
+                or report.ready_for_ascension is not None
+                and report.scene_class == mission.scene_class
+                and report.prerequisites == (mission.legacy_predecessor_id,)
+                and mission.mission_id in report.excluded_missions
             ):
-                raise ValueError("A legacy admission requires the previous contact and an inserted ascension wait")
+                raise ValueError("A legacy admission requires an inserted ascension wait or a final checkpoint")
         if access := mission.access:
             blocked = set(mission.excluded_missions) | set(access.excluded)
             available = missions.keys() - blocked
@@ -1568,6 +1611,8 @@ def parse_missions(profile):
     daily = {mission.mission_id for mission in missions.values() if mission.repeat_daily}
     for mission in missions.values():
         references = set(mission.prerequisites)
+        if mission.legacy_predecessor_id is not None:
+            references.add(mission.legacy_predecessor_id)
         if access := mission.access:
             references.update(access.mission_ids)
         if daily.intersection(references):
@@ -2239,6 +2284,8 @@ def parse_mission(profile, previous_mission_id):
     event that has a start message as soon as the server assigns the scene.
     A prerequisite_any_of list replaces the single or default predecessor.
     A profession transfer uses different acceptance and delivery scenes.
+    Checked movement checkpoints finish in a private route. A legacy report
+    prerequisite only applies to records already present in the role's history.
 
     Args:
         profile: Mission configuration loaded from the server profile.
@@ -2306,8 +2353,6 @@ def parse_mission(profile, previous_mission_id):
     ):
         raise ValueError("Mission prerequisite alternatives require distinct mission IDs and no single prerequisite")
     prerequisite_id = profile.get("prerequisite_id", None if alternatives else previous_mission_id)
-    if "legacy_predecessor_id" in profile and not positive_item_integer(profile["legacy_predecessor_id"]):
-        raise ValueError("Invalid legacy prerequisite ID")
     if prerequisite_id is not None and (type(prerequisite_id) is not int or not 1 <= prerequisite_id <= MAX_MISSION_ID):
         raise ValueError("Invalid mission prerequisite ID")
     prerequisites = (prerequisite_id,) if prerequisite_id is not None else tuple(alternatives)
@@ -2334,6 +2379,33 @@ def parse_mission(profile, previous_mission_id):
     ):
         raise ValueError("A minimum unlock level requires a function ID and positive level")
     action = profile["action"]
+    checkpoint = None
+    if isinstance(action, dict) and "movement_checkpoint" in action:
+        checkpoint = parse_movement_checkpoint(action["movement_checkpoint"])
+        action = {key: value for key, value in action.items() if key != "movement_checkpoint"}
+        allowed = {
+            "mission_id",
+            "scene_class",
+            "npc",
+            "action",
+            "prerequisite_id",
+            "auto_accept_next",
+            "access",
+            "experience",
+            "silver",
+            "items",
+            "skill_soul",
+            "title_id",
+        }
+        if (
+            action.keys() not in (set(), {"arrival_scene"})
+            or bool(action) != (profile["npc"] is not None)
+            or len(prerequisites) != 1
+            or "access" in profile
+            and not action
+            or profile.keys() - allowed
+        ):
+            raise ValueError("A movement checkpoint requires one predecessor and no unrelated objective")
     experience = profile.get("experience", 0)
     silver = profile.get("silver", 0)
     if type(scene_class) is not int or not 0 < scene_class < 2**31:
@@ -2465,6 +2537,7 @@ def parse_mission(profile, previous_mission_id):
         or public_move
         or turn_in_on_defeat
         or action.keys() == {"mount_ride"}
+        or checkpoint is not None
     ):
         raise ValueError("A mission requires a turn-in NPC")
     loot = None
@@ -2830,6 +2903,8 @@ def parse_mission(profile, previous_mission_id):
         observe_sequence = parse_area_targets(areas)
         if any(not area.seconds for area in observe_sequence):
             raise ValueError("Every observation stage requires a positive duration")
+    elif checkpoint is not None and not action:
+        area = None
     elif action.keys() == {"next_world_reset"} and action["next_world_reset"] is True:
         wait_for_world_reset = True
     else:
@@ -2857,6 +2932,16 @@ def parse_mission(profile, previous_mission_id):
         )
     ):
         raise ValueError("A relocated contact requires a local route between two NPCs")
+    legacy_predecessor_id = profile.get("legacy_predecessor_id")
+    if "legacy_predecessor_id" in profile and (
+        type(legacy_predecessor_id) is not int
+        or not 1 <= legacy_predecessor_id <= MAX_MISSION_ID
+        or legacy_predecessor_id in (*prerequisites, *excluded_missions, mission_id)
+        or not speak
+        or len(prerequisites) != 1
+        or repeat_daily
+    ):
+        raise ValueError("A legacy prerequisite requires a one-time report and a separate predecessor")
     allow_npc_talk = action.get("allow_npc_talk", False)
     if type(allow_npc_talk) is not bool or (
         allow_npc_talk
@@ -3220,7 +3305,8 @@ def parse_mission(profile, previous_mission_id):
         or start_professions
         or auto_accept_next is not None
         or choice_prerequisite is not None
-        or can_abandon and (guild_commission is None or guild_commission.kind != "clear")
+        or can_abandon
+        and (guild_commission is None or guild_commission.kind != "clear")
         or unlock_function is not None
         or "client_accept" in profile
         or any((turn_in_on_defeat, turn_in_on_interaction, turn_in_on_move, turn_in_on_return, public_move))
@@ -3244,7 +3330,7 @@ def parse_mission(profile, previous_mission_id):
         area,
         experience,
         prerequisite_id,
-        legacy_predecessor_id=profile.get("legacy_predecessor_id"),
+        legacy_predecessor_id=legacy_predecessor_id,
         items=tuple((item["item_id"], item["quantity"]) for item in items),
         requires_interaction=requires_interaction,
         allow_npc_talk=allow_npc_talk or speak,
@@ -3310,4 +3396,5 @@ def parse_mission(profile, previous_mission_id):
         observe_sequence=observe_sequence,
         personal_level_report=personal_level_report,
         guild_commission=guild_commission,
+        movement_checkpoint=checkpoint,
     )

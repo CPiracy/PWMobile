@@ -114,6 +114,7 @@ from pwm.game import (
     local_partners,
     local_party,
     local_round,
+    movement_routes,
     storage,
 )
 from pwm.game import global_common_limit_shop as limited_shop
@@ -1952,7 +1953,6 @@ class Scene:
                 or self.copy_reward is not None
                 or self.practice_admission is not None
                 or self.practice_recovery
-                or self.practice_flight is not None
                 or self.phoenix_readiness
             )
         ):
@@ -2090,8 +2090,8 @@ class Scene:
             self.practice_jump
             and (
                 not self.require_ground_contact
-                or self.instance != 1
-                or self.exit_to is not None
+                or not self.arrival_only
+                and (self.instance != 1 or self.exit_to is not None)
                 or self.environment_id is not None
             )
         ):
@@ -2104,8 +2104,8 @@ class Scene:
         if self.practice_flight is not None:
             if (
                 not self.require_ground_contact
-                or self.instance != 1
-                or self.exit_to is not None
+                or not self.arrival_only
+                and (self.instance != 1 or self.exit_to is not None)
                 or self.environment_id is not None
                 or self.mount_min_level is not None
                 or self.practice_recovery
@@ -4133,7 +4133,12 @@ class GameHandler(BaseRequestHandler):
         if role is None or (role["hp"] is not None and role["hp"] <= 0):
             self.jump_attempt = None
             return
-        notice = self.landing_jump_report(report, role_id) if self.scene.jump_landing is not None else None
+        checkpoint = self.active_jump_checkpoint()
+        notice = (
+            self.landing_jump_report(report, role_id, checkpoint=checkpoint)
+            if self.scene.jump_landing is not None or checkpoint is not None
+            else None
+        )
         if notice is None:
             notice = global_jump.start_notification(report, role_id, player.scene.ground, self.position)
         if notice is None:
@@ -4148,18 +4153,32 @@ class GameHandler(BaseRequestHandler):
         for peer, receiver in listeners:
             peer.write_reply(global_jump.NOTIFY, notice, expected_player=receiver, visible_player=player)
 
-    def landing_jump_report(self, report, role_id):
+    def active_jump_checkpoint(self):
+        """Return the owned private route's current jump mission, if any."""
+        route = self.server.movement_routes.get(self.scene.class_id)
+        if route is None or route.entry.movement_checkpoint.mode != "jump":
+            return None
+        with self.server.world.transaction() as database:
+            role = owned_role(database, self.account.id, self.role_id)
+            if role is None or not route.contains_role(database, role, self.scene):
+                return None
+            return route.pending(database, role["id"])
+
+    def landing_jump_report(self, report, role_id, *, checkpoint=None):
         """Acknowledge reports on the scoped route without moving the saved role.
 
         Args:
             report: Decoded native jump report.
             role_id: Public scene ID of the jumping role.
+            checkpoint: Active private jump mission, if this is a movement course.
 
         Returns:
             The encoded confirmation for an accepted report, or None.
         """
         attempt, self.jump_attempt = self.jump_attempt, None
-        profile, ground, now = self.scene.jump_landing, self.scene.ground, monotonic()
+        checkpoint_id = checkpoint.mission_id if checkpoint is not None else None
+        profile = checkpoint.movement_checkpoint if checkpoint is not None else self.scene.jump_landing
+        ground, now = self.scene.ground, monotonic()
         if (
             self.copy_mount is not None
             or self.practice_aircraft is not None
@@ -4174,6 +4193,7 @@ class GameHandler(BaseRequestHandler):
         if (
             attempt is None
             or attempt.serial != self.client_move_serial
+            or attempt.checkpoint_id != checkpoint_id
             or not attempt.advance(report, now, ground_contact=ground_contact)
         ):
             if (
@@ -4182,11 +4202,18 @@ class GameHandler(BaseRequestHandler):
                 or math.dist(report.position, self.position) > 2
                 or report.position[1] < self.position[1] - 0.02
                 or not global_jump.departure_supported(ground, profile.departure, self.position, report.position)
-                or not self.jump_mission_finished(profile)
+                or checkpoint is None
+                and not self.jump_mission_finished(profile)
             ):
                 return None
             attempt = global_jump.JumpAttempt(
-                self.client_move_serial, self.position, report, report.timestamp, now, now
+                self.client_move_serial,
+                self.position,
+                report,
+                report.timestamp,
+                now,
+                now,
+                checkpoint_id=checkpoint_id,
             )
         self.area_attempt = None
         self.jump_attempt = attempt
@@ -4198,7 +4225,20 @@ class GameHandler(BaseRequestHandler):
             return mission_is_turned_in(database, self.role_id, profile.mission_id)
 
     def jump_landing_position(self, attempt, payload, position, *, decoded=None):
-        """Return the verified ground position for the consumed jump attempt."""
+        """Return the verified ground position for the consumed jump attempt.
+
+        A private route requires visible vertical displacement above both endpoints
+        and a terminal movement matching the report for the same checkpoint.
+
+        Args:
+            attempt: Bounded native jump report sequence.
+            payload: Proposed terminal movement packet.
+            position: Proposed terminal coordinates.
+            decoded: Optional request already parsed by the dispatcher.
+
+        Returns:
+            The checked ground position or None on refusal.
+        """
         if (
             self.position != attempt.origin
             or not attempt.matches_move(payload, position, self.client_move_serial, monotonic(), decoded=decoded)
@@ -4210,10 +4250,21 @@ class GameHandler(BaseRequestHandler):
             or (self.selected_mount_skin is not None and self.selected_mount_skin.riding)
         ):
             return None
+        if attempt.checkpoint_id is not None:
+            quest = self.active_jump_checkpoint()
+            if (
+                quest is None
+                or quest.mission_id != attempt.checkpoint_id
+                or attempt.highest_report_y < max(attempt.origin[1], position[1]) + 0.25
+                or not quest.movement_checkpoint.landing.contains(position)
+            ):
+                return None
+            return global_jump.surface(self.scene.ground, position)
         role = self.server.role(self.account.id, self.role_id)
         if (
             role is not None
             and (role["hp"] is None or role["hp"] > 0)
+            and self.scene.jump_landing is not None
             and self.jump_mission_finished(self.scene.jump_landing)
         ):
             return global_jump.surface(self.scene.ground, position)
@@ -5550,7 +5601,7 @@ class GameHandler(BaseRequestHandler):
                             SYNC_COMMON_FLAGS, command_type(SYNC_COMMON_FLAGS)(f1=[BIRTH_INTRO_PLAYED], f2=[True])
                         )
                     self.sync_pre_season()
-                    if self.scene.jump_landing is not None:
+                    if self.scene.jump_landing is not None or self.scene.arrival_only and self.scene.practice_jump:
                         self.reply(
                             SYNC_CLIENT_MOVE_SERIAL, command_type(SYNC_CLIENT_MOVE_SERIAL)(f1=self.client_move_serial)
                         )
@@ -5716,7 +5767,7 @@ class GameHandler(BaseRequestHandler):
                 and role is not None
                 and (profile := self.scene.practice_flight) is not None
                 and profile.tutorial_reward is not None
-                and role["profession"] == profile.profession
+                and profile.admits(role["profession"])
             ):
                 with self.server.world.transaction() as database:
                     claimed = flight_tutorial_claimed(database, self.role_id)
@@ -11790,6 +11841,7 @@ class GameHandler(BaseRequestHandler):
         Check the NPC radius for NPC routes and the role requirements for
         client-accepted routes that do not have an entrance NPC. An automatic
         follow-up may define its own entrance area independently of acceptance.
+        The active checkpoint can request reentry into its private movement route.
         A confirmed flight can enter within the radius and will be cleared on
         arrival. Otherwise require continuous ground or water contact.
         Apply the configured counter buff restriction before changing scenes.
@@ -11804,6 +11856,12 @@ class GameHandler(BaseRequestHandler):
         if quest is not None and quest.guild_commission is not None:
             self.server.guild_commissions.enter(self, quest)
             return
+        if quest is not None and quest.movement_checkpoint is not None and quest.arrival_scene is None:
+            route = self.server.movement_routes[quest.scene_class]
+            with self.server.world.transaction() as database:
+                if quest is not route.pending(database, self.role_id):
+                    return
+            quest = route.entry
         if quest is not None and (quest.arrival_scene is not None or quest.arrival_continuation):
             self.enter_mission_arrival_scene(quest)
             return
@@ -11878,6 +11936,8 @@ class GameHandler(BaseRequestHandler):
     def complete_arrival_missions(self):
         """Acknowledge accepted journeys and settle those that end on arrival."""
         for quest in self.server.arrival_quests.get(self.scene.class_id, ()):
+            if quest.movement_checkpoint is not None:
+                continue
             try:
                 result = self.server.change_mission(
                     self.account.id, self.role_id, quest, commit=True, from_arrival=True
@@ -13941,7 +14001,8 @@ class GameHandler(BaseRequestHandler):
         Keep unfinished copy missions waiting for reentry. Completed remote
         reports remain available for delivery outside the private scene. Use
         the accepted assignment's exit in personal rooms and the scene exit
-        when there is no unique assignment.
+        when there is no unique assignment. An airborne character in a flight
+        route must land before leaving while alive.
         """
         if self.scene.exit_to is None or self.copy_victory is not None:
             return
@@ -13952,6 +14013,9 @@ class GameHandler(BaseRequestHandler):
             return
         role = self.server.role(self.account.id, self.role_id)
         if role is None:
+            return
+        route = self.server.movement_routes.get(self.scene.class_id)
+        if route is not None and role["hp"] and self.practice_aircraft is not None:
             return
         destination = self.server.scenes[self.scene.exit_to]
         copy_missions = [
@@ -13975,6 +14039,10 @@ class GameHandler(BaseRequestHandler):
                     if mission_stage(database, self.role_id, mission.mission_id)
                     in ((ACCEPTED,) if mission.remote_arrival_report else (ACCEPTED, COMPLETED))
                 )
+        if route is not None:
+            with self.server.world.transaction() as database:
+                if pending := route.pending(database, role["id"]):
+                    waiting_missions += (pending.mission_id,)
         copy_quest = self.server.copy_event_quests.get(self.scene.class_id)
         entry_position = self.server.copy_leave_positions.get(self.scene.class_id, self.scene.exit_position)
         if self.scene.personal_copy and len(waiting_missions) == 1:
@@ -14726,7 +14794,14 @@ class GameHandler(BaseRequestHandler):
         copy_state = None
         if copy_mission_id is not None:
             copy_stage = ACCEPTED
-            if self.server.missions[copy_mission_id].arrival_report:
+            if route := self.server.movement_routes.get(scene.class_id):
+                with self.server.world.transaction() as database:
+                    pending = route.pending(database, role["id"])
+                if pending is not None:
+                    copy_mission_id = pending.mission_id
+                else:
+                    copy_stage = None
+            elif self.server.missions[copy_mission_id].arrival_report:
                 with self.server.world.transaction() as database:
                     copy_stage = mission_stage(database, role["id"], copy_mission_id)
             if copy_stage is not None:
@@ -14738,6 +14813,8 @@ class GameHandler(BaseRequestHandler):
         self.observation_attempts = ()
         self.role_id = role["id"]
         self.scene = scene
+        if scene.arrival_only and scene.practice_jump:
+            self.client_move_serial = self.client_move_serial % MAX_STAT + 1
         if airbus_ride is not None and airbus_ride.crossed is not None:
             position = airbus_ride.crossed.resume.position
             role = dict(role) | dict(zip("xyz", position, strict=True))
@@ -14969,7 +15046,7 @@ class GameHandler(BaseRequestHandler):
             and (
                 scene.jump_landing is not None
                 or scene.mount_min_level is not None
-                or ((profile := scene.practice_flight) is not None and role["profession"] == profile.profession)
+                or ((profile := scene.practice_flight) is not None and profile.admits(role["profession"]))
             ),
         )
         self.reply(CREATE_PLAYER, player)
@@ -15043,7 +15120,9 @@ class GameHandler(BaseRequestHandler):
             decoded: Optional request model from the dispatcher.
         """
         request = flight_request(payload, command=message, decoded=decoded)
-        if request is None:
+        if request is None or (
+            self.scene.arrival_only and (not self.owns_scene_player(self.scene_player) or self.role_selection_pending)
+        ):
             return
         aircraft, requested_position = request
         takeoff = message == TAKEOFF
@@ -15094,7 +15173,7 @@ class GameHandler(BaseRequestHandler):
         if aircraft is None or profile is None or aircraft != profile.aircraft_id:
             return
         role = self.server.role(self.account.id, self.role_id)
-        if role is None or not role["hp"] or role["profession"] != profile.profession:
+        if role is None or not role["hp"] or not profile.admits(role["profession"]):
             return
         if profile.tutorial_reward is not None:
             with self.server.world.transaction() as database:
@@ -15117,7 +15196,7 @@ class GameHandler(BaseRequestHandler):
                 role = owned_role(database, self.account.id, self.role_id)
                 if (
                     role is None
-                    or role["profession"] != profile.profession
+                    or not profile.admits(role["profession"])
                     or not role["hp"]
                     or role["scene_class"] != self.scene.class_id
                     or not mission_is_turned_in(database, self.role_id, reward.mission_id)
@@ -15190,8 +15269,11 @@ class GameHandler(BaseRequestHandler):
         if landing is not None:
             position, allowed = landing, True
         elif self.practice_aircraft is not None:
-            step_limit = scene.practice_flight.fast_step_limit if self.practice_fast_flight else AIR_STEP_LIMIT
-            allowed = practice_air_move(scene.ground, self.position, position, step_limit=step_limit)
+            flight = scene.practice_flight
+            step_limit = flight.fast_step_limit if self.practice_fast_flight else AIR_STEP_LIMIT
+            allowed = practice_air_move(
+                scene.ground, self.position, position, step_limit=step_limit, highest=flight.highest_surface
+            )
         else:
             allowed = scene.accepts_move(self.position, position)
             if (
@@ -15220,6 +15302,21 @@ class GameHandler(BaseRequestHandler):
         completed = None
         try:
             if allowed:
+                route_motion = None
+                if (
+                    moved
+                    and fields.get(5, 0) == 0
+                    and scene.class_id in self.server.movement_routes
+                    and self.owns_scene_player(self.scene_player)
+                    and not self.role_selection_pending
+                    and self.copy_mount is None
+                    and self.airbus_ride is None
+                    and (self.selected_mount_skin is None or not self.selected_mount_skin.riding)
+                ):
+                    if landing is not None:
+                        route_motion = "jump"
+                    elif self.practice_aircraft is not None:
+                        route_motion = "fly"
                 completed = self.server.save_position(
                     self.account.id,
                     self.role_id,
@@ -15230,6 +15327,8 @@ class GameHandler(BaseRequestHandler):
                     move_from=self.position if landing is None else None,
                     maze_walk=landing is None and self.scene_acknowledged and moved and fields.get(5, 0) == 0,
                     public_walk=public_walk,
+                    route_motion=route_motion,
+                    route_origin=tuple(self.position) if route_motion is not None else None,
                 )
         except storage_errors.OperationalError as error:
             if not write_contention(error, include_locked=False):
@@ -16214,6 +16313,9 @@ class GlobalGameServer(ThreadingTCPServer):
         for profile in profiles:
             if issue := global_jump.landing_issue(profile.jump_landing, self.missions, self.scene_players):
                 raise ValueError(f"Scene {profile.class_id} jump landing: {issue}")
+        self.movement_routes = movement_routes.movement_routes(
+            self.missions, self.scenes, scene_players=self.scene_players
+        )
         self.choice_quests = {}
         self.area_quests = {}
         self.observation_quests = {}
@@ -19542,11 +19644,13 @@ class GlobalGameServer(ThreadingTCPServer):
             transfer
             or profile is None
             or not role["hp"]
-            or role["profession"] != profile.profession
+            or not profile.admits(role["profession"])
             or role["scene_class"] != scene.class_id
             or tuple(state) != (scene.class_id, profile.aircraft_id)
             or role["ground_profile"] != scene.ground_profile
-            or not practice_air_position(scene.ground, tuple(role[axis] for axis in "xyz"))
+            or not practice_air_position(
+                scene.ground, tuple(role[axis] for axis in "xyz"), highest=profile.highest_surface
+            )
         ):
             return None, True
         return profile.aircraft_id, False
@@ -19573,11 +19677,13 @@ class GlobalGameServer(ThreadingTCPServer):
             storage_errors.Error: The position or flight state could not be saved.
         """
         profile = scene.practice_flight
+        route = self.movement_routes.get(scene.class_id)
+        registered = self.scenes.get(scene.class_id)
         if (
             not self.has_practice_flight
             or profile is None
             or aircraft != profile.aircraft_id
-            or self.scenes.get(scene.class_id) is not scene
+            or (registered is not scene and (route is None or registered.practice_flight is not profile))
         ):
             return None
         with self.world.transaction(write=True) as database:
@@ -19585,9 +19691,10 @@ class GlobalGameServer(ThreadingTCPServer):
             if (
                 role is None
                 or not role["hp"]
-                or role["profession"] != profile.profession
+                or not profile.admits(role["profession"])
                 or role["scene_class"] != scene.class_id
                 or role["ground_profile"] != scene.ground_profile
+                or (route is not None and not route.contains_role(database, role, scene))
             ):
                 return None
             if (
@@ -19605,7 +19712,7 @@ class GlobalGameServer(ThreadingTCPServer):
             ):
                 return None
             position = tuple(role[axis] for axis in "xyz")
-            surface = practice_surface(scene.ground, position)
+            surface = practice_surface(scene.ground, position, highest=profile.highest_surface)
             if surface is None or math.dist(requested_position, surface) > 0.05:
                 return None
             if takeoff:
@@ -19615,7 +19722,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 destination = (x, y + 2, z)
                 flight_store.takeoff(database, role_id, scene.class_id, aircraft)
             else:
-                if not practice_air_position(scene.ground, position):
+                if not practice_air_position(scene.ground, position, highest=profile.highest_surface):
                     return None
                 destination = surface
                 flight_store.land(database, role_id)
@@ -19821,13 +19928,18 @@ class GlobalGameServer(ThreadingTCPServer):
                     and stage is None
                 )
             )
+        route = self.movement_routes.get(scene.class_id)
         return (
             quest is not None
             and quest.arrival_scene == scene.class_id
             and role["scene_class"] == quest.scene_class
             and role["hp"] != 0
             and quest.prerequisite_met(database, role["id"])
-            and mission_stage(database, role["id"], mission_id) == ACCEPTED
+            and (
+                route.pending(database, role["id"]) is not None
+                if route is not None
+                else mission_stage(database, role["id"], mission_id) == ACCEPTED
+            )
             and self.scenes[quest.scene_class].reaches_objective(
                 tuple(role[axis] for axis in "xyz"), quest.arrival_contact
             )
@@ -21741,7 +21853,7 @@ class GlobalGameServer(ThreadingTCPServer):
             from_interaction: Whether the interaction completes and turns in the mission together.
             from_arrival: Whether a confirmed private scene entry completes the arrival objective.
             from_mount: Newly mounted skin when completing an automatic training ride.
-            from_move: Whether a validated saved walk completes the movement objective.
+            from_move: Whether a validated saved walk, jump, or flight completes the movement objective.
             from_defeat: Whether a verified final defeat completes the private objective.
             database: Optional existing write transaction for a checked movement, mount transition or defeat.
             contact_scene: Acknowledged live scene for a checked contact or transfer.
@@ -21940,7 +22052,20 @@ class GlobalGameServer(ThreadingTCPServer):
                     return None
             elif commit and quest.turn_in_on_defeat:
                 return None
-            if from_move and quest.turn_in_on_public_move:
+            if quest.movement_checkpoint is not None and commit:
+                route = self.movement_routes.get(quest.arrival_scene or quest.scene_class)
+                if (
+                    not from_move
+                    or from_arrival
+                    or from_interaction
+                    or contact_scene is None
+                    or route is None
+                    or not route.contains_role(database, role, contact_scene)
+                    or route.pending(database, role_id) is not quest
+                    or not quest.movement_checkpoint.landing.contains(tuple(role[axis] for axis in "xyz"))
+                ):
+                    return None
+            elif from_move and quest.turn_in_on_public_move:
                 if (
                     not commit
                     or from_arrival
@@ -21992,7 +22117,12 @@ class GlobalGameServer(ThreadingTCPServer):
                 if quest.turn_in_on_return:
                     mission_store.acknowledge_arrival(database, role_id, quest.mission_id, quest.arrival_scene)
                     return None
-            elif commit and quest.arrival_scene is not None and return_handler is None:
+            elif (
+                commit
+                and quest.arrival_scene is not None
+                and quest.movement_checkpoint is None
+                and return_handler is None
+            ):
                 return None
             if from_mount is not None and (
                 not commit
@@ -23703,7 +23833,7 @@ class GlobalGameServer(ThreadingTCPServer):
             if stack.item_id == reward_item:
                 if (
                     not role["hp"]
-                    or role["profession"] != flight.profession
+                    or not flight.admits(role["profession"])
                     or not flight_tutorial_claimed(database, role_id)
                 ):
                     return None
@@ -23895,6 +24025,8 @@ class GlobalGameServer(ThreadingTCPServer):
         move_from=None,
         maze_walk=False,
         public_walk=False,
+        route_motion=None,
+        route_origin=None,
     ):
         """Store a position before publishing it and advance any reached objectives.
 
@@ -23910,6 +24042,8 @@ class GlobalGameServer(ThreadingTCPServer):
             move_from: Starting position of a walking request, if this save is a move.
             maze_walk: Whether the move is an ordinary client walk in the opt-in maze.
             public_walk: Whether an acknowledged local move can complete a public journey.
+            route_motion: Verified native jump or flight mode from the owning connection.
+            route_origin: Last position confirmed by the owning connection.
 
         Returns:
             Completed missions and any newly reached authored maze event, or
@@ -23965,10 +24099,31 @@ class GlobalGameServer(ThreadingTCPServer):
         turn_ins = []
         with self.world.transaction(write=True) as database:
             walking_quests, report_quests = (), ()
+            route_checkpoint = None
             if scene.arrival_only or self.group_admission and scene.class_id in self.visit_maps:
                 role = owned_role(database, account_id, role_id)
                 if role is None or not self.permits_room_action(database, role, scene):
                     return None
+                if (
+                    route_motion is not None
+                    and (route := self.movement_routes.get(scene.class_id)) is not None
+                    and route.contains_role(database, role, scene)
+                    and route_origin == tuple(role[axis] for axis in "xyz")
+                    and (
+                        route_motion != "fly"
+                        or scene.practice_flight is not None
+                        and tuple(flight_state(database, role_id) or ())
+                        == (scene.class_id, scene.practice_flight.aircraft_id)
+                    )
+                    and (pending := route.pending(database, role_id)) is not None
+                ):
+                    target = pending.movement_checkpoint
+                    if (
+                        target.mode == route_motion
+                        and not target.landing.contains(route_origin)
+                        and target.landing.contains(position)
+                    ):
+                        route_checkpoint = pending
                 if (
                     scene.arrival_only
                     and mission_progress
@@ -24047,6 +24202,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 for quest in (*quests, *report_quests)
                 if quest.advance(database, role_id, ACCEPTED, COMPLETED)
             )
+            if route_checkpoint is not None:
+                walking_quests += (route_checkpoint,)
             for quest in walking_quests:
                 result = self.change_mission(
                     account_id, role_id, quest, commit=True, from_move=True, database=database, contact_scene=scene

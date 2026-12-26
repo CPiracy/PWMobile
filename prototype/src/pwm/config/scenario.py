@@ -108,7 +108,7 @@ class SceneProfile(Model):
     home_stats: scenes.HomeStats | NullMarker | None = None
     home_furniture_id: int | NullMarker | None = None
     home_workshop: bool | None = None
-    home_work: HomeWork | None = None
+    home_work: HomeWork | NullMarker | None = None
     home_grid_origin: Point | NullMarker | None = None
     ball_round_id: int | NullMarker | None = None
     shoot_at_opposing_goal: bool | None = None

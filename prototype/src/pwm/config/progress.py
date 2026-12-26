@@ -127,6 +127,13 @@ class LegacyCultivationAdmission(Model):
         return (self.prerequisite_id, *self.alternative_ids)
 
 
+class CultivationChoiceProof(Model):
+    """The selection and preceding shared trial authorizing a faction report."""
+
+    menu_id: Id
+    trial_mission: Id
+
+
 class CultivationRank(Model):
     """One cultivation rank and the missions that can prove the transition."""
 
@@ -138,6 +145,7 @@ class CultivationRank(Model):
     public_trials: Annotated[list[PublicCultivationTrial], Field(min_length=1)] | None = None
     min_role_level: Id | None = None
     legacy_admission: LegacyCultivationAdmission | None = None
+    choice_proof: CultivationChoiceProof | None = None
 
 
 class CultivationProgression(Model):

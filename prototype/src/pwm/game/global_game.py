@@ -11222,6 +11222,9 @@ class GameHandler(BaseRequestHandler):
         if advanced:
             self.publish_experience(role, quest.experience, advanced=True, quest_turn_in=True)
         attributes = {WALLET_FIELDS[currency]: balance for currency, balance in balances.items()}
+        ranks = self.server.cultivation_ranks
+        if ranks is not None and mission_id in ranks.choice_reports:
+            attributes[global_practice.XIU_ZHEN_LEVEL_FIELD] = self.server.earned_cultivation_level(role["id"])
         if quest.skill_soul and not sends_full_attributes:
             attributes[SKILL_SOUL_FIELD] = role["skill_soul"]
         if not automatic_follow_up:
@@ -20118,7 +20121,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 (
                     key
                     for key, rank in self.cultivation_ranks.trials.items()
-                    if self.missions[key].copy_source_scene_class == scene_class
+                    if key not in self.cultivation_ranks.choice_reports
+                    and self.missions[key].copy_source_scene_class == scene_class
                     and exact_arguments(decoded, payload, rank.level)
                     and mission_stage(database, role_id, key) == ACCEPTED
                 ),

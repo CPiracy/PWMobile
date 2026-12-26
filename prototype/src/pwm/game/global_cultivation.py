@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from pwm.config.progress import LegacyCultivationAdmission, PublicCultivationTrial
+from pwm.config.progress import CultivationChoiceProof, LegacyCultivationAdmission, PublicCultivationTrial
 from pwm.db import missions as mission_store
 from pwm.db import roles as role_store
 
@@ -20,6 +20,7 @@ class RankTransition:
     min_role_level: int | None = None
     legacy_admission: LegacyCultivationAdmission | None = None
     rank_prerequisite: int | None = None
+    choice_proof: CultivationChoiceProof | None = None
 
 
 class CultivationRanks:
@@ -40,11 +41,14 @@ class CultivationRanks:
         self.ranks = {}
         self.trials = {}
         self.public_trials = {}
+        self.choice_reports = {}
         for value in config:
             rank = self.parse_rank(value, missions)
             self.ranks[rank.rank_id] = rank
             self.trials.update(dict.fromkeys(rank.trial_missions, rank))
             self.public_trials.update({trial.mission_id: trial for trial in rank.public_trials})
+            if rank.choice_proof is not None:
+                self.choice_reports[rank.trial_missions[0]] = rank.choice_proof
         for mission in missions.values():
             if mission.reach_cultivation is None:
                 continue
@@ -71,7 +75,7 @@ class CultivationRanks:
             ValueError: Fields, order, camp or proof type are invalid.
         """
         required = {"rank_id", "level", "camp", "trial_missions"}
-        optional = {"previous_rank", "public_trials", "min_role_level", "legacy_admission"}
+        optional = {"previous_rank", "public_trials", "min_role_level", "legacy_admission", "choice_proof"}
         if not isinstance(value, dict) or not required <= value.keys() <= required | optional:
             raise ValueError("Invalid cultivation rank fields")
         rank_id, level, camp, trial_ids = (value[name] for name in ("rank_id", "level", "camp", "trial_missions"))
@@ -100,11 +104,33 @@ class CultivationRanks:
         if previous is not None and (level <= previous.level or previous.camp != -1 and camp != previous.camp):
             raise ValueError("Cultivation transitions must increase level and preserve the chosen camp")
         public = parse_public_trials(value.get("public_trials", []), trial_ids, missions)
+        choice = None
+        if "choice_proof" in value:
+            proof = CultivationChoiceProof.model_validate(value["choice_proof"])
+            if public or "legacy_admission" in value or len(trial_ids) != 1 or camp not in (0, 1):
+                raise ValueError("A faction rank requires one exclusive choice report")
+            report = missions[trial_ids[0]]
+            menu = missions.get(proof.menu_id)
+            trial = missions.get(proof.trial_mission)
+            if (
+                trial is None
+                or trial.copy_scene is None
+                or not (trial.copy_scene.defeat_targets or any(event.interaction for event in trial.copy_scene.events))
+                or menu is None
+                or not menu.choice
+                or proof.trial_mission not in menu.prerequisites
+                or menu.choice[camp] != trial_ids[0]
+                or not report.speak
+                or report.choice_prerequisite != proof.menu_id
+                or report.choice_alternative
+            ):
+                raise ValueError("A faction rank requires a real shared trial and the matching exclusive report")
+            choice = proof
         if any(
             (copy := missions[key].copy_scene) is None
             or not (copy.defeat_targets or any(event.interaction is not None for event in copy.events))
             for key in trial_ids
-            if key not in public
+            if key not in public and choice is None
         ):
             raise ValueError("Cultivation rank requires a checked trial with combat or an interaction")
         legacy = rank_prerequisite = None
@@ -133,6 +159,7 @@ class CultivationRanks:
             floor,
             legacy,
             rank_prerequisite,
+            choice,
         )
 
     def trial_stages(self, database, role_id):
@@ -146,6 +173,13 @@ class CultivationRanks:
             Persisted stages, with ineligible public proofs omitted.
         """
         stages = mission_store.access_stages(database, role_id, self.trials)
+        for key, proof in self.choice_reports.items():
+            if key in stages and (
+                stages[key] != mission_store.TURNED_IN
+                or mission_store.selected_successor(database, role_id, proof.menu_id) != key
+                or mission_store.mission_stage(database, role_id, proof.trial_mission) != mission_store.TURNED_IN
+            ):
+                stages.pop(key)
         if self.public_trials or any(rank.min_role_level is not None for rank in self.ranks.values()):
             role = role_store.mission_access_role(database, role_id)
             for trial_id, stage in tuple(stages.items()):

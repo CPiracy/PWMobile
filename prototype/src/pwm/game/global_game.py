@@ -87,6 +87,7 @@ from pwm.game import (
     global_limit_shop,
     global_mentor_results,
     global_meridians,
+    global_mission_trials,
     global_party,
     global_party_matches,
     global_pet_feeding,
@@ -3400,6 +3401,7 @@ class GameHandler(BaseRequestHandler):
         self.visible_party_drops = set()
         self.visible_copy_progress = None
         self.story_deadline = None
+        self.active_mission_trial = None
         self.copy_result_sent = False
         self.scene_update_condition = Condition()
         self.scene_updates_closed = False
@@ -4000,6 +4002,9 @@ class GameHandler(BaseRequestHandler):
             wall_time = int(time())
             if self.scene_acknowledged:
                 effect_time = self.server.world.clock()
+                if self.mission_trial_due(effect_time) and self.advance_mission_trial(effect_time):
+                    self.reply(HEARTBEAT, UInt64Value(value=wall_time).SerializeToString())
+                    return
                 if self.story_timeout_due(effect_time):
                     self.expire_story(effect_time)
                     self.reply(HEARTBEAT, UInt64Value(value=wall_time).SerializeToString())
@@ -5683,6 +5688,7 @@ class GameHandler(BaseRequestHandler):
                         if sync is not None:
                             self.reply(ARTIFACT_SYNC_DATA, sync)
                     if copy_quest is None:
+                        self.begin_mission_trial()
                         self.publish_scene_npcs()
                     if self.server.market is not None and self.scene.class_id == self.server.market.scene_class:
                         with self.server.world.transaction() as database:
@@ -6054,7 +6060,12 @@ class GameHandler(BaseRequestHandler):
             if npc.server_id == role_id or (npc_ids is not None and npc.server_id not in npc_ids):
                 continue
             target = self.server.combat_targets.get((scene.class_id, npc.server_id))
-            if target is None:
+            if (ward := self.server.mission_ward_actors.get((scene.class_id, npc.server_id))) is not None:
+                mission_id, _, maximum = ward
+                if mission_id not in inactive_battles:
+                    hp = health.get(npc.server_id, maximum)
+                    self.reply(CREATE_NPC, npc_message(npc, hp=hp, max_hp=maximum), **reply_options)
+            elif target is None:
                 self.reply(CREATE_NPC, npc_message(self.personal_contact(npc)), **reply_options)
             elif (
                 target.shared_respawn_ms is None
@@ -6484,6 +6495,10 @@ class GameHandler(BaseRequestHandler):
         self.attack_sequence = sequence
         if self.pending_cast is not None:
             return
+        if self.active_mission_trial is not None:
+            now = self.server.world.clock()
+            if self.mission_trial_due(now) and self.advance_mission_trial(now):
+                return
         if self.scene.ball_round_id is not None and (action := ball_skill_action(values)) is not None:
             self.use_ball_skill(action)
             return
@@ -6985,6 +7000,8 @@ class GameHandler(BaseRequestHandler):
         elif return_route is not None and (role := self.server.role(self.account.id, self.role_id)) is not None:
             return_scene, return_position = return_route
             self.enter_scene(role, destination=return_scene, entry_position=return_position)
+        elif self.active_mission_trial is not None and any(hp == 0 for _, hp, _, _ in impacts):
+            self.advance_mission_trial(self.server.world.clock())
 
     def publish_skill_animation(self, *events):
         """Queue skill animation events for peers that can see the acting role.
@@ -11726,6 +11743,75 @@ class GameHandler(BaseRequestHandler):
     def mission_timer_due(self, now):
         return self.scene_acknowledged and self.next_mission_deadline is not None and now >= self.next_mission_deadline
 
+    def begin_mission_trial(self):
+        """Start a continuous attempt after its actual room has been acknowledged."""
+        if self.scene.class_id not in self.server.mission_trials:
+            return
+        self.active_mission_trial = global_mission_trials.start(
+            self.server, self.account.id, self.role_id, self.scene, self.server.world.clock()
+        )
+        if trial := self.active_mission_trial:
+            self.reply(COPY_SCENE_LEFT_TIME, command_type(COPY_SCENE_LEFT_TIME)(f1=trial.deadline))
+
+    def mission_trial_due(self, now):
+        """Identify a pending pressure pulse on the current acknowledged connection."""
+        trial = self.active_mission_trial
+        return self.scene_acknowledged and trial is not None and now >= trial.next_pulse
+
+    def advance_mission_trial(self, now):
+        """Publish committed room damage or the resulting completion and return."""
+        trial = self.active_mission_trial
+        quest = self.server.missions[trial.mission_id]
+        copy = quest.copy_scene
+        try:
+            update = global_mission_trials.advance(self.server, self.account.id, self.role_id, self.scene, trial, now)
+        except storage_errors.Error as error:
+            record(
+                "game_mission_encounter_delayed",
+                role_id=self.role_id,
+                mission_id=quest.mission_id,
+                reason=type(error).__name__,
+            )
+            return False
+        if update is None:
+            self.active_mission_trial = None
+            return False
+        pulse = update.pulse
+        if update.role_changed:
+            self.sync_attributes(update.role)
+        if update.ward_changed:
+            self.reply(TARGET_HP, command_type(TARGET_HP)(f1=copy.encounter.protected_actor, f2=pulse.ward_hp))
+        if not pulse.outcome:
+            start = trial.deadline - copy.encounter.seconds
+            trial.next_pulse = start + (pulse.index + 1) * copy.encounter.pulse_seconds
+            return False
+        self.active_mission_trial = None
+        self.reply(
+            COPY_SCENE_RESULT,
+            command_type(COPY_SCENE_RESULT)(f1=int(pulse.outcome == "won"), f2=self.scene.class_id, f11=0),
+        )
+        if pulse.outcome == "won":
+            self.publish_completed_mission(quest.mission_id)
+            if update.payout is not None:
+                self.publish_mission_turn_in(quest, update.payout)
+        if update.return_to is not None:
+            self.enter_scene(
+                update.role, destination=self.server.scenes[update.return_to], entry_position=copy.return_position
+            )
+        elif update.payout is not None:
+            for actor in (*copy.defeat_targets, copy.encounter.protected_actor):
+                if actor is not None:
+                    self.reply(DELETE_OBJECT, command_type(DELETE_OBJECT)(f1=actor))
+            self.begin_mission_trial()
+            self.publish_scene_npcs(
+                npc_ids={
+                    actor
+                    for key in self.server.mission_trials[self.scene.class_id]
+                    for actor in self.server.missions[key].copy_scene.defeat_targets
+                }
+            )
+        return True
+
     def story_timeout_due(self, now):
         """Check the active attempt or its post-failure exit deadline."""
         return (
@@ -14953,6 +15039,7 @@ class GameHandler(BaseRequestHandler):
             self.visible_party_drops.clear()
             self.visible_copy_progress = None
             self.story_deadline = None
+            self.active_mission_trial = None
             self.copy_result_sent = False
             self.clear_visible_practice_pet()
             with self.scene_update_condition:
@@ -16544,10 +16631,21 @@ class GlobalGameServer(ThreadingTCPServer):
             and (room := self.scenes.get(quest.copy_scene.scene_class)) is not None
             and room.personal_copy
         }
-        if personal_copy_missions and any(
-            quest.auto_accept_next in personal_copy_missions for quest in self.missions.values()
-        ):
-            raise ValueError("A personal copy cannot be accepted by turning in another mission")
+        for quest in self.missions.values():
+            if quest.auto_accept_next not in personal_copy_missions:
+                continue
+            current = quest.copy_scene
+            next_copy = self.missions[quest.auto_accept_next].copy_scene
+            if (
+                current is None
+                or current.encounter is None
+                or not current.encounter.auto_report
+                or next_copy.encounter is None
+                or current.scene_class != next_copy.scene_class
+            ):
+                raise ValueError("A personal copy cannot be accepted by turning in another mission")
+        self.mission_trials = {}
+        self.mission_ward_actors = {}
         self.open_defeat_actors = {}
         self.defeat_group_actors = {}
         self.copy_leave_positions = {}
@@ -17044,6 +17142,8 @@ class GlobalGameServer(ThreadingTCPServer):
             if copy is None or not copy.defeat_targets:
                 continue
             self.copy_battle_missions.setdefault(copy.scene_class, set()).add(quest.mission_id)
+            if copy.encounter is not None:
+                self.register_mission_trial(quest, copy)
             if gaps := copy_victory_gaps(
                 quest,
                 self.scenes[copy.scene_class],
@@ -18745,6 +18845,7 @@ class GlobalGameServer(ThreadingTCPServer):
         has_timers = (
             self.has_mission_timers
             or self.has_story_timers
+            or bool(self.mission_trials)
             or self.has_practice_counter_buffs
             or self.has_copy_victories
             or bool(self.practice_scoring)
@@ -18784,6 +18885,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 if not heartbeat_due and not (
                     handler.mission_timer_due(wall_time)
                     or handler.story_timeout_due(wall_time)
+                    or handler.mission_trial_due(wall_time)
                     or handler.practice_counter_buff_due(wall_time)
                     or handler.practice_result_due(wall_time)
                     or handler.copy_victory_due(wall_time)
@@ -19366,6 +19468,29 @@ class GlobalGameServer(ThreadingTCPServer):
                     health[target] = saved
         return health
 
+    def register_mission_trial(self, quest, copy):
+        """Register one personal timed trial with actual hostile and protected actors."""
+        room = self.scenes[copy.scene_class]
+        actors = {actor.server_id: actor for actor in room.npcs}
+        encounter = copy.encounter
+        targets = {actor: self.combat_targets.get((room.class_id, actor)) for actor in copy.defeat_targets}
+        if any(
+            target is None
+            or target.shared_respawn_ms is not None
+            or target.requires_defeated
+            or actors[actor].force not in (2, 3)
+            or target.experience
+            for actor, target in targets.items()
+        ):
+            raise ValueError("Timed encounters require personal active enemies without combat rewards")
+        if encounter.protected_actor is not None:
+            key = room.class_id, encounter.protected_actor
+            ward = actors.get(encounter.protected_actor)
+            if ward is None or ward.force != 1 or key in self.combat_targets or key in self.mission_ward_actors:
+                raise ValueError("Timed encounter requires its own noncombatant ward")
+            self.mission_ward_actors[key] = quest.mission_id, ward, encounter.protected_hp
+        self.mission_trials.setdefault(room.class_id, []).append(quest.mission_id)
+
     def grouped_defeat_counts(self, database, role_id, quest):
         """Read each group's saved defeats across public lines for quest log restoration."""
         health = self.target_health(database, role_id, self.scenes[quest.scene_class])
@@ -19455,6 +19580,14 @@ class GlobalGameServer(ThreadingTCPServer):
                     if deadline is None or self.world.clock() >= deadline:
                         return None
                 scene_npcs = tuple(actor for actor in scene_npcs if actor.server_id in visible_ids)
+            if (key := self.combat_targets.get((scene.class_id, target_id))) is not None:
+                trial_ids = self.mission_trials.get(scene.class_id, ())
+                if key.requires_mission in trial_ids:
+                    mission = self.missions[key.requires_mission]
+                    if not global_mission_trials.attack_open(
+                        database, role_id, mission.copy_scene.encounter, mission, self.world.clock()
+                    ):
+                        return None
             attack = self.basic_attack_for(role)
             if attack is None:
                 return None
@@ -19787,6 +19920,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     if (
                         copy is not None
                         and copy.scene_class == scene.class_id
+                        and copy.encounter is None
                         and defeated_ids.intersection(copy.defeat_targets)
                         and all(health.get(actor) == 0 for actor in copy.defeat_targets)
                         and mission_stage(database, role_id, quest.mission_id) == ACCEPTED

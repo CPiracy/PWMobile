@@ -35,6 +35,7 @@ from pwm.game.global_craft import FISHING, HERB_GATHERING
 from pwm.game.global_equipment import EQUIPMENT_PACK
 from pwm.game.global_inventory import BACKPACK, load_bag, positive_item_integer
 from pwm.game.global_item_combine import CombineRecipe, parse_combine_recipe
+from pwm.game.global_mission_trials import Encounter
 from pwm.game.global_shop import MAX_BALANCE
 from pwm.game.global_world_time import next_world_reset, world_day
 from pwm.protocol.catalog import command_type
@@ -561,6 +562,7 @@ class MissionCopyScene:
     block_while_counter_buff_active: bool = False
     victory_exit_seconds: int | None = None
     time_limit_seconds: int | None = None
+    encounter: Encounter | None = None
     enter_on_accept: bool = True
     entry_area: MissionArea | None = None
     professions: tuple[int, ...] = ()
@@ -2258,6 +2260,8 @@ def register_copy_route(quest, scenes, scripted_quests, leave_positions):
         (copy.production is None and (copy.events or not copy.defeat_targets)) or quest.start_professions
     ):
         raise ValueError("A personal copy requires a separately accepted battle or production event")
+    if copy.encounter is not None and not destination.personal_copy:
+        raise ValueError("A timed encounter requires a personal mission copy")
     if destination.practice_recovery:
         raise ValueError("Practice recovery cannot be used in a mission copy")
     if destination.practice_flight is not None:
@@ -2686,12 +2690,16 @@ def parse_mission(profile, previous_mission_id):
             raise ValueError(
                 "A personal level report requires one automatic predecessor, no contact or experience reward"
             )
+    copy_action = action.get("copy_scene")
+    trial_action = copy_action.get("encounter") if isinstance(copy_action, dict) else None
+    automatic_trial = isinstance(trial_action, dict) and trial_action.get("auto_report") is True
     if turn_in_npc is None and not (
         turn_in_on_interaction
         or arrival_objective
         or read_message
         or personal_level_report
         or life_skill_rank is not None
+        or automatic_trial
         or turn_in_on_move
         or public_move
         or turn_in_on_defeat
@@ -2847,6 +2855,7 @@ def parse_mission(profile, previous_mission_id):
             "block_while_counter_buff_active",
             "victory_exit_seconds",
             "time_limit_seconds",
+            "encounter",
             "enter_on_accept",
             "entry_area",
         }
@@ -2877,9 +2886,19 @@ def parse_mission(profile, previous_mission_id):
         events = parse_copy_events(values["events"], mission_id) if "events" in values else ()
         if events and events[0].recipe is not None and defeat_targets:
             raise ValueError("A production copy completes on the recipe instead of a battle")
-        enter_on_accept = values.get("enter_on_accept", bool(events))
-        if type(enter_on_accept) is not bool or (enter_on_accept and not events):
-            raise ValueError("Immediate mission copy entry requires scripted events")
+        encounter = Encounter.model_validate(values["encounter"]) if "encounter" in values else None
+        if encounter is not None and (
+            not defeat_targets
+            or events
+            or "time_limit_seconds" in values
+            or "return_position" not in values
+            or repeat_daily
+            or (encounter.protected_actor in defeat_targets)
+        ):
+            raise ValueError("A timed encounter needs combatants and an explicit return")
+        enter_on_accept = values.get("enter_on_accept", bool(events or (encounter and npc is not None)))
+        if type(enter_on_accept) is not bool or (enter_on_accept and not (events or encounter)):
+            raise ValueError("Immediate mission copy entry requires a scripted event or timed encounter")
         entry_area = None
         if "entry_area" in values:
             entrance = values["entry_area"]
@@ -2925,6 +2944,7 @@ def parse_mission(profile, previous_mission_id):
             block_while_counter_buff_active=block_while_counter_buff_active,
             victory_exit_seconds=victory_exit,
             time_limit_seconds=limit,
+            encounter=encounter,
             enter_on_accept=enter_on_accept,
             entry_area=entry_area,
             professions=professions,

@@ -176,6 +176,7 @@ class Instance(ProfessionAdmission):
     enter_on_accept: bool | None = None
     victory_exit_seconds: Id | NullMarker | None = None
     time_limit_seconds: Id | None = None
+    encounter: dict[str, int | str | bool] | None = None
 
 
 class Copy(Model):

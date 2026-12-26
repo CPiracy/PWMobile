@@ -1,0 +1,118 @@
+[[copies]]
+class_id = 479
+native_source = 6
+exit_to = 11
+exit_position = [120.64, 299.48, 72.14]
+arrival_only = true
+spawn = [68.06, 37.65, 23.0]
+move_speed = 3.6
+
+[[actors]]
+scene_class = 479
+server_id = 47906936
+data_id = 6936
+position = [66.06, 37.65, 23.0]
+level = 300
+force = 1
+
+[[actors]]
+scene_class = 479
+server_id = 47906930
+data_id = 6930
+position = [64.06, 37.65, 23.0]
+level = 300
+force = 1
+
+[[actors]]
+scene_class = 479
+server_id = 47906937
+data_id = 6937
+position = [62.06, 37.65, 23.0]
+level = 300
+force = 1
+
+[[actors]]
+scene_class = 479
+server_id = 47916936
+data_id = 6936
+position = [60.06, 37.65, 23.0]
+level = 300
+force = 1
+
+[[actors]]
+scene_class = 478
+server_id = 47806921
+data_id = 6921
+position = [138.47, 75.4, 43.96]
+level = 250
+force = 1
+
+[[actors]]
+scene_class = 478
+server_id = 47816921
+data_id = 6921
+position = [138.47, 75.4, 45.96]
+level = 250
+force = 1
+
+[[actors]]
+scene_class = 478
+server_id = 47826921
+data_id = 6921
+position = [138.47, 75.52, 47.96]
+level = 250
+force = 1
+
+[[approaches]]
+class_id = 479
+areas = [[66.06, 37.65, 23.0, 0.55], [64.06, 37.65, 23.0, 0.55], [62.06, 37.65, 23.0, 0.55], [60.06, 37.65, 23.0, 0.55]]
+
+[[approaches]]
+class_id = 478
+areas = [[138.47, 75.4, 43.96, 0.55], [138.47, 75.4, 45.96, 0.55], [138.47, 75.52, 47.96, 0.55]]
+
+[[missions]]
+mission_id = 4339
+native_logic = 13
+scene_class = 11
+prerequisite_id = 4338
+auto_accept_next = 4340
+npc = {data_id = 5657, position = [120.64, 299.48, 72.14], radius = 0.8}
+action = {arrival_scene = 479}
+access = {min_level = 300}
+area_in_arrival = true
+area_prerequisite = {area_mission_id = 4339, scene_class = 479, areas = [{position = [66.06, 37.65, 23.0], radius = 0.55, seconds = 0}, {position = [62.06, 37.65, 23.0], radius = 0.55, seconds = 0}]}
+
+[[missions]]
+mission_id = 4340
+native_logic = 12
+native_limit = {LowLevel = 300}
+scene_class = 11
+prerequisite_id = 4339
+npc = {json_null = true}
+turn_in_npc = {data_id = 5657, position = [120.64, 299.48, 72.14], radius = 0.8}
+action = {arrival_scene = 479, entry_area = {position = [120.64, 299.48, 72.14], radius = 0.8}}
+area_in_arrival = true
+area_prerequisite = {area_mission_id = 4340, scene_class = 479, areas = [{position = [64.06, 37.65, 23.0], radius = 0.55, seconds = 3}, {position = [62.06, 37.65, 23.0], radius = 0.55, seconds = 7}]}
+
+[[missions]]
+mission_id = 4341
+native_logic = 13
+scene_class = 11
+prerequisite_id = 4340
+npc = {data_id = 5657, position = [120.64, 299.48, 72.14], radius = 0.8}
+action = {arrival_scene = 479}
+access = {min_level = 300}
+area_in_arrival = true
+area_prerequisite = {area_mission_id = 4341, scene_class = 479, areas = [{position = [60.06, 37.65, 23.0], radius = 0.55, seconds = 0}, {position = [64.06, 37.65, 23.0], radius = 0.55, seconds = 0}, {position = [66.06, 37.65, 23.0], radius = 0.55, seconds = 0}]}
+
+[[missions]]
+mission_id = 4348
+native_logic = 13
+scene_class = 213
+prerequisite_id = 4347
+npc = {data_id = 6919, position = [344.37, 175.99, 139.26], radius = 0.8}
+action = {arrival_scene = 478}
+access = {min_level = 250}
+area_in_arrival = true
+area_prerequisite = {area_mission_id = 4348, scene_class = 478, areas = [{position = [138.47, 75.4, 45.96], radius = 0.55, seconds = 0}, {position = [138.47, 75.4, 43.96], radius = 0.55, seconds = 0}, {position = [138.47, 75.52, 47.96], radius = 0.55, seconds = 0}]}

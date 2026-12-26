@@ -159,6 +159,7 @@ class Interaction(Event):
     """Interaction area for the current event."""
 
     interaction: Area
+    gesture: Id | None = None
     recipe: Combine | None = None
     consume_item: ItemAmount | None = None
 
@@ -175,6 +176,7 @@ class Instance(ProfessionAdmission):
     return_position: Point | None = None
     transient_mount: Mount | None = None
     announce_first_event_on_assignment: bool | None = None
+    auto_report_events: bool | None = None
     block_while_counter_buff_active: bool | None = None
     enter_on_accept: bool | None = None
     victory_exit_seconds: Id | NullMarker | None = None
@@ -344,6 +346,9 @@ class Reach(Area):
     requires_interaction: bool | None = None
     allow_npc_talk: bool | None = None
     gestures: Annotated[list[Id], Field(min_length=1), AfterValidator(require_distinct_ids)] | None = None
+    interaction_seconds: Annotated[int | float, Field(gt=0, le=180)] | None = None
+    quiz_answer: Literal[0, 1, 2] | None = None
+    world_chat: Literal[True] | None = None
 
 
 class MovementCheckpoint(Area):
@@ -759,6 +764,7 @@ class TrailRule(Model):
     actor_data_id: Id | None = None
     underwater: bool | None = None
     hazards: list[TrailHazard] | None = None
+    manual_report: bool | None = None
 
 
 class HomeObjective(Model):

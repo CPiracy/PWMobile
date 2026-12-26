@@ -1,0 +1,66 @@
+[[actors]]
+scene_class = 349
+server_id = 34906640
+data_id = 6640
+position = [350.95, 306.83, 338.39]
+level = 99
+force = 1
+
+[[copies]]
+class_id = 312
+native_source = 6
+arrival_only = true
+exit_to = 6
+exit_position = [237.15, 354.44, 280.14]
+spawn = [259.06, 313.51, 205.85]
+move_speed = 3.6
+practice_flight = {aircraft_id = 100, professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], highest_surface = true}
+
+[[copies]]
+class_id = 401
+native_source = 349
+arrival_only = true
+exit_to = 349
+exit_position = [350.95, 306.83, 338.39]
+spawn = [326.08, 303.63, 313.19]
+move_speed = 3.6
+
+[[missions]]
+mission_id = 2412
+native_logic = 7
+native_copy = [6, 5984, 312]
+scene_class = 6
+prerequisite_id = 2411
+npc = {data_id = 5983, position = [237.15, 354.451, 280.1403], radius = 2.0}
+access = {min_level = 39}
+action = {arrival_scene = 312, movement_checkpoint = {mode = "fly", position = [258.06, 314.31, 205.85], radius = 0.55}}
+
+[[missions]]
+mission_id = 3442
+native_logic = 7
+native_copy = [349, 6640, 401]
+scene_class = 349
+prerequisite_id = 3441
+npc = {data_id = 6640, position = [350.95, 306.83, 338.39], radius = 1.0}
+access = {min_level = 119}
+action = {arrival_scene = 401}
+trail = {mode = "evade", positions = [[326.08, 303.63, 313.19], [328.08, 303.66, 313.19], [330.08, 303.66, 313.19], [332.08, 303.64, 313.19], [334.08, 303.64, 313.19]], radius = 0.45, seconds = 1.2, hazards = [{position = [329.08, 303.67, 313.19], radius = 0.4}], maximum_seconds = 15}
+
+[[missions]]
+mission_id = 3493
+native_logic = 5
+scene_class = 349
+prerequisite_id = 3442
+npc = {data_id = 6640, position = [350.95, 306.83, 338.39], radius = 1.0}
+access = {min_level = 119}
+action = {position = [354.95, 307.44, 338.39], radius = 0.65}
+turn_in_on_public_move = true
+
+[[missions]]
+mission_id = 4742
+native_logic = 3
+scene_class = 11
+prerequisite_id = {json_null = true}
+npc = {data_id = 5657, position = [120.64, 299.48, 72.14], radius = 0.8}
+access = {min_level = 219}
+action = {observe_sequence = [{position = [114.64, 299.48, 72.14], radius = 0.6, seconds = 3}, {position = [112.64, 299.48, 72.14], radius = 0.6, seconds = 3}]}

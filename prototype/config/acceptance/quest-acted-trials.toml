@@ -1,0 +1,55 @@
+[[actors]]
+scene_class = 447
+server_id = 44716780
+data_id = 6780
+position = [94.51, 346.67, 342.58]
+level = 200
+force = 1
+
+[[actors]]
+scene_class = 447
+server_id = 44726781
+data_id = 6781
+position = [94.51, 346.69, 344.58]
+level = 200
+force = 1
+
+[[actors]]
+scene_class = 447
+server_id = 44736780
+data_id = 6780
+position = [94.51, 346.69, 346.58]
+level = 200
+force = 1
+
+[[copies]]
+class_id = 447
+native_source = 298
+exit_to = 298
+spawn = [94.51, 346.69, 340.58]
+personal_copy = true
+environment_id = 1
+move_speed = 3.6
+
+[[approaches]]
+class_id = 447
+areas = [[94.51, 346.67, 342.58, 0.55], [94.51, 346.69, 344.58, 0.55], [94.51, 346.69, 346.58, 0.55]]
+
+[[missions]]
+mission_id = 4145
+native_logic = 7
+native_copy = [298, 6780, 447]
+scene_class = 298
+prerequisite_id = 4144
+auto_accept_next = 4146
+npc = {data_id = 6780, position = [157.31, 303.31, 133.66], radius = 1.5}
+action = {copy_scene = {scene_class = 447, min_level = 200, professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], excluded_missions = [], return_position = [157.31, 303.31, 133.66], time_limit_seconds = 40, events = [{interaction = {position = [94.51, 346.67, 342.58], radius = 0.55}, npcs = [44716780], gesture = 15}, {interaction = {position = [94.51, 346.69, 344.58], radius = 0.55}, npcs = [44726781]}, {interaction = {position = [94.51, 346.69, 346.58], radius = 0.55}, npcs = [44736780]}], auto_report_events = true}}
+
+[[missions]]
+mission_id = 4146
+native_logic = 12
+native_limit = {LowLevel = 200}
+scene_class = 298
+prerequisite_id = 4145
+npc = {data_id = 6780, position = [157.31, 303.31, 133.66], radius = 1.5}
+action = {observe_sequence = [{position = [157.31, 303.31, 135.66], radius = 0.55, seconds = 2}, {position = [157.31, 303.31, 137.66], radius = 0.55, seconds = 5}]}

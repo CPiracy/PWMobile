@@ -25,6 +25,7 @@ class Trail:
     actor_data_id: int | None
     underwater: bool
     hazards: tuple
+    manual_report: bool = False
 
     @property
     def goal_count(self):
@@ -84,6 +85,7 @@ def parse_trail(profile):
         "actor_data_id",
         "underwater",
         "hazards",
+        "manual_report",
     }:
         raise ValueError("Invalid trial route fields")
     mode = profile.get("mode")
@@ -129,7 +131,10 @@ def parse_trail(profile):
         raise ValueError("A hazard cannot cover a trail checkpoint")
     if (mode in ("evade", "stealth") and not areas) or (follows and areas):
         raise ValueError("Trail hazards must match the movement mode")
-    return Trail(mode, points, radius, seconds, leash, limit, actor, underwater, areas)
+    manual_report = profile.get("manual_report", False)
+    if type(manual_report) is not bool:
+        raise ValueError("A trial's manual report setting must be boolean")
+    return Trail(mode, points, radius, seconds, leash, limit, actor, underwater, areas, manual_report)
 
 
 def check_trail_scene(quest, scene):

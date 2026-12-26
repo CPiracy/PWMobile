@@ -53,6 +53,7 @@ MISSION_ACCEPT = 11257
 MISSION_ACCEPT_RESULT = 10482
 MISSION_STATE = 11827
 MISSION_STATE_REQUEST = 12040
+SINGLE_INTERACT = 12498
 MISSION_SPECIAL_OPERATE = 11385
 MISSION_COMMIT = 12895
 MISSION_OPERATE_NPC = 10254
@@ -579,6 +580,7 @@ class MissionCopyScene:
     entry_area: MissionArea | None = None
     professions: tuple[int, ...] = ()
     target_groups: tuple[tuple[int, ...], ...] = ()
+    auto_report_events: bool = False
 
     @property
     def production(self):
@@ -746,6 +748,9 @@ class MissionProfile:
     entry_cost: tuple[tuple[int, int], ...] = ()
     requires_interaction: bool = False
     gestures: tuple[int, ...] = ()
+    interaction_seconds: float | None = None
+    quiz_answer: int | None = None
+    world_chat: bool = False
     silver: int = 0
     skill_soul: int = 0
     loot: MissionLoot | None = None
@@ -831,6 +836,20 @@ class MissionProfile:
     def area_after_entry(self):
         """Check whether a trial's client area opens only after its own copy entry."""
         return self.area_in_arrival and self.arrival_scene is not None
+
+    @property
+    def arrival_station_activity(self):
+        """Identify a private sequence whose native request names the mission itself."""
+        return (
+            self.area_after_entry
+            and self.area_prerequisite is not None
+            and self.area_prerequisite.area_mission_id == self.mission_id
+        )
+
+    @property
+    def manual_arrival_report(self):
+        """Whether the private objective leaves a separate public hand-in."""
+        return self.arrival_station_activity or (self.trail is not None and self.trail.manual_report)
 
     @property
     def trail_scene(self):
@@ -1956,9 +1975,16 @@ def parse_missions(profile):
                 )
             selected_report = mission.choice_prerequisite == parent.mission_id and not mission.choice_alternative
             if (
-                (step_id in missions and not (step_id == mission.mission_id and mission.speak))
+                (
+                    step_id in missions
+                    and not (step_id == mission.mission_id and mission.speak)
+                    and not mission.arrival_station_activity
+                )
                 or step_id in local_ids
-                or parent.auto_accept_next is not None
+                or (
+                    parent.auto_accept_next is not None
+                    and not (mission.arrival_station_activity and parent.auto_accept_next == mission.mission_id)
+                )
                 or (parent.choice is not None and not selected_report)
                 or not parent_in_scene
             ):
@@ -2052,7 +2078,7 @@ def parse_missions(profile):
                 or (target.choice_parents and not target.choice_alternative)
                 or (target.item_operation is not None and target.item_operation.has_entry)
                 or target.transfers_on_accept
-                or target.area_prerequisite is not None
+                or (target.area_prerequisite is not None and not target.arrival_station_activity)
                 or target.accept_in_arrival
                 or target.turn_in_on_public_move
                 or target.turn_in_on_survey
@@ -2410,6 +2436,10 @@ def register_copy_route(quest, scenes, scripted_quests, leave_positions):
     if copy.production is not None and not destination.personal_copy:
         raise ValueError("Mission production requires a personal copy")
     checked_events = copy.events and all(event.interaction is not None for event in copy.events)
+    if (copy.auto_report_events or any(event.request[0] == SINGLE_INTERACT for event in copy.events)) and (
+        not checked_events or not destination.personal_copy
+    ):
+        raise ValueError("Copy gestures and automatic event reports require checked personal stations")
     if any(event.consume_item is not None for event in copy.events) and not destination.personal_copy:
         raise ValueError("A copy item interaction requires a personal instance")
     if destination.personal_copy and (
@@ -2485,7 +2515,7 @@ def parse_copy_events(config, mission_id):
     for event in config:
         if (
             not isinstance(event, dict)
-            or len(keys := event.keys() - {"npcs", "closed_passage", "recipe", "consume_item"}) != 1
+            or len(keys := event.keys() - {"npcs", "closed_passage", "recipe", "consume_item", "gesture"}) != 1
         ):
             raise ValueError("A mission copy event requires one story, cutscene, trigger or interaction")
         (kind,) = keys
@@ -2507,6 +2537,11 @@ def parse_copy_events(config, mission_id):
         interaction = None
         recipe = None
         consume_item = None
+        gesture = event.get("gesture")
+        if "gesture" in event and (
+            kind != "interaction" or not positive_item_integer(gesture) or event.keys() & {"consume_item", "recipe"}
+        ):
+            raise ValueError("A copy gesture requires its own interaction area and positive action ID")
         if "consume_item" in event:
             if kind != "interaction" or "recipe" in event:
                 raise ValueError("A copy item use requires an independent interaction area")
@@ -2527,10 +2562,8 @@ def parse_copy_events(config, mission_id):
             ):
                 raise ValueError("Mission copy interactions must have separate areas")
             interactions.append(interaction)
-            request, start = (
-                (MISSION_STATE_REQUEST, command_type(MISSION_STATE_REQUEST)(f1=mission_id).SerializeToString()),
-                None,
-            )
+            request_id, token = (MISSION_STATE_REQUEST, mission_id) if gesture is None else (SINGLE_INTERACT, gesture)
+            request, start = (request_id, command_type(request_id)(f1=token).SerializeToString()), None
         else:
             values = event[kind] if kind == "trigger" else [event[kind]]
             count = 2 if kind == "trigger" else 1
@@ -2838,10 +2871,20 @@ def parse_mission(profile, previous_mission_id):
     turn_in_on_return = profile.get("turn_in_on_return", False)
     if type(turn_in_on_return) is not bool:
         raise ValueError("Mission turn_in_on_return must be a boolean")
-    choice_trail_arrival = arrival_objective and "trail" in profile and "choice_prerequisite" in profile
+    trail = parse_trail(profile["trail"]) if "trail" in profile else None
+    manual_trail_report = trail is not None and trail.manual_report
+    choice_trail_arrival = arrival_objective and trail is not None and "choice_prerequisite" in profile
+    raw_area = profile.get("area_prerequisite")
+    arrival_station_activity = (
+        arrival_objective
+        and profile.get("area_in_arrival") is True
+        and isinstance(raw_area, dict)
+        and raw_area.get("area_mission_id") == mission_id
+    )
+    manual_arrival_report = manual_trail_report or arrival_station_activity
     turn_in_npc = (
         None
-        if (arrival_objective and not turn_in_on_return and not choice_trail_arrival)
+        if (arrival_objective and not turn_in_on_return and not choice_trail_arrival and not manual_arrival_report)
         or (read_message and not deliver_on_arrival)
         or personal_level_report
         or (public_move and "turn_in_npc" not in profile)
@@ -2937,6 +2980,8 @@ def parse_mission(profile, previous_mission_id):
     area = None
     requires_interaction = False
     gestures = ()
+    interaction_seconds = quiz_answer = None
+    world_chat = False
     copy_scene = None
     guild_commission = None
     guild_circle = None
@@ -2995,8 +3040,10 @@ def parse_mission(profile, previous_mission_id):
             or (npc is not None and npc.scene_class != scene_class)
             or not prerequisites
             and checkpoint is None
+            and not manual_trail_report
             or (
-                "turn_in_npc" in profile and not turn_in_on_return and not (choice_trail_arrival and npc == turn_in_npc)
+                "turn_in_npc" in profile
+                and not (turn_in_on_return or manual_arrival_report or choice_trail_arrival and npc == turn_in_npc)
             )
             or turn_in_on_interaction
             or "client_accept" in profile
@@ -3141,6 +3188,7 @@ def parse_mission(profile, previous_mission_id):
             "return_position",
             "transient_mount",
             "announce_first_event_on_assignment",
+            "auto_report_events",
             "block_while_counter_buff_active",
             "victory_exit_seconds",
             "time_limit_seconds",
@@ -3186,6 +3234,13 @@ def parse_mission(profile, previous_mission_id):
         ):
             raise ValueError("Copy target groups require an exact partition of the defeat roster")
         events = parse_copy_events(values["events"], mission_id) if "events" in values else ()
+        auto_report_events = values.get("auto_report_events", False)
+        if (
+            type(auto_report_events) is not bool
+            or auto_report_events
+            and (not events or defeat_targets or turn_in_npc is None or turn_in_npc.scene_class != scene_class)
+        ):
+            raise ValueError("An automatic copy event report requires a local recipient and events without combat")
         if events and events[0].recipe is not None and defeat_targets:
             raise ValueError("A production copy completes on the recipe instead of a battle")
         encounter = Encounter.model_validate(values["encounter"]) if "encounter" in values else None
@@ -3255,6 +3310,7 @@ def parse_mission(profile, previous_mission_id):
             enter_on_accept=enter_on_accept,
             entry_area=entry_area,
             professions=professions,
+            auto_report_events=auto_report_events,
         )
     elif action.keys() == {"complete_on_accept"} and action["complete_on_accept"] is True:
         complete_on_accept = True
@@ -3425,12 +3481,29 @@ def parse_mission(profile, previous_mission_id):
     elif action.keys() == {"next_world_reset"} and action["next_world_reset"] is True:
         wait_for_world_reset = True
     else:
-        if action.keys() - {"requires_interaction", "allow_npc_talk", "gestures"} != {"position", "radius"}:
+        native_proofs = action.keys() & {"gestures", "interaction_seconds", "quiz_answer", "world_chat"}
+        if action.keys() - native_proofs - {"requires_interaction", "allow_npc_talk"} != {"position", "radius"}:
             raise ValueError("A mission action requires position and radius")
         area = parse_area(action["position"], action["radius"])
         requires_interaction = action.get("requires_interaction", False)
         if type(requires_interaction) is not bool:
             raise ValueError("Mission requires_interaction must be a boolean")
+        if native_proofs and (
+            len(native_proofs) != 1 or not requires_interaction or action.get("allow_npc_talk", False)
+        ):
+            raise ValueError("A local action needs exactly one explicit proof and no speaking shortcut")
+        if "interaction_seconds" in native_proofs:
+            interaction_seconds = action["interaction_seconds"]
+            if type(interaction_seconds) not in (int, float) or not 0 < interaction_seconds <= 180:
+                raise ValueError("A timed interaction requires a positive bounded duration")
+        if "quiz_answer" in native_proofs:
+            quiz_answer = action["quiz_answer"]
+            if type(quiz_answer) is not int or quiz_answer not in (0, 1, 2):
+                raise ValueError("A quiz requires a supported answer index")
+        if "world_chat" in native_proofs:
+            if action["world_chat"] is not True:
+                raise ValueError("A chat objective requires an actual World text message")
+            world_chat = True
         if "gestures" in action:
             values = action["gestures"]
             if (
@@ -3483,7 +3556,14 @@ def parse_mission(profile, previous_mission_id):
         )
     ):
         raise ValueError("A dialogue objective requires a single matching ground contact")
-    trail = parse_trail(profile["trail"]) if "trail" in profile else None
+    if manual_trail_report and (
+        not arrival_objective
+        or npc is None
+        or turn_in_npc is None
+        or turn_in_npc.data_id is None
+        or turn_in_npc.scene_class != scene_class
+    ):
+        raise ValueError("A manual trail result requires a public report at its copy's source")
     if trail is not None and (
         not (turn_in_on_move or public_move or arrival_objective)
         or not arrival_objective
@@ -3733,7 +3813,15 @@ def parse_mission(profile, previous_mission_id):
     area_prerequisite = None
     if "area_prerequisite" in profile:
         area_prerequisite = parse_area_prerequisite(profile["area_prerequisite"])
-        if remote_arrival_report:
+        if arrival_station_activity:
+            local_acceptance = (
+                not (trail or turn_in_on_return or can_abandon)
+                and turn_in_npc is not None
+                and turn_in_npc.scene_class == scene_class
+                and turn_in_npc.data_id is not None
+                and destination_on_arrival == area_prerequisite.scene_class
+            )
+        elif remote_arrival_report:
             rescue = area_prerequisite.areas[0]
             local_acceptance = (
                 accept_in_arrival
@@ -3983,6 +4071,9 @@ def parse_mission(profile, previous_mission_id):
         entry_cost=entry_cost,
         requires_interaction=requires_interaction,
         gestures=gestures,
+        interaction_seconds=interaction_seconds,
+        quiz_answer=quiz_answer,
+        world_chat=world_chat,
         allow_npc_talk=allow_npc_talk or speak,
         speak=speak,
         move_recipient=move_recipient,

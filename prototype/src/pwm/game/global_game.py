@@ -486,6 +486,7 @@ from pwm.game.global_missions import (
     MISSION_SPECIAL_OPERATE,
     MISSION_STATE,
     MISSION_STATE_REQUEST,
+    SINGLE_INTERACT,
     TURNED_IN,
     WAIT_ENTER_COPY_SCENE,
     AreaAttempt,
@@ -739,7 +740,6 @@ ABYSSAL_TICKET_ITEM_FIELD = 1912
 UNLOCK_FUNCTION = 10433
 ENTER_MAZE = 11899
 SCENE_TRIGGER = 11637
-SINGLE_INTERACT = 12498
 SINGLE_INTERACT_RESULT = 10391
 MAZE_SCENE_CLASS = 463
 MAZE_MIN_LEVEL = 20
@@ -5141,9 +5141,12 @@ class GameHandler(BaseRequestHandler):
                 self.server.world_chat_cooldown is not None
                 and (chat := plain_chat_request(values, WORLD_CHAT_CHANNEL)) is not None
             ):
-                return self.prepare_public_chat(
+                prepared = self.prepare_public_chat(
                     chat, WORLD_CHAT_CHANNEL, self.server.world_chat_cooldown, sequence=sequence
                 )
+                if prepared is not None and chat[0].strip():
+                    self.confirm_world_chat_objectives()
+                return prepared
             elif (
                 self.server.voice_input
                 and self.server.world_chat_cooldown is not None
@@ -11667,6 +11670,8 @@ class GameHandler(BaseRequestHandler):
                         or item_hand_in
                         or item_entry
                         or checked_report
+                        or commit
+                        and quest.manual_arrival_report
                     )
                     try:
                         result = self.server.change_mission(
@@ -12325,7 +12330,12 @@ class GameHandler(BaseRequestHandler):
     def complete_arrival_missions(self):
         """Acknowledge accepted journeys and settle those that end on arrival."""
         for quest in self.server.arrival_quests.get(self.scene.class_id, ()):
-            if quest.movement_checkpoint is not None or quest.trail is not None or quest.turn_in_on_move:
+            if (
+                quest.movement_checkpoint is not None
+                or quest.trail is not None
+                or quest.turn_in_on_move
+                or quest.arrival_station_activity
+            ):
                 continue
             try:
                 result = self.server.change_mission(
@@ -12386,7 +12396,7 @@ class GameHandler(BaseRequestHandler):
         if quest is None:
             return
         production = quest.copy_scene.production is not None
-        if production and (
+        if (production or self.scene.personal_copy) and (
             self.role_selection_pending or self.server.active_handler(self.account, self.role_id) is not self
         ):
             return
@@ -12399,7 +12409,7 @@ class GameHandler(BaseRequestHandler):
             return
         if progress is None:
             return
-        phase, role, slots = progress
+        phase, role, slots, rewards = progress
         if slots:
             self.publish_bag_slots(slots)
         copy = quest.copy_scene
@@ -12411,10 +12421,16 @@ class GameHandler(BaseRequestHandler):
             phase=phase,
             message=message,
         )
+        if message == SINGLE_INTERACT:
+            gesture = command_type(SINGLE_INTERACT).FromString(payload).f1
+            self.reply(SINGLE_INTERACT_RESULT, command_type(SINGLE_INTERACT_RESULT)(f1=gesture, f2=self.role_id))
         if role is None:
             self.publish_copy_event(copy, phase + 1, copy.visible_npc_ids(phase))
         else:
             self.publish_completed_mission(quest.mission_id)
+            if rewards is not None:
+                record("game_mission_turned_in", role_id=self.role_id, mission_id=quest.mission_id)
+                self.publish_mission_turn_in(quest, rewards)
             self.enter_scene(
                 role, destination=self.server.scenes[self.scene.exit_to], entry_position=copy.return_position
             )
@@ -12827,9 +12843,19 @@ class GameHandler(BaseRequestHandler):
             self.area_attempt = None
             return diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
         scene = self.scene
-        area = prerequisite.areas[target_index]
         definition = quest.area_definition()
+        completed = False
         with self.server.world.transaction(write=True) as database:
+            receipts = mission_store.area_receipts(database, self.role_id, prerequisite.area_mission_id)
+            if quest.arrival_station_activity:
+                expected = next(
+                    (index for index in range(len(prerequisite.areas)) if receipts.get(index) != definition), None
+                )
+                if expected is None or target_index not in (0, expected):
+                    self.area_attempt = None
+                    return diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
+                target_index = expected
+            area = prerequisite.areas[target_index]
             role = owned_role(database, self.account.id, self.role_id)
             private_area = quest.remote_arrival_report or quest.area_in_arrival
             reached = (
@@ -12857,10 +12883,7 @@ class GameHandler(BaseRequestHandler):
             ):
                 self.area_attempt = None
                 return diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
-            if (
-                mission_store.area_receipts(database, self.role_id, prerequisite.area_mission_id).get(target_index)
-                == definition
-            ):
+            if receipts.get(target_index) == definition:
                 self.area_attempt = None
                 return diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
             if area.seconds:
@@ -12894,8 +12917,15 @@ class GameHandler(BaseRequestHandler):
             recorded = mission_store.record_area_receipt(
                 database, self.role_id, prerequisite.area_mission_id, target_index, definition
             )
+            if recorded and quest.arrival_station_activity and quest.area_met(database, self.role_id):
+                completed = quest.advance(database, self.role_id, ACCEPTED, COMPLETED)
+                if not completed:
+                    database.rollback()
+                    recorded = False
         self.area_attempt = None
         if recorded:
+            if completed:
+                self.publish_completed_mission(quest.mission_id)
             record(
                 "game_mission_area_confirmed",
                 role_id=self.role_id,
@@ -13043,6 +13073,10 @@ class GameHandler(BaseRequestHandler):
         if choice_quests and (selection := choice_interaction(payload)) is not None:
             if (owner := choice_quests.get(selection[0])) is not None:
                 return self.select_mission_choice(owner, selection[1])
+        if (request := area_interaction(payload)) is not None:
+            owner = self.server.missions.get(request[0])
+            if owner is not None and (owner.interaction_seconds is not None or owner.quiz_answer is not None):
+                return self.confirm_local_action(owner, request[1], request[2])
         mission_id = interaction_mission_id(payload)
         copy_quest = self.server.copy_event_quests.get(self.scene.class_id)
         if copy_quest is not None and copy_quest.mission_id == mission_id:
@@ -13070,27 +13104,88 @@ class GameHandler(BaseRequestHandler):
             return
         if quest.read_message:
             return self.confirm_read_message(quest)
-        if not quest.requires_interaction or quest.gestures:
+        if (
+            not quest.requires_interaction
+            or quest.gestures
+            or quest.interaction_seconds is not None
+            or quest.quiz_answer is not None
+            or quest.world_chat
+        ):
             return diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
         self.finish_mission_interaction(quest, MISSION_STATE_REQUEST)
 
+    def local_action_ready(self):
+        """Require the current acknowledged character to be available for a grounded action."""
+        return (
+            self.scene_acknowledged
+            and not self.role_selection_pending
+            and self.role_id is not None
+            and self.practice_aircraft is None
+            and self.airbus_ride is None
+            and self.copy_mount is None
+            and self.jump_attempt is None
+            and self.server.active_handler(self.account, self.role_id) is self
+        )
+
+    def confirm_local_action(self, quest, target_index, state):
+        """Check an uninterrupted local action or the exact selected quiz answer."""
+        if (
+            not self.local_action_ready()
+            or quest.scene_class != self.scene.class_id
+            or not self.scene.reaches_objective(self.position, quest.action, inclusive=False)
+        ):
+            self.area_attempt = None
+            return
+        if quest.quiz_answer is not None:
+            if state == COMPLETED and target_index == quest.quiz_answer:
+                self.finish_mission_interaction(quest, MISSION_STATE_REQUEST)
+            return
+        if target_index != 0:
+            self.area_attempt = None
+            return
+        now = self.server.world.clock()
+        attempt = AreaAttempt(self.role_id, quest.mission_id, 0, self.scene.instance, self.position, "timed", now)
+        previous = self.area_attempt
+        matches = previous is not None and replace(attempt, started_at=previous.started_at) == previous
+        if state == ACCEPTED:
+            if not matches:
+                with self.server.world.transaction() as database:
+                    role = owned_role(database, self.account.id, self.role_id)
+                    if (
+                        role is not None
+                        and self.server.public_walk_contact(
+                            database, role, quest, self.scene, quest.action, inclusive=False
+                        )
+                        and mission_stage(database, self.role_id, quest.mission_id) == ACCEPTED
+                    ):
+                        self.area_attempt = attempt
+            return
+        if not matches:
+            self.area_attempt = None
+            return
+        if now - previous.started_at >= quest.interaction_seconds:
+            self.area_attempt = None
+            self.finish_mission_interaction(quest, MISSION_STATE_REQUEST)
+
+    def confirm_world_chat_objectives(self):
+        """Credit accepted World text for matching active local quest objectives."""
+        quests = self.server.world_chat_quests.get(self.scene.class_id, ())
+        if quests and self.local_action_ready():
+            for quest in quests:
+                self.finish_mission_interaction(quest, SEND_WORLD_CHAT)
+
     def complete_mission_gesture(self, decoded, payload):
         """Apply a native solo gesture for the current grounded character."""
-        if (
-            not self.scene_acknowledged
-            or self.role_selection_pending
-            or self.role_id is None
-            or self.practice_aircraft is not None
-            or self.airbus_ride is not None
-            or self.copy_mount is not None
-            or self.jump_attempt is not None
-            or self.server.active_handler(self.account, self.role_id) is not self
-        ):
+        if not self.local_action_ready():
             return
         gesture = catalog.first_argument(decoded)
         if gesture is None or not (
             exact_arguments(decoded, payload, gesture) or exact_arguments(decoded, payload, gesture, False)
         ):
+            return
+        if self.scene.class_id in self.server.copy_event_quests:
+            payload = command_type(SINGLE_INTERACT)(f1=gesture).SerializeToString()
+            self.advance_copy_event(SINGLE_INTERACT, payload)
             return
         quest = self.server.gesture_quests.get((self.scene.class_id, gesture))
         if quest is not None and self.finish_mission_interaction(quest, SINGLE_INTERACT):
@@ -16379,7 +16474,10 @@ class GlobalGameServer(ThreadingTCPServer):
             and quest.item_operation.use_recipe.trigger_item is not None
         }
         self.gesture_quests = {}
+        self.world_chat_quests = {}
         for mission in self.missions.values():
+            if mission.world_chat:
+                self.world_chat_quests.setdefault(mission.scene_class, []).append(mission)
             for gesture in mission.gestures:
                 key = mission.scene_class, gesture
                 if key in self.gesture_quests:
@@ -20772,7 +20870,11 @@ class GlobalGameServer(ThreadingTCPServer):
             and role["scene_instance"] == role["id"]
             and any(
                 mission_stage(database, role["id"], quest.mission_id)
-                in ((ACCEPTED, COMPLETED, TURNED_IN) if quest.arrival_report else (ACCEPTED, TURNED_IN))
+                in (
+                    (ACCEPTED, COMPLETED, TURNED_IN)
+                    if quest.arrival_report or quest.manual_arrival_report
+                    else (ACCEPTED, TURNED_IN)
+                )
                 and mission_store.mission_arrival(database, role["id"], quest.mission_id) == scene.class_id
                 for quest in (
                     *self.arrival_quests.get(scene.class_id, ()),
@@ -23001,7 +23103,14 @@ class GlobalGameServer(ThreadingTCPServer):
                     return None
             elif commit and quest.turn_in_on_defeat:
                 return None
-            if quest.trail is not None and commit:
+            if quest.manual_arrival_report and commit:
+                if (
+                    from_move
+                    or mission_stage(database, role_id, quest.mission_id) != COMPLETED
+                    or not self.saved_mission_contact_reached(database, role, contact_scene, quest.turn_in_npc)
+                ):
+                    return None
+            elif quest.trail is not None and commit:
                 if (
                     not from_move
                     or contact_scene is None
@@ -23084,6 +23193,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 and quest.movement_checkpoint is None
                 and quest.trail is None
                 and not (quest.turn_in_on_move and from_move)
+                and not quest.arrival_station_activity
                 and return_handler is None
             ):
                 return None
@@ -23903,7 +24013,7 @@ class GlobalGameServer(ThreadingTCPServer):
 
         Returns:
             The acknowledged event index, role on final return, and changed
-            backpack slots, or None when the saved state cannot advance.
+            backpack slots and any automatic rewards, or None when the saved state cannot advance.
 
         Raises:
             storage_errors.Error: The event or return position could not be committed.
@@ -23955,9 +24065,16 @@ class GlobalGameServer(ThreadingTCPServer):
                     self.scenes[quest.copy_source_scene_class],
                     position=copy.return_position,
                 )
-                return phase, returned, slots
+                rewards = None
+                if copy.auto_report_events:
+                    rewards = self.change_mission(account_id, role_id, quest, commit=True, database=database)
+                    if rewards is None:
+                        database.rollback()
+                        return None
+                    returned = rewards[0]
+                return phase, returned, slots, rewards
             mission_store.save_event(database, role_id, quest.mission_id, phase + 1)
-            return phase, None, slots
+            return phase, None, slots, None
 
     def advance_level(self, account_id, role_id):
         """Advance an eligible character using the configured progression table.
@@ -25512,7 +25629,8 @@ class GlobalGameServer(ThreadingTCPServer):
                     trails, trail_progress, finished = self.advance_trails(
                         database, role, scene, move_from, position, trail_attempts
                     )
-                    walking_quests += finished
+                    walking_quests += tuple(quest for quest in finished if not quest.trail.manual_report)
+                    quests += tuple(quest for quest in finished if quest.trail.manual_report)
             updated = role_store.update_role_position(database, account_id, role_id, position, scene, ground_profile)
             if updated != 1:
                 raise storage_errors.IntegrityError("Could not save role position")

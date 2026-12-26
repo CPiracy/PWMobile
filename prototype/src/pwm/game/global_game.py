@@ -17163,6 +17163,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 continue
             current = quest.copy_scene
             next_copy = self.missions[quest.auto_accept_next].copy_scene
+            if next_copy.entry_area is not None and not next_copy.enter_on_accept:
+                continue
             same_trial = (
                 current is not None
                 and current.encounter is not None

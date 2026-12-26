@@ -2,6 +2,7 @@
 
 from attach_quest_dialogues import toml_values
 from attach_quest_veteran_reports import LevelSeries, build_series
+
 from pwm.config.quests import Quest
 
 

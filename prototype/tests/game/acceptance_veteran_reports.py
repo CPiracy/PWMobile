@@ -13,6 +13,7 @@ import pytest
 from acceptance_late_progression import ACCOUNTS, ROLE_ID, Clock, selected
 from acceptance_navigation import cache_route_searches
 from acceptance_profile import load_profile, serve_profile
+
 from pwm.db import missions
 from pwm.game.global_inventory import load_bag
 

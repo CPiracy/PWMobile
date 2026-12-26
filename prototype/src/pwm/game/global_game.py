@@ -6996,7 +6996,13 @@ class GameHandler(BaseRequestHandler):
                 self.sync_deliveries(grant.letters, grant.now)
 
     def dig_treasure(self, payload, sequence, *, decoded=None):
-        """Spend an owned map at the role's grounded position and publish the successful dig."""
+        """Spend an owned map at the role's grounded position and publish the successful dig.
+
+        Args:
+            payload: Encoded native dig request.
+            sequence: Client frame sequence used to reject duplicate operations.
+            decoded: Optional request model already checked by the dispatcher.
+        """
         if (
             sequence is None
             or self.treasure_sequence is not None
@@ -7007,7 +7013,6 @@ class GameHandler(BaseRequestHandler):
         order = global_treasure.dig_order(payload, decoded=decoded)
         if order is None or self.practice_aircraft is not None or self.airbus_ride is not None:
             return
-        guid, requested = order
         scene = self.scene
         try:
             with self.server.world.transaction(write=True) as database:
@@ -7026,24 +7031,30 @@ class GameHandler(BaseRequestHandler):
                     self.server.bag,
                     self.server.treasure_maps,
                     self.server.treasure_missions,
-                    self.server.wallet_defaults[SILVER_COIN],
+                    self.server.treasure_hunts,
                     role,
                     scene,
-                    guid,
-                    requested,
-                    self.position,
+                    order,
+                    starting_silver=self.server.wallet_defaults[SILVER_COIN],
+                    now=self.server.world.clock(),
                 )
                 if result is None:
                     return
+                slots, balance, updates, hunt, action_code = result
+                if hunt is not None:
+                    self.server.reset_open_defeat_targets(database, self.role_id, hunt)
         except storage_errors.Error:
             record("game_treasure_write_rejected", role_id=self.role_id)
             return
-        slots, balance, updates = result
-        self.reply(global_treasure.DIG_RESULT, command_type(global_treasure.DIG_RESULT)(f1=1))
+        result_fields = {"f1": 1} if action_code is None else {"f1": 1, "f2": action_code}
+        self.reply(global_treasure.DIG_RESULT, command_type(global_treasure.DIG_RESULT)(**result_fields))
         self.publish_bag_slots(slots)
         self.publish_wallet({SILVER_COIN: balance})
         self.publish_item_mission_progress(updates)
-        record("game_treasure_dug", role_id=self.role_id, scene=scene.class_id, map_guid=guid)
+        if hunt is not None:
+            self.publish_mission_acceptance(hunt, include_state=True)
+            record("game_mission_accepted", role_id=self.role_id, mission_id=hunt.mission_id)
+        record("game_treasure_dug", role_id=self.role_id, scene=scene.class_id, map_guid=order[0])
 
     def trade_at_store(self, message, payload, sequence, *, decoded=None):
         """Apply one ordered NPC shop transaction and publish its result.
@@ -16182,6 +16193,9 @@ class GlobalGameServer(ThreadingTCPServer):
             raise ValueError("A public cultivation trial requires its own empowered combat target")
         local_mentor.validate(self.mentor, self.missions, self.scenes)
         self.treasure_maps = global_treasure.validate_maps(world.settings.game.treasure_maps, self.scenes, self.bag)
+        self.treasure_hunts = global_treasure.validate_hunts(
+            self.treasure_maps, self.missions, self.scenes, self.mentor
+        )
         self.treasure_missions = {
             key: mission
             for key, mission in sorted(self.missions.items())
@@ -21345,6 +21359,8 @@ class GlobalGameServer(ThreadingTCPServer):
         Raises:
             storage_errors.Error: A database operation in the transaction failed.
         """
+        if not commit and quest.mission_id in self.treasure_hunts:
+            return None
         if return_handler is not None:
             if (
                 not commit

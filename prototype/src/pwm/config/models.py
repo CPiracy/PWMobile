@@ -18,7 +18,7 @@ from pydantic import (
 )
 
 from pwm.config.base import Model, Name
-from pwm.config.profile_fields import Balance, Distance, Id, Point
+from pwm.config.profile_fields import Balance, Distance, Id, IdKey, Point
 from pwm.config.scenario import Scenario
 from pwm.config.trade import stall_percent
 
@@ -156,6 +156,7 @@ class TreasureMap(Model):
     radius: Distance
     min_level: Id
     silver: Balance
+    hunts: dict[IdKey, Id] = Field(default_factory=dict)
 
 
 class Game(Model):

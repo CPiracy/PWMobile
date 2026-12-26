@@ -260,6 +260,32 @@ def _record_legacy_daily_payout(database, role_id, mission_id, day):
     change_one(database, row, "Could not date the previously settled daily quest")
 
 
+def daily_pool_available(database, role_id, mission_ids, day):
+    """Allow a new attempt only after the pool's previous payout day.
+
+    Args:
+        database: Transaction holding ordinary progress and daily payout history.
+        role_id: Owner of the attempts.
+        mission_ids: Independent variants sharing one admission and payout limit.
+        day: Current world-day key.
+
+    Returns:
+        Whether no variant remains active and no payout falls on or after today.
+    """
+    if any(stage != TURNED_IN for stage in access_stages(database, role_id, mission_ids).values()):
+        return False
+    pending = (
+        select(DailyAttempt.mission_id)
+        .where(
+            DailyAttempt.character_id == role_id,
+            DailyAttempt.mission_id.in_(mission_ids),
+            DailyAttempt.paid_day >= day,
+        )
+        .limit(1)
+    )
+    return execute(database, pending).fetchone() is None
+
+
 def start_daily_attempt(database, role_id, mission_id, day):
     """Reserve a fresh daily attempt and replace only previously paid progress.
 

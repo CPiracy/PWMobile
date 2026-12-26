@@ -94,7 +94,7 @@ def budget_choices(eligible):
     return selected, branches, equivalents
 
 
-def settle_budget(eligible, chosen, branches, costs, profession, ceiling):
+def settle_budget(eligible, chosen, branches, costs, profession, ceiling, *, prefix=None):
     """Apply positive quest conditions until another reachable choice is needed.
 
     Until a group with ordinary routes has a decision, defer both the menu and
@@ -108,12 +108,15 @@ def settle_budget(eligible, chosen, branches, costs, profession, ceiling):
         costs: Cumulative XP thresholds by level.
         profession: Fixed profession of the modeled character.
         ceiling: Highest level allowed in this comparison.
+        prefix: Settled parent history before resolving the next menu. Each
+            child starts with a separate copy of the earned receipts.
 
     Returns:
         The saturated budget and the first choice that could advance this state.
     """
     optional_choices = {key for key, options in branches.items() if None in options}
-    experience, stages = 0, {}
+    experience = prefix["experience"] if prefix else 0
+    stages = dict.fromkeys(prefix["missions"], TURNED_IN) if prefix else {}
     while True:
         level = min(ceiling, level_for_budget(experience, costs)["level"])
         role = {"profession": profession, "level": level}
@@ -181,18 +184,18 @@ def live_progression_bound(missions, costs, profession, ceiling, *, include_cand
         if minimum <= ceiling and (jobs is None or profession in jobs):
             eligible[key] = mission, minimum
     selected, branches, equivalents = budget_choices(eligible)
-    pending = [selected]
+    pending = [(selected, None)]
     best = None
     candidates = set()
     for _ in range(MAX_QUEST_BRANCH_STATES):
         if not pending:
             break
-        chosen = pending.pop()
-        result, owner = settle_budget(eligible, chosen, branches, costs, profession, ceiling)
+        chosen, prefix = pending.pop()
+        result, owner = settle_budget(eligible, chosen, branches, costs, profession, ceiling, prefix=prefix)
         if include_candidates:
             candidates.update(result["missions"])
         if owner is not None:
-            pending.extend(chosen | {owner: child} for child in reversed(branches[owner]))
+            pending.extend((chosen | {owner: child}, result) for child in reversed(branches[owner]))
         elif best is None or result["experience"] > best["experience"]:
             best = result
     best = best or result

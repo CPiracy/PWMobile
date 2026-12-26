@@ -64,6 +64,30 @@ def test_positive_history_allows_alternatives_and_never_uses_its_own_award():
     assert bound == {"missions": [1, 3, 4], "experience": 18, "level": 2}
 
 
+def test_sibling_paths_share_only_the_settled_prefix(monkeypatch):
+    """Evaluate the common root once and never borrow XP from the other branch."""
+    root = MissionAccess()
+    checked = []
+    reasons = MissionAccess.reasons
+
+    def counted(self, role, stages):
+        if self is root:
+            checked.append(role["level"])
+        return reasons(self, role, stages)
+
+    monkeypatch.setattr(MissionAccess, "reasons", counted)
+    missions = {
+        1: MissionProfile(1, 1, None, None, None, 4, None, access=root, choice=(2, 3)),
+        2: MissionProfile(1, 2, None, None, None, 5, 1, choice_prerequisite=1),
+        3: MissionProfile(1, 3, None, None, None, 6, 1, choice_prerequisite=1),
+        4: MissionProfile(1, 4, None, None, None, 20, 2, access=MissionAccess(min_level=2)),
+        5: MissionProfile(1, 5, None, None, None, 12, 3, access=MissionAccess(min_level=2)),
+    }
+    bound = live_progression_bound(missions, {1: 0, 2: 10}, 0, 2, include_candidates=True)
+    assert bound == {"experience": 22, "level": 2, "missions": [1, 3, 5], "candidate_missions": [1, 2, 3, 5]}
+    assert checked == [1]
+
+
 def test_large_terminal_choice_group_keeps_alternatives_without_pooling_payouts():
     """Use one payout per branch across a batch larger than the old enumeration cap."""
     missions = {}

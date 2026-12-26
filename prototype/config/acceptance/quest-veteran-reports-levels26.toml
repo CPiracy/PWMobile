@@ -1,0 +1,63 @@
+parent = 2351
+scene_class = 11
+radius = 0.8
+contact = { server_id = 2005657, data_id = 5657, position = [120.64, 299.48, 72.14] }
+
+[[steps]]
+mission_id = 1947
+level = 80
+
+[[steps]]
+mission_id = 1948
+level = 85
+
+[[steps]]
+mission_id = 1949
+level = 90
+
+[[steps]]
+mission_id = 1950
+level = 95
+
+[[steps]]
+mission_id = 1951
+level = 100
+
+[[steps]]
+mission_id = 242
+level = 106
+
+[[steps]]
+mission_id = 1872
+level = 107
+automatic = true
+
+[[steps]]
+mission_id = 1873
+level = 109
+automatic = true
+
+[[steps]]
+mission_id = 1874
+level = 112
+automatic = true
+
+[[steps]]
+mission_id = 1875
+level = 115
+automatic = true
+
+[[steps]]
+mission_id = 1876
+level = 118
+automatic = true
+
+[[steps]]
+mission_id = 1877
+level = 119
+automatic = true
+
+[[steps]]
+mission_id = 1878
+level = 120
+automatic = true

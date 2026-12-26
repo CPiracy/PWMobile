@@ -554,6 +554,7 @@ class Quest(Model):
     turn_in_on_defeat: bool | None = None
     turn_in_on_return: bool | None = None
     arrival_report: bool | None = None
+    personal_level_report: bool | None = None
     public_transfer: bool | None = None
     enter_scene_on_turn_in: Id | None = None
 

@@ -1,0 +1,26 @@
+[[menus]]
+id = 2132
+after = 2131
+minimum_level = 69
+left = 2133
+right = 2200
+left_deltas = [0, 0, 0, 0, 0, 0]
+right_deltas = [0, 0, 0, 0, 0, 0]
+notice_ids = [40016, 40016]
+experience = 16327
+silver = 108
+skill_soul = 1630
+followups = [{ id = 2134, after = 2133 }]
+
+[[menus]]
+id = 2807
+contact_from = 377
+minimum_level = 72
+left = 2808
+right = 2809
+left_deltas = [0, 0, 0, 0, 0, 0]
+right_deltas = [0, 0, 0, 0, 0, 0]
+experience = 0
+silver = 0
+skill_soul = 0
+followups = [{ id = 2810, after = 2808 }]

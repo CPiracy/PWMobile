@@ -18,6 +18,7 @@ from pwm.config.profile_fields import (
     IndexKey,
     ItemAmount,
     NullMarker,
+    Pair,
     Point,
 )
 
@@ -281,13 +282,14 @@ ChoiceDeltas = Annotated[list[Annotated[int, Field(ge=-(2**31), le=2**31 - 1)]],
 
 
 class ChoiceBranches(Model):
-    """Name the successor and optional authored attribute deltas of each answer."""
+    """Name the successors, attribute deltas and local notice IDs of the answers."""
 
     left_mission_id: MissionId
     right_mission_id: MissionId
     shared_successor: bool = False
     left_deltas: ChoiceDeltas | None = None
     right_deltas: ChoiceDeltas | None = None
+    notice_ids: Pair | None = None
 
     @model_validator(mode="after")
     def validate_successors(self):

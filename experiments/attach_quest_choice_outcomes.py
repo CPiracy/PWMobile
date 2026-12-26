@@ -39,18 +39,27 @@ def validate_sources(root, pack):
     graph = read_mission_links(root)
     keys = {menu["id"] for menu in pack["menus"]}
     effects = localized_rows(root, "MisChoose", keys, (*ATTRIBUTES, *NOTICES), integers=True)
+    entries = {entry["id"] for entry in pack.get("client_entries", [])}
+    independent = {menu["id"] for menu in pack["menus"] if "after" not in menu}
+    roots = entries | independent
+    incoming = predecessor_links(graph, roots) if roots else {}
     for menu in pack["menus"]:
-        key, parent = menu["id"], menu["after"]
+        key, parent = menu["id"], menu.get("after")
         client, links, actions = graph[key]
         via = menu.get("via", [])
+        additional = menu.get("other_parents", [])
         if (
             client
             or actions[1] != 20
             or (links.get("NextMisID0"), links.get("NextMisID1")) != (menu["left"], menu["right"])
+            or (parent is None and (incoming.get(key) or via or additional or "contact_from" not in menu))
             or any(not graph[step][0] for step in via)
-            or any(end not in graph[start][1].values() for start, end in pairwise([parent, *via, key]))
-            or any(key not in graph[prior][1].values() for prior in menu.get("other_parents", []))
-            or any(int(effects[key][field]) > 0 for field in NOTICES)
+            or (
+                parent is not None
+                and any(end not in graph[start][1].values() for start, end in pairwise([parent, *via, key]))
+            )
+            or any(key not in graph[prior][1].values() for prior in additional)
+            or [max(int(effects[key][field]), 0) for field in NOTICES] != menu.get("notice_ids", [0, 0])
             or [int(effects[key][field]) for field in ATTRIBUTES] != menu["left_deltas"] + menu["right_deltas"]
         ):
             raise ValueError(f"Menu {key} does not match the catalog branches, bridge or outcome")
@@ -66,8 +75,6 @@ def validate_sources(root, pack):
                 or route["id"] not in graph[route["after"]][1].values()
             ):
                 raise ValueError(f"Menu {key} cannot add an unrelated successor route {route}")
-    entries = {entry["id"] for entry in pack.get("client_entries", [])}
-    incoming = predecessor_links(graph, entries) if entries else {}
     for key in entries:
         client, _, (_, objective) = graph[key]
         if not client or objective != 3 or incoming.get(key):
@@ -183,7 +190,7 @@ def author_choices(rows, pack):
             bridges.append(bridge)
             by_id[entry["id"]] = tomlkit.item(bridge)
     for entry in pack["menus"]:
-        key, parent = entry["id"], entry["after"]
+        key, parent = entry["id"], entry.get("after")
         anchor = by_id[entry.get("contact_from", parent)]
         contact = (anchor.get("turn_in_npc") or anchor["npc"]).unwrap()
         scene_class = int(anchor["scene_class"])
@@ -206,10 +213,12 @@ def author_choices(rows, pack):
             "silver": entry["silver"],
             "skill_soul": entry["skill_soul"],
         }
+        if notices := entry.get("notice_ids"):
+            menu["action"]["choose_branch"]["notice_ids"] = notices
         if others := entry.get("other_parents"):
             menu["prerequisite_any_of"] = [parent, *others]
         else:
-            menu["prerequisite_id"] = parent
+            menu["prerequisite_id"] = parent if parent is not None else {"json_null": True}
         for heir in (entry["left"], entry["right"]):
             if heir in area_reports:
                 report = area_reports[heir]
@@ -247,7 +256,7 @@ def author_choices(rows, pack):
             prior = report.get("prerequisite_id")
             if (
                 report["action"] != {"speak": True}
-                or prior not in (entry["left"], entry["right"])
+                or not isinstance(prior, int)
                 or "prerequisite_any_of" in report
             ):
                 raise ValueError(f"Menu {key} cannot extend the prior admission for {route['id']}")

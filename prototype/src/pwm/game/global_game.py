@@ -11904,6 +11904,8 @@ class GameHandler(BaseRequestHandler):
             selected_option=index,
         )
         self.publish_mission_turn_in(quest, result)
+        if notice_id := quest.choice_notices[index]:
+            self.reply(CENTRE_NOTICE, command_type(CENTRE_NOTICE)(f1=f"#{{{notice_id}}}"))
 
     def confirm_mission_area(self, quest, target_index, state):
         """Start or finish one area action by the current role in its approved map.

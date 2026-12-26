@@ -670,6 +670,7 @@ class MissionProfile:
     choice_prerequisite: int | None = None
     choice_alternative: bool = False
     choice_deltas: tuple[tuple[int, ...], tuple[int, ...]] = ((), ())
+    choice_notices: tuple[int, int] = (0, 0)
     refine_gear: MissionRefineGear | None = None
     refinement_prerequisite: MissionRefinementPrerequisite | None = None
     profession_items: dict[str, int] = field(default_factory=dict, hash=False)
@@ -2368,6 +2369,7 @@ def parse_mission(profile, previous_mission_id):
     choice = None
     choice_deltas = ((), ())
     pickup = None
+    choice_notices = (0, 0)
     if arrival_objective:
         destination_on_arrival = action["arrival_scene"]
         if "entry_area" in action:
@@ -2559,6 +2561,9 @@ def parse_mission(profile, previous_mission_id):
             raise ValueError("A local branch choice requires configured successors and one manual NPC contact")
         choice = branches.successors
         choice_deltas = tuple(branches.left_deltas or ()), tuple(branches.right_deltas or ())
+        if branches.notice_ids is not None:
+            left_notice, right_notice = branches.notice_ids
+            choice_notices = left_notice, right_notice
     elif action.keys() == {"capture"}:
         if (
             not prerequisites
@@ -3087,6 +3092,7 @@ def parse_mission(profile, previous_mission_id):
         choice_prerequisite=choice_prerequisite,
         choice_alternative=choice_alternative,
         choice_deltas=choice_deltas,
+        choice_notices=choice_notices,
         silver=silver,
         skill_soul=skill_soul,
         loot=loot,

@@ -10,8 +10,10 @@ import test_global_game as fixture
 from loopback_client import position
 from protocol.fixture_fields import integer
 from test_mission_pickups import CITY, RECIPIENT, SPAWN, flat_scene
+from test_read_message_quest import packets_through_heartbeat
 
 from pwm.db import missions as mission_store
+from pwm.game.global_game import CENTRE_NOTICE
 from pwm.game.global_missions import ACCEPTED, COMPLETED, TURNED_IN, parse_missions
 from pwm.game.global_shop import SILVER_COIN, wallet_balance
 
@@ -102,6 +104,31 @@ class MissionChoiceTest(unittest.TestCase):
         """Save movement before asking for the next operation."""
         client.send(13032, position(point))
         self.barrier(client)
+
+    def test_choice_notice_is_sent_only_for_the_successful_answer(self):
+        """Publish the selected localized notice once after committing a response."""
+        quests = profiles()
+        quests[1]["action"]["choose_branch"]["notice_ids"] = [40016, 40025]
+        with (
+            self.serve(flat_scene(), quest=quests, starting_stats=fixture.LAB_STARTING_STATS) as (web, game),
+            self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client,
+        ):
+            self.take(client, 10003)
+            role = self.create(client, "NoticeChoice")
+            self.assignment(client, role, CITY)
+            client.send(11257, integer(1, PRIOR))
+            self.reply(client, 10482)
+            client.send(12895, integer(1, PRIOR))
+            self.assertEqual(self.reply(client, 12550), {1: PRIOR, 2: 1})
+            self.move(client, RECIPIENT)
+            client.send(11257, integer(1, CHOICE))
+            self.assert_mission_entry(self.reply(client, 10482)[1], CHOICE, ACCEPTED)
+            self.choose(client, 1)
+            self.assertEqual(self.reply(client, 12550), {1: CHOICE, 2: 1})
+            self.assertEqual(self.reply(client, CENTRE_NOTICE), {1: b"#{40025}"})
+            self.choose(client, 0)
+            self.assertFalse(any(opcode == CENTRE_NOTICE for opcode, _ in packets_through_heartbeat(client)))
+            self.assertEqual(self.state(game, role), ([TURNED_IN, None, ACCEPTED], RIGHT, 11))
 
     def test_choice_adds_a_contact_without_replacing_the_ordinary_mission_route(self):
         """Keep the old path playable and deliver a chosen successor at the menu contact."""

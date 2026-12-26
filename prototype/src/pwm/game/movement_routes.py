@@ -114,8 +114,8 @@ def movement_routes(missions, scenes, *, scene_players):
         raise ValueError("A movement checkpoint lacks its admitted private route")
     for scene in scenes.values():
         if (
-            scene.arrival_only
-            and (scene.practice_jump or scene.practice_flight is not None)
+            getattr(scene, "arrival_only", False)
+            and (getattr(scene, "practice_jump", False) or getattr(scene, "practice_flight", None) is not None)
             and scene.class_id not in routes
         ):
             raise ValueError("Private jump or flight requires an admitted movement route")

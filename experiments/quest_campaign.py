@@ -202,7 +202,41 @@ def field_action(step, goal, scene, giver, start, radius, landmarks):
     return points[0]
 
 
-def public_step(step, goal, reward, scenes, prior, radius, landmarks):
+def letter_arrival(key, city, scenes, previous, reports):
+    """Validate a direct public route after a letter without a reporting NPC.
+
+    Args:
+        key: Server receipt required by the next step.
+        city: Destination of the public route.
+        scenes: Mounted map profiles.
+        previous: Installed missions keyed by identifier.
+        reports: Known places where the player could have finished a mission.
+
+    Returns:
+        The grounded starting point for the walk to the new contact.
+
+    Raises:
+        ValueError: The letter has no known departure or public crossing.
+        AssertionError: No grounded route leads to the transfer.
+    """
+    letter = previous.get(key)
+    if not letter or not letter.read_message or len(letter.prerequisites) != 1:
+        raise ValueError(f"Mission {key} has no letter departure")
+    (parent,) = letter.prerequisites
+    origin = reports.get(parent)
+    if not origin or origin[0] != letter.scene_class or previous[parent].auto_accept_next != key:
+        raise ValueError(f"Letter {key} requires a verified handover")
+    if origin[0] == city:
+        return origin[1]
+    source = scenes[origin[0]]
+    for route in source.feitian_routes:
+        if route.destination_scene == city:
+            route_to(source, origin[1], route.entrance, dry_only=True)
+            return route.destination
+    raise ValueError(f"Missing public route after letter {key} to {city}")
+
+
+def public_step(step, goal, reward, scenes, prior, radius, landmarks, previous):
     """Check the approach, interaction and return at mounted contacts.
 
     Args:
@@ -211,6 +245,7 @@ def public_step(step, goal, reward, scenes, prior, radius, landmarks):
         reward: Fixed experience and silver for this report.
         scenes: Mounted scenes by class.
         prior: Locations of the previous reports.
+        previous: Installed missions that can identify an automatic letter.
         radius: Public interaction radius.
         landmarks: Named local positions from the campaign.
 
@@ -230,7 +265,9 @@ def public_step(step, goal, reward, scenes, prior, radius, landmarks):
     start = contact_point(scene, scene.spawn, giver, radius)
     for key in step.after:
         last = prior[key]
-        if last is None or last[0] != scene.class_id:
+        if last is None:
+            last = (step.city, letter_arrival(key, step.city, scenes, previous, prior))
+        if last[0] != scene.class_id:
             raise ValueError(f"Mission {step.id} needs a local start after {key}")
         contact_point(scene, last[1], giver, radius)
     admission = {"prerequisite_id": step.after[0]} if len(step.after) == 1 else {"prerequisite_any_of": step.after}
@@ -294,7 +331,7 @@ def compile_campaign(policy, plan, graph, totals, scenes, previous, targets, rad
             goal = goals[step.id]
             reward = plan.payouts[goal.pay].model_dump(exclude_none=True)
             if not isinstance(step, Battle):
-                row = public_step(step, goal, reward, scenes, reports, radius, pack.landmarks)
+                row = public_step(step, goal, reward, scenes, reports, radius, pack.landmarks, previous)
                 reports[step.id] = (step.city, tuple(row["turn_in_npc"]["position"]))
                 public.append(row)
                 continue

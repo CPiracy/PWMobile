@@ -1,0 +1,32 @@
+# Follow the letter to Tellus. The links, client interlude and kill totals are
+# checked against the mounted catalog. The level is from the local limit table.
+mission_count = 7
+actor_base = 74100000
+slots_per_trial = 12
+visitors = true
+arenas = [{ room = 613, contact = 2022509 }]
+
+# Follow the guide to the city approach, then report the skirmish to Carin.
+# Two observation points split the six-second view of the battlefield.
+assignments = [
+    { id = 4737, min_level = 460, city = 592, contact = 2022918, stops = ["approach"] },
+    { id = 4702, min_level = 460, city = 592, contact = 2022509, stops = ["skirmish"] },
+    { id = 4703, min_level = 460, city = 592, contact = 2022509, stops = ["skirmish", "front"] },
+    # Use the hostile variant of the raider leader for the single duel.
+    { id = 4704, min_level = 460, room = 613, opponents = [9855], hp = 42 },
+    # The scroll handover is client-only. Use an existing local vision
+    # chamber, return to its exit, then retrace the vision before the siege.
+    { id = 4706, via = [4705], min_level = 460, city = 592, contact = 2022501, destination = 656 },
+    { id = 4707, min_level = 460, city = 592, contact = 2022501, stops = ["memory", "altar"] },
+    # The kill record names 9862. The ten actors share its model, never their progress.
+    { id = 4708, min_level = 460, room = 613, opponents = [9862], hp = 15 },
+]
+
+[landmarks]
+# Numeric navigation points in the mounted quest table, checked on dry ground.
+approach = { city = 592, position = [314.0, 308.4, 87.23] }
+skirmish = { city = 592, position = [246.82, 301.0, 289.9] }
+front = { city = 592, position = [234.09, 301.09, 297.42] }
+# Local public landmarks chosen around the exit of the vision chamber.
+memory = { city = 592, position = [98.1, 299.34, 98.55] }
+altar = { city = 592, position = [92.44, 299.41, 105.89] }

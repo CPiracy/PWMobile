@@ -2,6 +2,7 @@
 
 import tomllib
 from pathlib import Path
+from types import SimpleNamespace
 
 import attach_quest_defeats as author
 import pytest
@@ -15,6 +16,34 @@ from pwm.game.global_missions import parse_missions
 author_world = encounters.author_world
 
 CONFIG = Path(__file__).resolve().parents[2] / "config/acceptance"
+
+
+@pytest.mark.parametrize(
+    "route,automatic,can_walk,expected",
+    [(592, True, True, True), (38, True, True, False), (592, False, True, False), (592, True, False, False)],
+)
+def test_letter_travel_requires_a_connected_source_and_transfer(monkeypatch, route, automatic, can_walk, expected):
+    """Keep the original handover location when reading a letter without a recipient."""
+    entrance, arrival = object(), (95, 298, 104)
+    link = SimpleNamespace(entrance=entrance, destination=arrival, destination_scene=route)
+    scene = SimpleNamespace(feitian_routes=(link,))
+    handover = (108, 299, 43)
+    parent = SimpleNamespace(auto_accept_next=4701 if automatic else None)
+    letter = SimpleNamespace(read_message=True, prerequisites=(4629,), scene_class=11)
+
+    def walk(source, start, target, **kwargs):
+        assert source is scene and start == handover and target is entrance and kwargs["dry_only"]
+        if not can_walk:
+            raise AssertionError("blocked approach")
+        return [arrival]
+
+    monkeypatch.setattr(campaign, "route_to", walk)
+    inputs = (4701, 592, {11: scene}, {4629: parent, 4701: letter}, {4629: (11, handover), 4701: None})
+    if expected:
+        assert campaign.letter_arrival(*inputs) == arrival
+    else:
+        with pytest.raises((ValueError, AssertionError)):
+            campaign.letter_arrival(*inputs)
 
 
 @pytest.fixture

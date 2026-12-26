@@ -6,6 +6,7 @@ from pwm.db import mentoring
 from pwm.db import missions as mission_store
 from pwm.db.accounts import character_owner
 from pwm.db.roles import owned_role
+from pwm.game.global_world_time import world_day
 from pwm.game.local_rules import require
 
 REQUEST_KEY = re.compile(r"[A-Za-z0-9_.-]{1,64}")
@@ -43,19 +44,45 @@ def _mentor_eligible(database, policy, role):
 
 
 def _offer_task(database, game, policy, body, pair, role):
+    """Publish a still available assignment to the apprentice of this mentor.
+
+    Args:
+        database: Transaction containing both the relationship and offers.
+        game: Active world and mission catalog.
+        policy: Opt-in mentor board rules.
+        body: Validated command naming the assignment and request key.
+        pair: Relationship selected by the mentor.
+        role: Authenticated mentor.
+
+    Raises:
+        RuleError: The actor, relationship or assignment is ineligible.
+    """
     require(pair.mentor_id == role["id"] and pair.status == "active", "mentor_relationship_unavailable")
     require(_mentor_eligible(database, policy, role), "mentor_ineligible")
     mission_id = body["mission_id"]
     require(
         mission_id in policy.missions
         and mission_id in game.missions
-        and mission_store.mission_stage(database, pair.apprentice_id, mission_id) is None,
+        and _assignment_available(database, game.missions[mission_id], pair.apprentice_id, world_day(game.world.clock())),
         "mentor_task_unavailable",
     )
     require(mentoring.publish(database, pair, mission_id, body["request_key"]), "mentor_task_unavailable")
 
 
 def _enroll_task(database, game, policy, body, role, account_id):
+    """Enroll an authorized offer and re-open a paid daily quest when eligible.
+
+    Args:
+        database: Transaction that saves the enrollment and quest together.
+        game: Active world and mission catalog.
+        policy: Opt-in mentor board rules.
+        body: Validated command naming the live proposal.
+        role: Authenticated apprentice.
+        account_id: Account expected to own the apprentice.
+
+    Raises:
+        RuleError: The active offer is unavailable or the quest cannot be accepted.
+    """
     proposal = mentoring.offer(database, body["offer_id"])
     require(
         proposal is not None
@@ -67,11 +94,32 @@ def _enroll_task(database, game, policy, body, role, account_id):
     pair = mentoring.relationship(database, proposal.relationship_id)
     quest = game.missions.get(proposal.mission_id)
     require(pair is not None and pair.status == "active" and quest is not None, "mentor_task_unavailable")
+    require(
+        _assignment_available(database, quest, role["id"], world_day(game.world.clock())),
+        "mentor_task_unavailable",
+    )
     require(mentoring.enroll(database, proposal.id), "mentor_task_unavailable")
     require(
         game.change_mission(account_id, role["id"], quest, commit=False, database=database),
         "mentor_task_cannot_be_accepted",
     )
+
+
+def _assignment_available(database, quest, apprentice_id, day):
+    """Check whether an ordinary or settled daily assignment can be taken.
+
+    Args:
+        database: Transaction inspecting progress and paid attempts.
+        quest: Assignment under consideration.
+        apprentice_id: Role receiving the assignment.
+        day: Current world-day key.
+
+    Returns:
+        Whether a new attempt may be started.
+    """
+    if quest.repeat_daily:
+        return mission_store.can_start_daily(database, apprentice_id, quest.mission_id, day)
+    return mission_store.mission_stage(database, apprentice_id, quest.mission_id) is None
 
 
 def apply(database, game, policy, account_id, role_id, body=None):
@@ -118,7 +166,16 @@ def apply(database, game, policy, account_id, role_id, body=None):
 
 
 def validate(policy, missions, scenes):
-    """Limit the pilot to manually accepted personal battles with one-time rewards."""
+    """Validate one-time mentor battles and production offers at their public contact.
+
+    Args:
+        policy: Opt-in authored mentor board.
+        missions: Active ordinary quests indexed by ID.
+        scenes: Mounted scenes indexed by class.
+
+    Raises:
+        ValueError: An offer lacks a supported personal objective or public hand-in.
+    """
     if policy is None:
         return
     offers = set(policy.missions)
@@ -126,14 +183,17 @@ def validate(policy, missions, scenes):
     for mission_id in offers:
         mission = missions.get(mission_id)
         scene = scenes.get(mission.scene_class) if mission else None
+        valid_objective = mission is not None and (
+            (mission.loot is not None and mission.loot.personal_targets)
+            or (mission.item_operation is not None and mission.item_operation.kind == "craft")
+        )
         if (
-            mission is None
+            not valid_objective
+            or mission.repeat_daily and (mission.item_operation is None or mission.item_operation.kind != "craft")
             or mission_id in implicit
             or mission.npc is None
             or mission.turn_in_npc is None
             or mission.start_professions
-            or mission.loot is None
-            or not mission.loot.personal_targets
             or mission.client_accept
             or mission.turn_in_on_defeat
             or mission.abandonable
@@ -144,7 +204,7 @@ def validate(policy, missions, scenes):
             or mission.npc.scene_class != scene.class_id
             or mission.turn_in_npc.scene_class != scene.class_id
         ):
-            raise ValueError(f"Mentor task {mission_id} requires a public personal battle and one-time hand-in")
+            raise ValueError(f"Mentor task {mission_id} requires a supported public objective and manual hand-in")
     if policy.mentor_prerequisite is not None and (
         policy.mentor_prerequisite not in missions or policy.mentor_prerequisite in offers
     ):

@@ -7036,7 +7036,7 @@ class GameHandler(BaseRequestHandler):
         source = profile.source
         ranks_available = role["level"] >= profile.min_role_level
         with self.server.craft_lock, self.server.world.transaction() as database:
-            if ranks_available or role["level"] in profile.ap_caps:
+            if ranks_available or profile.ap_caps.get(role["level"], profile.vigor_cap) is not None:
                 vigor, gathered, made = craft_state(database, self.role_id, profile.starting_vigor)
                 attributes = {1: self.role_id, VIGOR_FIELD: vigor}
                 if ranks_available:
@@ -7046,7 +7046,7 @@ class GameHandler(BaseRequestHandler):
                 self.reply(SYNC_ATTRIBUTES, encode_attributes(attributes))
             if ranks_available:
                 fields = {2: levels[HERB_GATHERING], 4: levels[COOKING], 8: gathered, 9: made}
-                if levels[PRODUCT_DRUG] or profile.recipe.skill_type == PRODUCT_DRUG:
+                if levels[PRODUCT_DRUG] or any(recipe.skill_type == PRODUCT_DRUG for recipe in profile.recipes):
                     fields[3] = levels[PRODUCT_DRUG]
                 self.reply(LIFE_SKILL_LEVELS, encode_attributes(fields, message=LIFE_SKILL_LEVELS))
             if self.scene.class_id == source.scene_class and source_available(
@@ -7101,7 +7101,6 @@ class GameHandler(BaseRequestHandler):
                 self.raise_life_skill(arguments[0])
             return
         source = profile.source
-        recipe = profile.recipe
         gather = message == GATHER
         arguments = catalog.unsigned_arguments(message, payload, 2 if gather else 3, decoded=decoded)
         if arguments is None:
@@ -7115,7 +7114,8 @@ class GameHandler(BaseRequestHandler):
                 return
             cost = source.vigor
         else:
-            if arguments != (recipe.item_id, recipe.material_id, 1):
+            recipe = next((row for row in profile.recipes if arguments == (row.item_id, row.material_id, 1)), None)
+            if recipe is None:
                 return
             cost = recipe.vigor
 
@@ -7165,6 +7165,18 @@ class GameHandler(BaseRequestHandler):
                         source_id=source.pos_id,
                         scene_class=source.scene_class,
                         operation_id=f"gather:{gathered}",
+                    )
+                else:
+                    mission_updates = credit_item_operation(
+                        database,
+                        self.server.craft_missions,
+                        role["id"],
+                        kind="craft",
+                        item_id=recipe.item_id,
+                        count=recipe.quantity,
+                        source_id=recipe.material_id,
+                        scene_class=self.scene.class_id,
+                        operation_id=f"craft:{made}",
                     )
             operation = source if gather else recipe
             record(
@@ -15226,6 +15238,11 @@ class GlobalGameServer(ThreadingTCPServer):
                 self.daily_field_missions.setdefault((mission.scene_class, mission.loot.npc_data_id), []).append(
                     mission
                 )
+        self.craft_missions = {
+            key: mission
+            for key, mission in sorted(self.missions.items())
+            if mission.item_operation is not None and mission.item_operation.kind == "craft"
+        }
         self.training_socket_missions = tuple(
             sorted(
                 key
@@ -21715,6 +21732,14 @@ class GlobalGameServer(ThreadingTCPServer):
             ):
                 database.rollback()
                 return None
+            if (
+                quest.repeat_daily
+                and self.mentor is not None
+                and quest.mission_id in self.mentor.missions
+                and not mentor_store.close_enrolled_attempt(database, role_id, quest.mission_id)
+            ):
+                database.rollback()
+                return None
             previous_level = role["level"]
             for index, (item_id, quantity) in enumerate(items):
                 updated = grant(database, role_id, self.bag, item_id, quantity)
@@ -23237,7 +23262,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 return role, slots, item, {currency: balance}
             if role["hp"] is None:
                 return None
-            if self.craft is not None and (cap := self.craft.ap_caps.get(role["level"])) is not None:
+            if self.craft is not None and (cap := self.craft.ap_caps.get(role["level"], self.craft.vigor_cap)) is not None:
                 vigor, gathered, made = craft_state(database, role_id, self.craft.starting_vigor)
                 role = dict(role, vigor=vigor, max_vigor=cap)
             if item.restore_resource == "contribution" and self.starting_contribution is not None:

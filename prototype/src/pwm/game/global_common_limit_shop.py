@@ -52,6 +52,7 @@ class LimitOffer:
     expires_at: int
     min_level: int
     currency: int = SILVER_COIN
+    include_in_rotation: bool = True
 
     def available(self, level, now):
         """Check an offer's role level and sale window.
@@ -99,18 +100,25 @@ class CommonLimitShop:
     starting_zhenbao_coin: int | None = None
     rotation: ShopRotation | None = None
     _indices_by_type: dict[int, tuple[int, ...]] = field(init=False, repr=False, compare=False)
-    _positions: dict[int, int] = field(init=False, repr=False, compare=False)
+    _always_visible: dict[int, tuple[int, ...]] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self):
-        """Index all offers by shop type and number their positions for rotation."""
-        groups = defaultdict(list)
-        for index in sorted(self.offers):
-            groups[self.offers[index].shop_type].append(index)
+        """Index rotating offers and fixed stock independently by shop type."""
+        groups, fixed = defaultdict(list), defaultdict(list)
+        for index, offer in sorted(self.offers.items()):
+            catalog = fixed if self.rotation is not None and not offer.include_in_rotation else groups
+            catalog[offer.shop_type].append(index)
         object.__setattr__(self, "_indices_by_type", {kind: tuple(indices) for kind, indices in groups.items()})
-        positions = {}
-        if self.rotation is not None:
-            positions = {index: position for indices in groups.values() for position, index in enumerate(indices)}
-        object.__setattr__(self, "_positions", positions)
+        object.__setattr__(self, "_always_visible", {kind: tuple(indices) for kind, indices in fixed.items()})
+
+    def _active_indices(self, shop_type, now):
+        """Return the active rotating page together with fixed stock."""
+        indices = self._indices_by_type.get(shop_type, ())
+        if self.rotation is None:
+            return indices
+        start = self.rotation.page_start(now, len(indices))
+        page = () if start is None else indices[start : start + self.rotation.page_size]
+        return self._always_visible.get(shop_type, ()) + page
 
     def snapshot(self, database, role, shop_type, now, *, bought=False):
         """Report eligible offers and their current personal purchase limits.
@@ -126,11 +134,11 @@ class CommonLimitShop:
         Returns:
             A snapshot with parallel fields in the same offer order.
         """
-        indices = self._indices_by_type.get(shop_type, ())
-        if self.rotation is not None:
-            start = self.rotation.page_start(now, len(indices))
-            indices = () if start is None else indices[start : start + self.rotation.page_size]
-        available = {index: offer for index in indices if (offer := self.offers[index]).available(role["level"], now)}
+        available = {
+            index: offer
+            for index in self._active_indices(shop_type, now)
+            if (offer := self.offers[index]).available(role["level"], now)
+        }
         row_type = command_type(SYNC_COMMON_LIMIT_SHOP)
         rows = []
         if not available:
@@ -181,10 +189,8 @@ class CommonLimitShop:
             or not positive_item_integer(quote)
         ):
             return None
-        if self.rotation is not None:
-            start = self.rotation.page_start(now, len(self._indices_by_type[offer.shop_type]))
-            if start is None or not start <= self._positions[index] < start + self.rotation.page_size:
-                return None
+        if self.rotation is not None and index not in self._active_indices(offer.shop_type, now):
+            return None
         role_id = role["id"]
         week_start = monday_utc_start(now) if self.weekly_quota else None
         purchased = limit_shop.common_counts(database, role_id, [index], week_start).get(index, 0) + count
@@ -243,15 +249,17 @@ def parse_common_limit_shop(config, bag):
     if type(silver) is not int or not 0 <= silver <= MAX_BALANCE or not isinstance(entries, dict) or not entries:
         raise ValueError("Invalid Common Limit Shop balance or offers")
     offers = {}
-    required_fields = LimitOffer.__dataclass_fields__.keys() - {"currency"}
+    optional_fields = {"currency", "include_in_rotation"}
+    required_fields = LimitOffer.__dataclass_fields__.keys() - optional_fields
     for key, entry in entries.items():
-        if not isinstance(entry, dict) or entry.keys() - {"currency"} != required_fields:
+        if not isinstance(entry, dict) or entry.keys() - optional_fields != required_fields:
             raise ValueError("Invalid Common Limit Shop offer")
         currency = entry.get("currency", SILVER_COIN)
         expires_at = entry["expires_at"]
         if (
             type(currency) is not int
             or currency not in (SILVER_COIN, ZHENBAO_COIN)
+            or type(entry.get("include_in_rotation", True)) is not bool
             or not all(
                 positive_item_integer(entry[key]) for key in ("shop_type", "item_id", "price", "limit", "min_level")
             )

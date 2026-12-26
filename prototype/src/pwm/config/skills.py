@@ -137,6 +137,12 @@ class Recipe(Model):
     byproduct: Byproduct | NullMarker | None = None
 
 
+class AdditionalRecipe(Recipe):
+    """Full recipe for a product other than the world gathering recipe."""
+
+    quantity: Id
+
+
 class RankCost(Model):
     """Life skill rank threshold and debits."""
 
@@ -153,7 +159,7 @@ class RankUp(Model):
 
 
 class Craft(Model):
-    """Authored source, recipe and optional progression rules."""
+    """Authored source, recipes and optional progression rules."""
 
     starting_vigor: Count
     min_role_level: Id
@@ -162,10 +168,12 @@ class Craft(Model):
     potion_level: Count | None = None
     source: Source
     recipe: Recipe
+    additional_recipes: list[AdditionalRecipe] | None = None
     rank_up: RankUp | NullMarker | None = None
     gather_limit: Id | NullMarker | None = None
     make_limit: Id | NullMarker | None = None
     ap_caps: dict[IdKey, Id] | None = None
+    vigor_cap: Id | None = None
 
 
 class Slot(ItemAmount):

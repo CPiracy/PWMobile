@@ -167,6 +167,7 @@ class LimitOffer(Model):
     expires_at: Literal[-1] | Timestamp
     min_level: Id
     currency: Count | None = None
+    include_in_rotation: bool | None = None
 
 
 class CommonLimitShop(Model):

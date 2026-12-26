@@ -26,7 +26,7 @@ class Relationship(Base):
 
 
 class TaskOffer(Base):
-    """Record explicit enrollment in one ordinary, one-time quest."""
+    """Record explicit enrollment in one mentor attempt."""
 
     __tablename__ = "local_mentor_task_offers"
     __table_args__ = (
@@ -134,7 +134,17 @@ def change_relationship(database, relationship_id, old, updated):
 
 
 def publish(database, pair, mission_id, request_key):
-    """Offer a quest once for this active relationship."""
+    """Offer a quest with no active enrollment for the apprentice.
+
+    Args:
+        database: Transaction holding the mentor relationship and eligibility check.
+        pair: Active relationship that owns the proposal.
+        mission_id: Quest that the apprentice may start.
+        request_key: One-use request identity chosen by the mentor.
+
+    Returns:
+        Whether the proposal was created.
+    """
     if enrolled(database, pair.apprentice_id, mission_id):
         return False
     proposal = upsert(database, TaskOffer).values(
@@ -176,6 +186,20 @@ def enrolled(database, apprentice_id, mission_id):
         ).scalar_one_or_none()
         is not None
     )
+
+
+def close_enrolled_attempt(database, apprentice_id, mission_id):
+    """Close the current enrollment in the same transaction as the mission payout."""
+    statement = (
+        update(_OFFERS)
+        .where(
+            _OFFERS.c.apprentice_id == apprentice_id,
+            _OFFERS.c.mission_id == mission_id,
+            _OFFERS.c.status == "enrolled",
+        )
+        .values(status="closed")
+    )
+    return execute(database, statement).rowcount == 1
 
 
 def snapshot(database, role_id):

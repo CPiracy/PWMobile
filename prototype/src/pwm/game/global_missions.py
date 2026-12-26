@@ -1137,6 +1137,8 @@ def credit_item_operation(
         if result := mission_store.credit_objective(database, role_id, key, award, target):
             progress, stage = result
             changed.append((key, progress, stage == COMPLETED))
+            if kind == "craft":
+                break
         elif mission_store.mission_stage(database, role_id, key) == ACCEPTED:
             raise IntegrityError(f"Could not credit item operation for mission {key}")
     return changed
@@ -1292,6 +1294,15 @@ def validate_item_operation_sources(missions, scenes, craft, exchange, combat_ta
                 source is not None
                 and (source.pos_id, source.item_id) == (operation.source_id, operation.item_id)
                 and operation.scene_class in (None, source.scene_class)
+            )
+        elif operation.kind == "craft":
+            valid = (
+                craft is not None
+                and (operation.scene_class is None or operation.scene_class in scenes)
+                and any(
+                    (recipe.item_id, recipe.material_id) == (operation.item_id, operation.source_id)
+                    for recipe in craft.recipes
+                )
             )
         elif operation.kind == "exchange":
             offer = exchange.offers.get(operation.source_id) if exchange is not None else None

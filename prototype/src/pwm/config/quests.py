@@ -369,7 +369,7 @@ class ItemOperationTarget(Model):
     """Match one server-confirmed item operation to an objective."""
 
     model_config = ConfigDict(frozen=True)
-    kind: Literal["deliver", "exchange", "pickup", "gather", "heal", "socket"]
+    kind: Literal["deliver", "exchange", "pickup", "gather", "craft", "heal", "socket"]
     item_id: Id | None = None
     count: Id
     source_id: Id | None = None
@@ -414,8 +414,10 @@ class ItemOperationTarget(Model):
             raise ValueError("A recovery must identify its restorative item and scene")
         if self.kind == "socket" and (self.count != 1 or (not self.training_socket and self.item_id == self.source_id)):
             raise ValueError("A socket objective requires one gem and its compatible equipment")
-        if self.count_by == "operations" and self.kind != "gather":
-            raise ValueError("Only gathering can count repeated actions instead of items")
+        if self.count_by == "operations" and self.kind not in ("gather", "craft"):
+            raise ValueError("Only gathering and crafting can count repeated actions instead of items")
+        if self.kind == "craft" and self.count_by != "operations":
+            raise ValueError("A crafting objective counts successful production operations")
         return self
 
 

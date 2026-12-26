@@ -1,4 +1,4 @@
-"""One ordinary gather and recipe profile for the Global lab client."""
+"""Ordinary gathering and production for the Global lab client."""
 
 import random
 from dataclasses import dataclass, field, replace
@@ -122,6 +122,13 @@ class CraftProfile:
     make_limit: int | None = None
     ap_caps: dict[int, int] = field(default_factory=dict)
     potion_level: int = 0
+    additional_recipes: tuple[Recipe, ...] = ()
+    vigor_cap: int | None = None
+
+    @property
+    def recipes(self):
+        """Return the original recipe followed by any additional products."""
+        return (self.recipe, *self.additional_recipes)
 
 
 def nonnegative_amount(value):
@@ -174,15 +181,76 @@ def parse_ap_caps(caps):
     return {int(level): cap for level, cap in caps.items()}
 
 
+def parse_recipe(config, bag):
+    """Validate a recipe, its unbound ingredient and optional extra output.
+
+    Args:
+        config: Production rule selected by the native product ID.
+        bag: Backpack catalog holding the material and every output.
+
+    Returns:
+        A recipe supported by Cooking or Potion Alchemy.
+
+    Raises:
+        ValueError: A recipe or referenced item is incompatible with production.
+    """
+    try:
+        recipe = Recipe(**config)
+    except TypeError as error:
+        raise ValueError("Invalid production recipe") from error
+    if not all(
+        map(
+            positive_item_integer,
+            (recipe.item_id, recipe.quantity, recipe.material_id, recipe.material_quantity, recipe.vigor, recipe.skill_level),
+        )
+    ):
+        raise ValueError("Invalid recipe amounts or requirements")
+    if type(recipe.skill_type) is not int or recipe.skill_type not in (COOKING, PRODUCT_DRUG):
+        raise ValueError("The recipe requires Cooking or Potion Alchemy")
+    if (
+        bag is None
+        or recipe.item_id == recipe.material_id
+        or not {recipe.item_id, recipe.material_id} <= bag.items.keys()
+        or bag.items[recipe.material_id].bound
+    ):
+        raise ValueError("Crafting requires a backpack with ordinary material and a different product")
+    if recipe.byproduct is None:
+        return recipe
+    try:
+        byproduct = Byproduct(**recipe.byproduct)
+    except TypeError as error:
+        raise ValueError("Invalid recipe byproduct profile") from error
+    if byproduct.item_id not in bag.items:
+        raise ValueError("The recipe byproduct must be present in the backpack profile")
+    return replace(recipe, byproduct=byproduct)
+
+
 def parse_craft(config, bag):
+    """Resolve the gathering source and all network-selectable production recipes.
+
+    Args:
+        config: Authored life skill profile, or None to disable the activity.
+        bag: Inventory catalog used to validate raw materials and outputs.
+
+    Returns:
+        The validated profile, or None for a disabled activity.
+
+    Raises:
+        ValueError: Missing references or conflicting sources and recipes.
+    """
     if config is None:
         return None
     try:
         profile = CraftProfile(**config)
         source = GatherSource(**profile.source)
-        recipe = Recipe(**profile.recipe)
     except TypeError as error:
         raise ValueError("Invalid gathering and recipe profile") from error
+    recipe = parse_recipe(profile.recipe, bag)
+    if not isinstance(profile.additional_recipes, (tuple, list)):
+        raise ValueError("Additional recipes must be a sequence")
+    additional = tuple(parse_recipe(row, bag) for row in profile.additional_recipes)
+    if len({row.item_id for row in (recipe, *additional)}) != 1 + len(additional):
+        raise ValueError("Craft recipes require distinct native product IDs")
     if (
         not all(
             map(
@@ -195,12 +263,6 @@ def parse_craft(config, bag):
                     source.quantity,
                     source.vigor,
                     source.skill_level,
-                    recipe.item_id,
-                    recipe.quantity,
-                    recipe.material_id,
-                    recipe.material_quantity,
-                    recipe.vigor,
-                    recipe.skill_level,
                 ),
             )
         )
@@ -211,12 +273,14 @@ def parse_craft(config, bag):
         )
     ):
         raise ValueError("Invalid gathering and recipe amounts or requirements")
-    if type(recipe.skill_type) is not int or recipe.skill_type not in (COOKING, PRODUCT_DRUG):
-        raise ValueError("The recipe requires Cooking or Potion Alchemy")
     if any(
         limit is not None and not positive_item_integer(limit) for limit in (profile.gather_limit, profile.make_limit)
     ):
         raise ValueError("Craft limits must be positive integers")
+    if profile.vigor_cap is not None and (
+        not positive_item_integer(profile.vigor_cap) or profile.vigor_cap < profile.starting_vigor
+    ):
+        raise ValueError("The default vigor cap must cover the starting vigor")
     if source.respawn_seconds is not None and not positive_item_integer(source.respawn_seconds):
         raise ValueError("Gather respawn seconds must be a positive integer")
     if (
@@ -230,26 +294,13 @@ def parse_craft(config, bag):
         or not 0 < source.radius <= 1e6
     ):
         raise ValueError("Invalid gather point")
-    if (
-        bag is None
-        or source.item_id != recipe.material_id
-        or recipe.item_id == recipe.material_id
-        or not {source.item_id, recipe.item_id} <= bag.items.keys()
-        or bag.items[source.item_id].bound
-    ):
-        raise ValueError("Crafting requires a backpack with ordinary material and a different product")
-    if recipe.byproduct is not None:
-        try:
-            byproduct = Byproduct(**recipe.byproduct)
-        except TypeError as error:
-            raise ValueError("Invalid recipe byproduct profile") from error
-        if byproduct.item_id not in bag.items:
-            raise ValueError("The recipe byproduct must be present in the backpack profile")
-        recipe = replace(recipe, byproduct=byproduct)
+    if source.item_id != recipe.material_id:
+        raise ValueError("The gathering source must provide material for the primary recipe")
     return replace(
         profile,
         source=source,
         recipe=recipe,
+        additional_recipes=additional,
         rank_up=parse_rank_up(profile.rank_up),
         ap_caps=parse_ap_caps(profile.ap_caps),
     )

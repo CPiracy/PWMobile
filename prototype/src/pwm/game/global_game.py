@@ -45,6 +45,7 @@ from pwm.db import partners as partner_store
 from pwm.db import party as party_store
 from pwm.db import practice as practice_store
 from pwm.db import practice_battle as battle_store
+from pwm.db import recast as recast_store
 from pwm.db import roles as role_store
 from pwm.db import rounds as round_store
 from pwm.db import tames as tame_store
@@ -90,6 +91,7 @@ from pwm.game import (
     global_pneuma,
     global_practice,
     global_practice_battle,
+    global_recast,
     global_reputation,
     global_resale,
     global_sacred_books,
@@ -361,6 +363,7 @@ from pwm.game.global_inventory import (
     AUTO_USE_SILVER,
     AUTO_USE_SPIRIT,
     AUTO_USE_TALISMAN_SHARDS,
+    BACKPACK,
     DEFAULT_BACKPACK_SLOTS,
     DISCARD_ITEM,
     EQUIPPED_CONTAINER_SLOT,
@@ -3436,6 +3439,7 @@ class GameHandler(BaseRequestHandler):
         self.craft_sequence = None
         self.treasure_sequence = None
         self.engraving_sequence = None
+        self.recast_sequence = None
         self.visible_gather_groups = set()
         self.item_combine_sequence = None
         self.decompose_sequence = None
@@ -5225,6 +5229,10 @@ class GameHandler(BaseRequestHandler):
         if message == global_treasure.DIG:
             if self.server.treasure_maps and self.scene_acknowledged and not self.role_selection_pending:
                 self.dig_treasure(payload, sequence, decoded=decoded)
+            return
+        if message in (global_recast.ROLL, global_recast.REPLACE, global_recast.QUERY):
+            if self.server.recast and self.scene_acknowledged and not self.role_selection_pending:
+                self.recast_equipment(message, payload, sequence, decoded)
             return
         if message in (global_engraving.REQUEST, global_engraving.AUTO):
             if self.server.engraving and self.scene_acknowledged and not self.role_selection_pending:
@@ -7152,6 +7160,84 @@ class GameHandler(BaseRequestHandler):
         self.publish_item_mission_progress(updates)
         record("game_engraved_slot", role_id=self.role_id, slot=slot, attribute=attribute, rank=rank)
 
+    def recast_equipment(self, message, payload, sequence, decoded):
+        """Publish the paid preview or replace the attribute on an owned equipment instance."""
+        if message == global_recast.QUERY:
+            if not payload:
+                with self.server.world.transaction() as database:
+                    candidate = recast_store.pending(database, self.role_id)
+                    if candidate and not any(
+                        global_recast.target(database, self.role_id, pack, candidate.guid)
+                        for pack in (BACKPACK, EQUIPMENT_PACK)
+                    ):
+                        candidate = None
+                if candidate is not None:
+                    self.reply(global_recast.PREVIEW, global_recast.preview_message(candidate))
+            return
+        order = global_recast.order(message, payload, decoded)
+        if (
+            order is None
+            or sequence is None
+            or self.recast_sequence is not None
+            and not 0 < (sequence - self.recast_sequence) % (2**32) < 2**31
+        ):
+            return
+        self.recast_sequence = sequence
+        pack, guid = order
+        try:
+            with self.server.world.transaction(write=True) as database:
+                role = owned_role(database, self.account.id, self.role_id)
+                profile = self.server.world.settings.game.recast
+                if (
+                    role is None
+                    or role["hp"] == 0
+                    or role["level"] < profile.min_level
+                    or self.account.game_socket is not self.request
+                    or not self.server.permits_room_action(database, role, self.scene)
+                    or (selected := global_recast.target(database, self.role_id, pack, guid)) is None
+                ):
+                    return
+                slot, stack = selected
+                if (rule := self.server.recast.get(stack.item_id)) is None or stack.quantity != 1:
+                    return
+                if message == global_recast.ROLL:
+                    preview = global_recast.roll(
+                        database, self.role_id, guid, rule, self.server.wallet_defaults[SILVER_COIN],
+                        kitbag=self.server.kitbag_items is not None,
+                    )
+                else:
+                    candidate = recast_store.pending(database, self.role_id)
+                    if candidate is None or (candidate.guid, candidate.attribute) != (guid, rule.attribute):
+                        return
+                    recast_store.apply_preview(database, self.role_id, candidate)
+                    updates = credit_item_operation(
+                        database, self.server.missions, self.role_id, kind="recast",
+                        item_id=None, source_id=None, count=1, operation_id=uuid4().hex,
+                        scene_class=self.scene.class_id,
+                    )
+                    ranks = self.refinement_levels((stack,), database=database)
+        except storage_errors.Error:
+            record("game_recast_write_rejected", role_id=self.role_id)
+            return
+        if message == global_recast.ROLL:
+            if preview is None:
+                return
+            candidate, slots, material_slots, balance = preview
+            self.publish_bag_slots(slots)
+            if material_slots:
+                self.publish_bag_slots(material_slots, kitbag=True)
+            if balance is not None:
+                self.publish_wallet({SILVER_COIN: balance})
+            self.reply(global_recast.PREVIEW, global_recast.preview_message(candidate))
+            return
+        if pack == EQUIPMENT_PACK:
+            self.publish_equipment_slot(slot, stack, refinement_level=ranks.get(guid, 0))
+            self.sync_attributes(role)
+        else:
+            self.publish_bag_slots({slot: stack}, refinement_levels=ranks)
+        self.publish_item_mission_progress(updates)
+        record("game_equipment_recast", role_id=self.role_id, guid=guid, item_id=stack.item_id)
+
     def trade_at_store(self, message, payload, sequence, *, decoded=None):
         """Apply one ordered NPC shop transaction and publish its result.
 
@@ -8708,6 +8794,7 @@ class GameHandler(BaseRequestHandler):
                     refinement_levels = {} if kitbag else self.refinement_levels(slots.values())
                 if fate_items is None:
                     fate_items = {} if kitbag else self.fate_bag_items(slots.values())
+            recast_attributes = {} if kitbag else self.recast_attributes(slots.values())
             occupied = self.kitbag_slots if kitbag else self.bag_slots
             offset = self.bag_capacity if kitbag else 0
             for slot, stack in sorted(slots.items()):
@@ -8715,7 +8802,10 @@ class GameHandler(BaseRequestHandler):
                 positions = None
                 if stack is not None and stack.guid in fate_items:
                     positions, level = fate_items[stack.guid]
-                body = item_message(offset + slot, stack, refinement_level=level, fate_positions=positions)
+                body = item_message(
+                    offset + slot, stack, refinement_level=level, fate_positions=positions,
+                    recast_attribute=recast_attributes.get(stack.guid) if stack else None,
+                )
                 if recipient_id is None:
                     self.reply(UPDATE_ITEM, body)
                 else:
@@ -8798,6 +8888,17 @@ class GameHandler(BaseRequestHandler):
             self.publish_bag_slots(changed)
         self.reply(SYNC_KIT_PACK, kit_pack_message(rule.slots, contents))
 
+    def recast_attributes(self, stacks):
+        """Return the extra attribute to restore on each catalogued item GUID."""
+        guids = [item.guid for item in stacks if item is not None and item.item_id in self.server.recast]
+        if not guids:
+            return {}
+        with self.server.world.transaction() as database:
+            return {
+                guid: (attribute, value, global_recast.EXTRA_ATTRIBUTE_TYPE)
+                for guid, (attribute, value) in recast_store.attributes(database, guids).items()
+            }
+
     def publish_equipment_slot(self, slot, stack, *, refinement_level=0):
         """Send one changed slot from the selected role's equipment pack.
 
@@ -8822,6 +8923,7 @@ class GameHandler(BaseRequestHandler):
                 stack,
                 pack_type=EQUIPMENT_PACK,
                 refinement_level=refinement_level or None,
+                recast_attribute=self.recast_attributes((stack,)).get(stack.guid) if stack else None,
             ),
         )
         if stack is None:
@@ -15503,6 +15605,7 @@ class GlobalGameServer(ThreadingTCPServer):
             raise ValueError("BigWorld chat and progression must use the same server level")
         self.bag = parse_bag(bag)
         self.engraving = global_engraving.validate_rules(world.settings.game.engraving, self.bag)
+        self.recast = global_recast.validate_rules(world.settings.game.recast, self.bag)
         self.refinement_missions = tuple(
             mission for mission in self.missions.values() if mission.refine_gear is not None
         )
@@ -15770,6 +15873,7 @@ class GlobalGameServer(ThreadingTCPServer):
             or self.talismans
             or world.settings.game.treasure_maps
             or self.engraving
+            or self.recast
             or any(
                 quest.silver
                 or quest.pay_silver
@@ -16340,6 +16444,7 @@ class GlobalGameServer(ThreadingTCPServer):
             bag=self.bag,
             treasure_maps=self.treasure_maps,
             engraving=self.engraving,
+            recast=self.recast,
         )
         self.relocated_contacts = {}
         for quest in self.missions.values():
@@ -18970,6 +19075,10 @@ class GlobalGameServer(ThreadingTCPServer):
                 )
                 if any(bonuses):
                     effect = replace(effect, damage=min(MAX_ITEM_INTEGER, effect.damage + sum(bonuses) // 2))
+            if self.recast:
+                bonus = sum(global_recast.attack_bonus(database, load_equipment(database, role_id), self.recast))
+                if bonus:
+                    effect = replace(effect, damage=min(MAX_ITEM_INTEGER, effect.damage + bonus))
             position = tuple(role[axis] for axis in "xyz")
             health = self.target_health(database, role_id, scene)
             if (match := self.practice_battles.get(scene.class_id)) is not None:
@@ -20163,6 +20272,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 )
                 low = min(MAX_STAT, effective[0] + minimum)
                 effective = low, min(MAX_STAT, max(low, effective[1] + maximum))
+            if self.recast:
+                bonus, _ = global_recast.attack_bonus(database, equipped, self.recast)
+                effective = tuple(min(MAX_STAT, value + bonus) for value in effective)
         return {"base": base, "effective": effective, "weapon_guid": weapon_guid}
 
     def cultivation_level(self, role_id, *, database=None):

@@ -187,6 +187,25 @@ class Engraving(Model):
     rules: Annotated[list[EngravingRule], Field(min_length=1)]
 
 
+class RecastRule(Model):
+    """Price and candidate range for a catalogued equipment template."""
+
+    item_id: Id
+    material_id: Id
+    material_count: Id
+    silver: Balance
+    attribute: Literal[7, 10]
+    min_value: Id
+    max_value: Id
+
+
+class Recast(Model):
+    """Enable paid single-attribute equipment recasting."""
+
+    min_level: Id
+    rules: Annotated[list[RecastRule], Field(min_length=1)]
+
+
 class Game(Model):
     """World rules independent of content records."""
 
@@ -202,6 +221,7 @@ class Game(Model):
     mentor: MentorPilot | None = None
     treasure_maps: list[TreasureMap] = Field(default_factory=list)
     engraving: Engraving | None = None
+    recast: Recast | None = None
 
 
 class Item(Model):

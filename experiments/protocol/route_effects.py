@@ -3,6 +3,19 @@
 FOLLOW_UP = {10371: 10879, 11291: 11369}
 PEER = {10117, 11034, 11649, 13032}
 STATE = {11214: "auto_probe_state", 11911: "wedding_reservation"}
+
+
+def recast_preview(message):
+    """Match the paid candidate restored for the fixture's original item."""
+    return (
+        message.f1 == 1
+        and list(message.f2) == [7]
+        and len(message.f3) == 1
+        and 3 <= message.f3[0] <= 6
+        and list(message.f4) == [1]
+    )
+
+
 REPLIES = {
     10031: (10408, lambda m: (m.f3.f1, m.f3.f4) == (2000, 5)),
     10033: (11332, lambda m: m.f1 == 53),
@@ -80,10 +93,15 @@ REPLIES = {
     11710: (12432, lambda m: m.f55 == 47),
     11782: (10445, lambda m: m.f1 == 1),
     11788: (10408, lambda m: m.f3.f1 == 962564 and m.f3.f4 == 3),
+    11794: (12900, recast_preview),
     11795: (12766, lambda m: list(m.f1) == [0, 0, 2] + [0] * 9),
     11800: (12856, lambda m: (m.f2, m.f3, m.f4) == (0.25, 6.0, 0.25)),
     11816: (10408, lambda m: (m.f1, m.f2, m.f3.f1) == (1, 14, 962563)),
     11829: (12128, lambda m: 1 in m.f3),
+    11830: (
+        10408, lambda m: (m.f1, m.f3.f1, m.f3.f2) == (1, 62010, 1)
+        and list(m.f3.f23) == [7] and len(m.f3.f24) == 1 and 3 <= m.f3.f24[0] <= 6 and list(m.f3.f25) == [1]
+    ),
     11841: (11827, lambda m: m.f1 == 6171 and m.f3 == 2),
     11849: (10574, lambda m: m.HasField("f2") and m.f2 == 0),
     11899: (10954, lambda m: m.f1 == 463),
@@ -123,6 +141,7 @@ REPLIES = {
         and m.HasField("f13")
         and not m.f13,
     ),
+    12404: (12900, recast_preview),
     12411: (11138, lambda m: any(row.f3 and row.f3[0].f2 == 1 for row in m.f1)),
     12422: (
         12510,

@@ -29,6 +29,7 @@ from pwm.db import (
     party,
     practice,
     practice_battle,
+    recast,
     recharges,
     reputation,
     roles,
@@ -186,6 +187,8 @@ def _initialize_backpack(server, database):
     ensure_tables(database, inventory.BagStack)
     if server.engraving:
         ensure_tables(database, engraving.EngravingSlot)
+    if server.recast:
+        ensure_tables(database, recast.PendingRecast, recast.RecastAttribute)
     if server.festivals:
         ensure_tables(database, inventory.FestivalExchange)
     ensure_tables(database, auto_sell.Preference, books.StudyMaterial)

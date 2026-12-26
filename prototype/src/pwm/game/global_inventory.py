@@ -887,7 +887,7 @@ def resize_message(slots, *, pack_type=BACKPACK):
     return command_type(RESIZE_BAG)(f1=0, f2=slots, f3=pack_type).SerializeToString()
 
 
-def item_message(slot, stack, *, pack_type=BACKPACK, refinement_level=None, fate_positions=None):
+def item_message(slot, stack, *, pack_type=BACKPACK, refinement_level=None, fate_positions=None, recast_attribute=None):
     """Encode a slot update with optional saved rank and Fate positions.
 
     Args:
@@ -896,6 +896,7 @@ def item_message(slot, stack, *, pack_type=BACKPACK, refinement_level=None, fate
         pack_type: Client pack identifier.
         refinement_level: Rank to send, including zero to clear an existing rank.
         fate_positions: Encoded positions for all three Fate presets, or None for other items.
+        recast_attribute: Native extra-attribute ID and value when installed.
 
     Returns:
         Serialized item update payload.
@@ -906,6 +907,11 @@ def item_message(slot, stack, *, pack_type=BACKPACK, refinement_level=None, fate
         update.f3.f6, update.f3.f7, update.f3.f8 = fate_positions
     if stack is not None and refinement_level is not None:
         update.f3.f14 = refinement_level
+    if stack is not None and recast_attribute is not None:
+        attribute, value, attr_type = recast_attribute
+        update.f3.f23.append(attribute)
+        update.f3.f24.append(value)
+        update.f3.f25.append(attr_type)
     return update.SerializeToString()
 
 

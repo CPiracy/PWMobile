@@ -1180,7 +1180,7 @@ def credit_item_operation(
         if result := mission_store.credit_objective(database, role_id, key, award, target):
             progress, stage = result
             changed.append((key, progress, stage == COMPLETED))
-            if kind in ("craft", "dig_treasure", "engrave", "fish"):
+            if kind in ("craft", "dig_treasure", "engrave", "fish", "recast"):
                 break
         elif mission_store.mission_stage(database, role_id, key) == ACCEPTED:
             raise IntegrityError(f"Could not credit item operation for mission {key}")
@@ -1279,7 +1279,7 @@ def validate_mission_rewards(missions, bag, *, delivery="bag"):
 
 
 def validate_item_operation_sources(
-    missions, scenes, craft, exchange, combat_targets, *, bag=None, treasure_maps=None, engraving=None
+    missions, scenes, craft, exchange, combat_targets, *, bag=None, treasure_maps=None, engraving=None, recast=None
 ):
     """Require each item objective to have a matching live source.
 
@@ -1292,6 +1292,7 @@ def validate_item_operation_sources(
         bag: Backpack catalog with restorative and socket definitions.
         treasure_maps: Verified digging sites keyed by map item ID.
         engraving: Verified equipment-slot engraving rules.
+        recast: Verified equipment recast rules.
 
     Raises:
         ValueError: A configured item cannot come from its specified operation source.
@@ -1320,6 +1321,8 @@ def validate_item_operation_sources(
                     or any(len(rule.ranks) >= operation.min_rank for rule in engraving.values())
                 )
             )
+        elif operation.kind == "recast":
+            valid = bool(recast) and (operation.scene_class is None or operation.scene_class in scenes)
         elif operation.training_socket:
             valid = (
                 bag is not None

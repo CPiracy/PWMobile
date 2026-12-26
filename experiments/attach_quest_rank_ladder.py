@@ -216,6 +216,18 @@ def attach(configs, pack, apk, schema, output):
     with cache_route_searches():
         updates, added = build_ladder(pack, profiles, scenes, previous, tables, professions)
     updates[pack.attuned_approach] = keep_first_rank_access(profiles, previous, pack.attuned_approach)
+    publish_ladder(configs, document, previous, updates, added, output)
+    return {
+        "added": added,
+        "updated_trials": [row.trial_id for row in pack.steps],
+        "attuned_approach": pack.attuned_approach,
+    }
+
+
+def publish_ladder(configs, document, previous, updates, added, output):
+    """Reorder dependencies and validate the entire rank graph before installing a world."""
+    owner = configs[0]
+    profiles = document["scenario"]["profiles"]
     rows = {row["mission_id"]: row for row in profiles["quest"]}
     expected = previous | updates | {key: parse_mission(rows[key].unwrap(), None) for key in added}
     definitions = {key: expected[key] for key in rows}
@@ -230,11 +242,6 @@ def attach(configs, pack, apk, schema, output):
             raise ValueError("The cultivation ladder changed an unrelated mission rule")
         parse_cultivation(combined["cultivation"], after)
         publish_profiles(((stage, output),))
-    return {
-        "added": added,
-        "updated_trials": [row.trial_id for row in pack.steps],
-        "attuned_approach": pack.attuned_approach,
-    }
 
 
 def main(argv=None):

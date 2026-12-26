@@ -1,0 +1,18 @@
+# Follow the first progression link from each confirmed camp selection.
+# Trial IDs, rank IDs, thresholds and payouts are read from the mounted tables.
+# Keep the already playable local challenge rooms, including the earlier permits.
+depth = 37
+
+[[paths]]
+camp = 0
+choice_report = 2250
+local_scene = 11
+local_room = 188
+legacy_professions = [4, 5, 7, 12]
+
+[[paths]]
+camp = 1
+choice_report = 2251
+local_scene = 91
+local_room = 394
+legacy_professions = [0, 1, 6, 14]

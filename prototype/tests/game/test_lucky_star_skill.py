@@ -81,3 +81,66 @@ def test_lucky_star_charges_both_balances_and_restores_rank_over_tcp(tmp_path):
         with web.transaction() as db:
             assert wallet_balance(db, role, SILVER_COIN, 0) == 0
             assert contribution_balance(db, role, 1) == 0
+
+
+def test_life_skill_guide_needs_the_paid_circle_and_persisted_lucky_rank(tmp_path):
+    """Recognize a real earlier upgrade when the guide's level gate later opens."""
+    from pwm.db import missions
+    from pwm.game.global_missions import MISSION_COMMIT, MISSION_COMMIT_RESULT
+
+    case = fixture.GlobalGameTest()
+    case.database = tmp_path / "lucky-star-guide.sqlite3"
+    source, _, _, _ = trial_profiles()
+    circle, guide = 1969, 643
+    quests = [
+        {
+            "mission_id": circle,
+            "scene_class": PUBLIC,
+            "prerequisite_id": None,
+            "npc": {"data_id": source.npcs[0].data_id, "position": list(START), "radius": 0.3},
+            "action": {"complete_on_accept": True},
+        },
+        {
+            "mission_id": guide,
+            "scene_class": PUBLIC,
+            "prerequisite_id": circle,
+            "npc": None,
+            "action": {"life_skill_rank": {"skill_id": LUCKY, "rank": 1}},
+            "access": {"min_level": 22},
+            "silver": 11,
+        },
+    ]
+    serve = partial(
+        case.serve,
+        source,
+        quest=quests,
+        craft=CRAFT,
+        bag=BAG,
+        starting_stats=fixture.LAB_STARTING_STATS,
+    )
+    with serve() as (web, game), case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
+        case.take(client, LOGIN_RESULT)
+        role = case.create(client, "LifeSkillGuide")
+        case.read_scene(client, role)
+        with web.transaction(write=True) as db:
+            db.execute(text("UPDATE global_role_stats SET level = 17 WHERE character_id = :role"), {"role": role})
+            save_wallet_balance(db, role, SILVER_COIN, 1000)
+        send(case, client, ENTER_SCENE_OK, ((1, 1),))
+        assert fields(send(case, client, LIFE_SKILL_LEVEL_UP, ((1, LUCKY),)), LIFE_SKILL_LEVEL_UP_RESULT) == [
+            {1: LUCKY, 2: 1, 3: 0}
+        ]
+        assert fields(send(case, client, MISSION_COMMIT, ((1, guide),)), MISSION_COMMIT_RESULT) == [{1: guide, 2: 0}]
+        with web.transaction(write=True) as db:
+            assert missions.mission_stage(db, role, guide) is None
+            assert missions.accept(db, role, circle, missions.TURNED_IN, None)
+            db.execute(text("UPDATE global_role_stats SET level = 22 WHERE character_id = :role"), {"role": role})
+    with serve() as (web, game), case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
+        case.take(client, LOGIN_RESULT)
+        client.send(11271, integer(1, role))
+        case.take(client, 12354)
+        case.read_scene(client, role, level=22)
+        send(case, client, ENTER_SCENE_OK, ((1, 1),))
+        assert fields(send(case, client, MISSION_COMMIT, ((1, guide),)), MISSION_COMMIT_RESULT) == [{1: guide, 2: 1}]
+        assert fields(send(case, client, MISSION_COMMIT, ((1, guide),)), MISSION_COMMIT_RESULT) == [{1: guide, 2: 0}]
+        with web.transaction() as db:
+            assert wallet_balance(db, role, SILVER_COIN, 0) == 11

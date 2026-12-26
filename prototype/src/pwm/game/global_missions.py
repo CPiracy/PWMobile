@@ -14,6 +14,7 @@ from pwm.config.quests import (
     CommissionEncounter,
     GuildCircle,
     ItemOperationTarget,
+    LifeSkillRank,
     MentorResult,
 )
 from pwm.db import airbus as airbus_store
@@ -789,6 +790,7 @@ class MissionProfile:
     guild_commission: CommissionEncounter | None = None
     movement_checkpoint: MovementCheckpoint | None = None
     guild_circle: GuildCircle | None = None
+    life_skill_rank: LifeSkillRank | None = None
     mentor_result: MentorResult | None = None
 
     @property
@@ -1070,7 +1072,7 @@ class MissionProfile:
             return False
         if scene_delivery != self.deliver_on_arrival:
             return False
-        if (self.personal_level_report or self.read_message and not scene_delivery) and self.prerequisites != (
+        if (self.personal_level_report or self.life_skill_rank is not None or self.read_message and not scene_delivery) and self.prerequisites != (
             automatic_parent,
         ):
             return False
@@ -1919,6 +1921,7 @@ def parse_missions(profile):
             and mission.client_accept is None
             and not mission.accept_in_arrival
             and not mission.deliver_on_arrival
+            and mission.life_skill_rank is None
         ):
             if not mission.prerequisites or any(
                 missions[prerequisite].auto_accept_next != mission.mission_id
@@ -2557,6 +2560,10 @@ def parse_mission(profile, previous_mission_id):
         raise ValueError("Arrival delivery must be boolean")
     if type(recover_reading_after_turn_in) is not bool:
         raise ValueError("Reading recovery must be boolean")
+    life_skill_rank = (
+        LifeSkillRank.model_validate(action["life_skill_rank"])
+        if isinstance(action, dict) and action.keys() == {"life_skill_rank"} else None
+    )
     personal_level_report = profile.get("personal_level_report", False)
     if type(personal_level_report) is not bool:
         raise ValueError("A personal level report must be boolean")
@@ -2659,6 +2666,7 @@ def parse_mission(profile, previous_mission_id):
         or arrival_objective
         or read_message
         or personal_level_report
+        or life_skill_rank is not None
         or turn_in_on_move
         or public_move
         or turn_in_on_defeat
@@ -2778,6 +2786,9 @@ def parse_mission(profile, previous_mission_id):
         mentor_result = MentorResult.model_validate(action["mentor_result"])
         if not repeat_daily or prerequisites:
             raise ValueError("A mentor result requires an independent daily assignment")
+    elif life_skill_rank is not None:
+        if npc is not None or turn_in_npc is not None or repeat_daily or can_abandon or len(prerequisites) != 1:
+            raise ValueError("A life skill guide requires one predecessor and personal acceptance")
     elif action.keys() == {"guild_circle"}:
         guild_circle = GuildCircle.model_validate(action["guild_circle"])
         if repeat_daily or prerequisites or npc is None or npc.scene_class != scene_class:
@@ -3564,5 +3575,6 @@ def parse_mission(profile, previous_mission_id):
         guild_commission=guild_commission,
         movement_checkpoint=checkpoint,
         guild_circle=guild_circle,
+        life_skill_rank=life_skill_rank,
         mentor_result=mentor_result,
     )

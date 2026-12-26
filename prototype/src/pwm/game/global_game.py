@@ -227,6 +227,8 @@ from pwm.game.global_craft import (
     save_craft_contribution,
     save_craft_state,
     source_available,
+    sync_rank_objectives,
+    validate_rank_objectives,
 )
 from pwm.game.global_cultivation import CultivationRanks
 from pwm.game.global_delivery import ItemDelivery, exchange_festival_item
@@ -5817,6 +5819,7 @@ class GameHandler(BaseRequestHandler):
                         and (
                             self.server.has_mission_timers
                             or self.server.progression_missions
+                            or self.server.life_skill_missions
                             or self.scene.class_id in self.server.reading_recoveries
                         )
                     )
@@ -7568,6 +7571,10 @@ class GameHandler(BaseRequestHandler):
                 if role is None or not role["hp"] or role["level"] < profile.min_role_level:
                     return
                 result = advance_craft_rank(database, role, profile, skill, self.server.wallet_defaults[SILVER_COIN])
+                if result is not None:
+                    accepted, completed = sync_rank_objectives(
+                        database, role, self.server.life_skill_missions, profile, self.server.world.clock()
+                    )
             if result is None:
                 return
             level, contribution, silver = result
@@ -7584,6 +7591,10 @@ class GameHandler(BaseRequestHandler):
                 LIFE_SKILL_LEVEL_UP_RESULT,
                 command_type(LIFE_SKILL_LEVEL_UP_RESULT)(f1=skill, f2=level, f3=contribution),
             )
+            for quest in accepted:
+                self.publish_mission_acceptance(quest)
+            for mission_id in completed:
+                self.publish_completed_mission(mission_id)
 
     def sync_common_limit_shop(self, payload, *, decoded=None):
         """Publish the configured offers for the selected shop and role.
@@ -11371,7 +11382,10 @@ class GameHandler(BaseRequestHandler):
                 and self.scene.instance == self.role_id
                 and self.server.active_handler(self.account, self.role_id) is self
             )
-            personal_commit = commit and (quest.read_message or quest.personal_level_report or quest.guild_circle is not None)
+            personal_commit = commit and (
+                quest.read_message or quest.personal_level_report or quest.guild_circle is not None
+                or quest.life_skill_rank is not None
+            )
             if near_npc or client_accept or starter or arrival_accept or personal_commit:
                 if commit and quest.timed_objective and self.mission_timer_due(self.server.world.clock()):
                     self.sync_missions()
@@ -11473,9 +11487,12 @@ class GameHandler(BaseRequestHandler):
         elif quest.pay_silver is not None:
             self.publish_completed_mission(quest.mission_id)
         self.publish_mission_turn_in(quest, result)
-        if quest.guild_commission is not None and (
-            self.server.guild_commissions.circle is not None
-            or global_mentor_results.GUILD_COMMISSION in self.server.mentor_result_quests
+        if (
+            quest.guild_commission is not None and (
+                self.server.guild_commissions.circle is not None
+                or global_mentor_results.GUILD_COMMISSION in self.server.mentor_result_quests
+            )
+            or quest.guild_circle is not None and self.server.life_skill_missions
         ):
             self.sync_missions(send_list=True)
 
@@ -11791,13 +11808,13 @@ class GameHandler(BaseRequestHandler):
         """
         now = self.server.world.clock()
         completed, active = (), ()
-        levels = ()
+        levels = rank_completed = ()
         office = self.server.trade_office
         recoverable = self.server.reading_recoveries.get(self.scene.class_id, ()) if restore_readings else ()
         if recoverable and self.server.active_handler(self.account, self.role_id) is not self:
             recoverable = ()
         restored = []
-        can_update = bool(self.server.progression_missions or recoverable)
+        can_update = bool(self.server.progression_missions or self.server.life_skill_missions or recoverable)
         daily_day = global_world_time.world_day(now) if send_list and self.server.has_daily_missions else None
         with self.server.world.transaction(
             write=self.server.has_mission_timers or can_update or daily_day is not None
@@ -11811,6 +11828,10 @@ class GameHandler(BaseRequestHandler):
                     if self.server.progression_met(database, role, mission)
                     and mission.advance(database, self.role_id, ACCEPTED, COMPLETED)
                 )
+                rank_accepted, rank_completed = sync_rank_objectives(
+                    database, role, self.server.life_skill_missions, self.server.craft, now
+                )
+                restored.extend(rank_accepted)
                 for mission in recoverable:
                     if (
                         mission_stage(database, self.role_id, mission.mission_id) is None
@@ -11848,7 +11869,7 @@ class GameHandler(BaseRequestHandler):
         else:
             for mission in restored:
                 self.publish_mission_acceptance(mission)
-        for mission_id in levels:
+        for mission_id in (*levels, *rank_completed):
             self.publish_completed_mission(mission_id)
         for mission_id in completed:
             self.reply(MISSION_PARAM, mission_parameter(mission_id, 0))
@@ -12847,7 +12868,7 @@ class GameHandler(BaseRequestHandler):
             role: Committed role row with the new level.
         """
         self.sync_achievement_level(role)
-        if self.server.progression_missions and self.scene_acknowledged:
+        if (self.server.progression_missions or self.server.life_skill_missions) and self.scene_acknowledged:
             self.sync_missions()
         if self.server.mount_spirit_mission:
             self.offer_mount_spirit(role)
@@ -15865,6 +15886,9 @@ class GlobalGameServer(ThreadingTCPServer):
         self.progression_missions = tuple(
             mission for mission in self.missions.values() if mission.progression_objective
         )
+        self.life_skill_missions = tuple(
+            mission for mission in self.missions.values() if mission.life_skill_rank is not None
+        )
         self.reading_recoveries = {}
         for mission in self.missions.values():
             if mission.recover_reading_after_turn_in or mission.deliver_on_arrival or mission.ready_for_ascension:
@@ -16078,6 +16102,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.talismans = global_talismans.parse_profile(talismans, self.bag, self.level_limits)
         self.depot = depot
         self.craft = parse_craft(craft, self.bag)
+        validate_rank_objectives(self.life_skill_missions, self.craft)
         self.craft_lock = Lock()
         self.guild_training = global_guild_training.parse_training(guild_training)
         if self.craft is not None and self.craft.rank_up is not None:
@@ -21845,7 +21870,8 @@ class GlobalGameServer(ThreadingTCPServer):
         ):
             return False
         scene = handler.scene
-        scene_class = scene.class_id if quest.personal_level_report and scene is not None else quest.scene_class
+        any_public = quest.personal_level_report or quest.life_skill_rank is not None
+        scene_class = scene.class_id if any_public and scene is not None else quest.scene_class
         registered = self.scenes.get(scene_class)
         point = tuple(role[axis] for axis in "xyz")
         return (
@@ -21855,7 +21881,7 @@ class GlobalGameServer(ThreadingTCPServer):
             and scene.supports_public_return
             and not scene.arrival_only
             and (
-                not quest.personal_level_report
+                not any_public
                 or (
                     scene_class not in self.restricted_recovery_maps
                     and (self.home_scene is None or self.home_scene.class_id != scene_class)
@@ -22034,7 +22060,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 return None
         elif commit and quest.turn_in_on_return and not (from_arrival and quest.arrival_scene is not None):
             return None
-        if quest.read_message or quest.personal_level_report or quest.guild_circle is not None:
+        if quest.read_message or quest.personal_level_report or quest.guild_circle is not None or quest.life_skill_rank is not None:
             if (
                 not commit
                 or reading_handler is None
@@ -22112,6 +22138,11 @@ class GlobalGameServer(ThreadingTCPServer):
                 or not self.personal_report_context_valid(database, role, quest, reading_handler)
                 or quest.turn_in_npc is not None
                 and not self.saved_mission_contact_reached(database, role, reading_handler.scene, quest.turn_in_npc)
+            ):
+                return None
+            if quest.life_skill_rank is not None and (
+                mission_stage(database, role_id, quest.mission_id) != COMPLETED
+                or not self.personal_report_context_valid(database, role, quest, reading_handler)
             ):
                 return None
             if quest.personal_level_report and (

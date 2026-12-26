@@ -215,6 +215,19 @@ class GuildCommission(Model):
     guild_commission: CommissionEncounter
 
 
+class LifeSkillRank(Model):
+    """Require an actual rank in the specified native life skill."""
+
+    skill_id: Id
+    rank: Annotated[int, Field(gt=0, lt=1000)]
+
+
+class LifeSkillRankAction(Model):
+    """A personal guide synchronized from established life skill progress."""
+
+    life_skill_rank: LifeSkillRank
+
+
 class GuildCircle(Model):
     """A one-time guide following the local guild introduction."""
 
@@ -642,6 +655,7 @@ class Quest(Model):
         Copy
         | GuildCommission
         | GuildCircleAction
+        | LifeSkillRankAction
         | MentorResultAction
         | Loot
         | Capture

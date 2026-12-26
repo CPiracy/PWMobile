@@ -4,6 +4,7 @@ import random
 from dataclasses import dataclass, field, replace
 
 from pwm.db import craft
+from pwm.db import missions as mission_store
 from pwm.db.craft import contribution_balance as contribution_balance
 from pwm.db.craft import craft_state as craft_state
 from pwm.db.craft import initialize_craft as initialize_craft
@@ -350,6 +351,23 @@ def parse_craft(config, bag):
     )
 
 
+def starting_skill_levels(profile):
+    """Read the default ranks for the currently enabled life skills.
+
+    Args:
+        profile: Configured life skill progression policy.
+
+    Returns:
+        Mapping of native skill IDs to default ranks.
+    """
+    levels = {HERB_GATHERING: profile.gather_level, COOKING: profile.cooking_level, PRODUCT_DRUG: profile.potion_level}
+    if profile.fishing_level is not None:
+        levels[FISHING] = profile.fishing_level
+    if profile.lucky_level is not None:
+        levels[LUCKY_STAR] = profile.lucky_level
+    return levels
+
+
 def craft_ranks(database, role_id, profile):
     """Read saved craft levels and the shared Contribution balance.
 
@@ -361,11 +379,7 @@ def craft_ranks(database, role_id, profile):
     Returns:
         Skill levels and current Contribution.
     """
-    levels = {HERB_GATHERING: profile.gather_level, COOKING: profile.cooking_level, PRODUCT_DRUG: profile.potion_level}
-    if profile.fishing_level is not None:
-        levels[FISHING] = profile.fishing_level
-    if profile.lucky_level is not None:
-        levels[LUCKY_STAR] = profile.lucky_level
+    levels = starting_skill_levels(profile)
     if profile.rank_up is None:
         return levels, 0
     extras = tuple(skill for skill in (FISHING, LUCKY_STAR) if skill in levels)
@@ -473,3 +487,59 @@ def make_recipe(database, role_id, bag, recipe, *, grant=add_items):
             return None
         products.update(bonus)
     return changes | products
+def validate_rank_objectives(quests, profile):
+    """Require a usable training path for every configured skill objective.
+
+    Args:
+        quests: Missions requiring a persisted life skill rank.
+        profile: Configured life skill policy or None.
+
+    Raises:
+        ValueError: A skill, starting level or necessary upgrade is missing.
+    """
+    if not quests:
+        return
+    if profile is None or profile.rank_up is None:
+        raise ValueError("A life skill objective requires a configured training profile")
+    levels = starting_skill_levels(profile)
+    for quest in quests:
+        requirement = quest.life_skill_rank
+        start = levels.get(requirement.skill_id)
+        if start is None or start >= requirement.rank or any(
+            requirement.skill_id * 1000 + rank not in profile.rank_up.rows
+            for rank in range(start + 1, requirement.rank + 1)
+        ):
+            raise ValueError(f"Mission {quest.mission_id} lacks a closed path to its specified life skill rank")
+
+
+def sync_rank_objectives(database, role, quests, profile, now):
+    """Open or complete teaching goals from the character's verified skill ranks.
+
+    Args:
+        database: Transaction containing current rank and mission progress.
+        role: Saved character whose skill rules apply.
+        quests: The world's life skill rank objectives.
+        profile: Current life skill progression policy.
+        now: World clock in seconds.
+
+    Returns:
+        Newly accepted quest definitions and newly completed objective IDs.
+    """
+    if not quests:
+        return (), ()
+    levels, _ = craft_ranks(database, role["id"], profile)
+    accepted, completed = [], []
+    for quest in quests:
+        key, role_id = quest.mission_id, role["id"]
+        stage = mission_store.mission_stage(database, role_id, key)
+        if stage is None and quest.accept(database, role_id, now=now, automatic_parent=quest.prerequisites[0]):
+            stage = mission_store.ACCEPTED
+            accepted.append(quest)
+        requirement = quest.life_skill_rank
+        if (
+            stage == mission_store.ACCEPTED and levels[requirement.skill_id] >= requirement.rank
+            and quest.prerequisite_met(database, role_id)
+            and quest.advance(database, role_id, mission_store.ACCEPTED, mission_store.COMPLETED)
+        ):
+            completed.append(key)
+    return tuple(accepted), tuple(completed)

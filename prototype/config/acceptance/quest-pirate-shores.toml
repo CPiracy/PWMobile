@@ -1,0 +1,12 @@
+# Scene 213 has separated islands. The two entrances each use a checked shore.
+[[maps]]
+source = 6
+scene = 213
+entrance = [215.89, 300.19, 198.68]
+landing = [113.75, 299.26, 45.25]
+
+[[maps]]
+source = 38
+scene = 213
+entrance = [291.85, 299.26, 98.19]
+landing = [100.04, 299.77, 380.52]

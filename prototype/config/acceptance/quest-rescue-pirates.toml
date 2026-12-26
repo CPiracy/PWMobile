@@ -1,0 +1,78 @@
+[[copies]]
+class_id = 404
+native_source = 213
+exit_to = 213
+exit_position = [100.04, 299.77, 380.52]
+spawn = [114.78, 300.93, 372.81]
+move_speed = 3.6
+personal_copy = true
+
+[[actors]]
+scene_class = 213
+server_id = 75306651
+data_id = 6651
+position = [100.04, 299.77, 380.52]
+level = 99
+force = 1
+
+[[actors]]
+scene_class = 404
+server_id = 75306652
+data_id = 6652
+position = [114.78, 300.93, 370.31]
+level = 99
+force = 1
+
+[[actors]]
+scene_class = 404
+server_id = 75306654
+data_id = 6654
+position = [117.28, 300.93, 372.81]
+level = 200
+force = 3
+
+[[combat_targets]]
+scene_class = 404
+server_id = 75306654
+hp = 72
+experience = 0
+requires_mission = 3453
+
+[[missions]]
+mission_id = 3453
+native_logic = 7
+scene_class = 213
+prerequisite_id = 3451
+npc = {data_id = 6651, position = [100.04, 299.77, 380.52], radius = 0.8}
+native_copy = [213, 6651, 404]
+native_limit = {PreMisIDOr = [3452]}
+fixed_only = true
+
+[missions.area_prerequisite]
+area_mission_id = 3452
+scene_class = 213
+ordered = true
+areas = [
+    {position = [109.8, 299.48, 45.48], radius = 0.6, seconds = 2},
+    {position = [100.04, 299.77, 380.52], radius = 0.6, seconds = 0},
+]
+
+[missions.action.copy_scene]
+scene_class = 404
+min_level = 208
+professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+excluded_missions = []
+defeat_targets = [75306654]
+return_position = [100.04, 299.77, 380.52]
+
+[missions.action.copy_scene.encounter]
+goal = "eliminate"
+seconds = 28
+pulse_seconds = 4
+damage = 3
+protected_actor = 75306652
+protected_hp = 12
+
+[[approaches]]
+class_id = 404
+areas = [[114.78, 300.93, 370.31, 0.6], [117.28, 300.93, 372.81, 0.8]]

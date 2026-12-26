@@ -124,8 +124,8 @@ def attach(configs, policy, output):
     }
     scenes = {scene.class_id: scene for scene in (primary, *options["extra_scenes"])}
     destinations = {entry.scene for entry in pack.maps}
-    if len(destinations) != len(pack.maps):
-        raise ValueError("Field destinations must not repeat")
+    if len({(entry.source, entry.scene) for entry in pack.maps}) != len(pack.maps):
+        raise ValueError("Field routes must not repeat")
     with cache_route_searches():
         for entry in pack.maps:
             mount_map(root, profiles, scenes, layouts, entry)

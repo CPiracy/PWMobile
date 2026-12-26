@@ -56,10 +56,12 @@ def _cached_route(search):
     """Reuse a path only for the same checked terrain and current valid contacts."""
 
     @wraps(search)
-    def cached(scene, start, area, *, require_step=False, pickup=False, dry_only=False):
+    def cached(scene, start, area, *, require_step=False, pickup=False, dry_only=False, max_positions=None):
         cache = _ROUTE_CACHE.get()
+        limit = MAX_SEARCH_POSITIONS if max_positions is None else min(max_positions, MAX_SEARCH_POSITIONS)
+        options = dict(require_step=require_step, pickup=pickup, dry_only=dry_only, max_positions=limit)
         if cache is None or scene.ground_profile is None:
-            return search(scene, start, area, require_step=require_step, pickup=pickup, dry_only=dry_only)
+            return search(scene, start, area, **options)
         key = (
             scene.ground_profile,
             scene.ground_mesh,
@@ -70,7 +72,7 @@ def _cached_route(search):
             require_step,
             pickup,
             dry_only,
-            MAX_SEARCH_POSITIONS,
+            limit,
             GOAL_WEIGHT,
         )
         path = cache.get(key)
@@ -82,7 +84,7 @@ def _cached_route(search):
             and contact(path[-1] if path else start, area, inclusive=False)
         ):
             return list(path)
-        path = search(scene, start, area, require_step=require_step, pickup=pickup, dry_only=dry_only)
+        path = search(scene, start, area, **options)
         cache[key] = tuple(path)
         return path
 
@@ -90,7 +92,7 @@ def _cached_route(search):
 
 
 @_cached_route
-def route_to(scene, start, area, *, require_step=False, pickup=False, dry_only=False):
+def route_to(scene, start, area, *, require_step=False, pickup=False, dry_only=False, max_positions=None):
     """Find a bounded walking route ending at the objective.
 
     Use weighted A* to favor a feasible path within the search budget.
@@ -108,6 +110,7 @@ def route_to(scene, start, area, *, require_step=False, pickup=False, dry_only=F
         require_step: Trigger a walking objective even when already in its area.
         pickup: Use checked pickup contact within the original radius.
         dry_only: Reject submerged segments during search even on a solid river bed.
+        max_positions: Optional smaller search budget for local placement candidates.
 
     Returns:
         Ordered checked positions, excluding the starting position.
@@ -128,7 +131,12 @@ def route_to(scene, start, area, *, require_step=False, pickup=False, dry_only=F
     if swim and ground.on_surface(start) and ground.on_surface(target):
         try:
             dry_path = route_to(
-                replace(scene, allow_pole_swim=False), start, area, require_step=require_step, pickup=pickup
+                replace(scene, allow_pole_swim=False),
+                start,
+                area,
+                require_step=require_step,
+                pickup=pickup,
+                max_positions=max_positions,
             )
         except AssertionError:
             dry_path = None
@@ -211,7 +219,7 @@ def route_to(scene, start, area, *, require_step=False, pickup=False, dry_only=F
         for point in neighbors(origin[0] + dx, origin[1] + dz):
             if point != start and move(start, point):
                 enqueue(point, None, math.dist(start, point))
-    while queue and len(distance) <= MAX_SEARCH_POSITIONS:
+    while queue and len(distance) <= max_positions:
         _, negative_length, point = heapq.heappop(queue)
         length = -negative_length
         if length != distance[point]:

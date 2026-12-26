@@ -354,6 +354,19 @@ def test_dry_candidate_cannot_cross_a_swim_barrier():
         route_to(scene, scene.spawn, area)
 
 
+def test_short_slot_search_does_not_change_the_budget_for_public_routes():
+    """Keep local opponent placement bounded even when a longer cached route exists."""
+    import acceptance_navigation as navigation
+
+    scene = flat_scene(20)
+    area = MissionArea((9.75, 2.5, 0.25), 0.05)
+    with navigation.cache_route_searches():
+        path = route_to(scene, scene.spawn, area)
+        with pytest.raises(AssertionError):
+            route_to(scene, scene.spawn, area, max_positions=3)
+        assert route_to(scene, scene.spawn, area) == path
+
+
 def test_route_cache_scopes_validated_terrain_and_copied_paths(monkeypatch):
     """Reuse a completed search only inside one scope and the same terrain profile."""
     import acceptance_navigation as navigation

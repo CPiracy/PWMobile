@@ -236,6 +236,18 @@ def build_trials(policy, scenes, prior_missions):
     return missions, {room.class_id: actors}, targets
 
 
+def trial_offsets():
+    """Keep the original twelve slots, then expand in square rings for large groups."""
+    for distance in (2.5, 3.5, 4.5):
+        yield from ((distance, 0), (0, distance), (-distance, 0), (0, -distance))
+    for ring in range(2, 9):
+        for side in (-ring, ring):
+            for step in range(1 - ring, ring):
+                yield 1.25 * side, 1.25 * step
+            for step in range(-ring, ring + 1):
+                yield 1.25 * step, 1.25 * side
+
+
 def trial_points(room, count, *, reusable=()):
     """Find separate, reachable positions for the authored trial opponents.
 
@@ -253,20 +265,19 @@ def trial_points(room, count, *, reusable=()):
     x, y, z = room.spawn
     occupied = [room.spawn, *(npc.position for npc in room.npcs if npc.server_id not in reusable)]
     points = []
-    for distance in (2.5, 3.5, 4.5):
-        for dx, dz in ((distance, 0), (0, distance), (-distance, 0), (0, -distance)):
-            try:
-                point = tuple(map(wire_height, room.ground.resolve_entry((x + dx, y, z + dz), recovery=True)))
-                if not room.accepts_saved_position(point, room.ground_profile):
-                    continue
-                if any(dist(point, other) < 1 for other in (*occupied, *points)):
-                    continue
-                route_to(room, room.spawn, MissionArea(point, 0.6), dry_only=True)
-            except (AssertionError, ValueError):
+    for dx, dz in trial_offsets():
+        try:
+            point = tuple(map(wire_height, room.ground.resolve_entry((x + dx, y, z + dz), recovery=True)))
+            if not room.accepts_saved_position(point, room.ground_profile):
                 continue
-            points.append(point)
-            if len(points) == count:
-                return iter(points)
+            if any(dist(point, other) < 1 for other in (*occupied, *points)):
+                continue
+            route_to(room, room.spawn, MissionArea(point, 0.6), dry_only=True, max_positions=512)
+        except (AssertionError, ValueError):
+            continue
+        points.append(point)
+        if len(points) == count:
+            return iter(points)
     raise ValueError(f"Room {room.class_id} lacks {count} separate dry combat positions")
 
 
@@ -337,9 +348,10 @@ def build_clear_trials(policy, scenes, prior_missions):
                 if parent in rules and rules[parent]["room"] == key:
                     continue
                 prior = prior_missions.get(parent)
-                if prior is None or prior.turn_in_npc is None or prior.turn_in_npc.scene_class != scene.class_id:
+                report = prior.turn_in_npc if prior else None
+                if report is None or report.area is None or report.scene_class != scene.class_id:
                     raise ValueError(f"Mission {mid} has no local route from prerequisite {parent}")
-                contact_point(scene, prior.turn_in_npc.area.position, giver, CONTACT_RADIUS)
+                contact_point(scene, report.area.position, giver, CONTACT_RADIUS)
             opponents = row["opponents"]
             if not 1 <= len(opponents) <= policy["slots_per_trial"]:
                 raise ValueError(f"Mission {mid} has an invalid number of trial opponents")
@@ -368,6 +380,8 @@ def build_clear_trials(policy, scenes, prior_missions):
             professions = row.get("professions", list(scene.start_professions))
             if "professions" in row:
                 admission["access"] = {"professions": professions}
+            if row.get("min_level", 1) > 1:
+                admission.setdefault("access", {})["min_level"] = row["min_level"]
             missions.append(
                 {
                     "mission_id": mid,
@@ -410,12 +424,13 @@ def build_campaign(policy, plan, graph, totals, scenes, previous, models):
     Raises:
         ValueError: A catalog or gameplay constraint is unsatisfied.
     """
-    public, trials = compile_campaign(policy, plan, graph, totals, scenes, previous, models, CONTACT_RADIUS)
+    order, public, trials = compile_campaign(policy, plan, graph, totals, scenes, previous, models, CONTACT_RADIUS)
     reports = {row["mission_id"]: parse_mission(row, None) for row in public}
     battles, actors, targets = build_clear_trials(trials, scenes, previous | reports)
     for battle in battles:
         battle["action"]["copy_scene"]["return_position"] = battle["turn_in_npc"]["position"]
-    return public + battles, actors, targets
+    by_id = {row["mission_id"]: row for row in public + battles}
+    return [by_id[key] for key in order], actors, targets
 
 
 def mounted_campaign(root, policy, balance, scenes, previous):

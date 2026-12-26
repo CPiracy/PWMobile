@@ -75,6 +75,52 @@ def test_patrol_can_only_pay_after_the_last_room(patrol):
     assert rewards == {992: [{"item_id": 5000, "quantity": 1}, {"item_id": 5050, "quantity": 1}]}
 
 
+@pytest.fixture
+def field_route(patrol, monkeypatch):
+    """Add an approach, a survey and a timed watch to the return from an arena."""
+    before, args = patrol
+    rules, _, graph, _, scenes, _, _ = args
+    monkeypatch.setattr(campaign, "route_to", lambda scene, origin, area, **kwargs: [area.position])
+    scenes[38] = type(scenes[11])(start_professions=(3,), npcs=())
+    rules.update(
+        mission_count=8,
+        visitors=True,
+        landmarks={
+            "gate": {"city": 11, "position": [3, 0, 3]},
+            "post": {"city": 11, "position": [6, 0, 2]},
+        },
+    )
+    rules["assignments"][-1]["min_level"] = 2
+    for parent, key, stops in ((992, 802, ["gate"]), (802, 5, ["post"]), (5, 2571, ["gate", "post"])):
+        graph[parent][1]["NextMisID0"] = key
+        graph[key] = (False, {}, None)
+        rules["assignments"].append({"id": key, "city": 11, "contact": 2005657, "stops": stops, "min_level": 3})
+    return before, args
+
+
+def test_campaign_distinguishes_approach_interaction_and_ordered_stay(field_route):
+    """Preserve different objective semantics and apply the level before admission."""
+    prior, args = field_route
+    rows, _, _ = author.build_campaign(*args)
+    quests = parse_missions([prior, *rows])
+    assert quests[992].access.min_level == quests[992].copy_scene.min_level == 2
+    assert quests[992].copy_scene.allowed_professions == (3, 4)
+    assert quests[802].access.min_level == 3
+    assert quests[802].action.radius == 0.5 and not quests[802].requires_interaction
+    assert quests[5].action.radius == 0.5 and quests[5].requires_interaction
+    assert [stop.seconds for stop in quests[2571].observe_sequence] == [3, 3]
+    assert [stop.position for stop in quests[2571].observe_sequence] == [(3, 0, 3), (6, 0, 2)]
+
+
+@pytest.mark.parametrize("stops", [["post"], ["gate", "gate"], ["post", "missing"]])
+def test_observation_rejects_missing_or_overlapping_stops(field_route, stops):
+    """Reject paths that would count a single wait as two observations."""
+    _, args = field_route
+    args[0]["assignments"][-1]["stops"] = stops
+    with pytest.raises(ValueError, match="2571"):
+        author.build_campaign(*args)
+
+
 def test_patrol_uses_the_mounted_target_and_unambiguous_predecessor(patrol):
     """Resolve missing identity fields from the mounted catalog on every build."""
     _, args = patrol

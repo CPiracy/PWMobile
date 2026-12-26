@@ -127,6 +127,26 @@ def test_trial_slots_can_reuse_only_other_trial_actors(monkeypatch):
     assert permanent.position not in author.trial_points(room, 3)
 
 
+def test_trial_allocation_preserves_the_original_positions_for_a_large_wave(monkeypatch):
+    """Keep distinct ground slots for a pack of forty enemies and one leader."""
+    room = SimpleNamespace(
+        class_id=188,
+        spawn=(0.0, 0.0, 0.0),
+        npcs=(SceneNpc(202, 32, (2.5, 0.0, 2.5), 1, 1),),
+        ground=SimpleNamespace(resolve_entry=lambda point, **kwargs: point),
+        ground_profile=None,
+        accepts_saved_position=lambda position, profile: position[0] <= 4.5,
+    )
+    monkeypatch.setattr(author, "route_to", lambda scene, origin, area, **kwargs: [area.position])
+    original = tuple(author.trial_points(room, 12))
+    wave = tuple(author.trial_points(room, 41))
+    assert wave[:12] == original
+    assert len(set(wave)) == 41
+    assert room.npcs[0].position not in wave
+    assert all(point[0] <= 4.5 for point in wave)
+    assert min(author.dist(a, b) for a in wave for b in wave if a != b) >= 1
+
+
 def test_workshop_followup_over_tcp(tmp_path, author_world):
     """Verify the authored workshop admission, two kills and one payout over TCP."""
     directory = Path(__file__).resolve().parents[2] / "config/acceptance"

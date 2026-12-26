@@ -1,15 +1,16 @@
 """Join public quest steps and isolated battles using the mounted mission graph."""
 
 from graphlib import TopologicalSorter
+from math import dist
 from typing import Literal
 
-from acceptance_navigation import cache_route_searches
+from acceptance_navigation import cache_route_searches, route_to
 from attach_quest_dialogues import contact_point
 from pwm.config.base import Model
 from pwm.config.mission_catalog import localized_rows, predecessor_links
-from pwm.config.profile_fields import Id, ItemAmount
+from pwm.config.profile_fields import Id, ItemAmount, Point
 from pwm.config.quests import DistinctMissionIds, MissionId
-from pwm.game.global_missions import parse_mission, validate_arrival_scene
+from pwm.game.global_missions import MissionArea, parse_mission, validate_arrival_scene
 from pydantic import Field
 
 
@@ -19,6 +20,7 @@ class Step(Model):
     id: MissionId
     after: DistinctMissionIds = Field(default_factory=list)
     via: DistinctMissionIds = Field(default_factory=list)
+    min_level: Id = 1
 
 
 class Battle(Step):
@@ -46,6 +48,21 @@ class Message(Step):
     recipient: Id
 
 
+class Landmark(Model):
+    """Keep local ground coordinates in one place per named landmark."""
+
+    city: Id
+    position: Point
+
+
+class Walk(Step):
+    """Reach a point, interact with it or observe a sequence before reporting."""
+
+    city: Id
+    contact: Id
+    stops: list[str] = Field(min_length=1, max_length=3)
+
+
 class Arena(Model):
     """Bind a combat room to a local quest giver."""
 
@@ -60,7 +77,9 @@ class Campaign(Model):
     actor_base: Id
     slots_per_trial: Id
     arenas: list[Arena] = Field(min_length=1)
-    assignments: list[Battle | Journey | Message] = Field(min_length=1)
+    visitors: bool = False
+    landmarks: dict[str, Landmark] = Field(default_factory=dict)
+    assignments: list[Battle | Journey | Message | Walk] = Field(min_length=1)
 
 
 def mounted_opponents(root, assignments):
@@ -135,7 +154,55 @@ def ordered_steps(pack, graph, previous):
     return [steps[key] for key in order]
 
 
-def public_step(step, goal, reward, scenes, prior, radius):
+def field_action(step, goal, scene, giver, start, radius, landmarks):
+    """Check travel and translate a priced field objective to its native action.
+
+    Args:
+        step: Local itinerary in visit order.
+        goal: Objective kind, interaction radius and duration.
+        scene: Loaded public terrain.
+        giver: Contact receiving the final report.
+        start: Position after accepting the mission.
+        radius: Contact radius.
+        landmarks: Local destinations indexed by authored name.
+
+    Returns:
+        A reach, interaction or timed observation action.
+
+    Raises:
+        ValueError: The route cannot preserve the declared objective.
+        AssertionError: A stop or the return trip is unreachable.
+    """
+    watch = goal.kind == "observe_sequence"
+    if goal.counts or not (
+        (watch and len(step.stops) >= 2 and goal.seconds)
+        or (goal.kind in {"reach", "survey"} and len(step.stops) == 1 and goal.radius)
+    ):
+        raise ValueError(f"Mission {step.id} requires the declared number and kind of stops")
+    points = []
+    current = start
+    for name in step.stops:
+        landmark = landmarks.get(name)
+        if landmark is None or landmark.city != step.city:
+            raise ValueError(f"Mission {step.id} has no local landmark {name}")
+        area = MissionArea(tuple(landmark.position), goal.radius or 0.9)
+        if (
+            dist(giver.position, area.position) <= radius + area.radius
+            or any(dist(p["position"], area.position) <= p["radius"] + area.radius for p in points)
+            or not scene.accepts_entry_position(area.position, scene.ground_profile)
+        ):
+            raise ValueError(f"Mission {step.id} requires distinct grounded stops away from its contact")
+        current = route_to(scene, current, area, require_step=True, dry_only=True)[-1]
+        points.append({"position": list(area.position), "radius": area.radius})
+    contact_point(scene, current, giver, radius)
+    if watch:
+        return {"observe_sequence": [dict(point, seconds=goal.seconds / len(points)) for point in points]}
+    if goal.kind == "survey":
+        points[0]["requires_interaction"] = True
+    return points[0]
+
+
+def public_step(step, goal, reward, scenes, prior, radius, landmarks):
     """Check the approach, interaction and return at mounted contacts.
 
     Args:
@@ -145,6 +212,7 @@ def public_step(step, goal, reward, scenes, prior, radius):
         scenes: Mounted scenes by class.
         prior: Locations of the previous reports.
         radius: Public interaction radius.
+        landmarks: Named local positions from the campaign.
 
     Returns:
         One native quest row ready for the server parser.
@@ -166,6 +234,8 @@ def public_step(step, goal, reward, scenes, prior, radius):
             raise ValueError(f"Mission {step.id} needs a local start after {key}")
         contact_point(scene, last[1], giver, radius)
     admission = {"prerequisite_id": step.after[0]} if len(step.after) == 1 else {"prerequisite_any_of": step.after}
+    if step.min_level > 1:
+        admission["access"] = {"min_level": step.min_level}
     row = {
         "mission_id": step.id,
         "scene_class": step.city,
@@ -174,7 +244,9 @@ def public_step(step, goal, reward, scenes, prior, radius):
         "turn_in_npc": {"data_id": receiver.data_id, "position": list(receiver.position), "radius": radius},
         **reward,
     }
-    if isinstance(step, Journey) and goal.kind == "change_scene":
+    if isinstance(step, Walk):
+        row["action"] = field_action(step, goal, scene, giver, start, radius, landmarks)
+    elif isinstance(step, Journey) and goal.kind == "change_scene":
         row.update(action={"arrival_scene": step.destination}, turn_in_on_return=True)
         validate_arrival_scene(parse_mission(row, None), scenes)
     elif isinstance(step, Message) and goal.kind == "speak" and giver.data_id != receiver.data_id:
@@ -200,7 +272,7 @@ def compile_campaign(policy, plan, graph, totals, scenes, previous, targets, rad
         radius: Interaction radius shared with combat contacts.
 
     Returns:
-        Public quest rows and inputs to the personal trial compiler.
+        Global mission order, public rows and personal trial specifications.
 
     Raises:
         ValueError: A goal, counter, reward or route disagrees with its assignment.
@@ -214,13 +286,15 @@ def compile_campaign(policy, plan, graph, totals, scenes, previous, targets, rad
         for key, quest in previous.items()
     }
     rooms = {arena.room: arena.contact for arena in pack.arenas}
+    visitors = sorted({job for scene in scenes.values() for job in scene.start_professions}) if pack.visitors else []
+    steps = ordered_steps(pack, graph, previous)
     public, battles = [], []
     with cache_route_searches():
-        for step in ordered_steps(pack, graph, previous):
+        for step in steps:
             goal = goals[step.id]
             reward = plan.payouts[goal.pay].model_dump(exclude_none=True)
             if not isinstance(step, Battle):
-                row = public_step(step, goal, reward, scenes, reports, radius)
+                row = public_step(step, goal, reward, scenes, reports, radius, pack.landmarks)
                 reports[step.id] = (step.city, tuple(row["turn_in_npc"]["position"]))
                 public.append(row)
                 continue
@@ -241,10 +315,13 @@ def compile_campaign(policy, plan, graph, totals, scenes, previous, targets, rad
                     "room": step.room,
                     "opponents": opponents,
                     "opponent_hp": step.hp,
+                    "min_level": step.min_level,
                     "predecessors": step.after,
                     **reward,
                 }
             )
+            if visitors:
+                battles[-1]["professions"] = visitors
             if step.items:
                 battles[-1]["items"] = [item.model_dump() for item in step.items]
             city = scenes[scenes[step.room].exit_to]
@@ -252,10 +329,14 @@ def compile_campaign(policy, plan, graph, totals, scenes, previous, targets, rad
             if actor is None:
                 raise ValueError(f"Mission {step.id} lacks a public arena contact")
             reports[step.id] = (city.class_id, actor.position)
-    return public, {
-        "actor_base": pack.actor_base,
-        "slots_per_trial": pack.slots_per_trial,
-        "mission_count": len(battles),
-        "arenas": [site.model_dump() for site in pack.arenas],
-        "trials": battles,
-    }
+    return (
+        [step.id for step in steps],
+        public,
+        {
+            "actor_base": pack.actor_base,
+            "slots_per_trial": pack.slots_per_trial,
+            "mission_count": len(battles),
+            "arenas": [site.model_dump() for site in pack.arenas],
+            "trials": battles,
+        },
+    )

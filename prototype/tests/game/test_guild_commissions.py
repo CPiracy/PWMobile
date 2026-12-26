@@ -228,3 +228,84 @@ def test_guild_commission_rejects_rescue_without_a_rescued_actor():
     mission["action"]["guild_commission"].pop("rescue_actor_id")
     with pytest.raises(ValueError, match="rescue"):
         parse_missions(mission)
+
+
+def test_guild_clear_does_not_inherit_another_roster_or_clear_after_reconnect(tmp_path):
+    """Finish only the exact room's full roster and keep its paid proof after restart."""
+    case = fixture.GlobalGameTest()
+    case.database = tmp_path / "guild-clear.sqlite3"
+    source, extras, quest, combat = commission_profiles("fight")
+    base, room = extras
+    objective = quest["action"]["guild_commission"]
+    key = 4004
+    quest.update(mission_id=key, can_abandon=True)
+    objective.update(
+        kind="clear",
+        entry_scene=BASE,
+        entry_npc=quest["npc"],
+        daily_quota=1,
+    )
+    serve = partial(
+        case.serve,
+        source,
+        extra_scenes=(base, replace(room, exit_to=BASE)),
+        quest=quest,
+        combat=combat,
+        starting_stats=fixture.LAB_STARTING_STATS,
+        game_factory=partial(GlobalGameServer, scene_players=True),
+    )
+    day = 200000
+    tick = 1_000_000_000
+    with serve() as (web, game), patch("pwm.game.global_game.time_ns", side_effect=lambda: tick), ExitStack() as stack:
+        web.clock = lambda: day
+        clients = [
+            stack.enter_context(case.connect(game, case.ticket(web, key)[1]))
+            for key in (fixture.TEST_KEY, fixture.OTHER_KEY)
+        ]
+        role_ids = []
+        rooms = []
+        for index, client in enumerate(clients, 1):
+            case.take(client, LOGIN_RESULT)
+            role_ids.append(case.create(client, f"ClearRole{index}"))
+            case.read_scene(client, role_ids[-1])
+            send(case, client, ENTER_SCENE_OK, ((1, 1),))
+        first, second = role_ids
+        with web.transaction(write=True) as db:
+            guild.enroll_leader(db, "Clear", first, "first", day)
+            group = guild.membership(db, first)["id"]
+            guild.invite(db, group, second)
+            assert guild.accept(db, group, second, "second", day)
+            party = local_party.create(db, first)
+            local_party.join(db, second, party)
+        for client in clients:
+            enter(case, client, ENTER_BASE, BASE)
+            assert fields(send(case, client, MISSION_ACCEPT, ((1, key),)), MISSION_ACCEPT_RESULT)[0][2] == 1
+            rooms.append(enter(case, client, MISSION_SPECIAL_OPERATE, COPY, key)[2])
+        assert rooms[0] != rooms[1]
+        for client, actor in zip(clients, TARGETS[0], strict=True):
+            tick += 2_000_000_000
+            send(case, client, USE_SKILL, ((1, SKILL), (2, actor)))
+        with web.transaction() as db:
+            assert [missions.mission_stage(db, role, key) for role in role_ids] == [missions.ACCEPTED] * 2
+
+    with serve() as (web, game), patch("pwm.game.global_game.time_ns", side_effect=lambda: tick):
+        web.clock = lambda: day
+        with case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
+            case.take(client, LOGIN_RESULT)
+            client.send(11271, integer(1, first))
+            case.take(client, 12354)
+            case.read_scene(client, first, class_id=COPY)
+            send(case, client, ENTER_SCENE_OK, ((1, 1),))
+            tick += 2_000_000_000
+            packets = send(case, client, USE_SKILL, ((1, SKILL), (2, TARGETS[0][1])))
+            assert fields(packets, MISSION_STATE) == [{1: key, 2: 0, 3: missions.COMPLETED}]
+            enter(case, client, LEAVE_COPY_SCENE, BASE)
+            assert fields(send(case, client, MISSION_COMMIT, ((1, key),)), MISSION_COMMIT_RESULT) == [{1: key, 2: 1}]
+            assert fields(send(case, client, MISSION_COMMIT, ((1, key),)), MISSION_COMMIT_RESULT) == [{1: key, 2: 0}]
+            assert fields(send(case, client, MISSION_ACCEPT, ((1, key),)), MISSION_ACCEPT_RESULT) == [{2: 0}]
+        with web.transaction() as db:
+            assert [dict(row) for row in paid_completions(db, first, (key,))] == [
+                {"mission_id": key, "accepted_day": world_day(day), "paid_day": world_day(day)}
+            ]
+            assert paid_completions(db, second, (key,)) == []
+            assert [wallet_balance(db, role, SILVER_COIN, 0) for role in role_ids] == [17, 0]

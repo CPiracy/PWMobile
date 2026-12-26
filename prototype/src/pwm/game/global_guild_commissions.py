@@ -357,7 +357,7 @@ class CommissionBoard:
                 missions.mission_stage(database, key, quest.mission_id) != missions.ACCEPTED
             ):
                 return
-            party = parties.party_for(database, key)
+            party = None if rule.kind == "clear" else parties.party_for(database, key)
             if rule.kind == "rescue" and party is None:
                 return
             previous = store.room(database, entry["room_id"]) if entry["room_id"] is not None else None
@@ -399,7 +399,7 @@ class CommissionBoard:
             and (
                 run["solo_role"] == role_id
                 and assignment["party_membership"] is None
-                and party is None
+                and (party is None or self.quests[run["mission_id"]].guild_commission.kind == "clear")
                 or party is not None
                 and party["id"] == run["party_id"]
                 and party["membership_id"] == assignment["party_membership"]

@@ -65,11 +65,15 @@ def test_native_frozen_villagers_and_wisp_pay_once(tmp_path):
             career.commit(FIGHT, False)
         with selected(game, clock, "first", role) as career:
             assert career.stage(FIGHT) == missions.ACCEPTED
-            ((_, target_id), target), = ((key, t) for key, t in game.combat_targets.items() if t.requires_mission == FIGHT)
+            (((_, target_id), target),) = (
+                (key, t) for key, t in game.combat_targets.items() if t.requires_mission == FIGHT
+            )
             actor = next(npc for npc in career.scene().npcs if npc.server_id == target_id)
             assert actor.data_id == fight.loot.npc_data_id == 6514
             career.victory(actor, target_id, target.hp)
             assert career.stage(FIGHT) == missions.TURNED_IN
             career.commit(FIGHT, False)
             paid = tuple(new - old for new, old in zip(career.holdings(), starts, strict=True))
-            assert paid == tuple(sum(getattr(q, key) for q in (rescue, fight)) for key in ("experience", "silver", "skill_soul"))
+            assert paid == tuple(
+                sum(getattr(q, key) for q in (rescue, fight)) for key in ("experience", "silver", "skill_soul")
+            )

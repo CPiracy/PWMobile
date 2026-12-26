@@ -5,7 +5,7 @@ from dataclasses import replace
 
 from pwm.game import global_study_bag
 from pwm.game.global_chat_frames import CHAT_FRAME_ITEM, FRAME_SECONDS, UNLOCKED_STYLE
-from pwm.game.global_equipment import MAX_EQUIPMENT_SLOT, STARPLATE_SLOT, WEAPON_SLOT
+from pwm.game.global_equipment import MAX_EQUIPMENT_SLOT, RING_SLOTS, STARPLATE_SLOT, WEAPON_SLOT
 from pwm.game.global_inventory import (
     AUTO_USE_A_SHARDS,
     AUTO_USE_BOUNTY,
@@ -125,7 +125,7 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
         "ProfessionRequire",
         "SexReq",
     )
-    optional_fields = ("ClassID", "SubClassID", "BindType", "UniqueEquip", "Color")
+    optional_fields = ("ClassID", "SubClassID", "ThirdClassID", "BindType", "UniqueEquip", "Color")
     common = read_selected_rows(
         directory,
         "CommonItem",
@@ -501,8 +501,11 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
         ) != ("1", "1", "0", "-1", "0", "-1"):
             continue
         bind_type = row.get("BindType")
-        prebound_starplate = starplate_slot and bind_type == "2" and items[key]["bound"]
-        if bind_type not in pickup_binding and not prebound_starplate:
+        ring_slot = (
+            subclass == "3" and row.get("ThirdClassID") == "1" and items[key].get("equipment_slot") in RING_SLOTS
+        )
+        prebound_equipment = (starplate_slot or ring_slot) and bind_type == "2" and items[key]["bound"]
+        if bind_type not in pickup_binding and not prebound_equipment:
             continue
         minimum = int(row["MinLevelRequire"])
         maximum = int(row["MaxLevelRequire"])

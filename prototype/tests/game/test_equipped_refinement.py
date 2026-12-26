@@ -8,6 +8,7 @@ import test_mission_refinement as refinement
 from protocol.fixture_fields import integer, scalar_fields
 from pwm.game.global_game import Scene, SceneNpc
 from pwm.game.global_inventory import EquipmentRule, parse_bag
+from pwm.game.global_item_data import backpack_from_tables
 from pwm.game.global_missions import ACCEPTED, COMPLETED, MISSION_ACCEPT, MISSION_COMMIT, parse_mission
 
 
@@ -15,6 +16,30 @@ def test_default_worn_slots_preserve_earlier_refinement_lessons():
     """Keep the normal workshop valid after resolving unset slot selectors."""
     row = refinement.MISSION | {"action": {"refine_gear": refinement.TARGET | {"equipped_slots": None}}}
     assert parse_mission(row, None).refine_gear.equipped_slots == ()
+
+
+@pytest.mark.parametrize(
+    ("subtype", "slot", "bound", "eligible"),
+    [(1, 2, True, True), (1, 10, True, True), (1, 2, False, False), (2, 2, True, False)],
+)
+def test_prebound_profession_ring_uses_its_native_slot(tmp_path, subtype, slot, bound, eligible):
+    """Honor the bound catalog ring and refuse a different accessory or binding."""
+    (tmp_path / "CommonItem_JD.txt").write_text(
+        "Id\tMaxStackSize\tCanUse\tMinLevelRequire\tMaxLevelRequire\tNeedXiuZhenLv\t"
+        "IsSeasonLimit\tProfessionRequire\tSexReq\tClassID\tSubClassID\tThirdClassID\tBindType\tUniqueEquip\n"
+        f"42537\t1\t0\t12\t999\t-1\t0\t0\t-1\t1\t3\t{subtype}\t2\t0\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "UsableItem_JD.txt").write_text(
+        "Id\tScriptId\tIsSkillUse\tConsumeFlag\tUseParamA\tUseParamB\tCoolDownId\n", encoding="utf-8"
+    )
+    profile = {"slots": 2, "items": {"42537": {"bound": bound, "equipment_slot": slot}}}
+    if not eligible:
+        with pytest.raises(ValueError, match="requires a supported item"):
+            backpack_from_tables(tmp_path, profile)
+        return
+    rule = backpack_from_tables(tmp_path, profile).equipment[42537]
+    assert (rule.slot, rule.min_level, rule.profession) == (slot, 12, 0)
 
 
 @pytest.mark.parametrize(("item", "slot"), [(refinement.FIRST, 2), (refinement.SECOND, 10), (refinement.FIRST, None)])

@@ -2467,10 +2467,10 @@ def parse_mission(profile, previous_mission_id):
     if arrival_objective:
         destination_on_arrival = action["arrival_scene"]
         if "return_area" in action:
-            area = action["return_area"]
-            if not turn_in_on_return or not isinstance(area, dict) or area.keys() != {"position", "radius"}:
+            departure = action["return_area"]
+            if not turn_in_on_return or not isinstance(departure, dict) or departure.keys() != {"position", "radius"}:
                 raise ValueError("Mission return_area requires return turn-in, a position and a radius")
-            arrival_return_area = parse_area(area["position"], area["radius"])
+            arrival_return_area = parse_area(departure["position"], departure["radius"])
         if "entry_area" in action:
             entrance = action["entry_area"]
             if not isinstance(entrance, dict) or entrance.keys() != {"position", "radius"}:

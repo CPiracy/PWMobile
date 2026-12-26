@@ -89,6 +89,25 @@ def test_invalid_escape_area_is_rejected_at_load(area, on_return, arrival_scenes
         validate_arrival_scene(quest, {SOURCE: source, PRIVATE: private})
 
 
+def test_escape_area_is_not_a_public_walk_objective(arrival_scenes):
+    """Keep the private departure check separate from public movement."""
+    source, private = arrival_scenes
+    quest = parse_mission(
+        {
+            "scene_class": SOURCE,
+            "mission_id": ARRIVAL,
+            "npc": NPC,
+            "action": {"arrival_scene": PRIVATE, "return_area": {"position": REPORT_POINT, "radius": 0.2}},
+            "turn_in_on_return": True,
+            "turn_in_npc": NPC,
+        },
+        PRIOR,
+    )
+    validate_arrival_scene(quest, {SOURCE: source, PRIVATE: private})
+    assert quest.action is None
+    assert quest.arrival_return_area.position == tuple(REPORT_POINT)
+
+
 @pytest.mark.parametrize(("return_turn_in", "escape"), [(False, False), (True, False), (True, True)])
 def test_arrival_reward_respects_the_configured_return(tmp_path, return_turn_in, escape, arrival_scenes):
     """Wait for a native leave and acknowledged public return when requested."""

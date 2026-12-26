@@ -1,6 +1,7 @@
 """Verify daily attempts for native interactions and both kinds of battle."""
 
 from contextlib import contextmanager
+from dataclasses import replace
 from functools import partial
 from unittest.mock import Mock, patch
 
@@ -28,7 +29,7 @@ from pwm.game.global_world_time import DAY_SECONDS
 from test_personal_copy_trials import CONTACT, COPY, ENTER_SCENE, PUBLIC, SKILL, START, TARGETS, fields, trial_profiles
 
 INSPECT = 12040
-FIELD_ACTOR = 7501
+FIELD_ACTORS = (7501, 7502)
 DAY = 200000
 REWARD = 17
 
@@ -48,12 +49,13 @@ def lesson_profiles(action):
         combat["targets"] = [row for row in combat["targets"] if row["requires_mission"] == quest["mission_id"]]
         return source, (arena,), quest, combat
     if action == "field":
-        from dataclasses import replace
-
-        actor = SceneNpc(FIELD_ACTOR, CONTACT + 1, START, 1, 2)
-        source = replace(source, npcs=(*source.npcs, actor))
-        quest["action"] = {"loot": {"npc_data_id": actor.data_id, "count": 1, "per_defeat": 1}}
-        combat["targets"] = [{"scene_class": PUBLIC, "server_id": FIELD_ACTOR, "hp": 5, "shared_respawn_ms": 1}]
+        targets = tuple(SceneNpc(actor, CONTACT + 1, START, 1, 2) for actor in FIELD_ACTORS)
+        source = replace(source, npcs=(*source.npcs, *targets))
+        quest["action"] = {"loot": {"npc_data_id": CONTACT + 1, "count": 1, "per_defeat": 1}}
+        combat["targets"] = [
+            {"scene_class": PUBLIC, "server_id": actor, "hp": 5, "shared_respawn_ms": DAY_SECONDS * 1000}
+            for actor in FIELD_ACTORS
+        ]
         return source, (), quest, combat
     quest["action"] = {"position": list(START), "radius": 0.2, "requires_interaction": True}
     return source, (), quest, None
@@ -114,11 +116,12 @@ def test_daily_attempt_carries_over_and_requires_fresh_objective_after_payout(tm
         client.send(command, b"".join(integer(field, value) for field, value in enumerate(args, 1)))
         return practice.GlobalPracticeTest.replies(case, client)
 
-    def progress(client):
+    def progress(client, field_actor=FIELD_ACTORS[0]):
         """Execute the actual activity for an already active mission.
 
         Args:
             client: Character who is completing the current objective.
+            field_actor: Shared target to defeat in the public field.
         """
         if objective == "copy":
             assert fields(send(client, MISSION_SPECIAL_OPERATE, key), ENTER_SCENE)[0][1] == COPY
@@ -130,7 +133,7 @@ def test_daily_attempt_carries_over_and_requires_fresh_objective_after_payout(tm
             send(client, ENTER_SCENE_OK, 1)
         elif objective == "field":
             combat_clock.return_value += 2_000_000_000
-            result = send(client, USE_SKILL, SKILL, FIELD_ACTOR)
+            result = send(client, USE_SKILL, SKILL, field_actor)
         else:
             result = send(client, INSPECT, key, 0, 2)
         assert fields(result, MISSION_STATE) == [{1: key, 2: 0, 3: missions.COMPLETED}]
@@ -158,11 +161,8 @@ def test_daily_attempt_carries_over_and_requires_fresh_objective_after_payout(tm
             assert not refreshed.done_flag[word] & (1 << bit)
             assert fields(send(client, MISSION_ACCEPT, key), MISSION_ACCEPT_RESULT)[0][2] == 1
             assert fields(send(client, MISSION_COMMIT, key), MISSION_COMMIT_RESULT) == [{1: key, 2: 0}]
-            now.return_value -= DAY_SECONDS - 2
-            if objective == "field":
-                game.advance_shared_respawns()
-                case.take(client, 10870)
-            progress(client)
+            now.return_value -= DAY_SECONDS
+            progress(client, FIELD_ACTORS[1])
             assert fields(send(client, MISSION_COMMIT, key), MISSION_COMMIT_RESULT) == [{1: key, 2: 0}]
             now.return_value += DAY_SECONDS
             assert fields(send(client, MISSION_COMMIT, key), MISSION_COMMIT_RESULT) == [{1: key, 2: 1}]

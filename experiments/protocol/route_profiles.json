@@ -75,6 +75,8 @@
   "test_global_star_shift::test_only_confirmed_star_shift_changes_current_properties_and_survives_restart": {"12411": {"f1": 1, "f2": 1}, "12493": {"f1": 1}, "12905": {"f1": 1}},
   "test_guild_commissions::test_guild_commission_uses_shared_damage_but_individual_payouts": {"11758": {"f1": 1000}},
   "test_guild_supplies::test_daily_delivery_consumes_the_selected_stack_once_and_claims_only_unpaid_tiers": {"11001": {}, "11377": {"f1": 1, "f2": 1}, "11857": {}},
+  "test_mission_elixir::test_equip_elixir_requires_owned_item_and_persists": {"11242": {"f1": [6000]}},
+  "test_mission_forge::test_forge_charges_actual_materials_and_credits_the_active_lesson": {"12221": {"f1": 1, "f2": 0, "f3": 1, "f4": 0, "f5": 0, "f6": 1}},
   "test_heavenfall::test_normal_challenge_saves_lower_layer_and_returns_to_class_six": {"12497": {"f1": 1}},
   "test_mission_dialogue::test_dialogue_completes_once_before_and_after_reconnection": {"10254": {"f1": 731, "f3": 3, "f4": 123}},
   "test_multi_pet_tcp_lifecycle::test_two_pets_are_captured_selected_and_restored_over_tcp": {"10990": {"f1": true}, "12890": {"f1": 1, "f2": 1}, "12911": {"f1": 1, "f2": 1, "f3": 1}, "13022": {"f1": 1}},

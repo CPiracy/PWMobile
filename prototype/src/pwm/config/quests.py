@@ -159,6 +159,7 @@ class Interaction(Event):
 
     interaction: Area
     recipe: Combine | None = None
+    consume_item: ItemAmount | None = None
 
 
 class Instance(ProfessionAdmission):
@@ -473,6 +474,20 @@ class PaySilver(Model):
     pay_silver: Annotated[int, Field(gt=0, lt=2**63)]
 
 
+class QuestUseRecipe(Model):
+    """Ingredients and the backpack item that invokes their combination."""
+
+    trigger_item: Id
+    materials: Annotated[list[ItemAmount], Field(min_length=2)]
+
+
+class QuestForgeRecipe(Model):
+    """Ingredients and silver for one ordinary accessory forge cycle."""
+
+    materials: Annotated[list[ItemAmount], Field(min_length=2)]
+    silver: Annotated[int, Field(gt=0, lt=2**63)]
+
+
 class ItemOperationTarget(Model):
     """Match one server-confirmed item operation to an objective."""
 
@@ -488,6 +503,7 @@ class ItemOperationTarget(Model):
         "heal",
         "socket",
         "engrave",
+        "equip_elixir",
         "recast",
     ]
     item_id: Id | None = None
@@ -495,6 +511,8 @@ class ItemOperationTarget(Model):
     source_id: Id | None = None
     scene_class: Id | None = None
     payment: ItemAmount | None = None
+    use_recipe: QuestUseRecipe | None = None
+    forge_recipe: QuestForgeRecipe | None = None
     entry_fee_silver: Amount | None = None
     issue_at_accept: bool = False
     entry_injury: Id | None = None
@@ -521,6 +539,27 @@ class ItemOperationTarget(Model):
         Raises:
             ValueError: Entry terms or counting mode do not apply to the selected operation.
         """
+        if (recipe := self.use_recipe) is not None:
+            materials = {entry.item_id for entry in recipe.materials}
+            if (
+                self.kind != "deliver"
+                or self.count != 1
+                or len(materials) != len(recipe.materials)
+                or recipe.trigger_item not in materials
+                or self.item_id in materials
+                or self.issue_at_accept
+            ):
+                raise ValueError("A use recipe requires distinct delivery ingredients including its trigger")
+        if (forge := self.forge_recipe) is not None:
+            materials = {entry.item_id for entry in forge.materials}
+            if (
+                self.kind != "craft"
+                or self.count != 1
+                or len(materials) != len(forge.materials)
+                or self.item_id in materials
+                or self.issue_at_accept
+            ):
+                raise ValueError("A forge recipe requires distinct materials and a different accessory")
         if self.payment is not None and (self.kind != "exchange" or self.payment.item_id == self.item_id):
             raise ValueError("An NPC exchange requires a distinct payment item")
         if self.entry_fee_silver is not None and self.payment is None:
@@ -545,6 +584,8 @@ class ItemOperationTarget(Model):
             raise ValueError("This objective counts items")
         if self.kind in action_kinds and self.count_by != "operations":
             raise ValueError("This objective counts successful operations")
+        if self.kind == "equip_elixir" and (self.item_id != self.source_id or self.count != 1):
+            raise ValueError("An elixir lesson requires one specific equipped item")
         if self.kind == "dig_treasure" and (self.item_id != self.source_id or self.scene_class is None):
             raise ValueError("A digging objective must identify its treasure map and scene")
         return self
@@ -695,10 +736,13 @@ class Quest(Model):
     )
     experience: Balance | None = None
     items: list[ItemAmount] | None = None
+    entry_items: Annotated[list[ItemAmount], Field(min_length=1)] | None = None
+    timer_item: Id | None = None
     profession_items: ProfessionItems | None = None
     refinement_prerequisite: RefinementPrerequisite | None = None
     area_prerequisite: AreaAdmission | None = None
     pickup_prerequisite: PickupPrerequisiteProfile | None = None
+    pickup_chain: Annotated[list[PickupPrerequisiteProfile], Field(min_length=2)] | None = None
     legacy_admission: LegacyReport | None = None
     turn_in_npc: Destination | None = None
     silver: Balance | None = None

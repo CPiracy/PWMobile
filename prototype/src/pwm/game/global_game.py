@@ -413,7 +413,13 @@ from pwm.game.global_inventory import (
     split_stack,
     stack_request_guid,
 )
-from pwm.game.global_item_combine import ITEM_COMBINE, combine_items, item_combine_request, parse_item_combine
+from pwm.game.global_item_combine import (
+    ITEM_COMBINE,
+    CombineRecipe,
+    combine_items,
+    item_combine_request,
+    parse_item_combine,
+)
 from pwm.game.global_mail import CLAIM as CLAIM_MAIL
 from pwm.game.global_mail import DELETE as DELETE_MAIL
 from pwm.game.global_mail import (
@@ -450,6 +456,14 @@ from pwm.game.global_market import cancel as cancel_market_listing
 from pwm.game.global_market import purchase_from_engine as purchase_market_item
 from pwm.game.global_market import reserve as reserve_market_item
 from pwm.game.global_market_profile import parse_market_lab
+from pwm.game.global_mission_forge import (
+    CRAFTSMAN_FORGE,
+    ELIXIR_RESULT,
+    EQUIP_ELIXIR,
+    elixir_request,
+    forge_request,
+    quest_elixir_receipt,
+)
 from pwm.game.global_missions import (
     ACCEPTED,
     COMPLETED,
@@ -5314,6 +5328,12 @@ class GameHandler(BaseRequestHandler):
             if self.server.engraving and self.scene_acknowledged and not self.role_selection_pending:
                 self.engrave_slot(message, payload, sequence, decoded)
             return
+        if message == EQUIP_ELIXIR and self.server.quest_elixirs and self.scene_acknowledged:
+            self.equip_mission_elixir(payload, decoded=decoded)
+            return
+        if message == CRAFTSMAN_FORGE and self.server.quest_forges and self.scene_acknowledged:
+            self.forge_mission_accessory(payload, decoded=decoded)
+            return
         if message in (GATHER, MAKE, LIFE_SKILL_LEVEL_UP) and self.server.craft is not None and self.scene_acknowledged:
             self.use_life_skill(message, payload, sequence, decoded=decoded)
             return
@@ -5745,6 +5765,8 @@ class GameHandler(BaseRequestHandler):
                         self.reply(global_meridians.SYNC, snapshot)
                     if self.server.craft is not None and role is not None:
                         self.sync_life_skills(role)
+                    if self.server.quest_elixirs:
+                        self.sync_mission_elixir()
                     if self.server.engraving and role is not None:
                         with self.server.world.transaction() as database:
                             engraving = global_engraving.snapshot(database, self.role_id)
@@ -10750,6 +10772,53 @@ class GameHandler(BaseRequestHandler):
         if grant.letters:
             self.sync_deliveries(grant.letters, grant.now)
 
+    def sync_mission_elixir(self):
+        """Restore the saved training selection while its elixir remains in the bag."""
+        with self.server.world.transaction() as database:
+            inventory = {stack.item_id for stack in load_bag(database, self.role_id).values()}
+            slots = [
+                key
+                for key, quest in self.server.quest_elixirs.items()
+                if key in inventory
+                and mission_store.has_item_operation(
+                    database, self.role_id, "equip_elixir", quest_elixir_receipt(quest, key)
+                )
+            ]
+        if slots:
+            self.reply(ELIXIR_RESULT, command_type(ELIXIR_RESULT)(f1=slots).SerializeToString())
+
+    def equip_mission_elixir(self, payload, *, decoded=None):
+        """Commit a valid training selection and acknowledge the mounted elixir.
+
+        Args:
+            payload: Proposed set of native elixir slots.
+            decoded: Optional protocol model already checked by the dispatcher.
+        """
+        item = elixir_request(payload, decoded=decoded)
+        if item is None:
+            return
+        updates = self.server.equip_training_elixir(self.account.id, self.role_id, self.scene, item)
+        if updates is not None:
+            self.reply(ELIXIR_RESULT, command_type(ELIXIR_RESULT)(f1=[item]).SerializeToString())
+            self.publish_item_mission_progress(updates)
+
+    def forge_mission_accessory(self, payload, *, decoded=None):
+        """Settle a supported tutorial recipe and publish its bag, wallet and quest changes.
+
+        Args:
+            payload: Client forge request using the native formula ID.
+            decoded: Optional protocol model already checked by the dispatcher.
+        """
+        if (request := forge_request(payload, decoded=decoded)) is None:
+            return
+        formula, allow_bound = request
+        result = self.server.produce_mission_accessory(self.account.id, self.role_id, self.scene, formula, allow_bound)
+        if result is not None:
+            slots, balance, updates = result
+            self.publish_bag_slots(slots)
+            self.publish_wallet({SILVER_COIN: balance})
+            self.publish_item_mission_progress(updates)
+
     def combine_bag_items(self, payload, sequence, *, decoded=None):
         """Commit a configured Combine cycle and publish the resulting slots.
 
@@ -11189,10 +11258,17 @@ class GameHandler(BaseRequestHandler):
         if (arguments := item_use_arguments(payload)) is None:
             return
         guid, count = arguments
-        result = self.server.use_inventory_item(self.account.id, self.role_id, guid, count)
+        result = self.server.use_inventory_item(self.account.id, self.role_id, guid, count, scene=self.scene)
         if result is None:
             return
         role, slots, item, balances = result
+        if "quest_item_timer" in role.keys():
+            self.publish_bag_slots(slots)
+            self.sync_missions()
+            return
+        if "quest_use_recipe" in role.keys():
+            self.publish_bag_slots(slots)
+            return
         if "reward_box_guid" in role.keys():
             self.reply(OPEN_REWARD_BOX, command_type(OPEN_REWARD_BOX)(f1=role["reward_box_guid"]))
             return
@@ -11390,7 +11466,11 @@ class GameHandler(BaseRequestHandler):
         item_hand_in = (
             commit and operation is not None and (operation.kind == "deliver" or operation.payment is not None)
         )
-        item_entry = not commit and operation is not None and operation.has_entry
+        item_entry = (
+            not commit
+            and quest is not None
+            and bool(quest.entry_items or operation is not None and operation.has_entry)
+        )
         result = None
         reason = "mission_not_available"
         contact = None
@@ -12414,29 +12494,35 @@ class GameHandler(BaseRequestHandler):
         ):
             return
         nearby = [
-            (quest, index)
-            for quest in profiles
-            for index, target in enumerate(quest.pickup_prerequisite.targets)
+            (quest, step, index)
+            for quest, step in profiles
+            for index, target in enumerate(step.targets)
             if target.objects[0].area.contains(position)
         ]
-        if len(nearby) != 1:
+        if not nearby:
             return
-        ((quest, index),) = nearby
         with self.server.world.transaction() as database:
             role = owned_role(database, self.account.id, self.role_id)
-            obj, _ = self.server.pickup_contact(database, role, quest, scene, position, index)
-        if obj is not None:
-            self.pickup_attempt = PickupAttempt(
-                self.role_id,
-                quest.pickup_prerequisite.pickup_mission_id,
-                index,
-                scene.instance,
-                obj.object_id,
-                position,
-                self.server.world.clock(),
-            )
+            eligible = [
+                (step, index, obj)
+                for quest, step, index in nearby
+                if (obj := self.server.pickup_contact(database, role, quest, step, scene, position, index)[0])
+                is not None
+            ]
+        if len(eligible) != 1:
+            return
+        ((pickup, index, obj),) = eligible
+        self.pickup_attempt = PickupAttempt(
+            self.role_id,
+            pickup.pickup_mission_id,
+            index,
+            scene.instance,
+            obj.object_id,
+            position,
+            self.server.world.clock(),
+        )
 
-    def collect_mission_pickup(self, quest, target_index, state):
+    def collect_mission_pickup(self, quest, pickup, target_index, state):
         """Start or finish one timed object interaction for a local pickup prerequisite.
 
         An explicit start and completion bind the elapsed server clock to one
@@ -12447,10 +12533,10 @@ class GameHandler(BaseRequestHandler):
 
         Args:
             quest: Visible mission owning the pickup prerequisite.
+            pickup: Specific compiled client stage named in the request.
             target_index: Requested local pickup target index.
             state: ACCEPTED to start an interaction or COMPLETED to finish it.
         """
-        pickup = quest.pickup_prerequisite
         if (
             not self.scene_acknowledged
             or self.role_selection_pending
@@ -12472,7 +12558,7 @@ class GameHandler(BaseRequestHandler):
         slots = {}
         with self.server.world.transaction(write=True) as database:
             role = owned_role(database, self.account.id, self.role_id)
-            obj, reason = self.server.pickup_contact(database, role, quest, scene, self.position, target_index)
+            obj, reason = self.server.pickup_contact(database, role, quest, pickup, scene, self.position, target_index)
             if obj is None:
                 self.pickup_attempt = None
                 diagnose_request(self.server, MISSION_STATE_REQUEST, reason)
@@ -12793,9 +12879,9 @@ class GameHandler(BaseRequestHandler):
         pickup_quests = getattr(self.server, "pickup_quests", {})
         if pickup_quests and (local_pickup := pickup_interaction(payload)) is not None:
             pickup_id, target_index, state = local_pickup
-            if (owner := pickup_quests.get(pickup_id)) is not None:
+            if (binding := pickup_quests.get(pickup_id)) is not None:
                 try:
-                    self.collect_mission_pickup(owner, target_index, state)
+                    self.collect_mission_pickup(*binding, target_index, state)
                 except storage_errors.Error as error:
                     self.pickup_attempt = None
                     record("game_mission_pickup_failed", role_id=self.role_id, reason=type(error).__name__)
@@ -14873,19 +14959,19 @@ class GameHandler(BaseRequestHandler):
             saved_class = role["scene_class"]
         if arrival_return is not None:
             scene, entry_position = arrival_return
-        workshop = self.server.copy_event_quests.get(scene.class_id)
-        if workshop is not None and workshop.copy_scene.production is not None:
+        scripted_copy = self.server.copy_event_quests.get(scene.class_id)
+        if scripted_copy is not None and scene.personal_copy:
             with self.server.world.transaction() as database:
                 admitted = (
-                    workshop.prerequisite_met(database, role["id"])
-                    and workshop.pickup_met(database, role["id"])
-                    and mission_stage(database, role["id"], workshop.mission_id) == ACCEPTED
+                    scripted_copy.prerequisite_met(database, role["id"])
+                    and scripted_copy.pickup_met(database, role["id"])
+                    and mission_stage(database, role["id"], scripted_copy.mission_id) == ACCEPTED
                 )
             if admitted:
                 scene = replace(scene, instance=role["id"])
             else:
                 scene = self.server.scenes[scene.exit_to]
-                entry_position = workshop.copy_scene.return_position
+                entry_position = scripted_copy.copy_scene.return_position
         if scene.arrival_only:
             if destination is None:
                 with self.server.world.transaction() as database:
@@ -15983,6 +16069,24 @@ class GlobalGameServer(ThreadingTCPServer):
         self.starting_stats = parse_starting_stats(starting_stats)
         self.title_luck_bonuses = parse_title_luck_bonuses(title_luck_bonuses, MAX_STAT)
         self.missions = parse_missions(quest)
+        self.quest_elixirs = {
+            quest_row.item_operation.item_id: quest_row
+            for quest_row in self.missions.values()
+            if quest_row.item_operation is not None and quest_row.item_operation.kind == "equip_elixir"
+        }
+        self.quest_forges = {}
+        for quest_row in self.missions.values():
+            operation = quest_row.item_operation
+            if operation is not None and operation.forge_recipe is not None:
+                self.quest_forges.setdefault(operation.source_id, []).append(quest_row)
+        self.item_timer_missions = {
+            entry.timer_item: entry for entry in self.missions.values() if entry.timer_item is not None
+        }
+        self.mission_use_recipes = {
+            quest.item_operation.use_recipe.trigger_item: quest
+            for quest in self.missions.values()
+            if quest.item_operation is not None and quest.item_operation.use_recipe is not None
+        }
         self.has_daily_missions = any(mission.repeat_daily for mission in self.missions.values())
         self.daily_field_missions = {}
         for mission in self.missions.values():
@@ -16347,6 +16451,7 @@ class GlobalGameServer(ThreadingTCPServer):
             or world.settings.game.treasure_maps
             or self.engraving
             or self.recast
+            or self.quest_forges
             or any(
                 quest.silver
                 or quest.pay_silver
@@ -16729,11 +16834,13 @@ class GlobalGameServer(ThreadingTCPServer):
                 ):
                     raise ValueError("An area prerequisite cannot use a restricted scene")
                 self.area_quests[prerequisite.area_mission_id] = quest
-            if (pickup := quest.pickup_prerequisite) is not None:
+            if quest.pickup_steps:
                 validate_pickup_scene(quest, self.scenes)
-                self.pickup_quests[pickup.pickup_mission_id] = quest
+            for pickup in quest.pickup_steps:
+                binding = quest, pickup
+                self.pickup_quests[pickup.pickup_mission_id] = binding
                 if pickup.confirm_after_contact:
-                    self.contact_pickups.setdefault(pickup.scene_class, []).append(quest)
+                    self.contact_pickups.setdefault(pickup.scene_class, []).append(binding)
             if quest.transfers_on_accept:
                 validate_transfer_scene(quest, self.scenes)
                 if (
@@ -16980,12 +17087,12 @@ class GlobalGameServer(ThreadingTCPServer):
                 ):
                     raise ValueError(f"Invalid temporary report for mission {quest.mission_id}")
             self.relocated_contacts[key] = (quest, matches[0])
-        for quest in self.pickup_quests.values():
+        for quest, pickup in self.pickup_quests.values():
             if quest.captures_actors and any(
                 (quest.scene_class, obj.object_id) in self.combat_targets
                 or (quest.scene_class, obj.actor_data_id) in self.relocated_contacts
                 or (quest.scene_class, obj.object_id) in tame_targets
-                for obj in quest.pickup_prerequisite.targets[0].objects
+                for obj in pickup.targets[0].objects
             ):
                 raise ValueError("A capture target must be stationary and cannot grant combat or pet rewards")
         if any(
@@ -21884,13 +21991,14 @@ class GlobalGameServer(ThreadingTCPServer):
             handler.enter_scene(role, destination=scene, entry_position=entry_position, observe_match=observe_match)
         return True
 
-    def pickup_contact(self, database, role, quest, scene, position, target_index):
+    def pickup_contact(self, database, role, quest, pickup, scene, position, target_index):
         """Find the single available pickup object at the character's saved position.
 
         Args:
             database: Transaction containing current role and pickup evidence.
             role: Stored character snapshot, or None.
             quest: Visible mission owning the collection step.
+            pickup: The requested local stage in its owning mission.
             scene: Character's acknowledged live scene.
             position: Live character coordinates.
             target_index: Requested collection target.
@@ -21898,7 +22006,6 @@ class GlobalGameServer(ThreadingTCPServer):
         Returns:
             Available object and no refusal reason, or None and the refusal reason.
         """
-        pickup = quest.pickup_prerequisite
         if (
             role is None
             or role["hp"] == 0
@@ -21923,6 +22030,11 @@ class GlobalGameServer(ThreadingTCPServer):
         if quest.captures_actors and stage != ACCEPTED:
             return None, "mission_not_available"
         if stage == TURNED_IN or (stage is None and quest.npc is None):
+            return None, "mission_not_available"
+        if quest.pickup_chain and any(
+            not previous.met(database, role["id"])
+            for previous in quest.pickup_chain[: quest.pickup_chain.index(pickup)]
+        ):
             return None, "mission_not_available"
         collected = pickup.collected(database, role["id"])
         target = pickup.targets[target_index]
@@ -22617,17 +22729,21 @@ class GlobalGameServer(ThreadingTCPServer):
                 copy = quest.copy_scene
                 if not self.mission_copy_acceptance_met(database, role, quest):
                     return None
-                item_entry = operation is not None and operation.has_entry
+                item_entry = bool(quest.entry_items or operation is not None and operation.has_entry)
                 balance = None
                 if item_entry:
                     if not self.saved_mission_contact_reached(database, role, contact_scene, quest.npc):
                         return None
-                    if (fee := operation.entry_fee_silver) is not None:
+                    if operation is not None and (fee := operation.entry_fee_silver) is not None:
                         balance = wallet_balance(database, role_id, SILVER_COIN, self.wallet_defaults[SILVER_COIN])
                         balance -= fee
                         if balance < 0:
                             return None
-                    if operation.entry_injury is not None and (not role["hp"] or role["max_hp"] <= 1):
+                    if (
+                        operation is not None
+                        and operation.entry_injury is not None
+                        and (not role["hp"] or role["max_hp"] <= 1)
+                    ):
                         return None
                 if not quest.accept(database, role_id, now=self.world.clock(), confirmed_item_entry=item_entry):
                     return None
@@ -22635,7 +22751,15 @@ class GlobalGameServer(ThreadingTCPServer):
                 if quest.guild_commission is not None:
                     self.guild_commissions.assign(database, role_id, quest)
                 if item_entry:
-                    if loadout is not None:
+                    if quest.entry_items:
+                        slots = {}
+                        for item_id, quantity in quest.entry_items:
+                            granted = add_items(database, role_id, self.bag, item_id, quantity)
+                            if granted is None:
+                                database.rollback()
+                                return None
+                            slots.update(granted)
+                    elif loadout is not None:
                         slots = lab_gem_socket.issue_training_kit(database, role_id, self.bag, loadout)
                     else:
                         payment = operation.payment
@@ -22651,7 +22775,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     if balance is not None:
                         save_wallet_balance(database, role_id, SILVER_COIN, balance)
                     changed_role = None
-                    if (injury := operation.entry_injury) is not None:
+                    if operation is not None and (injury := operation.entry_injury) is not None:
                         hp = min(role["hp"], max(1, role["max_hp"] - injury))
                         if hp != role["hp"]:
                             role_store.save_stats(database, role_id, hp=hp)
@@ -23350,18 +23474,23 @@ class GlobalGameServer(ThreadingTCPServer):
                 if deadline is None or self.world.clock() >= deadline:
                     return None
             slots = {}
+            template = self.scenes[copy.scene_class]
+            if template.personal_copy and (
+                role["hp"] == 0
+                or role["scene_instance"] != role_id
+                or role["ground_profile"] != replace(template, instance=role_id).ground_profile
+                or not quest.prerequisite_met(database, role_id)
+                or not quest.pickup_met(database, role_id)
+            ):
+                return None
             if (recipe := copy.production) is not None:
-                if (
-                    role["hp"] == 0
-                    or role["scene_instance"] != role_id
-                    or role["ground_profile"] != replace(self.scenes[copy.scene_class], instance=role_id).ground_profile
-                    or not quest.prerequisite_met(database, role_id)
-                    or not quest.pickup_met(database, role_id)
-                ):
-                    return None
                 slots = combine_items(database, role_id, self.bag, recipe, non_bound_only=False, force_bound=True)
                 if slots is None:
                     database.rollback()
+                    return None
+            if (item := copy.events[phase].consume_item) is not None:
+                slots = spend_material(database, role_id, item.item_id, item.quantity)
+                if slots is None:
                     return None
             if phase + 1 == len(copy.events) and not copy.defeat_targets:
                 if not quest.advance(database, role_id, ACCEPTED, COMPLETED):
@@ -24174,7 +24303,153 @@ class GlobalGameServer(ThreadingTCPServer):
             return SOULDUST, global_pneuma.DUST_PER_A_SHARD
         return item.wallet_credit
 
-    def use_inventory_item(self, account_id, role_id, guid, count=1):
+    def equip_training_elixir(self, account_id, role_id, scene, item_id):
+        """Persist the authorized training slot and credit its objective once.
+
+        Args:
+            account_id: Authenticated account of the role.
+            role_id: Current role from the live session.
+            scene: Acknowledged scene used to check the trainer contact.
+            item_id: Configured elixir selected by the player.
+
+        Returns:
+            Quest progress changes or None for an unowned or unavailable selection.
+        """
+        quest = self.quest_elixirs.get(item_id)
+        if quest is None:
+            return None
+        with self.world.transaction(write=True) as database:
+            role = owned_role(database, account_id, role_id)
+            if (
+                not self.saved_mission_contact_reached(database, role, scene, quest.npc)
+                or not quest.prerequisite_met(database, role_id)
+                or not any(stack.item_id == item_id for stack in load_bag(database, role_id).values())
+            ):
+                return None
+            stage = mission_stage(database, role_id, quest.mission_id)
+            receipt = quest_elixir_receipt(quest, item_id)
+            if stage in (COMPLETED, TURNED_IN) and mission_store.has_item_operation(
+                database, role_id, "equip_elixir", receipt
+            ):
+                return ()
+            if stage != ACCEPTED:
+                return None
+            updates = credit_item_operation(
+                database,
+                self.missions,
+                role_id,
+                kind="equip_elixir",
+                item_id=item_id,
+                count=1,
+                source_id=item_id,
+                operation_id=receipt,
+                mission_id=quest.mission_id,
+                scene_class=scene.class_id,
+            )
+            if not updates:
+                database.rollback()
+                return None
+            return updates
+
+    def produce_mission_accessory(self, account_id, role_id, scene, formula, allow_bound):
+        """Settle one accepted forge lesson with a single inventory and wallet transaction.
+
+        Args:
+            account_id: Authenticated owner of the current role.
+            role_id: Authoritative role ID supplied by the session.
+            scene: Live scene from the acknowledged client entry.
+            formula: Requested native accessory formula.
+            allow_bound: Whether the player allowed consumption of bound materials.
+
+        Returns:
+            Backpack slots, silver and quest changes, or None when the cycle is refused.
+        """
+        with self.world.transaction(write=True) as database:
+            role = owned_role(database, account_id, role_id)
+            if role is None or not role["hp"] or not self.permits_room_action(database, role, scene):
+                return None
+            eligible = [
+                quest
+                for quest in self.quest_forges.get(formula, ())
+                if mission_stage(database, role_id, quest.mission_id) == ACCEPTED
+                and quest.prerequisite_met(database, role_id)
+                and quest.item_operation.scene_class in (None, scene.class_id)
+                and self.saved_mission_contact_reached(database, role, scene, quest.npc)
+            ]
+            if len(eligible) != 1:
+                return None
+            (quest,) = eligible
+            operation = quest.item_operation
+            forge = operation.forge_recipe
+            balance = wallet_balance(database, role_id, SILVER_COIN, self.wallet_defaults[SILVER_COIN]) - forge.silver
+            if balance < 0:
+                return None
+            first, *extra = forge.materials
+            recipe = CombineRecipe(
+                first.item_id,
+                first.quantity,
+                operation.item_id,
+                extra_materials=tuple((entry.item_id, entry.quantity) for entry in extra),
+            )
+            slots = combine_items(database, role_id, self.bag, recipe, non_bound_only=not allow_bound, force_bound=True)
+            if slots is None:
+                database.rollback()
+                return None
+            updates = credit_item_operation(
+                database,
+                self.missions,
+                role_id,
+                kind="craft",
+                item_id=operation.item_id,
+                count=1,
+                source_id=formula,
+                operation_id=f"accessory-forge:{quest.mission_id}",
+                mission_id=quest.mission_id,
+                scene_class=scene.class_id,
+            )
+            if not updates:
+                database.rollback()
+                return None
+            save_wallet_balance(database, role_id, SILVER_COIN, balance)
+            return slots, balance, updates
+
+    def use_mission_recipe(self, database, role, quest, item, scene):
+        """Exchange a complete set of bound ingredients at the active quest contact.
+
+        Args:
+            database: The caller's inventory write transaction.
+            role: Stored character that owns the selected ingredient.
+            quest: Active delivery whose product must be assembled.
+            item: Item rule for the selected ingredient.
+            scene: Live scene used for the contact and possession check.
+
+        Returns:
+            Committed backpack changes and the item use result, or None if refused.
+        """
+        role_id = role["id"]
+        contact = quest.turn_in_npc
+        target = quest.item_operation
+        if (
+            mission_stage(database, role_id, quest.mission_id) != ACCEPTED
+            or not self.saved_mission_contact_reached(database, role, scene, contact)
+            or not quest.prerequisite_met(database, role_id)
+            or any(stack.item_id == target.item_id for stack in load_bag(database, role_id).values())
+        ):
+            return None
+        first, *extra = target.use_recipe.materials
+        recipe = CombineRecipe(
+            first.item_id,
+            first.quantity,
+            target.item_id,
+            extra_materials=tuple((entry.item_id, entry.quantity) for entry in extra),
+        )
+        slots = combine_items(database, role_id, self.bag, recipe, non_bound_only=False, force_bound=True)
+        if slots is None:
+            database.rollback()
+            return None
+        return dict(role, quest_use_recipe=True), slots, item, {}
+
+    def use_inventory_item(self, account_id, role_id, guid, count=1, *, scene=None):
         """Commit a consumable's effect, stack and any cooldown together.
 
         An opted-in aerogear reward registers wardrobe ownership before the
@@ -24186,6 +24461,7 @@ class GlobalGameServer(ThreadingTCPServer):
             role_id: Current role using the item.
             guid: Stack identifier from the backpack request.
             count: Number of items to consume.
+            scene: Acknowledged scene for a location-bound quest recipe.
 
         Returns:
             The updated role, slots, item rule and balances, or None if rejected.
@@ -24207,11 +24483,32 @@ class GlobalGameServer(ThreadingTCPServer):
             if self.practice_pills:
                 additional_items = additional_items | self.practice_pills.keys()
             prepared = item_for_use(
-                database, role, self.bag, guid, count, additional_item_ids=additional_items, batch_item_id=page
+                database,
+                role,
+                self.bag,
+                guid,
+                count,
+                additional_item_ids=additional_items
+                | self.mission_use_recipes.keys()
+                | self.item_timer_missions.keys(),
+                batch_item_id=page,
             )
             if prepared is None:
                 return None
             slot, stack, item = prepared
+            if (timer := self.item_timer_missions.get(stack.item_id)) is not None:
+                if (
+                    not self.saved_mission_contact_reached(database, role, scene, timer.npc)
+                    or not timer.prerequisite_met(database, role_id)
+                    or not mission_store.start_mission_countdown(
+                        database, role_id, timer.mission_id, self.world.clock() + timer.countdown_seconds
+                    )
+                ):
+                    return None
+                slots = consume_item_stack(database, role_id, slot, stack, 1)
+                return dict(role, quest_item_timer=True), slots, item, {}
+            if (quest := self.mission_use_recipes.get(stack.item_id)) is not None:
+                return self.use_mission_recipe(database, role, quest, item, scene)
             if rule := self.practice_pills.get(stack.item_id):
                 if rule.native:
                     return None

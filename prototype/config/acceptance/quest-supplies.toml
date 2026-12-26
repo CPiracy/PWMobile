@@ -1,0 +1,262 @@
+# The client names the goods, recipient and price. MisLimit[2048] also names
+# predecessor 2082, absent from this release's MisBase and mission graph.
+# The local offer therefore requires the native level and the Collector Monk.
+[purchase]
+mission_id = 2048
+min_level = 39
+absent_predecessor = 2082
+item_id = 1042
+price = 1000
+
+[purchase.contact]
+scene_class = 34
+data_id = 9006
+position = [275.75, 300.60, 55.51]
+
+# MisDictionary[2841] and MisDialog[284113] require four Eel Gruel. The
+# grounded contact uses the story-position hint, which is absent from SceneNpc.
+[delivery]
+mission_id = 2841
+predecessor = 2840
+item_id = 6302
+count = 4
+
+[delivery.contact]
+scene_class = 91
+data_id = 6449
+position = [58.07, 345.79, 113.49]
+# Local dry-ground fallback near the previous altar report. The mounted
+# contact is on an isolated upper surface in the current movement profile.
+runtime_position = [120.75, 305.96, 353.25]
+
+# Native GatherScenePos[17], Gather[103] and LifeSkillMaking[6302].
+# The native shoal is recorded for evidence. It requires air access on the client.
+[shoal]
+scene_class = 92
+pos_id = 17
+index = 0
+position = [251.0, 299.1000061035156, 122.0]
+radius = 6.0
+item_id = 7202
+vigor = 10
+skill_level = 20
+skill_type = 1
+
+[recipe]
+item_id = 6302
+quantity = 1
+material_id = 7202
+material_quantity = 5
+vigor = 5
+skill_level = 20
+skill_type = 11
+
+# Local access through the already mounted Distant Mist City provisioner.
+# The rock-sided lake shoal cannot be reached by the profile's public ground path.
+[supplier]
+scene_class = 592
+npc = 22505
+slot = 5
+
+[supplier.offer]
+id = 7202
+quantity = 1
+currency = 0
+price = 12
+
+# MisBonus[4181] gives Transcribed Note and the temporary Steamherald mount.
+# The local world currently issues the note. The unmounted temporary mount
+# policy is recorded for a separate wardrobe change.
+[note]
+mission_id = 4181
+predecessor = 4180
+min_level = 200
+pages = [1160, 1161, 1162, 1163]
+trigger_item = 1160
+item_id = 1164
+reward = 1165
+deferred_mount_reward = 20117
+
+[note.contact]
+scene_class = 6
+data_id = 5727
+position = [194.38, 300.01, 257.90]
+native_fields = ["Comit"]
+
+# Source MisCopyScene[32430] and MisDictionary[3243]. Use its checked native
+# story target because the generic copy entry Y=100 is below two ground layers.
+# No distinct ingredient or dish IDs appear in this source. Local displays use
+# Sesame Pastry and Exotic Soup. Rewards use the adjacent local scale.
+[cooking]
+mission_id = 3243
+predecessor = 3242
+min_level = 100
+copy_class = 328
+catalog_source = 6
+workstation = [160.28, 300.83, 308.84]
+experience = 5
+silver = 8
+
+[cooking.contact]
+scene_class = 6
+data_id = 6406
+position = [160.28, 300.83, 308.84]
+
+[cooking.recipe]
+material = 7305
+quantity = 1
+product = 6206
+
+# MisCopyScene[33040] enters 359 from Annie on 4. SceneClass[359] points to
+# 235 as its copy source. Use its mounted geometry and return to Annie on 4.
+# Resolve the 4cm mismatch in dialogue height to the checked 301.05 layer.
+# Blood Glass and Netherworld Water are genuine entries 1128 and 1051. The
+# single-material recipe is a local representation of Annie's spell.
+[water]
+mission_id = 3304
+predecessor = 3303
+min_level = 175
+copy_class = 359
+catalog_source = 235
+experience = 0
+silver = 0
+
+[water.contact]
+scene_class = 4
+data_id = 9032
+position = [223.83, 301.01, 133.71]
+runtime_position = [223.83, 301.05, 133.71]
+native_fields = ["Acept"]
+
+[water.recipe]
+material = 1128
+quantity = 1
+product = 1051
+
+# This fertilizer has no explicit item ID in the mounted quest rows. The
+# bound display of Carpet Sedum Powder is local to these two selected paths.
+# Dialogue 291921 establishes 5000 silver. The other branch repeats the same
+# merchant and stock without stating a different price.
+[gardener]
+fertilizer = 7400
+price = 5000
+scene_class = 11
+grower = 5904
+merchant = 11069
+field = [320.65, 299.63, 141.77]
+river = [234.18, 299.08, 181.85]
+sale = [112.74, 327.60, 225.29]
+
+[[gardener.routes]]
+mission_id = 2919
+predecessor = 2930
+opposite_answer = 2931
+client_stages = [2916, 2917, 2918]
+logic_ids = [29160, 29170, 29180]
+fertilize = 2920
+fertilize_logic = 29200
+reset = 2921
+
+[[gardener.routes]]
+mission_id = 2926
+predecessor = 2931
+opposite_answer = 2930
+client_stages = [2923, 2924, 2925]
+logic_ids = [29240, 29250, 29260]
+fertilize = 2927
+fertilize_logic = 29280
+reset = 2928
+
+# MisBonus[640] supplies this exact starter kit. The local trainer hands it
+# over when the lesson starts, so every role can make the native accessory.
+# Both lessons use the available L1 necklace formula. Its display template
+# is the physical Sanskrit model and the local output remains bound.
+[forge]
+mission_id = 640
+follow_up = 647
+min_level = 49
+formula_id = 1
+product = 35350
+silver = 10000
+follow_up_silver = 100
+follow_up_skill_soul = 20
+materials = [
+  { item_id = 8802, quantity = 1 },
+  { item_id = 8600, quantity = 1 },
+  { item_id = 8500, quantity = 10 },
+]
+starter_kit = [
+  { item_id = 8802, quantity = 3 },
+  { item_id = 8600, quantity = 4 },
+  { item_id = 8500, quantity = 20 },
+]
+
+# The original tutorial has no world NPC. Use the native Blacksmith Jetson
+# (SceneNpc[725]) as the local interaction point.
+[forge.contact]
+scene_class = 6
+data_id = 11086
+position = [206.75999450683594, 300.010009765625, 232.0399932861328]
+native_fields = []
+
+# MisLimit[644] follows 650. XianDanList[1] includes 6000, which MisBonus[650]
+# originally supplied. The chosen policy issues one so previously paid 650
+# saves can complete the equip tutorial using their existing herb history.
+[elixir]
+mission_id = 644
+predecessor = 650
+min_level = 17
+item_id = 6000
+silver = 100
+skill_soul = 20
+
+[elixir.contact]
+scene_class = 91
+data_id = 5834
+position = [134.58, 305.75, 322.19]
+native_fields = []
+
+# MisTimer[47260] starts after using a note. MisBonus[4181] gives the
+# hand-copied note 1165, used here as the local Spirit's Notes item. The
+# existing provisioner also stocks it for old saves and discarded notes.
+[spirit]
+timer = 4726
+mission_id = 4727
+prerequisite_id = 4725
+min_level = 460
+seconds = 8
+note = 1165
+source_scene = 592
+actor = 9887
+native_contact = [176.39, 330.16, 24.26]
+native_entry = [177.28, 330.18, 24.34]
+# The source is on an isolated high surface. Put the chief beside the
+# ordinary search in 4728 so this profile offers a checked ground approach.
+runtime_contact = [99.5, 299.03, 92.83]
+copy_class = 604
+catalog_source = -1
+# Native entry XZ, validated upper surface, and two local viewpoints.
+private_spawn = [194.4, 265.78, 171.3]
+private_stops = [[198.4, 265.78, 171.3], [194.4, 265.78, 175.3]]
+shop_slot = 6
+shop_price = 100
+
+# MisCopyScene[44600] enters 545 from He Shimin on map 1307. Its jade
+# has no distinct quest item ID; Red Jade is the local bound representation.
+[jade]
+mission_id = 4460
+prerequisite_id = 4459
+min_level = 369
+item_id = 8603
+source_scene = 1307
+catalog_source = 1307
+actor = 8792
+native_entry = [52.93, 316.09, 97.56]
+runtime_contact = [52.93, 316.11, 97.56]
+copy_class = 545
+# Both paths use the original terrain and nearest checked entry heights.
+public_hub = 11
+public_spawn = [179.34, 306.88, 139.26]
+public_return = [183.34, 306.43, 139.26]
+private_spawn = [58.64, 315.01, 93.26]
+private_stops = [[58.64, 315.02, 97.26], [64.64, 314.35, 95.26]]

@@ -534,6 +534,7 @@ class MissionCopyEvent:
     closed_passage: MissionArea | None = None
     interaction: MissionArea | None = None
     recipe: CombineRecipe | None = None
+    consume_item: ItemAmount | None = field(default=None, hash=False)
 
 
 @dataclass(frozen=True)
@@ -728,6 +729,7 @@ class MissionProfile:
     experience: int
     prerequisite_id: int | None
     items: tuple[tuple[int, int], ...] = ()
+    entry_items: tuple[tuple[int, int], ...] = ()
     requires_interaction: bool = False
     silver: int = 0
     skill_soul: int = 0
@@ -738,6 +740,7 @@ class MissionProfile:
     auto_accept_next: int | None = None
     start_professions: tuple[int, ...] = ()
     countdown_seconds: int | None = None
+    timer_item: int | None = None
     title_id: int | None = None
     client_accept: MissionClientAccept | None = None
     can_abandon: bool = False
@@ -769,6 +772,7 @@ class MissionProfile:
     transfer_profession: int | None = None
     public_transfer: bool = False
     pickup_prerequisite: PickupPrerequisite | None = None
+    pickup_chain: tuple[PickupPrerequisite, ...] = ()
     legacy_admission: LegacyAdmission | None = None
     area_prerequisite: AreaPrerequisite | None = None
     choice: tuple[int, int] | None = None
@@ -1023,6 +1027,11 @@ class MissionProfile:
         """Check whether the timed action belongs to this mission itself."""
         return self.pickup_prerequisite is not None and self.pickup_prerequisite.pickup_mission_id == self.mission_id
 
+    @property
+    def pickup_steps(self):
+        """Return the single local step or an ordered chain of client actions."""
+        return (self.pickup_prerequisite,) if self.pickup_prerequisite is not None else self.pickup_chain
+
     def pickup_met(self, database, role_id):
         """Check the optional collection step before accepting or completing this mission.
 
@@ -1033,10 +1042,8 @@ class MissionProfile:
         Returns:
             Whether every configured pickup target is satisfied or none is required.
         """
-        return (
-            self.pickup_prerequisite is None
-            or self.pickup_prerequisite.met(database, role_id)
-            or self.uses_legacy_admission(database, role_id)
+        return all(step.met(database, role_id) for step in self.pickup_steps) or self.uses_legacy_admission(
+            database, role_id
         )
 
     def area_definition(self):
@@ -1088,7 +1095,9 @@ class MissionProfile:
         Raises:
             IntegrityError: A required new mission record was not stored.
         """
-        if self.item_operation is not None and self.item_operation.has_entry and not confirmed_item_entry:
+        if (
+            self.entry_items or self.item_operation is not None and self.item_operation.has_entry
+        ) and not confirmed_item_entry:
             return False
         if (self.arrival_entry is not None or self.temporary_report) and automatic_parent not in self.prerequisites:
             return False
@@ -1110,7 +1119,7 @@ class MissionProfile:
                 return False
         stage = COMPLETED if self.complete_on_accept else ACCEPTED
         deadline = None
-        if self.timed_objective:
+        if self.timed_objective and self.timer_item is None:
             accepted_at = time() if now is None else now
             deadline = (
                 next_world_reset(accepted_at) if self.wait_for_world_reset else accepted_at + self.countdown_seconds
@@ -1409,8 +1418,28 @@ def validate_mission_rewards(missions, bag, *, delivery="bag"):
     Raises:
         ValueError: A configured item is absent or a single grant or payment cannot fit.
     """
+    use_triggers = set()
     for mission in missions.values():
+        if (trigger := mission.timer_item) is not None:
+            item = bag.items.get(trigger) if bag is not None else None
+            if item is None or not item.bound or trigger in use_triggers:
+                raise ValueError(f"Mission {mission.mission_id}: an item-started timer requires a unique bound item")
+            use_triggers.add(trigger)
         fixed = mission.items
+        entry_slots = 0
+        for item_id, quantity in mission.entry_items:
+            item = bag.items.get(item_id) if bag is not None else None
+            if item is None or not item.bound:
+                raise ValueError(f"Mission {mission.mission_id}: entry items require bound backpack definitions")
+            entry_slots += (quantity - 1) // item.max_stack + 1
+        if entry_slots and entry_slots > bag.slots:
+            raise ValueError(f"Mission {mission.mission_id}: entry items exceed the backpack capacity")
+        if mission.copy_scene is not None:
+            for event in mission.copy_scene.events:
+                if (spent := event.consume_item) is not None:
+                    item = bag.items.get(spent.item_id) if bag is not None else None
+                    if item is None or not item.bound or spent.quantity > item.max_stack * bag.slots:
+                        raise ValueError(f"Mission {mission.mission_id}: a copy item is unavailable")
         if mission.copy_scene is not None and (recipe := mission.copy_scene.production) is not None:
             if (
                 bag is None
@@ -1418,7 +1447,7 @@ def validate_mission_rewards(missions, bag, *, delivery="bag"):
                 or recipe.quantity > bag.items[recipe.material].max_stack * bag.slots
             ):
                 raise ValueError(f"Mission {mission.mission_id}: production items do not fit in the backpack")
-        if (pickup := mission.pickup_prerequisite) is not None:
+        for pickup in mission.pickup_steps:
             action_item = pickup.grant_item or pickup.consume_item
             if action_item is not None and (
                 bag is None
@@ -1431,6 +1460,21 @@ def validate_mission_rewards(missions, bag, *, delivery="bag"):
             item = bag.items.get(operation.item_id) if bag is not None else None
             if item is None:
                 raise ValueError(f"Mission {mission.mission_id}: objective item {operation.item_id} is missing")
+            if (recipe := operation.use_recipe) is not None:
+                if (
+                    recipe.trigger_item in use_triggers
+                    or not item.bound
+                    or any(
+                        (ingredient := bag.items.get(entry.item_id)) is None
+                        or not ingredient.bound
+                        or entry.quantity > ingredient.max_stack * bag.slots
+                        for entry in recipe.materials
+                    )
+                ):
+                    raise ValueError(
+                        f"Mission {mission.mission_id}: use recipes require unique bound materials and products"
+                    )
+                use_triggers.add(recipe.trigger_item)
             if operation.kind == "deliver" and operation.count > item.max_stack * bag.slots:
                 raise ValueError(f"Mission {mission.mission_id}: NPC item operation exceeds the backpack capacity")
             if operation.payment is not None:
@@ -1497,6 +1541,12 @@ def validate_item_operation_sources(
         if operation.kind == "heal":
             item = bag.items.get(operation.item_id) if bag is not None else None
             valid = item is not None and item.restore_resource == "hp" and operation.scene_class in scenes
+        elif operation.kind == "equip_elixir":
+            valid = (
+                bag is not None
+                and operation.item_id in bag.items
+                and (operation.scene_class is None or operation.scene_class in scenes)
+            )
         elif operation.kind == "engrave":
             valid = (
                 bool(engraving)
@@ -1543,6 +1593,12 @@ def validate_item_operation_sources(
             valid = craft is not None and any(
                 source.skill_type == FISHING and operation.scene_class in (None, source.scene_class)
                 for source in craft.sources
+            )
+        elif operation.forge_recipe is not None:
+            valid = (
+                bag is not None
+                and all(entry.item_id in bag.items for entry in operation.forge_recipe.materials)
+                and (operation.scene_class is None or operation.scene_class in scenes)
             )
         elif operation.kind == "craft":
             valid = (
@@ -1804,8 +1860,8 @@ def parse_missions(profile):
                 lesson, refine_gear=replace(lesson.refine_gear, grant_mission_id=grant.mission_id)
             )
             local_ids.add(step_id)
-        if mission.pickup_prerequisite is not None:
-            pickup_id = mission.pickup_prerequisite.pickup_mission_id
+        for pickup in mission.pickup_steps:
+            pickup_id = pickup.pickup_mission_id
             if (pickup_id in missions and not mission.captures_actors) or pickup_id in local_ids:
                 raise ValueError("A pickup prerequisite must have a unique local mission ID")
             local_ids.add(pickup_id)
@@ -1856,7 +1912,7 @@ def parse_missions(profile):
                     or (not successor.speak and successor.scene_class != mission.scene_class)
                     or successor.abandonable
                     or successor.visit_before_speech is not None
-                    or successor.pickup_prerequisite is not None
+                    or successor.pickup_steps
                     or (
                         not successor.choice_alternative
                         and (
@@ -1919,7 +1975,7 @@ def parse_missions(profile):
                 or target.area_prerequisite is not None
                 or target.accept_in_arrival
                 or target.turn_in_on_public_move
-                or (target.pickup_prerequisite is not None and not target.speak)
+                or (target.pickup_steps and not target.speak)
             ):
                 raise ValueError("An automatic follow-up must be a later mission requiring its predecessor")
         if mission.mount_ride is not None and any(
@@ -2123,13 +2179,15 @@ def validate_pickup_scene(quest, scenes):
     Raises:
         ValueError: The collection scene or an objective location is unavailable.
     """
-    pickup = quest.pickup_prerequisite
-    scene = scenes.get(pickup.scene_class)
-    if scene is None or any(
-        scene.pickup_approach(obj.area) is None for target in pickup.targets for obj in target.objects
-    ):
-        raise ValueError("A pickup prerequisite requires reachable objects in a registered scene")
+    for pickup in quest.pickup_steps:
+        scene = scenes.get(pickup.scene_class)
+        if scene is None or any(
+            scene.pickup_approach(obj.area) is None for target in pickup.targets for obj in target.objects
+        ):
+            raise ValueError("A pickup prerequisite requires reachable objects in a registered scene")
     if quest.captures_actors:
+        pickup = quest.pickup_prerequisite
+        scene = scenes[pickup.scene_class]
         actors = {npc.server_id: npc for npc in scene.npcs}
         if (
             not scene.supports_public_return
@@ -2256,10 +2314,14 @@ def register_copy_route(quest, scenes, scripted_quests, leave_positions):
         raise ValueError("A daily copy objective requires a personal instance")
     if copy.production is not None and not destination.personal_copy:
         raise ValueError("Mission production requires a personal copy")
+    checked_events = copy.events and all(event.interaction is not None for event in copy.events)
+    if any(event.consume_item is not None for event in copy.events) and not destination.personal_copy:
+        raise ValueError("A copy item interaction requires a personal instance")
     if destination.personal_copy and (
-        (copy.production is None and (copy.events or not copy.defeat_targets)) or quest.start_professions
+        not (copy.production is not None or copy.defeat_targets and not copy.events or checked_events)
+        or quest.start_professions
     ):
-        raise ValueError("A personal copy requires a separately accepted battle or production event")
+        raise ValueError("A personal copy requires a separately accepted battle or checked event")
     if copy.encounter is not None and not destination.personal_copy:
         raise ValueError("A timed encounter requires a personal mission copy")
     if destination.practice_recovery:
@@ -2324,7 +2386,10 @@ def parse_copy_events(config, mission_id):
     requests = set()
     interactions = []
     for event in config:
-        if not isinstance(event, dict) or len(keys := event.keys() - {"npcs", "closed_passage", "recipe"}) != 1:
+        if (
+            not isinstance(event, dict)
+            or len(keys := event.keys() - {"npcs", "closed_passage", "recipe", "consume_item"}) != 1
+        ):
             raise ValueError("A mission copy event requires one story, cutscene, trigger or interaction")
         (kind,) = keys
         if kind != "interaction" and kind not in COPY_SCENE_EVENTS:
@@ -2344,6 +2409,11 @@ def parse_copy_events(config, mission_id):
             passage = parse_area(blocker["position"], blocker["radius"])
         interaction = None
         recipe = None
+        consume_item = None
+        if "consume_item" in event:
+            if kind != "interaction" or "recipe" in event:
+                raise ValueError("A copy item use requires an independent interaction area")
+            consume_item = ItemAmount.model_validate(event["consume_item"])
         if "recipe" in event:
             if kind != "interaction" or len(config) != 1:
                 raise ValueError("A production copy requires one interaction event")
@@ -2380,7 +2450,7 @@ def parse_copy_events(config, mission_id):
             if request in requests:
                 raise ValueError("Duplicate mission copy event request")
             requests.add(request)
-        events.append(MissionCopyEvent(request, start, tuple(npc_ids), passage, interaction, recipe))
+        events.append(MissionCopyEvent(request, start, tuple(npc_ids), passage, interaction, recipe, consume_item))
     return tuple(events)
 
 
@@ -2457,6 +2527,8 @@ def parse_mission(profile, previous_mission_id):
         "access",
         "experience",
         "items",
+        "entry_items",
+        "timer_item",
         "profession_items",
         "turn_in_npc",
         "move_recipient",
@@ -2488,6 +2560,7 @@ def parse_mission(profile, previous_mission_id):
         "transfer_profession",
         "public_transfer",
         "pickup_prerequisite",
+        "pickup_chain",
         "legacy_admission",
         "area_prerequisite",
         "refinement_prerequisite",
@@ -3356,6 +3429,26 @@ def parse_mission(profile, previous_mission_id):
         and (not speak or pickup.scene_class != scene_class or repeat_daily or access is not None)
     ):
         raise ValueError("Automatic pickup follow-up requires an ordinary speaking objective in its scene")
+    pickup_chain = ()
+    if "pickup_chain" in profile:
+        entries = profile["pickup_chain"]
+        if (
+            not isinstance(entries, list)
+            or not 2 <= len(entries) <= 8
+            or pickup is not None
+            or npc is None
+            or not prerequisites
+            or repeat_daily
+            or start_professions
+            or client_accept is not None
+            or "choice_prerequisite" in profile
+            or destination_on_arrival is not None
+            or transfer_profession is not None
+        ):
+            raise ValueError("A pickup chain requires several client stages and a manual objective")
+        pickup_chain = tuple(parse_pickup_prerequisite(entry) for entry in entries)
+        if any(step.accept_on_completion for step in pickup_chain):
+            raise ValueError("A pickup chain cannot automatically accept its owning mission")
     legacy = None
     if "legacy_admission" in profile:
         old = profile["legacy_admission"]
@@ -3364,7 +3457,7 @@ def parse_mission(profile, previous_mission_id):
             or old.keys() - {"turn_in_npc"} != {"prerequisite_id"}
             or not positive_item_integer(old["prerequisite_id"])
             or old["prerequisite_id"] in (*prerequisites, *excluded_missions, mission_id)
-            or not speak
+            or not (speak or wait_for_world_reset and "turn_in_npc" not in old)
             or not prerequisites
             or turn_in_npc is None
             or turn_in_npc.data_id is None
@@ -3515,6 +3608,46 @@ def parse_mission(profile, previous_mission_id):
         for item in items
     ):
         raise ValueError("Mission items require positive item_id and quantity")
+    timer_item = profile.get("timer_item")
+    if "timer_item" in profile and (
+        not positive_item_integer(timer_item)
+        or countdown_seconds is None
+        or npc is None
+        or npc.data_id is None
+        or can_abandon
+        or repeat_daily
+    ):
+        raise ValueError("An item-started timer requires one ordinary countdown at a mission contact")
+    entry_items = ()
+    if "entry_items" in profile:
+        raw_entry = profile["entry_items"]
+        if not isinstance(raw_entry, list) or not all(
+            isinstance(item, dict)
+            and item.keys() == {"item_id", "quantity"}
+            and all(map(positive_item_integer, item.values()))
+            for item in raw_entry
+        ):
+            raise ValueError("Mission entry items require positive item_id and quantity")
+        entry_items = tuple((item["item_id"], item["quantity"]) for item in raw_entry)
+        if (
+            not entry_items
+            or len({key for key, _ in entry_items}) != len(entry_items)
+            or npc is None
+            or npc.data_id is None
+            or npc.scene_class != scene_class
+            or repeat_daily
+            or can_abandon
+            or choice_prerequisite is not None
+            or "client_accept" in profile
+            or start_professions
+            or destination_on_arrival is not None
+            or transfer_profession is not None
+            or copy_scene is not None
+            and copy_scene.enter_on_accept
+            or item_operation is not None
+            and item_operation.has_entry
+        ):
+            raise ValueError("Mission entry items require one manual local acceptance")
     profession_items = profile.get("profession_items", {})
     if "profession_items" in profile and (
         not isinstance(profession_items, dict)
@@ -3567,6 +3700,7 @@ def parse_mission(profile, previous_mission_id):
         prerequisite_id,
         legacy_predecessor_id=legacy_predecessor_id,
         items=tuple((item["item_id"], item["quantity"]) for item in items),
+        entry_items=entry_items,
         requires_interaction=requires_interaction,
         allow_npc_talk=allow_npc_talk or speak,
         speak=speak,
@@ -3586,6 +3720,7 @@ def parse_mission(profile, previous_mission_id):
         transfer_profession=transfer_profession,
         public_transfer=public_transfer,
         pickup_prerequisite=pickup,
+        pickup_chain=pickup_chain,
         legacy_admission=legacy,
         area_prerequisite=area_prerequisite,
         choice=choice,
@@ -3603,6 +3738,7 @@ def parse_mission(profile, previous_mission_id):
         auto_accept_next=auto_accept_next,
         start_professions=tuple(start_professions),
         countdown_seconds=countdown_seconds,
+        timer_item=timer_item,
         wait_for_world_reset=wait_for_world_reset,
         reach_level=reach_level,
         ready_for_ascension=ready_for_ascension,

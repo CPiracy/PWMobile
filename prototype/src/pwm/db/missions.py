@@ -654,6 +654,26 @@ def record_item_operation(database, role_id, kind, operation_id):
     return False
 
 
+def has_item_operation(database, role_id, kind, operation_id):
+    """Read whether a confirmed operation was recorded for the given role.
+
+    Args:
+        database: Transaction containing current operation receipts.
+        role_id: Character who performed the operation.
+        kind: Item operation type.
+        operation_id: Stable identity recorded when the operation committed.
+
+    Returns:
+        True if the requested receipt exists.
+    """
+    query = select(ItemOperationReceipt.operation_id).where(
+        ItemOperationReceipt.character_id == role_id,
+        ItemOperationReceipt.kind == kind,
+        ItemOperationReceipt.operation_id == operation_id,
+    )
+    return execute(database, query).fetchone() is not None
+
+
 def credit_objective(database, role_id, mission_id, award, total, *, expected_count=None):
     """Cap an active quest count and finish it exactly when the target is met.
 
@@ -845,6 +865,22 @@ def snapshot(database, role_id):
     """Read ordered progress for the active mission list and completion flags."""
     rows = select(Progress.mission_id, Progress.stage, Progress.loot_count).where(Progress.character_id == role_id)
     return execute(database, rows.order_by(Progress.mission_id))
+
+
+def start_mission_countdown(database, role_id, mission_id, deadline):
+    """Start a waiting objective once, without restarting its active countdown.
+
+    Args:
+        database: Transaction containing the item use starting the objective.
+        role_id: Character who used the item.
+        mission_id: Active quest waiting for its initial timer.
+        deadline: Completion time in world seconds.
+
+    Returns:
+        True if the previously unset deadline was recorded.
+    """
+    statement = update(Progress.__table__).where(_active(role_id, mission_id), Progress.timer_deadline.is_(None))
+    return execute(database, statement.values(timer_deadline=deadline)).rowcount == 1
 
 
 def current_copy_event(database, role_id, mission_id):

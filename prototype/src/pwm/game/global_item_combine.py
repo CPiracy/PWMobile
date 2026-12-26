@@ -15,11 +15,19 @@ class CombineRecipe:
     product: int
     second_material: int | None = None
     second_quantity: int | None = None
+    extra_materials: tuple[tuple[int, int], ...] = ()
+
+    @property
+    def ingredients(self):
+        """Return ordered inventory requirements for one combine cycle."""
+        second = () if self.second_material is None else ((self.second_material, self.second_quantity),)
+        return ((self.material, self.quantity), *second, *self.extra_materials)
 
     @property
     def item_ids(self):
         """Return the inputs and output that must be configured in the backpack."""
-        return (self.material, self.product) + (() if self.second_material is None else (self.second_material,))
+        first, *extra = self.ingredients
+        return (first[0], self.product, *(item_id for item_id, _ in extra))
 
 
 def parse_combine_recipe(row):
@@ -117,9 +125,7 @@ def combine_items(database, role_id, bag, recipe, *, non_bound_only, force_bound
     Raises:
         pwm.db.errors.IntegrityError: A validated material or product write failed.
     """
-    remaining = {recipe.material: recipe.quantity}
-    if recipe.second_material is not None:
-        remaining[recipe.second_material] = recipe.second_quantity
+    remaining = dict(recipe.ingredients)
     materials = sorted(
         (
             (slot, stack)

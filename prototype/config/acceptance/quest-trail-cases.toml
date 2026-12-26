@@ -1,0 +1,459 @@
+[[actors]]
+scene_class = 592
+server_id = 59209931
+data_id = 9931
+position = [128.98, 301.02, 235.37]
+level = 489
+force = 1
+
+[[actors]]
+scene_class = 622
+server_id = 62209931
+data_id = 9931
+position = [134.98, 301.02, 235.37]
+level = 489
+force = 1
+
+[[actors]]
+scene_class = 366
+server_id = 36606565
+data_id = 6565
+position = [252.78, 60.17, 91.9]
+level = 135
+force = 3
+
+[[actors]]
+scene_class = 366
+server_id = 36606566
+data_id = 6565
+position = [253.78, 60.17, 92.9]
+level = 135
+force = 3
+
+[[actors]]
+scene_class = 366
+server_id = 36606567
+data_id = 6565
+position = [254.78, 60.17, 93.9]
+level = 135
+force = 3
+
+[[actors]]
+scene_class = 366
+server_id = 36606568
+data_id = 6565
+position = [255.78, 60.17, 94.9]
+level = 135
+force = 3
+
+[[actors]]
+scene_class = 366
+server_id = 36606569
+data_id = 6565
+position = [256.78, 60.17, 95.9]
+level = 135
+force = 3
+
+[[actors]]
+scene_class = 366
+server_id = 36606570
+data_id = 6565
+position = [257.78, 60.17, 96.9]
+level = 135
+force = 3
+
+[[copies]]
+class_id = 622
+native_source = 592
+exit_to = 592
+exit_position = [128.98, 301.02, 235.37]
+move_speed = 3.6
+arrival_only = true
+spawn = [128.98, 301.02, 235.37]
+
+[[copies]]
+class_id = 337
+native_source = 93
+exit_to = 11
+exit_position = [120.64, 299.48, 72.14]
+move_speed = 3.6
+arrival_only = true
+spawn = [339.08, 300.85, 292.83]
+
+[[copies]]
+class_id = 338
+native_source = 93
+exit_to = 11
+exit_position = [120.64, 299.48, 72.14]
+move_speed = 3.6
+arrival_only = true
+spawn = [239.82, 290.21, 248.89]
+
+[[copies]]
+class_id = 366
+native_source = 6
+exit_to = 11
+exit_position = [120.64, 299.48, 72.14]
+move_speed = 3.6
+arrival_only = true
+spawn = [257.66, 60.17, 63.99]
+
+[[copies]]
+class_id = 630
+native_source = 1333
+exit_to = 11
+exit_position = [120.64, 299.48, 72.14]
+move_speed = 3.6
+arrival_only = true
+spawn = [209.85, 279.9, 211.22]
+
+[[copies]]
+class_id = 316
+native_source = 38
+exit_to = 11
+exit_position = [120.64, 299.48, 72.14]
+move_speed = 3.6
+arrival_only = true
+spawn = [147.45, 305.41, 247.693]
+
+[[copies]]
+class_id = 335
+native_source = 93
+exit_to = 11
+exit_position = [120.64, 299.48, 72.14]
+move_speed = 3.6
+arrival_only = true
+spawn = [306.92, 307.67, 213.2]
+
+[[copies]]
+class_id = 291
+native_source = 38
+exit_to = 11
+exit_position = [120.64, 299.48, 72.14]
+move_speed = 3.6
+arrival_only = true
+spawn = [188.8, 299.51, 10.0]
+
+[[copies]]
+class_id = 320
+native_source = 11
+exit_to = 11
+exit_position = [120.64, 299.48, 72.14]
+move_speed = 3.6
+arrival_only = true
+spawn = [104.08, 341.03, 345.54]
+
+[[copies]]
+class_id = 358
+native_source = 213
+exit_to = 11
+exit_position = [120.64, 299.48, 72.14]
+move_speed = 3.6
+arrival_only = true
+spawn = [161.852, 270.04, 147.647]
+allow_pole_swim = true
+safe_point_fallback = [209.852, 290.26, 99.647]
+
+[[copies]]
+class_id = 392
+native_source = 92
+exit_to = 11
+exit_position = [120.64, 299.48, 72.14]
+move_speed = 3.6
+arrival_only = true
+spawn = [43.71, 314.12, 137.41]
+
+[[missions]]
+mission_id = 4776
+native_logic = 7
+scene_class = 592
+prerequisite_id = 4775
+npc = {data_id = 9931, position = [128.98, 301.02, 235.37], radius = 0.8}
+action = {arrival_scene = 622}
+trail = {mode = "escort", positions = [[128.98, 301.02, 235.37], [130.98, 301.02, 235.37], [132.98, 301.02, 235.37], [134.98, 301.02, 235.37]], radius = 0.42, seconds = 1.2, actor_data_id = 9931, leash = 2.8}
+native_copy = [592, 9931, 622]
+auto_accept_next = 4777
+access = {min_level = 489}
+
+[[missions]]
+mission_id = 4777
+native_logic = 12
+scene_class = 622
+prerequisite_id = 4776
+npc = {json_null = true}
+action = {position = [134.98, 301.02, 235.37], radius = 0.65}
+arrival_report = true
+turn_in_npc = {data_id = 9931, position = [134.98, 301.02, 235.37], radius = 0.8}
+native_limit = {LowLevel = 489}
+auto_accept_next = 4778
+
+[[missions]]
+mission_id = 4778
+native_logic = 5
+scene_class = 622
+prerequisite_id = 4777
+npc = {json_null = true}
+action = {position = [140.98, 301.02, 235.37], radius = 0.42}
+trail = {mode = "follow", positions = [[134.98, 301.02, 235.37], [136.98, 301.02, 235.37], [138.98, 301.02, 235.37], [140.98, 301.02, 235.37]], radius = 0.42, seconds = 1.2, actor_data_id = 9911, leash = 2.8}
+native_limit = {LowLevel = 489}
+turn_in_on_move = true
+
+[[missions]]
+mission_id = 2470
+native_logic = 7
+scene_class = 11
+prerequisite_id = 2468
+npc = {data_id = 5657, position = [120.64, 299.48, 72.14], radius = 0.8}
+action = {arrival_scene = 337}
+trail = {mode = "follow", positions = [[339.08, 300.85, 292.83], [341.08, 300.41, 292.83], [343.08, 300.35, 292.83], [345.08, 300.36, 292.83]], radius = 0.42, seconds = 1.2, actor_data_id = 6431, leash = 2.8}
+native_copy = [93, 8011, 337]
+verify_client_area = [93, 337.19, 301.27, 290.96]
+native_limit = {PreMisIDOr = [2469]}
+area_prerequisite = {area_mission_id = 2469, scene_class = 11, areas = [{position = [117.64, 299.48, 72.14], radius = 0.75, seconds = 12}]}
+
+[[missions]]
+mission_id = 2471
+native_logic = 7
+scene_class = 11
+prerequisite_id = 2470
+npc = {data_id = 5657, position = [120.64, 299.48, 72.14], radius = 0.8}
+action = {arrival_scene = 338}
+native_copy = [93, 8011, 338]
+
+[[missions]]
+mission_id = 3313
+native_logic = 7
+scene_class = 11
+prerequisite_id = 3312
+npc = {data_id = 5657, position = [120.64, 299.48, 72.14], radius = 0.8}
+action = {arrival_scene = 366}
+trail = {mode = "follow", positions = [[257.66, 60.17, 63.99], [259.66, 60.17, 63.99], [261.66, 60.16, 63.99], [263.66, 60.16, 63.99]], radius = 0.42, seconds = 1.2, actor_data_id = 6471, leash = 2.8}
+native_copy = [298, 6471, 366]
+access = {min_level = 135}
+
+[[missions]]
+mission_id = 3315
+native_logic = 2
+scene_class = 366
+prerequisite_id = 3313
+npc = {json_null = true}
+action = {loot = {npc_data_id = 6565, count = 6, per_defeat = 1}}
+turn_in_on_defeat = true
+accept_in_arrival = true
+access = {min_level = 135}
+verify_client_area = [366, 253.78, 60.192, 87.9]
+native_limit = {PreMisIDOr = [3314]}
+area_prerequisite = {area_mission_id = 3314, scene_class = 366, areas = [{position = [253.78, 60.17, 87.9], radius = 0.75, seconds = 2}]}
+area_in_arrival = true
+
+[[missions]]
+mission_id = 4293
+native_logic = 12
+scene_class = 11
+prerequisite_id = 4292
+npc = {data_id = 5657, position = [120.64, 299.48, 72.14], radius = 0.8}
+action = {position = [114.64, 299.48, 72.14], radius = 0.42}
+trail = {mode = "follow", positions = [[120.64, 299.48, 72.14], [118.64, 299.48, 72.14], [116.64, 299.48, 72.14], [114.64, 299.48, 72.14]], radius = 0.42, seconds = 1.2, actor_data_id = 5657, leash = 2.8}
+access = {min_level = 250}
+turn_in_on_public_move = true
+
+[[missions]]
+mission_id = 4294
+native_logic = 12
+scene_class = 11
+prerequisite_id = 4293
+npc = {data_id = 5657, position = [120.64, 299.48, 72.14], radius = 0.8}
+action = {observe_sequence = [{position = [114.64, 299.48, 72.14], radius = 0.6, seconds = 2}, {position = [112.64, 299.48, 72.14], radius = 0.6, seconds = 3}]}
+turn_in_npc = {data_id = 5657, position = [120.64, 299.48, 72.14], radius = 0.8}
+access = {min_level = 250}
+
+[[missions]]
+mission_id = 4834
+native_logic = 12
+scene_class = 11
+prerequisite_id = 4819
+npc = {data_id = 5657, position = [120.64, 299.48, 72.14], radius = 0.8}
+action = {arrival_scene = 630}
+trail = {mode = "evade", positions = [[209.85, 279.9, 211.22], [211.85, 279.9, 211.22], [213.85, 279.9, 211.22], [215.85, 279.9, 211.22]], radius = 0.42, seconds = 1.2, hazards = [{position = [212.85, 279.9, 211.22], radius = 0.42}], maximum_seconds = 12}
+auto_accept_next = 4821
+verify_client_area = [630, 209.85, 280.0, 211.22]
+native_limit = {PreMisIDOr = [4820]}
+area_prerequisite = {area_mission_id = 4820, scene_class = 630, areas = [{position = [209.85, 279.9, 211.22], radius = 0.75, seconds = 10}]}
+area_in_arrival = true
+access = {min_level = 509}
+
+[[missions]]
+mission_id = 4821
+native_logic = 12
+scene_class = 630
+prerequisite_id = 4834
+npc = {json_null = true}
+action = {position = [221.85, 279.9, 211.22], radius = 0.42}
+trail = {mode = "evade", positions = [[215.85, 279.9, 211.22], [217.85, 279.9, 211.22], [219.85, 279.9, 211.22], [221.85, 279.9, 211.22]], radius = 0.42, seconds = 1.2, hazards = [{position = [218.85, 279.9, 211.22], radius = 0.42}], maximum_seconds = 12}
+native_limit = {LowLevel = 509}
+turn_in_on_move = true
+
+[[missions]]
+mission_id = 815
+native_logic = 12
+scene_class = 38
+prerequisite_id = 810
+npc = {data_id = 5669, position = [285.58, 299.23, 111.55], radius = 0.8}
+action = {position = [285.58, 299.23, 117.55], radius = 0.42}
+trail = {mode = "evade", positions = [[285.58, 299.23, 111.55], [285.58, 299.23, 113.55], [285.58, 299.26, 115.55], [285.58, 299.23, 117.55]], radius = 0.42, seconds = 1.2, hazards = [{position = [285.58, 299.245, 114.55], radius = 0.42}], maximum_seconds = 12}
+empty_tool_slot = true
+turn_in_on_public_move = true
+
+[[missions]]
+mission_id = 2381
+native_logic = 13
+scene_class = 92
+prerequisite_id = 2379
+npc = {data_id = 6355, position = [74.82, 306.9, 197.32], radius = 2.0}
+action = {arrival_scene = 308}
+trail = {mode = "evade", positions = [[45.813, 95.97, 59.02], [47.813, 95.97, 59.02], [49.813, 95.97, 59.02], [51.813, 95.97, 59.02]], radius = 0.42, seconds = 1.2, hazards = [{position = [48.813, 95.97, 59.02], radius = 0.42}], maximum_seconds = 12}
+verify_client_area = [308, 45.81304, 95.95, 59.02]
+native_limit = {PreMisIDOr = [2380]}
+area_prerequisite = {area_mission_id = 2380, scene_class = 308, areas = [{position = [45.813, 95.97, 59.02], radius = 0.75, seconds = 2}]}
+area_in_arrival = true
+access = {min_level = 80}
+
+[[missions]]
+mission_id = 2393
+native_logic = 7
+scene_class = 11
+prerequisite_id = 2391
+npc = {data_id = 5657, position = [120.64, 299.48, 72.14], radius = 0.8}
+action = {arrival_scene = 316}
+trail = {mode = "follow", positions = [[147.45, 305.41, 247.693], [149.45, 305.41, 247.693], [151.45, 305.41, 247.693], [153.45, 305.41, 247.693]], radius = 0.42, seconds = 1.2, actor_data_id = 11049, leash = 2.8}
+native_copy = [38, 11049, 316]
+verify_client_area = [38, 144.2022, 305.7242, 254.6602]
+native_limit = {PreMisIDOr = [2392]}
+area_prerequisite = {area_mission_id = 2392, scene_class = 11, areas = [{position = [118.64, 299.48, 72.14], radius = 0.75, seconds = 3}]}
+access = {min_level = 90}
+
+[[missions]]
+mission_id = 2463
+native_logic = 20
+scene_class = 11
+prerequisite_id = 2462
+npc = {data_id = 5657, position = [120.64, 299.48, 72.14], radius = 0.8}
+action = {choose_branch = {left_mission_id = 2464, right_mission_id = 2465}}
+client_choice = true
+turn_in_npc = {data_id = 5657, position = [120.64, 299.48, 72.14], radius = 0.8}
+
+[[missions]]
+mission_id = 2465
+native_logic = 7
+scene_class = 11
+prerequisite_id = 2463
+npc = {data_id = 5657, position = [120.64, 299.48, 72.14], radius = 0.8}
+action = {arrival_scene = 335}
+trail = {mode = "evade", positions = [[306.92, 307.67, 213.2], [308.92, 307.67, 213.2], [310.92, 307.67, 213.2], [312.92, 307.67, 213.2]], radius = 0.42, seconds = 1.2, hazards = [{position = [309.92, 307.67, 213.2], radius = 0.42}], maximum_seconds = 12}
+native_copy = [93, 6427, 335]
+turn_in_npc = {data_id = 5657, position = [120.64, 299.48, 72.14], radius = 0.8}
+choice_prerequisite = 2463
+excluded_missions = [2464]
+
+[[missions]]
+mission_id = 2812
+native_logic = 7
+scene_class = 11
+prerequisite_id = 2829
+npc = {data_id = 5657, position = [120.64, 299.48, 72.14], radius = 0.8}
+action = {arrival_scene = 291}
+trail = {mode = "evade", positions = [[188.8, 299.51, 10.0], [190.8, 299.48, 10.0], [192.8, 299.32, 10.0], [194.8, 298.91, 10.0]], radius = 0.42, seconds = 1.2, hazards = [{position = [191.8, 299.4, 10.0], radius = 0.42}], maximum_seconds = 12}
+native_copy = [38, 5966, 291]
+
+[[missions]]
+mission_id = 2834
+native_logic = 7
+scene_class = 11
+prerequisite_id = 2833
+npc = {data_id = 5657, position = [120.64, 299.48, 72.14], radius = 0.8}
+action = {arrival_scene = 320}
+trail = {mode = "evade", positions = [[104.08, 341.03, 345.54], [106.08, 339.07, 345.54], [108.08, 337.12, 345.54], [110.08, 335.18, 345.54]], radius = 0.42, seconds = 1.2, hazards = [{position = [107.08, 338.095, 345.54], radius = 0.42}], maximum_seconds = 12}
+native_copy = [11, 8013, 320]
+
+[[missions]]
+mission_id = 3302
+native_logic = 7
+scene_class = 11
+prerequisite_id = 3301
+npc = {data_id = 5657, position = [120.64, 299.48, 72.14], radius = 0.8}
+action = {arrival_scene = 358}
+trail = {mode = "follow", positions = [[161.852, 271.04, 147.647], [163.852, 271.04, 147.647], [165.852, 271.04, 147.647], [167.852, 271.04, 147.647], [169.852, 271.04, 147.647]], radius = 0.42, seconds = 1.2, actor_data_id = 6552, leash = 2.8, underwater = true}
+native_copy = [213, 6552, 358]
+access = {min_level = 175}
+
+[[missions]]
+mission_id = 3399
+native_logic = 12
+scene_class = 11
+prerequisite_id = 3398
+npc = {data_id = 5657, position = [120.64, 299.48, 72.14], radius = 0.8}
+action = {arrival_scene = 392}
+trail = {mode = "follow", positions = [[43.71, 314.12, 137.41], [45.71, 314.12, 137.41], [47.71, 314.12, 137.41], [49.71, 314.12, 137.41]], radius = 0.42, seconds = 1.2, actor_data_id = 6618, leash = 2.8}
+access = {min_level = 215}
+
+[[missions]]
+mission_id = 3480
+native_logic = 3
+scene_class = 11
+prerequisite_id = 3479
+npc = {data_id = 5657, position = [120.64, 299.48, 72.14], radius = 0.8}
+action = {position = [114.64, 299.48, 72.14], radius = 0.42}
+trail = {mode = "evade", positions = [[120.64, 299.48, 72.14], [118.64, 299.48, 72.14], [116.64, 299.48, 72.14], [114.64, 299.48, 72.14]], radius = 0.42, seconds = 1.2, hazards = [{position = [117.64, 299.48, 72.14], radius = 0.42}], maximum_seconds = 12}
+access = {min_level = 119}
+turn_in_on_public_move = true
+
+[[missions]]
+mission_id = 4137
+native_logic = 13
+scene_class = 11
+prerequisite_id = 4136
+npc = {data_id = 5657, position = [120.64, 299.48, 72.14], radius = 0.8}
+action = {position = [114.64, 299.48, 72.14], radius = 0.42}
+trail = {mode = "follow", positions = [[120.64, 299.48, 72.14], [118.64, 299.48, 72.14], [116.64, 299.48, 72.14], [114.64, 299.48, 72.14]], radius = 0.42, seconds = 1.2, actor_data_id = 6777, leash = 2.8}
+access = {min_level = 200}
+turn_in_on_public_move = true
+
+[[combat_targets]]
+scene_class = 366
+server_id = 36606565
+requires_mission = 3315
+hp = 820
+
+[[combat_targets]]
+scene_class = 366
+server_id = 36606566
+requires_mission = 3315
+hp = 820
+
+[[combat_targets]]
+scene_class = 366
+server_id = 36606567
+requires_mission = 3315
+hp = 820
+
+[[combat_targets]]
+scene_class = 366
+server_id = 36606568
+requires_mission = 3315
+hp = 820
+
+[[combat_targets]]
+scene_class = 366
+server_id = 36606569
+requires_mission = 3315
+hp = 820
+
+[[combat_targets]]
+scene_class = 366
+server_id = 36606570
+requires_mission = 3315
+hp = 820
+
+[[choice_attachments]]
+mission_id = 2464
+choice_prerequisite = 2463

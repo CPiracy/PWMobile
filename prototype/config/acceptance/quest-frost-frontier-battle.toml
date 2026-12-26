@@ -1,0 +1,88 @@
+# Preserve the previous visit declared by 3324. The hermit offers a distinct
+# reprise of the next native trail at the documented outdoor entrance.
+[[copies]]
+class_id = 368
+native_source = 6
+exit_to = 298
+exit_position = [358.38, 320.56, 290.63]
+spawn = [76.3, 59.78, 52.95]
+move_speed = 3.6
+arrival_only = true
+
+[[actors]]
+scene_class = 298
+server_id = 74906432
+data_id = 6432
+position = [358.38, 320.56, 290.63]
+level = 10
+force = 1
+
+[[actors]]
+scene_class = 368
+server_id = 74906575
+data_id = 6575
+position = [75.18, 58.16, 260.79]
+level = 135
+force = 3
+
+[[combat_targets]]
+scene_class = 368
+server_id = 74906575
+hp = 72
+experience = 0
+requires_mission = 3326
+
+[[missions]]
+mission_id = 3325
+native_logic = 12
+scene_class = 298
+prerequisite_id = 3324
+npc = {data_id = 6432, position = [358.38, 320.56, 290.63], radius = 0.8}
+action = {arrival_scene = 368}
+auto_accept_next = 3326
+access = {min_level = 135}
+fixed_only = true
+
+[missions.trail]
+mode = "follow"
+actor_data_id = 6432
+radius = 0.4
+seconds = 1.5
+leash = 3.0
+positions = [
+    [76.3, 59.78, 52.95],
+    [76.25, 59.78, 55.25],
+    [76.25, 59.78, 57.75],
+    [76.25, 59.78, 60.25],
+    [76.25, 59.78, 62.75],
+    [76.25, 59.78, 65.25],
+    [76.75, 60.42, 67.75],
+    [76.75, 61.59, 69.75],
+    [76.75, 62.77, 71.75],
+    [76.75, 63.96, 73.75],
+    [76.75, 65.16, 76.25],
+    [76.75, 65.02, 78.75],
+    [76.75, 65.02, 81.25],
+    [76.75, 65.05, 83.75],
+    [76.75, 65.05, 86.25],
+    [76.76, 65.15, 87.38],
+]
+
+[[missions]]
+mission_id = 3326
+native_logic = 2
+scene_class = 368
+prerequisite_id = 3325
+npc = {json_null = true}
+action = {loot = {npc_data_id = 6575, count = 1, per_defeat = 1}}
+turn_in_on_defeat = true
+native_limit = {LowLevel = 135}
+fixed_only = true
+
+[[approaches]]
+class_id = 298
+areas = [[358.38, 320.56, 290.63, 0.8]]
+
+[[approaches]]
+class_id = 368
+areas = [[76.76, 65.15, 87.38, 0.4], [75.18, 58.16, 260.79, 0.8]]

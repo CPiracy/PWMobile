@@ -50,21 +50,40 @@ def train_until(career, goal):
     print(json.dumps({"goal": goal, "raw_level": career.role()["level"], "victories": count}), flush=True)
 
 
-def cross_ascension(career, phase):
-    """Reject premature crossing, fund the exact threshold and use one explicit native request."""
-    assert career.role()["level"] == phase.boundary
-    assert career.game.role_view_attributes(career.role())[117] == phase.gate_mission
+def fund_ascension(career, boundary):
+    """Earn enough experience through combat while the level remains locked.
+
+    Args:
+        career: Connected character using normal combat requests.
+        boundary: Current raw level before the locked crossing.
+
+    Returns:
+        The character's exact experience price.
+    """
     settings = career.game.automatic_progression
-    cost, _ = settings.rules[career.role()["profession"]][phase.boundary]
+    cost, _ = settings.rules[career.role()["profession"]][boundary]
     starting = career.role()["experience"]
     if starting < cost:
         career.request(MANUAL_LEVEL_UP, (1, 0))
-        assert career.role()["level"] == phase.boundary
+        assert career.role()["level"] == boundary
     attempts = 0
     while career.role()["experience"] < cost:
         fight_at_level(career, attempts)
         attempts += 1
-        assert career.role()["level"] == phase.boundary
+        assert career.role()["level"] == boundary
+    return cost
+
+
+def cross_ascension(career, phase):
+    """Reject premature crossing and spend the price in one explicit request.
+
+    Args:
+        career: Connected character progressing at this boundary.
+        phase: Installed phase including its final gate mission.
+    """
+    assert career.role()["level"] == phase.boundary
+    assert career.game.role_view_attributes(career.role())[117] == phase.gate_mission
+    cost = fund_ascension(career, phase.boundary)
     if career.stage(phase.gate_mission) != missions.TURNED_IN:
         career.request(MANUAL_LEVEL_UP, (1, 0))
         assert career.role()["level"] == phase.boundary
@@ -134,7 +153,11 @@ def finish_arrival(career, key):
 
 
 def finish_second_bridge(career):
-    """Complete the existing public chapters and private returning arrivals before 8146."""
+    """Complete public chapters and private returning arrivals before the second gate.
+
+    Args:
+        career: Connected character at the second ascension boundary.
+    """
     for key in (8131, 8132):
         travel(career, career.game.missions[key].scene_class)
         career.finish(key)
@@ -162,9 +185,24 @@ def finish_second_bridge(career):
         8122,
         8135,
         8138,
-        8140,
-        8143,
     ):
+        if career.stage(key) != missions.TURNED_IN:
+            career.finish(key)
+    if 8139 in career.game.missions and career.stage(8140) is None:
+        wait = career.game.missions[8139]
+        assert wait.ready_for_ascension == career.role()["level"]
+        career.walk(career.game.missions[8140].npc.area)
+        career.accept(8140, False)
+        if career.stage(8139) == missions.ACCEPTED:
+            career.commit(8139, False)
+        cost = fund_ascension(career, wait.ready_for_ascension)
+        travel(career, wait.scene_class)
+        previous = career.role()["experience"]
+        assert previous >= cost
+        settle_milestone(career, 8139)
+        assert career.role()["experience"] == previous
+        print(json.dumps({"readiness": 8139, "cost": cost, "retained": previous}), flush=True)
+    for key in (8140, 8143):
         if career.stage(key) != missions.TURNED_IN:
             career.finish(key)
     for key in (8141, 8147):

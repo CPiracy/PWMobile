@@ -62,6 +62,15 @@ class Checkpoint(Model):
     completed: list[Id] = Field(default_factory=list)
 
 
+class ReadinessReport(Model):
+    """A contact-free pause between existing chapters."""
+
+    mission_id: Id
+    predecessor: Id
+    successor: Id
+    boundary: Id
+
+
 class AscensionPack(Model):
     """Stage milestones, author checkpoints, and experience sources through the last raw level."""
 
@@ -72,6 +81,115 @@ class AscensionPack(Model):
     phases: Annotated[list[AscendedPhase], Field(min_length=4, max_length=4)]
     checkpoints: Annotated[list[Checkpoint], Field(min_length=1)]
     camps: Annotated[list[TrainingCamp], Field(min_length=1)]
+    readiness: list[ReadinessReport] = Field(default_factory=list)
+
+
+def insert_readiness(rows, spec, links, gates):
+    """Insert a pending ascension report between verified source contacts.
+
+    Args:
+        rows: Mutable ordered list of ordinary mission configurations.
+        spec: Author-selected wait, boundary and adjacent mission IDs.
+        links: Mounted catalog relationships for the active version.
+        gates: Level-to-mission mapping for the installed progression profile.
+
+    Raises:
+        ValueError: A source, admission or existing automatic handoff disagrees.
+    """
+    index = {row["mission_id"]: i for i, row in enumerate(rows)}
+    before, key, after = spec.predecessor, spec.mission_id, spec.successor
+    if (
+        len(index) != len(rows)
+        or key in index
+        or before not in index
+        or after not in index
+        or index[before] >= index[after]
+        or str(spec.boundary) not in gates
+        or links.get(before) != (False, {"NextMisID0": key}, (2, 3))
+        or links.get(key) != (False, {"NextMisID0": after}, (2, 3))
+    ):
+        raise ValueError(f"Unverified ascension readiness route {before} through {key} to {after}")
+    parent, target = rows[index[before]], rows[index[after]]
+    if (
+        "auto_accept_next" in parent
+        or parent["scene_class"] != target["scene_class"]
+        or target.get("prerequisite_id") != before
+        or target["action"] != {"speak": True}
+        or "legacy_predecessor_id" in target
+    ):
+        raise ValueError(f"Cannot replace the existing admission to {after}")
+    report = {
+        "mission_id": key,
+        "scene_class": parent["scene_class"],
+        "npc": None,
+        "prerequisite_id": before,
+        "excluded_missions": [after],
+        "action": {"ready_for_ascension": spec.boundary},
+        "personal_level_report": True,
+    }
+    parent["auto_accept_next"] = key
+    target["legacy_predecessor_id"] = before
+    target["prerequisite_id"] = key
+    rows.insert(index[after], tomlkit.item(toml_values(report)) if isinstance(rows, tomlkit.items.AoT) else report)
+
+
+@cache_catalog_reads()
+def attach_readiness(configs, pack, apk, schema, output):
+    """Attach readiness to an existing progression curve.
+
+    Args:
+        configs: World document followed by all supporting profile layers.
+        pack: Reviewed ascension policy including the local readiness conditions.
+        apk: Local numeric table source for the installed mobile version.
+        schema: Schema used to read the numeric tables.
+        output: New world file in the source directory.
+
+    Returns:
+        IDs of the inserted reports and the number of loaded ordinary missions.
+
+    Raises:
+        ValueError: A gate, table reference or unchanged mission fails verification.
+        OSError: An input is unreadable or the new file cannot be created.
+    """
+    if not pack.readiness or output.parent != configs[0].parent or output.exists():
+        raise ValueError("Readiness requires a nonempty policy and an unused sibling output")
+    launch, _, options = load_profile(configs)
+    gates = options["progression"]["automatic"]["ascension_gates"]
+    if gates != {str(phase.boundary): phase.gate_mission for phase in pack.phases}:
+        raise ValueError("Readiness requires all configured ascension gates")
+    previous = parse_missions(options["quest"])
+    links = read_mission_links(Path(launch["game_profession_cdn_root"]))
+    tables = {
+        name: rows
+        for name, (rows, _) in load_tables(
+            apk, schema.read_text(encoding="utf-8-sig"), ("MisBase", "MisLimit", "MisBonus")
+        ).items()
+    }
+    document = tomlkit.parse(configs[0].read_text(encoding="utf-8-sig"))
+    rows = document["scenario"]["profiles"]["quest"]
+    changed = set()
+    added = set()
+    for spec in pack.readiness:
+        for key, predecessor in ((spec.mission_id, spec.predecessor), (spec.successor, spec.mission_id)):
+            limit = tables["MisLimit"][tables["MisBase"][key]["m_LimitID"]]
+            if (
+                limit["m_LowLevel"] != spec.boundary
+                or [p for p in limit["m_PreMisIDOr"] if p > 0] != [predecessor]
+                or any(p > 0 for name in ("m_PreMisIDAnd", "m_PreMisIDNot") for p in limit[name])
+            ):
+                raise ValueError(f"Unverified admission at ascension step {key}")
+        if native_bonus(spec.mission_id, tables, award_experience=True):
+            raise ValueError("A readiness pause cannot silently discard a source reward")
+        insert_readiness(rows, spec, links, gates)
+        changed.update((spec.predecessor, spec.successor))
+        added.add(spec.mission_id)
+    with staged_toml(configs[0], document) as path:
+        _, _, resolved = load_profile([path, *configs[1:]])
+        after = parse_missions(resolved["quest"])
+        if after.keys() != previous.keys() | added or any(after[i] != previous[i] for i in previous.keys() - changed):
+            raise ValueError("Readiness changed an unrelated mission")
+        publish_profiles(((path, output),))
+    return {"readiness": sorted(added), "missions": len(after)}
 
 
 def build_milestones(existing, ids, thresholds, scene_id, mentor, rewards):
@@ -291,21 +409,34 @@ def attach(configs, pack, apk, schema, world_output, combat_output, bag_output):
 
 
 def main(argv=None):
-    """Compose the complete ordinary-to-ascended continuation in new local profiles."""
+    """Attach a complete progression layer or update waits on a prepared curve.
+
+    Args:
+        argv: Optional arguments overriding the process command line.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, action="append", required=True, help="World first, then launch support")
-    for name in ("pack", "apk", "schema", "world-output", "combat-output", "bag-output"):
+    for name in ("pack", "apk", "schema", "world-output"):
         parser.add_argument(f"--{name}", type=Path, required=True)
+    parser.add_argument("--readiness-only", action="store_true", help="Insert the verified waits after curve assembly")
+    parser.add_argument("--combat-output", type=Path)
+    parser.add_argument("--bag-output", type=Path)
     args = parser.parse_args(argv)
-    result = attach(
+    inputs = (
         [path.resolve() for path in args.config],
         AscensionPack.model_validate(read_profile_document(args.pack)),
         args.apk,
         args.schema,
         args.world_output.resolve(),
-        args.combat_output.resolve(),
-        args.bag_output.resolve(),
     )
+    if args.readiness_only:
+        if args.combat_output or args.bag_output:
+            parser.error("--readiness-only publishes only the world document")
+        result = attach_readiness(*inputs)
+    else:
+        if not args.combat_output or not args.bag_output:
+            parser.error("Curve assembly also requires --combat-output and --bag-output")
+        result = attach(*inputs, args.combat_output.resolve(), args.bag_output.resolve())
     print(json.dumps(result))
 
 

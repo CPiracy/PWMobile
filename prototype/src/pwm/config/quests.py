@@ -354,6 +354,12 @@ class ReachLevel(Model):
     reach_level: Id
 
 
+class ReadyForAscension(Model):
+    """Wait for a fully funded, still locked manual ascension."""
+
+    ready_for_ascension: Id
+
+
 class ReachCultivation(Model):
     """Objective completed when an authored cultivation rank has been earned."""
 
@@ -540,6 +546,7 @@ class Quest(Model):
         | Arrival
         | MountRide
         | ReachLevel
+        | ReadyForAscension
         | ReachCultivation
         | PaySilver
         | ItemOperation
@@ -555,6 +562,7 @@ class Quest(Model):
     silver: Balance | None = None
     prerequisite_id: MissionId | NullMarker | None = None
     prerequisite_any_of: list[MissionId] | None = None
+    legacy_predecessor_id: MissionId | None = None
     trade_prerequisite: TradePrerequisite | None = None
     airbus_prerequisite: Count | None = None
     access: dict[str, int | list[int]] | None = None

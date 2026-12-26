@@ -2,6 +2,15 @@ ordinary_report = 1878
 maximum_level = 799
 respawn_ms = 8000
 
+# MisBase и MisLimit связывают эти три шага на границе второго вознесения.
+# Для нашего мира «подходящее время» наступает при накоплении цены повышения.
+# За саму паузу награды нет. Опыт списывает только ручное повышение после 8146.
+[[readiness]]
+mission_id = 8139
+predecessor = 8138
+successor = 8140
+boundary = 260
+
 [mentor]
 scene_class = 11
 actor_id = 1309

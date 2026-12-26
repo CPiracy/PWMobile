@@ -647,6 +647,7 @@ class MissionProfile:
     turn_in_on_interaction: bool = False
     enter_scene_on_turn_in: int | None = None
     prerequisite_any_of: tuple[int, ...] = ()
+    legacy_predecessor_id: int | None = None
     excluded_missions: tuple[int, ...] = ()
     allow_npc_talk: bool = False
     move_recipient: bool = False
@@ -789,6 +790,8 @@ class MissionProfile:
         that admission while there is no recorded choice for its parent.
         A choice alternative also retains its ordinary predecessor and contact
         until the player starts the declaring choice.
+        A contact accepted before a readiness report was added keeps its old
+        admission only while that report has no saved stage.
 
         Args:
             database: Connection holding the current mission state.
@@ -833,6 +836,12 @@ class MissionProfile:
                 return True
             elif selected != self.mission_id:
                 return False
+        if self.legacy_predecessor_id is not None and mission_stage(database, role_id, self.mission_id) in (
+            ACCEPTED,
+            COMPLETED,
+        ):
+            if mission_stage(database, role_id, self.prerequisite_id) is None:
+                return mission_is_turned_in(database, role_id, self.legacy_predecessor_id)
         return not prerequisites or any(mission_is_turned_in(database, role_id, key) for key in prerequisites)
 
     @property
@@ -1509,6 +1518,17 @@ def parse_missions(profile):
             raise ValueError("Duplicate mission ID")
         if any(prerequisite not in missions for prerequisite in mission.prerequisites):
             raise ValueError("A mission prerequisite must refer to an earlier mission")
+        if mission.legacy_predecessor_id is not None:
+            report = missions.get(mission.prerequisite_id)
+            if (
+                not mission.speak
+                or report is None
+                or report.ready_for_ascension is None
+                or report.scene_class != mission.scene_class
+                or report.prerequisites != (mission.legacy_predecessor_id,)
+                or mission.mission_id not in report.excluded_missions
+            ):
+                raise ValueError("A legacy admission requires the previous contact and an inserted ascension wait")
         if access := mission.access:
             blocked = set(mission.excluded_missions) | set(access.excluded)
             available = missions.keys() - blocked
@@ -2218,6 +2238,7 @@ def parse_mission(profile, previous_mission_id):
         "silver",
         "prerequisite_id",
         "prerequisite_any_of",
+        "legacy_predecessor_id",
         "trade_prerequisite",
         "airbus_prerequisite",
         "excluded_missions",
@@ -2261,6 +2282,8 @@ def parse_mission(profile, previous_mission_id):
     ):
         raise ValueError("Mission prerequisite alternatives require distinct mission IDs and no single prerequisite")
     prerequisite_id = profile.get("prerequisite_id", None if alternatives else previous_mission_id)
+    if "legacy_predecessor_id" in profile and not positive_item_integer(profile["legacy_predecessor_id"]):
+        raise ValueError("Invalid legacy prerequisite ID")
     if prerequisite_id is not None and (type(prerequisite_id) is not int or not 1 <= prerequisite_id <= MAX_MISSION_ID):
         raise ValueError("Invalid mission prerequisite ID")
     prerequisites = (prerequisite_id,) if prerequisite_id is not None else tuple(alternatives)
@@ -2396,6 +2419,8 @@ def parse_mission(profile, previous_mission_id):
             "profession_items",
             "personal_level_report",
         }
+        if "ready_for_ascension" in action:
+            allowed.add("excluded_missions")
         if (
             action.keys() not in ({"reach_level"}, {"ready_for_ascension"})
             or npc is not None
@@ -3174,6 +3199,7 @@ def parse_mission(profile, previous_mission_id):
         area,
         experience,
         prerequisite_id,
+        legacy_predecessor_id=profile.get("legacy_predecessor_id"),
         items=tuple((item["item_id"], item["quantity"]) for item in items),
         requires_interaction=requires_interaction,
         allow_npc_talk=allow_npc_talk or speak,

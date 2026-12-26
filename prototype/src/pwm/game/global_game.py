@@ -15603,7 +15603,7 @@ class GlobalGameServer(ThreadingTCPServer):
         )
         self.reading_recoveries = {}
         for mission in self.missions.values():
-            if mission.recover_reading_after_turn_in or mission.deliver_on_arrival:
+            if mission.recover_reading_after_turn_in or mission.deliver_on_arrival or mission.ready_for_ascension:
                 self.reading_recoveries.setdefault(mission.scene_class, []).append(mission)
         self.has_story_timers = any(
             mission.copy_scene is not None and mission.copy_scene.time_limit_seconds

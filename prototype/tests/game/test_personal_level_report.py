@@ -13,6 +13,7 @@ from pwm.game.global_missions import (
     MISSION_ACCEPT_RESULT,
     MISSION_COMMIT,
     MISSION_COMMIT_RESULT,
+    MISSION_OPERATE_NPC,
     parse_missions,
 )
 from pwm.game.global_shop import SILVER_COIN, wallet_balance
@@ -289,3 +290,72 @@ def test_personal_level_requires_saved_level_and_explicit_owned_commit(tmp_path)
             acknowledge(client)
             assert request_result(client, MISSION_COMMIT, LEVEL, MISSION_COMMIT_RESULT) == {1: LEVEL, 2: 0}
             assert saved_stage(web, role) == mission_store.TURNED_IN and silver(web, role) == 11
+
+
+@pytest.mark.parametrize("old_stage", [None, mission_store.ACCEPTED, mission_store.TURNED_IN])
+def test_inserted_ascension_wait_retains_prior_admission_only_for_old_visits(tmp_path, old_stage):
+    """Recover the missing wait or preserve an existing admission without back pay.
+
+    Args:
+        tmp_path: Directory for the save shared by the old and new profiles.
+        old_stage: Saved progress at the successor before the new report was installed.
+    """
+    source, _ = scenes()
+    case = fixture.GlobalGameTest()
+    case.database = tmp_path / "old-route.db"
+    follow = LEVEL + 1
+    quests, progression = ascension_profiles(2)
+    parent, report, *gates = quests
+    successor = dict(
+        mission_id=follow,
+        scene_class=source.class_id,
+        npc=parent["npc"],
+        turn_in_npc=parent["npc"],
+        action={"speak": True},
+        prerequisite_id=PARENT,
+        silver=7,
+    )
+    old_parent = {key: value for key, value in parent.items() if key != "auto_accept_next"}
+    options = dict(progression=progression, starting_stats=fixture.LAB_STARTING_STATS)
+    with case.serve(source, quest=[old_parent, successor, *gates], **options) as (web, game):
+        with case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
+            case.take(client, 10003)
+            role = case.create(client, "Veteran")
+            case.read_scene(client, role, class_id=source.class_id)
+            acknowledge(client)
+            assert request_result(client, MISSION_ACCEPT, PARENT, MISSION_ACCEPT_RESULT)[2] == 1
+            assert request_result(client, MISSION_COMMIT, PARENT, MISSION_COMMIT_RESULT)[2] == 1
+            assert game.grant_experience("local", role, 20)
+            packets_through_heartbeat(client)
+            if old_stage is not None:
+                assert request_result(client, MISSION_ACCEPT, follow, MISSION_ACCEPT_RESULT)[2] == 1
+            if old_stage == mission_store.TURNED_IN:
+                client.send(MISSION_OPERATE_NPC, integer(1, follow) + integer(3, 3) + integer(4, 6002))
+                packets_through_heartbeat(client)
+                assert request_result(client, MISSION_COMMIT, follow, MISSION_COMMIT_RESULT)[2] == 1
+                assert game.change_mission("local", role, game.missions[7901], commit=False)
+                assert game.change_mission("local", role, game.missions[7901], commit=True)
+                assert game.advance_level("local", role)["level"] == 3
+    report["excluded_missions"] = [follow]
+    successor.update(prerequisite_id=LEVEL, legacy_predecessor_id=PARENT)
+    with case.serve(source, quest=[parent, report, successor, *gates], **options) as (web, game):
+        with case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
+            case.take(client, 10003)
+            client.send(11271, integer(1, role))
+            case.take(client, 12354)
+            level = 3 if old_stage == mission_store.TURNED_IN else 2
+            case.read_scene(client, role, class_id=source.class_id, level=level)
+            acknowledge(client)
+            assert request_result(client, MISSION_ACCEPT, follow, MISSION_ACCEPT_RESULT)[2] == 0
+            if old_stage is None:
+                assert request_result(client, MISSION_COMMIT, LEVEL, MISSION_COMMIT_RESULT)[2] == 1
+                assert request_result(client, MISSION_ACCEPT, follow, MISSION_ACCEPT_RESULT)[2] == 1
+            else:
+                assert saved_stage(web, role) is None
+                assert request_result(client, MISSION_COMMIT, LEVEL, MISSION_COMMIT_RESULT)[2] == 0
+            if old_stage != mission_store.TURNED_IN:
+                client.send(MISSION_OPERATE_NPC, integer(1, follow) + integer(3, 3) + integer(4, 6002))
+                packets_through_heartbeat(client)
+                assert request_result(client, MISSION_COMMIT, follow, MISSION_COMMIT_RESULT)[2] == 1
+            assert request_result(client, MISSION_COMMIT, follow, MISSION_COMMIT_RESULT)[2] == 0
+            assert silver(web, role) == (18 if old_stage is None else 7)

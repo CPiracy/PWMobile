@@ -3050,7 +3050,7 @@ def parse_mission(profile, previous_mission_id):
         type(choice_prerequisite) is not int
         or not 1 <= choice_prerequisite <= MAX_MISSION_ID
         or (not choice_alternative and prerequisites != (choice_prerequisite,))
-        or not (speak or choice_copy or choice_fee or choice_walk or choice_delivery)
+        or not (speak or choice_copy or choice_fee or choice_walk or choice_delivery or countdown_seconds is not None)
         or client_accept is not None
         or can_abandon
     ):

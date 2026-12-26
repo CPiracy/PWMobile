@@ -1,0 +1,21 @@
+[[area_reports]]
+id = 4521
+after = 4520
+source_after = 4520
+source_scene = 1306
+minimum_level = 389
+areas = [{ position = [127.75, 299.46, 69.75], radius = 2.0, seconds = 3.0 }]
+experience = 100000000
+silver = 0
+
+[[menus]]
+id = 4522
+after = 4521
+minimum_level = 389
+left = 4523
+right = 4523
+left_deltas = [0, 0, 0, 0, 0, 0]
+right_deltas = [0, 0, 0, 0, 0, 0]
+experience = 0
+silver = 0
+skill_soul = 0

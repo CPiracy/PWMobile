@@ -276,3 +276,39 @@ def test_selected_walk_uses_the_missions_own_goal_and_report_contact(tmp_path, i
             with web.transaction() as connection:
                 assert missions.selected_successor(connection, role, CHOICE) == LEFT
                 assert wallet_balance(connection, role, SILVER_COIN, 0) == 13
+
+
+def test_selected_countdown_starts_once_and_preserves_receipt(tmp_path):
+    """Settle a timer anchored to the selected branch and its own reporting contact."""
+    quests = profiles()
+    quests[-1].update(npc=quests[1]["npc"], action={"countdown_seconds": 20})
+    case = fixture.GlobalGameTest()
+    case.database = tmp_path / "countdown-choice.sqlite3"
+    with case.serve(flat_scene(), quest=quests, starting_stats=fixture.LAB_STARTING_STATS) as (web, game):
+        now = 100
+        web.clock = lambda: now
+        with case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
+            case.take(client, LOGIN_RESULT)
+            role = case.create(client, "TimerChoice")
+            case.read_scene(client, role, class_id=CITY)
+            send(client, ENTER_SCENE_OK, 1)
+            assert request_result(client, MISSION_ACCEPT, PRIOR, MISSION_ACCEPT_RESULT)[2] == 1
+            assert request_result(client, MISSION_COMMIT, PRIOR, MISSION_COMMIT_RESULT)[2] == 1
+            move_client(client, RECIPIENT)
+            assert request_result(client, MISSION_ACCEPT, RIGHT, MISSION_ACCEPT_RESULT) == {2: 0}
+            assert request_result(client, MISSION_ACCEPT, CHOICE, MISSION_ACCEPT_RESULT)[2] == 1
+            responses = send(client, MISSION_STATE_REQUEST, CHOICE, 1, missions.COMPLETED)
+            assert fields(responses, MISSION_COMMIT_RESULT) == [{1: CHOICE, 2: 1}]
+            now += 19
+            assert not fields(send(client, MISSION_STATE_REQUEST, CHOICE, 0, missions.COMPLETED), MISSION_COMMIT_RESULT)
+            assert request_result(client, MISSION_COMMIT, RIGHT, MISSION_COMMIT_RESULT)[2] == 0
+            with web.transaction(write=True) as db:
+                due, active = missions.mission_timers(db, role, now, mission_ids=(LEFT, RIGHT))
+                assert not due and active == [(RIGHT, 120)]
+                assert missions.mission_stage(db, role, LEFT) is None
+            now += 1
+            assert request_result(client, MISSION_COMMIT, RIGHT, MISSION_COMMIT_RESULT)[2] == 1
+            assert request_result(client, MISSION_COMMIT, RIGHT, MISSION_COMMIT_RESULT)[2] == 0
+            with web.transaction() as db:
+                assert missions.mission_stage(db, role, RIGHT) == missions.TURNED_IN
+                assert missions.selected_choice_outcome(db, role, CHOICE) == (1, ())

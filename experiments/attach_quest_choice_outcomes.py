@@ -9,6 +9,7 @@ import tomlkit
 from acceptance_navigation import cache_route_searches, route_to
 from attach_quest_defeats import append_scene_actors, staged_toml
 from attach_quest_dialogues import load_profile
+from audit_mission_limits import load_tables
 from prepare_quest_level_nine import order_quests
 from pwm.config.base import read_profile_document
 from pwm.config.mission_catalog import (
@@ -25,12 +26,14 @@ from quest_choice_battles import build_choice_battles
 from quest_menu_trials import build_menu_trials
 
 
-def validate_sources(root, pack):
+def validate_sources(root, pack, *, apk=None, schema=None):
     """Match configured slots and effects to the locally mounted numeric catalog.
 
     Args:
         root: Local CDN directory used by the base profile.
         pack: Reviewed author placements and choice definitions.
+        apk: Optional local client package for native countdown definitions.
+        schema: Matching numeric table definitions for the package.
 
     Returns:
         The validated mission graph indexed by mission ID.
@@ -94,14 +97,31 @@ def validate_sources(root, pack):
             or counters.get(key) != [entry["count"]]
         ):
             raise ValueError(f"Item report {key} does not match the mounted delivery count")
-    for entry in pack.get("reports", []):
-        key = entry["id"]
-        client, _, (_, objective) = graph[key]
-        if client or objective != 3 or key not in graph[entry["after"]][1].values():
-            raise ValueError(f"Dialogue report {key} does not match the mounted transition")
+    validate_report_sources(root, pack.get("reports", []), graph, apk, schema)
     if pack.get("area_reports"):
         validate_area_sources(root, pack["area_reports"], graph)
     return graph
+
+
+def validate_report_sources(root, reports, graph, apk, schema):
+    """Match one-time reports and countdown durations to their declared predecessors."""
+    timers = {}
+    timed = {entry["id"] for entry in reports if "seconds" in entry}
+    if timed:
+        if apk is None or schema is None:
+            raise ValueError("Countdown reports require the local client package and matching table schema")
+        tables = load_tables(apk, schema.read_text(encoding="utf-8-sig"), ("MisTimer",))
+        timers, _ = tables["MisTimer"]
+        base = read_mission_server_rows(root)
+    for entry in reports:
+        key = entry["id"]
+        client, _, (_, objective) = graph[key]
+        if client or objective != (12 if key in timed else 3) or key not in graph[entry["after"]][1].values():
+            raise ValueError(f"Report {key} does not match the mounted transition")
+        if key in timed:
+            reference = [int(base[key][f"LogicID{i}"]) for i in range(3) if int(base[key][f"LogicID{i}"]) > 0]
+            if len(reference) != 1 or timers.get(reference[0], {}).get("m_CountDownTime") != entry["seconds"]:
+                raise ValueError(f"Report {key} needs its confirmed countdown duration")
 
 
 def validate_area_sources(root, reports, graph):
@@ -192,19 +212,20 @@ def author_item_report(entry, contact, scene_class):
 
 
 def author_report(entry, contact, scene_class):
-    """Require the installed reporting NPC before settling the mounted dialogue."""
+    """Place the native dialogue or countdown at its active local report NPC."""
     row = {
         "scene_class": scene_class,
         "mission_id": entry["id"],
         "npc": contact,
         "turn_in_npc": contact,
         "prerequisite_id": entry["after"],
-        "action": {"speak": True},
+        "action": {"countdown_seconds": entry["seconds"]} if "seconds" in entry else {"speak": True},
         "experience": entry["experience"],
         "silver": entry["silver"],
     }
     if entry.get("selected"):
-        row["npc"] = {"json_null": True}
+        if "seconds" not in entry:
+            row["npc"] = {"json_null": True}
         row["choice_prerequisite"] = entry["after"]
     else:
         row["access"] = {"min_level": entry["minimum_level"]}
@@ -256,10 +277,10 @@ def author_choices(rows, pack):
     if item_reports.keys() & (by_id.keys() | set(keys) | area_reports.keys()):
         raise ValueError("An authored item report must be a new quest")
     if reports.keys() & (by_id.keys() | set(keys) | area_reports.keys() | item_reports.keys()):
-        raise ValueError("An authored dialogue report must be a new quest")
+        raise ValueError("An authored report must be a new quest")
     for key, entry in reports.items():
         if entry.get("selected", False) != (key in heirs):
-            raise ValueError(f"Dialogue report {key} must declare whether it is an outcome")
+            raise ValueError(f"Report {key} must declare whether it is an outcome")
         if key not in heirs:
             anchor = by_id[entry.get("contact_from", entry["after"])]
             contact = (anchor.get("turn_in_npc") or anchor["npc"]).unwrap()
@@ -320,7 +341,7 @@ def author_choices(rows, pack):
             if heir in reports:
                 report = reports[heir]
                 if report["after"] != key:
-                    raise ValueError(f"Menu {key} cannot select dialogue report {heir}")
+                    raise ValueError(f"Menu {key} cannot select report {heir}")
                 bridges.append(author_report(report, contact, scene_class))
             elif heir in item_reports:
                 report = item_reports[heir]
@@ -379,7 +400,7 @@ def author_choices(rows, pack):
 
 
 @cache_catalog_reads()
-def compile_package(config, pack_path, battle_config, output, combat_output):
+def compile_package(config, pack_path, battle_config, output, combat_output, *, apk=None, schema=None):
     """Compile and reload the paired world and combat files before publishing either.
 
     Args:
@@ -388,6 +409,8 @@ def compile_package(config, pack_path, battle_config, output, combat_output):
         battle_config: Directory of the authored battle and balance rules.
         output: New sibling map file.
         combat_output: New sibling combat file.
+        apk: Optional local client package for native countdown definitions.
+        schema: Matching numeric table definitions for the package.
 
     Returns:
         Added quest IDs and the resulting count of ordinary assignments.
@@ -403,7 +426,7 @@ def compile_package(config, pack_path, battle_config, output, combat_output):
     pack = read_profile_document(pack_path)
     settings, primary, options = load_profile(config)
     root = settings["game_profession_cdn_root"]
-    graph = validate_sources(root, pack)
+    graph = validate_sources(root, pack, apk=apk, schema=schema)
     scenes = {scene.class_id: scene for scene in (primary, *options["extra_scenes"])}
     automatic = (options.get("progression") or {}).get("automatic") or {}
     cap = automatic.get("max_auto_level", 1)
@@ -475,6 +498,8 @@ def main():
     parser.add_argument("--config", type=Path, action="append", required=True, help="World, combat, then support files")
     for option in ("pack", "battle-config", "output", "combat-output"):
         parser.add_argument(f"--{option}", type=Path, required=True)
+    parser.add_argument("--apk", type=Path, help="Local client package for countdown definitions")
+    parser.add_argument("--schema", type=Path, help="Matching numeric schema for countdown definitions")
     args = parser.parse_args()
     print(
         json.dumps(
@@ -484,6 +509,8 @@ def main():
                 args.battle_config,
                 args.output.resolve(),
                 args.combat_output.resolve(),
+                apk=args.apk,
+                schema=args.schema,
             )
         )
     )

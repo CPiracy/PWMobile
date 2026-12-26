@@ -1,0 +1,30 @@
+[[menus]]
+id = 4608
+after = 4607
+minimum_level = 411
+left = 4609
+right = 4610
+left_deltas = [0, 0, 3, 0, 0, 0]
+right_deltas = [3, 0, 0, 0, 0, 0]
+experience = 0
+silver = 0
+skill_soul = 0
+followups = [{ id = 4611, after = [4609, 4610] }]
+
+[[area_reports]]
+id = 4609
+after = 4608
+source_after = 4608
+source_scene = 579
+selected = true
+areas = [{ position = [117.25, 299.32, 59.75], radius = 2.0, seconds = 5.0 }]
+experience = 0
+silver = 0
+
+[[reports]]
+id = 4610
+after = 4608
+selected = true
+seconds = 20
+experience = 0
+silver = 0

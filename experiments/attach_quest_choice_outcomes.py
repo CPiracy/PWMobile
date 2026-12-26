@@ -11,7 +11,13 @@ from attach_quest_defeats import append_scene_actors, staged_toml
 from attach_quest_dialogues import load_profile
 from prepare_quest_level_nine import order_quests
 from pwm.config.base import read_profile_document
-from pwm.config.mission_catalog import cache_catalog_reads, localized_rows, read_mission_links, read_mission_server_rows
+from pwm.config.mission_catalog import (
+    cache_catalog_reads,
+    localized_rows,
+    predecessor_links,
+    read_mission_links,
+    read_mission_server_rows,
+)
 from pwm.config.mission_choices import ATTRIBUTES, NOTICES
 from pwm.game.global_missions import MissionArea, parse_missions
 from quest_choice_battles import build_choice_battles
@@ -60,6 +66,12 @@ def validate_sources(root, pack):
                 or route["id"] not in graph[route["after"]][1].values()
             ):
                 raise ValueError(f"Menu {key} cannot add an unrelated successor route {route}")
+    entries = {entry["id"] for entry in pack.get("client_entries", [])}
+    incoming = predecessor_links(graph, entries) if entries else {}
+    for key in entries:
+        client, _, (_, objective) = graph[key]
+        if not client or objective != 3 or incoming.get(key):
+            raise ValueError(f"Entry {key} needs a confirmed client dialogue without another predecessor")
     if pack.get("area_reports"):
         validate_area_sources(root, pack["area_reports"], graph)
     return graph
@@ -145,6 +157,22 @@ def author_choices(rows, pack):
     if len(set(keys + heirs)) != len(keys + heirs) or set(keys) & by_id.keys():
         raise ValueError("A package requires distinct new menus and unduplicated heirs")
     menus, bridges, trials = {}, [], {}
+    for entry in pack.get("client_entries", []):
+        key = entry["id"]
+        if key in by_id or key in keys or key in heirs:
+            raise ValueError(f"Client entry {key} would replace a mission")
+        anchor = by_id[entry["contact_from"]]
+        contact = (anchor.get("turn_in_npc") or anchor["npc"]).unwrap()
+        report = {
+            "mission_id": key,
+            "scene_class": contact.get("scene_class", int(anchor["scene_class"])),
+            "npc": contact,
+            "prerequisite_id": {"json_null": True},
+            "access": {"min_level": entry["minimum_level"]},
+            "action": {"speak": True},
+        }
+        bridges.append(report)
+        by_id[key] = tomlkit.item(report)
     area_reports = {entry["id"]: entry for entry in pack.get("area_reports", [])}
     if set(area_reports) & (by_id.keys() | set(keys)):
         raise ValueError("An authored area action would replace an existing mission")
@@ -157,7 +185,7 @@ def author_choices(rows, pack):
     for entry in pack["menus"]:
         key, parent = entry["id"], entry["after"]
         anchor = by_id[entry.get("contact_from", parent)]
-        contact = anchor.get("turn_in_npc", anchor["npc"]).unwrap()
+        contact = (anchor.get("turn_in_npc") or anchor["npc"]).unwrap()
         scene_class = int(anchor["scene_class"])
         if not contact.get("data_id") or contact.get("scene_class", scene_class) != scene_class:
             raise ValueError(f"Menu {key} requires an existing local reporting contact")
@@ -208,7 +236,7 @@ def author_choices(rows, pack):
                 existing = by_id[heir]
                 action = existing.get("action", {})
                 if {"choice_prerequisite", "choice_alternative"} & existing.keys() or not (
-                    action == {"speak": True} or action.keys() == {"pay_silver"}
+                    action == {"speak": True} or action.keys() in ({"pay_silver"}, {"position", "radius"})
                 ):
                     raise ValueError(f"Menu {key} needs a compatible installed heir for {heir}")
                 existing.update(choice_prerequisite=key, choice_alternative=True)
@@ -255,6 +283,12 @@ def compile_package(config, pack_path, battle_config, output, combat_output):
     root = settings["game_profession_cdn_root"]
     validate_sources(root, pack)
     scenes = {scene.class_id: scene for scene in (primary, *options["extra_scenes"])}
+    automatic = (options.get("progression") or {}).get("automatic") or {}
+    cap = automatic.get("max_auto_level", 1)
+    if any(
+        entry.get("minimum_level", 1) > cap for group in ("menus", "client_entries") for entry in pack.get(group, [])
+    ):
+        raise ValueError(f"The available level cap {cap} cannot reach this package's admissions")
     existing = parse_missions(options["quest"])
     world = tomlkit.parse(world_file.read_text(encoding="utf-8-sig"))
     combat = tomlkit.parse(combat_file.read_text(encoding="utf-8-sig"))

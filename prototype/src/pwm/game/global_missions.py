@@ -2912,6 +2912,9 @@ def parse_mission(profile, previous_mission_id):
         and not turn_in_on_return
     )
     choice_fee = action.keys() == {"pay_silver"}
+    choice_walk = action.keys() == {"position", "radius"} and not (
+        turn_in_on_move or public_move or turn_in_on_interaction
+    )
     if type(choice_alternative) is not bool or (
         choice_alternative and (choice_prerequisite is None or choice_prerequisite in prerequisites)
     ):
@@ -2920,7 +2923,7 @@ def parse_mission(profile, previous_mission_id):
         type(choice_prerequisite) is not int
         or not 1 <= choice_prerequisite <= MAX_MISSION_ID
         or (not choice_alternative and prerequisites != (choice_prerequisite,))
-        or not (speak or choice_copy or choice_fee)
+        or not (speak or choice_copy or choice_fee or choice_walk)
         or client_accept is not None
         or can_abandon
     ):

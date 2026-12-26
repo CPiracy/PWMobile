@@ -1,0 +1,27 @@
+[[client_entries]]
+id = 4786
+minimum_level = 39
+contact_from = 5626
+
+[[menus]]
+id = 4787
+after = 4786
+minimum_level = 39
+left = 4788
+right = 4789
+left_deltas = [0, 0, 0, 0, 0, 0]
+right_deltas = [0, 0, 0, 0, 0, 0]
+experience = 0
+silver = 0
+skill_soul = 0
+
+[[menus]]
+id = 2734
+after = 2733
+left = 2740
+right = 2737
+left_deltas = [0, 3, 0, 0, 0, 0]
+right_deltas = [3, 0, 0, 0, 0, 0]
+experience = 0
+silver = 200
+skill_soul = 80

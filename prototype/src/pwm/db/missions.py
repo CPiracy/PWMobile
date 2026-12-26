@@ -919,6 +919,12 @@ def reset_attempt(database, role_id, mission_id):
     change_one(database, statement, "Could not reset the timed story attempt")
 
 
+def reset_trial_attempt(database, role_id, mission_id):
+    """Clear a failed timed movement challenge and its progress for the next run."""
+    statement = update(Progress.__table__).where(_active(role_id, mission_id)).values(loot_count=0, copy_deadline=None)
+    change_one(database, statement, "Could not restart the timed movement trial")
+
+
 def begin_result(database, role_id, mission_id, deadline):
     """Announce a victory only once and keep its exit deadline across reconnects."""
     statement = update(Progress.__table__).where(_active(role_id, mission_id), Progress.copy_result_until.is_(None))

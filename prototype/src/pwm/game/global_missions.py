@@ -38,6 +38,7 @@ from pwm.game.global_item_combine import CombineRecipe, parse_combine_recipe
 from pwm.game.global_mission_trials import Encounter
 from pwm.game.global_shop import MAX_BALANCE
 from pwm.game.global_world_time import next_world_reset, world_day
+from pwm.game.trail_trials import Trail, parse_trail
 from pwm.protocol.catalog import command_type
 from pwm.protocol.messages import message_type, varint_request
 
@@ -524,6 +525,12 @@ class MissionLoot:
     count: int
     per_defeat: int
     personal_targets: bool = False
+    additional_npc_data_ids: tuple[int, ...] = ()
+
+    @property
+    def target_kinds(self):
+        """Return the NPC kinds that contribute to this defeat objective."""
+        return (self.npc_data_id, *self.additional_npc_data_ids)
 
 
 @dataclass(frozen=True)
@@ -804,6 +811,18 @@ class MissionProfile:
     guild_circle: GuildCircle | None = None
     life_skill_rank: LifeSkillRank | None = None
     mentor_result: MentorResult | None = None
+    trail: Trail | None = None
+    area_in_arrival: bool = False
+
+    @property
+    def area_after_entry(self):
+        """Check whether a trial's client area opens only after its own copy entry."""
+        return self.area_in_arrival and self.arrival_scene is not None
+
+    @property
+    def trail_scene(self):
+        """Return the scene that owns this movement trial, if any."""
+        return (self.arrival_scene or self.public_walk_scene or self.scene_class) if self.trail is not None else None
 
     @property
     def arrival_contact(self):
@@ -866,7 +885,7 @@ class MissionProfile:
         destination = self.copy_scene.scene_class if self.copy_scene is not None else self.arrival_scene
         if self.guild_commission is not None:
             destination = self.guild_commission.scene_class
-        if self.arrival_continuation or (self.movement_checkpoint is not None and self.arrival_scene is None):
+        if self.arrival_continuation or (self.movement_checkpoint is not None and self.npc is None):
             destination = self.scene_class
         if (
             destination is not None
@@ -1115,7 +1134,7 @@ class MissionProfile:
         if (
             not self.choice_successors_clear(database, role_id)
             or not self.prerequisite_met(database, role_id)
-            or not self.area_met(database, role_id)
+            or (not self.area_after_entry and not self.area_met(database, role_id))
         ):
             return False
         if self.repeat_daily:
@@ -1875,10 +1894,22 @@ def parse_missions(profile):
             step_id = prerequisite.area_mission_id
             parent = missions[mission.prerequisites[0]]
             parent_in_scene = (
-                parent.turn_in_on_move and parent.scene_class == prerequisite.scene_class
+                (
+                    parent.turn_in_on_move
+                    and parent.scene_class == prerequisite.scene_class
+                    or parent.movement_checkpoint is not None
+                    and parent.arrival_scene == prerequisite.scene_class
+                )
                 if mission.remote_arrival_report
                 else parent.turn_in_npc is not None and parent.turn_in_npc.scene_class == prerequisite.scene_class
             )
+            if mission.area_in_arrival:
+                parent_in_scene = (
+                    mission.area_after_entry
+                    or parent.arrival_scene == prerequisite.scene_class
+                    or parent.arrival_continuation
+                    and parent.scene_class == prerequisite.scene_class
+                )
             selected_report = mission.choice_prerequisite == parent.mission_id and not mission.choice_alternative
             if (
                 (step_id in missions and not (step_id == mission.mission_id and mission.speak))
@@ -2222,13 +2253,17 @@ def validate_area_scene(quest, scenes):
     scene = scenes.get(prerequisite.scene_class)
     if (
         scene is None
-        or (not scene.arrival_only if quest.remote_arrival_report else not scene.supports_public_return)
+        or (
+            not scene.arrival_only
+            if quest.remote_arrival_report or quest.area_in_arrival
+            else not scene.supports_public_return
+        )
         or not scene.require_ground_contact
         or any(not scene.reaches_objective(area.position, area) for area in prerequisite.areas)
     ):
         raise ValueError(
             "A remote arrival area requires checked points in its private scene"
-            if quest.remote_arrival_report
+            if quest.remote_arrival_report or quest.area_in_arrival
             else "An area prerequisite requires checked points on a public scene"
         )
 
@@ -2561,6 +2596,7 @@ def parse_mission(profile, previous_mission_id):
         "turn_in_on_public_move",
         "public_walk_scene",
         "turn_in_on_defeat",
+        "trail",
         "turn_in_on_return",
         "arrival_report",
         "transfer_profession",
@@ -2569,6 +2605,7 @@ def parse_mission(profile, previous_mission_id):
         "pickup_chain",
         "legacy_admission",
         "area_prerequisite",
+        "area_in_arrival",
         "refinement_prerequisite",
         "choice_prerequisite",
         "choice_alternative",
@@ -2636,13 +2673,15 @@ def parse_mission(profile, previous_mission_id):
         }
         if (
             action.keys() not in (set(), {"arrival_scene"})
-            or bool(action) != (profile["npc"] is not None)
-            or len(prerequisites) != 1
-            or "access" in profile
-            and not action
+            or action
+            and profile["npc"] is None
+            or profile["npc"] is None
+            and (len(prerequisites) != 1 or "access" in profile)
+            or profile["npc"] is not None
+            and len(prerequisites) > 1
             or profile.keys() - allowed
         ):
-            raise ValueError("A movement checkpoint requires one predecessor and no unrelated objective")
+            raise ValueError("A movement checkpoint requires a manual entry or one automatic predecessor")
     experience = profile.get("experience", 0)
     silver = profile.get("silver", 0)
     if type(scene_class) is not int or not 0 < scene_class < 2**31:
@@ -2705,9 +2744,10 @@ def parse_mission(profile, previous_mission_id):
     turn_in_on_return = profile.get("turn_in_on_return", False)
     if type(turn_in_on_return) is not bool:
         raise ValueError("Mission turn_in_on_return must be a boolean")
+    choice_trail_arrival = arrival_objective and "trail" in profile and "choice_prerequisite" in profile
     turn_in_npc = (
         None
-        if (arrival_objective and not turn_in_on_return)
+        if (arrival_objective and not turn_in_on_return and not choice_trail_arrival)
         or (read_message and not deliver_on_arrival)
         or personal_level_report
         or (public_move and "turn_in_npc" not in profile)
@@ -2836,7 +2876,10 @@ def parse_mission(profile, previous_mission_id):
             or (npc is None and arrival_entry is None)
             or (npc is not None and npc.scene_class != scene_class)
             or not prerequisites
-            or ("turn_in_npc" in profile and not turn_in_on_return)
+            and checkpoint is None
+            or (
+                "turn_in_npc" in profile and not turn_in_on_return and not (choice_trail_arrival and npc == turn_in_npc)
+            )
             or turn_in_on_interaction
             or "client_accept" in profile
         ):
@@ -2888,14 +2931,24 @@ def parse_mission(profile, previous_mission_id):
         fields = {"npc_data_id", "count", "per_defeat"}
         if (
             not isinstance(values, dict)
-            or values.keys() - {"personal_targets"} != fields
+            or values.keys() - {"personal_targets", "additional_npc_data_ids"} != fields
             or not all(positive_item_integer(values[field]) for field in fields)
             or type(values.get("personal_targets", False)) is not bool
         ):
             raise ValueError("A mission loot objective requires positive npc_data_id, count and per_defeat")
         if values.get("personal_targets") and (values["per_defeat"] != 1 or turn_in_on_defeat):
             raise ValueError("An open personal defeat requires one credit per target and ordinary turn-in")
-        loot = MissionLoot(**values)
+        kinds = values.get("additional_npc_data_ids", [])
+        if (
+            not isinstance(kinds, list)
+            or not all(positive_item_integer(kind) for kind in kinds)
+            or len(set(kinds)) != len(kinds)
+            or values["npc_data_id"] in kinds
+            or kinds
+            and (not turn_in_on_defeat or values["count"] != 1 + len(kinds))
+        ):
+            raise ValueError("Distinct defeat kinds require one target of each kind in a private objective")
+        loot = MissionLoot(**(values | {"additional_npc_data_ids": tuple(kinds)}))
     elif action.keys() == {"defeat_groups"}:
         groups = DefeatGroups.model_validate(action).defeat_groups
         if (
@@ -3242,6 +3295,15 @@ def parse_mission(profile, previous_mission_id):
         )
     ):
         raise ValueError("A dialogue objective requires a single matching ground contact")
+    trail = parse_trail(profile["trail"]) if "trail" in profile else None
+    if trail is not None and (
+        not (turn_in_on_move or public_move or arrival_objective)
+        or not arrival_objective
+        and (area is None or trail.positions[-1] != area.position or trail.radius != area.radius)
+        or turn_in_on_return
+        or repeat_daily
+    ):
+        raise ValueError("A trail requires a matching one-time walking objective")
     if turn_in_on_move and (
         area is None
         or requires_interaction
@@ -3253,17 +3315,21 @@ def parse_mission(profile, previous_mission_id):
         or "client_accept" in profile
     ):
         raise ValueError("A private walking mission requires an automatic predecessor and movement objective")
+    area_in_arrival = profile.get("area_in_arrival", False)
+    if type(area_in_arrival) is not bool or area_in_arrival and "area_prerequisite" not in profile:
+        raise ValueError("A private client area requires a timed area prerequisite")
     if accept_in_arrival and (
-        not (turn_in_on_move or remote_arrival_report)
+        not (turn_in_on_move or remote_arrival_report or turn_in_on_defeat and area_in_arrival)
         or len(prerequisites) != 1
         or npc is not None
         or ("turn_in_npc" in profile and not remote_arrival_report)
         or start_professions
         or public_move
         or turn_in_on_defeat
+        and not area_in_arrival
         or (arrival_report and not remote_arrival_report)
         or turn_in_on_interaction
-        or action.keys() - {"position", "radius", "requires_interaction"}
+        or action.keys() - ({"loot"} if turn_in_on_defeat else {"position", "radius", "requires_interaction"})
         or profile.keys()
         & {
             "client_accept",
@@ -3487,13 +3553,21 @@ def parse_mission(profile, previous_mission_id):
                 and rescue.seconds > 0
                 and dist(rescue.position, area.position) > rescue.radius + area.radius
             )
+        elif area_in_arrival:
+            local_acceptance = all(area.seconds > 0 for area in area_prerequisite.areas) and (
+                trail is not None
+                and destination_on_arrival == area_prerequisite.scene_class
+                or accept_in_arrival
+                and scene_class == area_prerequisite.scene_class
+            )
         else:
             local_acceptance = (
                 npc is not None and npc.data_id is not None and npc.scene_class == scene_class and not accept_in_arrival
             )
         if (
             len(prerequisites) != 1
-            or scene_class != area_prerequisite.scene_class
+            or not area_in_arrival
+            and scene_class != area_prerequisite.scene_class
             or not local_acceptance
             or start_professions
             or client_accept is not None
@@ -3567,7 +3641,16 @@ def parse_mission(profile, previous_mission_id):
         type(choice_prerequisite) is not int
         or not 1 <= choice_prerequisite <= MAX_MISSION_ID
         or (not choice_alternative and prerequisites != (choice_prerequisite,))
-        or not (speak or choice_copy or choice_fee or choice_walk or choice_delivery or countdown_seconds is not None)
+        or not (
+            speak
+            or choice_copy
+            or choice_fee
+            or choice_walk
+            or choice_delivery
+            or countdown_seconds is not None
+            or arrival_objective
+            and trail is not None
+        )
         or client_accept is not None
         or can_abandon
     ):
@@ -3722,6 +3805,7 @@ def parse_mission(profile, previous_mission_id):
         turn_in_on_public_move=public_move,
         public_walk_scene=walk_scene,
         turn_in_on_defeat=turn_in_on_defeat,
+        trail=trail,
         turn_in_on_return=turn_in_on_return,
         arrival_report=arrival_report,
         transfer_profession=transfer_profession,
@@ -3730,6 +3814,7 @@ def parse_mission(profile, previous_mission_id):
         pickup_chain=pickup_chain,
         legacy_admission=legacy,
         area_prerequisite=area_prerequisite,
+        area_in_arrival=area_in_arrival,
         choice=choice,
         choice_prerequisite=choice_prerequisite,
         choice_alternative=choice_alternative,

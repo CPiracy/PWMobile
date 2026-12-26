@@ -1,4 +1,4 @@
-"""Bind authored movement checkpoints to their owner's private arrival scene."""
+"""Bind authored movement checkpoints to their checked public or private scene."""
 
 from dataclasses import dataclass
 from math import dist
@@ -12,7 +12,7 @@ from pwm.game.global_missions import MissionProfile
 
 @dataclass(frozen=True)
 class MovementRoute:
-    """Hold the one ordered chain associated with a private scene."""
+    """Hold the ordered checkpoints associated with one scene."""
 
     scene_class: int
     checkpoints: tuple[MissionProfile, ...]
@@ -50,11 +50,17 @@ class MovementRoute:
         Returns:
             Whether the role can use route movement in this instance.
         """
+        if (
+            not role["hp"]
+            or role["scene_class"] != scene.class_id
+            or scene.class_id != self.scene_class
+            or role["ground_profile"] != scene.ground_profile
+        ):
+            return False
+        if not scene.arrival_only:
+            return role["scene_instance"] == scene.instance or (role["scene_instance"] is None and scene.instance == 1)
         return (
-            bool(role["hp"])
-            and role["scene_class"] == scene.class_id == self.scene_class
-            and role["scene_instance"] == scene.instance == role["id"]
-            and role["ground_profile"] == scene.ground_profile
+            role["scene_instance"] == scene.instance == role["id"]
             and mission_store.mission_arrival(database, role["id"], self.entry.mission_id) == scene.class_id
         )
 
@@ -76,21 +82,32 @@ def movement_routes(missions, scenes, *, scene_players):
     movement = {key: quest for key, quest in missions.items() if quest.movement_checkpoint is not None}
     routes, registered = {}, set()
     for entry in movement.values():
-        if entry.arrival_scene is None:
+        if entry.npc is None:
             continue
-        scene = scenes.get(entry.arrival_scene)
-        if (
-            not scene_players
-            or scene is None
-            or not scene.arrival_only
-            or scene.exit_to != entry.scene_class
-            or any(quest.arrival_scene == scene.class_id and quest is not entry for quest in missions.values())
-            or any(
-                quest.copy_scene is not None and quest.copy_scene.scene_class == scene.class_id
-                for quest in missions.values()
-            )
+        scene = scenes.get(entry.arrival_scene or entry.scene_class)
+        if not scene_players or scene is None or scene.class_id in routes:
+            raise ValueError(f"Movement route {entry.mission_id} requires an available checked scene")
+        if entry.arrival_scene is not None:
+            if (
+                not scene.arrival_only
+                or scene.exit_to != entry.scene_class
+                or any(quest.arrival_scene == scene.class_id and quest is not entry for quest in missions.values())
+                or any(
+                    quest.copy_scene is not None and quest.copy_scene.scene_class == scene.class_id
+                    for quest in missions.values()
+                )
+            ):
+                raise ValueError(
+                    f"Movement route {entry.mission_id} requires an exclusive private scene and public exit"
+                )
+        elif (
+            scene.arrival_only
+            or not scene.supports_public_return
+            or entry.movement_checkpoint.mode != "jump"
+            or entry.npc.scene_class != scene.class_id
+            or not scene.reaches_objective(entry.npc.area.position, entry.npc.area)
         ):
-            raise ValueError(f"Movement route {entry.mission_id} requires an exclusive private scene and public exit")
+            raise ValueError(f"Movement course {entry.mission_id} requires a checked public jump contact")
         sequence, quest = [], entry
         while quest.mission_id in movement:
             checkpoint = quest.movement_checkpoint
@@ -102,16 +119,20 @@ def movement_routes(missions, scenes, *, scene_players):
                 raise ValueError(f"Movement checkpoint {quest.mission_id} belongs to a different route")
             validate_checkpoint(scene, quest, sequence)
             sequence.append(quest)
-            successor = missions.get(quest.auto_accept_next)
-            if successor is None or successor.prerequisites != (quest.mission_id,):
+            if quest.auto_accept_next is None:
+                break
+            successor = missions[quest.auto_accept_next]
+            if successor.prerequisites != (quest.mission_id,):
                 raise ValueError(f"Movement checkpoint {quest.mission_id} requires one automatic successor")
+            if successor.movement_checkpoint is None:
+                if successor.scene_class not in (scene.class_id, entry.scene_class):
+                    raise ValueError(f"Movement route {entry.mission_id} has a successor outside its route")
+                break
             quest = successor
-        if not quest.speak or quest.scene_class != entry.scene_class:
-            raise ValueError(f"Movement route {entry.mission_id} requires a public report at its exit")
         routes[scene.class_id] = MovementRoute(scene.class_id, tuple(sequence))
         registered.update(quest.mission_id for quest in sequence)
     if set(movement) != registered:
-        raise ValueError("A movement checkpoint lacks its admitted private route")
+        raise ValueError("A movement checkpoint lacks its admitted route")
     for scene in scenes.values():
         if (
             getattr(scene, "arrival_only", False)
@@ -152,7 +173,7 @@ def validate_checkpoint(scene, quest, earlier):
         supported = (
             scene.practice_jump
             and scene.practice_flight is None
-            and scene.jump_landing is None
+            and (not scene.arrival_only or scene.jump_landing is None)
             and surface(scene.ground, landing.position) is not None
             and surface(scene.ground, target.departure.position) is not None
         )

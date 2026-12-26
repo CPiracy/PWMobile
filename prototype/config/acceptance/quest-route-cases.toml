@@ -1,0 +1,431 @@
+[[actors]]
+scene_class = 91
+server_id = 9105919
+data_id = 5919
+position = [92.99, 306.74, 358.0]
+level = 10
+force = 1
+
+[[actors]]
+scene_class = 91
+server_id = 9105813
+data_id = 5813
+position = [92.99, 306.83, 362.0]
+level = 10
+force = 1
+
+[[actors]]
+scene_class = 91
+server_id = 9105814
+data_id = 5814
+position = [92.99, 306.98, 364.0]
+level = 20
+force = 2
+
+[[actors]]
+scene_class = 6
+server_id = 6008066
+data_id = 8066
+position = [357.203, 301.28, 78.199]
+level = 10
+force = 1
+
+[[actors]]
+scene_class = 6
+server_id = 6008068
+data_id = 8068
+position = [356.203, 300.01, 79.199]
+level = 10
+force = 1
+
+[[actors]]
+scene_class = 277
+server_id = 27708067
+data_id = 8067
+position = [393.521, 328.01, 69.387]
+level = 45
+force = 3
+
+[[actors]]
+scene_class = 277
+server_id = 27718067
+data_id = 8067
+position = [393.521, 328.01, 72.387]
+level = 45
+force = 3
+
+[[actors]]
+scene_class = 11
+server_id = 1106421
+data_id = 6421
+position = [118.64, 299.48, 72.14]
+level = 10
+force = 1
+
+[[actors]]
+scene_class = 333
+server_id = 33306426
+data_id = 6426
+position = [335.84, 307.23, 206.12]
+level = 110
+force = 3
+
+[[actors]]
+scene_class = 393
+server_id = 39306622
+data_id = 6622
+position = [49.71, 314.12, 137.41]
+level = 215
+force = 3
+
+[[actors]]
+scene_class = 393
+server_id = 39306617
+data_id = 6617
+position = [51.71, 314.12, 137.41]
+level = 215
+force = 3
+
+[[actors]]
+scene_class = 478
+server_id = 47806924
+data_id = 6924
+position = [138.47, 75.4, 45.96]
+level = 250
+force = 3
+
+[[actors]]
+scene_class = 478
+server_id = 47806925
+data_id = 6925
+position = [133.47, 75.4, 41.96]
+level = 250
+force = 3
+
+[[copies]]
+class_id = 274
+native_source = 91
+exit_to = 91
+exit_position = [92.99, 306.74, 358.0]
+move_speed = 3.6
+arrival_only = true
+practice_jump = true
+spawn = [150.9249, 335.82, 230.7811]
+
+[[copies]]
+class_id = 277
+native_source = 6
+exit_to = 6
+exit_position = [357.203, 301.28, 78.199]
+move_speed = 3.6
+personal_copy = true
+spawn = [393.521, 328.01, 66.387]
+
+[[copies]]
+class_id = 332
+native_source = 11
+exit_to = 11
+exit_position = [120.64, 299.48, 72.14]
+move_speed = 3.6
+arrival_only = true
+practice_jump = true
+player_data_ids = {"0:0" = 6426, "0:1" = 6426, "1:0" = 6426, "1:1" = 6426, "2:0" = 6426, "2:1" = 6426, "3:0" = 6426, "3:1" = 6426, "4:0" = 6426, "4:1" = 6426, "5:0" = 6426, "5:1" = 6426, "6:0" = 6426, "6:1" = 6426, "7:0" = 6426, "7:1" = 6426, "8:0" = 6426, "8:1" = 6426, "9:0" = 6426, "9:1" = 6426, "10:0" = 6426, "10:1" = 6426, "11:0" = 6426, "11:1" = 6426, "12:0" = 6426, "12:1" = 6426, "13:0" = 6426, "13:1" = 6426, "14:0" = 6426, "14:1" = 6426}
+
+[[copies]]
+class_id = 333
+native_source = 11
+exit_to = 11
+exit_position = [118.64, 299.48, 72.14]
+move_speed = 3.6
+personal_copy = true
+
+[[copies]]
+class_id = 393
+native_source = 92
+exit_to = 11
+exit_position = [120.64, 299.48, 72.14]
+move_speed = 3.6
+arrival_only = true
+spawn = [43.71, 314.12, 137.41]
+practice_flight = {aircraft_id = 100, professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], highest_surface = true}
+
+[[copies]]
+class_id = 624
+native_source = 592
+exit_to = 592
+exit_position = [321.17, 307.84, 162.91]
+move_speed = 3.6
+arrival_only = true
+allow_pole_swim = true
+spawn = [172.73, 290.76, 184.44]
+safe_point_fallback = [196.73, 299.46, 184.44]
+
+[[missions]]
+mission_id = 2793
+native_logic = 7
+scene_class = 91
+prerequisite_id = {json_null = true}
+npc = {data_id = 5919, position = [92.99, 306.74, 358.0], radius = 0.8}
+action = {movement_checkpoint = {mode = "jump", position = [152.925, 335.96, 230.781], radius = 0.55, departure = {position = [150.9249, 335.82, 230.7811], radius = 0.7}}, arrival_scene = 274}
+access = {min_level = 38}
+auto_accept_next = 2794
+native_copy = [91, 5919, 274]
+
+[[missions]]
+mission_id = 2794
+native_logic = 5
+scene_class = 274
+prerequisite_id = 2793
+npc = {json_null = true}
+action = {movement_checkpoint = {mode = "jump", position = [154.925, 336.11, 230.781], radius = 0.55, departure = {position = [152.925, 335.96, 230.781], radius = 0.7}}}
+auto_accept_next = 2795
+
+[[missions]]
+mission_id = 2795
+native_logic = 5
+scene_class = 274
+prerequisite_id = 2794
+npc = {json_null = true}
+action = {movement_checkpoint = {mode = "jump", position = [156.925, 335.97, 230.781], radius = 0.55, departure = {position = [154.925, 336.11, 230.781], radius = 0.7}}}
+
+[[missions]]
+mission_id = 2711
+native_logic = 5
+scene_class = 91
+prerequisite_id = {json_null = true}
+npc = {data_id = 5813, position = [92.99, 306.83, 362.0], radius = 0.8}
+action = {movement_checkpoint = {mode = "jump", position = [92.99, 306.98, 364.0], radius = 0.55, departure = {position = [92.99, 306.83, 362.0], radius = 0.7}}}
+access = {min_level = 38}
+auto_accept_next = 2712
+
+[[missions]]
+mission_id = 2712
+native_logic = 2
+scene_class = 91
+prerequisite_id = 2711
+npc = {data_id = 5813, position = [92.99, 306.83, 362.0], radius = 0.8}
+action = {loot = {npc_data_id = 5814, count = 1, per_defeat = 1, personal_targets = true}}
+turn_in_npc = {data_id = 5813, position = [92.99, 306.83, 362.0], radius = 0.8}
+profession_awards = true
+
+[[missions]]
+mission_id = 2997
+native_logic = 5
+scene_class = 6
+prerequisite_id = 2996
+npc = {data_id = 8065, position = [353.2034, 300.0, 82.19875], radius = 2.0}
+action = {movement_checkpoint = {mode = "jump", position = [357.203, 301.28, 78.199], radius = 0.55, departure = {position = [355.203, 300.01, 80.199], radius = 0.7}}}
+access = {min_level = 38}
+
+[[missions]]
+mission_id = 2998
+native_logic = 7
+scene_class = 6
+prerequisite_id = 2997
+npc = {data_id = 8066, position = [357.203, 301.28, 78.199], radius = 0.8}
+action = {copy_scene = {scene_class = 277, min_level = 38, professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], excluded_missions = [], defeat_targets = [27708067], return_position = [357.203, 301.28, 78.199]}}
+turn_in_npc = {data_id = 8066, position = [357.203, 301.28, 78.199], radius = 0.8}
+native_copy = [6, 8066, 277]
+
+[[missions]]
+mission_id = 2999
+native_logic = 7
+scene_class = 6
+prerequisite_id = 2998
+npc = {data_id = 8068, position = [356.203, 300.01, 79.199], radius = 0.8}
+action = {copy_scene = {scene_class = 277, min_level = 38, professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], excluded_missions = [], defeat_targets = [27718067], return_position = [356.203, 300.01, 79.199]}}
+turn_in_npc = {data_id = 8068, position = [356.203, 300.01, 79.199], radius = 0.8}
+native_copy = [6, 8066, 277]
+
+[[missions]]
+mission_id = 3264
+native_logic = 5
+scene_class = 11
+prerequisite_id = 3263
+npc = {data_id = 5657, position = [120.64, 299.48, 72.14], radius = 0.8}
+action = {movement_checkpoint = {mode = "jump", position = [337.84, 307.58, 203.12], radius = 0.55, departure = {position = [335.84, 307.52, 203.12], radius = 0.7}}, arrival_scene = 332}
+access = {min_level = 110}
+
+[[missions]]
+mission_id = 3265
+native_logic = 3
+scene_class = 332
+prerequisite_id = 3264
+npc = {json_null = true}
+action = {position = [335.84, 307.12, 208.12], radius = 0.55}
+arrival_report = true
+accept_in_arrival = true
+access = {min_level = 110}
+turn_in_npc = {data_id = 5657, position = [120.64, 299.48, 72.14], radius = 0.8, scene_class = 11}
+area_prerequisite = {area_mission_id = 7917, scene_class = 332, areas = [{position = [335.84, 307.23, 206.12], radius = 0.45, seconds = 2}]}
+
+[[missions]]
+mission_id = 3266
+native_logic = 7
+scene_class = 11
+prerequisite_id = 3265
+npc = {data_id = 6421, position = [118.64, 299.48, 72.14], radius = 0.8}
+action = {copy_scene = {scene_class = 333, min_level = 110, professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], excluded_missions = [], defeat_targets = [33306426], return_position = [118.64, 299.48, 72.14]}}
+turn_in_npc = {data_id = 6421, position = [118.64, 299.48, 72.14], radius = 0.8}
+native_copy = [11, 6421, 333]
+
+[[missions]]
+mission_id = 3403
+native_logic = 5
+scene_class = 11
+prerequisite_id = 3402
+npc = {data_id = 5657, position = [120.64, 299.48, 72.14], radius = 0.8}
+action = {movement_checkpoint = {mode = "fly", position = [49.71, 317.12, 137.41], radius = 0.65}, arrival_scene = 393}
+access = {min_level = 215}
+auto_accept_next = 3404
+
+[[missions]]
+mission_id = 3404
+native_logic = 2
+scene_class = 393
+prerequisite_id = 3403
+npc = {json_null = true}
+action = {loot = {npc_data_id = 6622, count = 1, per_defeat = 1}}
+turn_in_on_defeat = true
+native_limit = {LowLevel = 215}
+auto_accept_next = 3405
+
+[[missions]]
+mission_id = 3405
+native_logic = 2
+scene_class = 393
+prerequisite_id = 3404
+npc = {json_null = true}
+action = {loot = {npc_data_id = 6617, count = 1, per_defeat = 1}}
+turn_in_on_defeat = true
+native_limit = {LowLevel = 215}
+
+[[missions]]
+mission_id = 4345
+native_logic = 2
+scene_class = 478
+prerequisite_id = 4344
+npc = {json_null = true}
+action = {loot = {npc_data_id = 6924, count = 2, per_defeat = 1, additional_npc_data_ids = [6925]}}
+turn_in_on_defeat = true
+native_limit = {LowLevel = 250}
+
+[[missions]]
+mission_id = 3221
+native_logic = 13
+scene_class = 326
+prerequisite_id = 3220
+npc = {json_null = true}
+action = {position = [33.72, 164.69, 72.43], radius = 0.45}
+access = {min_level = 105}
+trail = {mode = "stealth", positions = [[33.72, 164.69, 64.43], [33.72, 164.68, 67.43], [33.72, 164.68, 69.43], [33.72, 164.69, 72.43]], radius = 0.45, seconds = 0.8, hazards = [{position = [33.72, 164.715, 68.43], radius = 0.45}], maximum_seconds = 20}
+turn_in_on_move = true
+accept_in_arrival = true
+
+[[missions]]
+mission_id = 4251
+native_logic = 5
+scene_class = 4
+prerequisite_id = 4250
+npc = {data_id = 6852, position = [128.51, 302.79, 61.72], radius = 2.0}
+action = {position = [136.51, 302.28, 61.72], radius = 0.45}
+access = {min_level = 200}
+trail = {mode = "follow", positions = [[128.51, 302.79, 61.72], [130.51, 302.66, 61.72], [132.51, 302.51, 61.72], [134.51, 302.37, 61.72], [136.51, 302.28, 61.72]], radius = 0.45, seconds = 1.5, actor_data_id = 6852, leash = 2.8}
+turn_in_on_public_move = true
+
+[[missions]]
+mission_id = 4799
+native_logic = 7
+scene_class = 592
+prerequisite_id = 4798
+npc = {data_id = 9954, position = [321.17, 307.84, 162.91], radius = 0.8}
+action = {arrival_scene = 624}
+access = {min_level = 489}
+trail = {mode = "swim", positions = [[172.73, 295.25, 184.44], [175.73, 295.25, 184.44], [179.73, 295.25, 184.44], [183.73, 295.25, 184.44]], radius = 0.45, seconds = 0.8, hazards = [{position = [177.73, 295.25, 184.44], radius = 0.7}], maximum_seconds = 18}
+native_copy = [592, 9954, 624]
+
+[[combat_targets]]
+scene_class = 91
+server_id = 9105814
+requires_mission = 2712
+hp = 320
+
+[[combat_targets]]
+scene_class = 277
+server_id = 27708067
+requires_mission = 2998
+hp = 380
+
+[[combat_targets]]
+scene_class = 277
+server_id = 27718067
+requires_mission = 2999
+hp = 380
+
+[[combat_targets]]
+scene_class = 333
+server_id = 33306426
+requires_mission = 3266
+hp = 1640
+
+[[combat_targets]]
+scene_class = 393
+server_id = 39306622
+requires_mission = 3404
+hp = 2680
+
+[[combat_targets]]
+scene_class = 393
+server_id = 39306617
+requires_mission = 3405
+hp = 3450
+
+[[combat_targets]]
+scene_class = 478
+server_id = 47806924
+requires_mission = 4345
+hp = 3050
+
+[[combat_targets]]
+scene_class = 478
+server_id = 47806925
+requires_mission = 4345
+hp = 3050
+
+[[scene_changes]]
+class_id = 6
+practice_jump = true
+
+[[scene_changes]]
+class_id = 340
+practice_flight = {aircraft_id = 100, professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], highest_surface = true}
+
+[[successors]]
+mission_id = 4344
+auto_accept_next = 4345
+
+[[approaches]]
+class_id = 91
+areas = [[92.99, 306.83, 362.0, 0.65], [92.99, 306.74, 358.0, 0.65]]
+
+[[approaches]]
+class_id = 274
+areas = [[152.925, 335.96, 230.781, 0.65], [154.925, 336.11, 230.781, 0.65], [156.925, 335.97, 230.781, 0.65]]
+
+[[approaches]]
+class_id = 332
+areas = [[337.84, 307.58, 203.12, 0.65], [335.84, 307.17, 207.12, 0.65]]
+
+[[approaches]]
+class_id = 393
+areas = [[49.71, 314.12, 137.41, 0.65], [51.71, 314.12, 137.41, 0.65]]
+
+[[approaches]]
+class_id = 478
+areas = [[138.47, 75.4, 45.96, 0.65], [133.47, 75.4, 41.96, 0.65]]
+
+[[flight_passages]]
+mission_id = 3278
+copy_scene = 340
+position = [72.421, 321.98, 212.4]
+radius = 0.6

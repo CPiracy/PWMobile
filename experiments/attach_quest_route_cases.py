@@ -1,0 +1,526 @@
+"""Compose checked local route objectives and their terrain into a new profile."""
+
+import argparse
+import json
+from contextlib import ExitStack
+from dataclasses import replace
+from pathlib import Path
+
+import tomlkit
+from acceptance_navigation import route_to
+from attach_quest_defeats import COMBAT_OWNER, staged_toml
+from attach_quest_dialogues import load_profile
+from attach_quest_movement_routes import SCENE_FIELDS, rebase_owner_paths
+from attach_quest_progression_levels import publish_profiles
+from audit_mission_limits import limit_fields, load_tables
+from build_global_quest_reward_profile import fixed_rewards
+from pwm.config.base import read_profile_document
+from pwm.config.documents import ConfigFiles
+from pwm.config.mission_catalog import (
+    cache_catalog_reads,
+    localized_rows,
+    read_mission_links,
+    read_mission_server_rows,
+)
+from pwm.config.mission_destinations import mounted_ground
+from pwm.config.quests import ChoiceBranches
+from pwm.game.global_combat import parse_combat
+from pwm.game.global_missions import (
+    MissionArea,
+    parse_missions,
+    register_copy_route,
+    validate_area_scene,
+    validate_arrival_defeat,
+    validate_arrival_scene,
+    validate_arrival_walk,
+)
+from pwm.game.movement_routes import movement_routes
+from pwm.game.trail_trials import check_trail_scene
+
+
+def route_awards(bonus_id, bonus, fixed_only):
+    """Import fixed native channels, optionally excluding conditional choices."""
+    if fixed_only:
+        bonus = bonus | {
+            "m_ChoosedID": 0,
+            "m_GoldIssueRandomId": 0,
+            "m_ProItemID": [],
+            "m_ProNum": [],
+        }
+    rewards = fixed_rewards(bonus_id, bonus)
+    if bonus.get("m_TitleID", 0) > 0:
+        rewards["title_id"] = bonus["m_TitleID"]
+    return {
+        key: value
+        for key, value in rewards.items()
+        if isinstance(value, list) and value or type(value) is int and value > 0
+    }
+
+
+def authored_missions(rows, references, links, tables, limits=None):
+    """Bind each authored action to its release, exact prerequisites and awards."""
+    result = []
+    reward_fields = {
+        "experience",
+        "silver",
+        "skill_soul",
+        "items",
+        "profession_items",
+        "title_id",
+    }
+    for row in rows:
+        key = row["mission_id"]
+        reference = references[key]
+        is_client, _, (_, objective) = links[key]
+        limit_id, reward_id = int(reference["LimitID"]), int(reference["BonusID"])
+        limit = (
+            limits[limit_id]
+            if limits is not None
+            else limit_fields(tables["MisLimit"][limit_id])
+        )
+        native_logic = row.get("native_logic")
+        client_choice = row.get("client_choice", False)
+        if (
+            is_client != client_choice
+            or native_logic is not None
+            and objective != native_logic
+            or client_choice
+            and (
+                objective != 20
+                or set(
+                    ChoiceBranches.model_validate(
+                        row["action"]["choose_branch"]
+                    ).successors
+                )
+                != set(links[key][1].values())
+            )
+        ):
+            raise ValueError(f"Mission {key} has incompatible native logic")
+        mission = {
+            key: value
+            for key, value in row.items()
+            if key
+            not in {
+                "native_logic",
+                "fixed_only",
+                "native_limit",
+                "native_copy",
+                "client_choice",
+                "verify_client_area",
+                "profession_awards",
+                "empty_tool_slot",
+                "experience_override",
+            }
+        }
+        parent = row.get("prerequisite_id")
+        if parent == {"json_null": True}:
+            parent = None
+        predecessors = row.get(
+            "prerequisite_any_of", [] if parent is None else [parent]
+        )
+        access = row.get("access") or row["action"].get("copy_scene", {})
+        level = access.get("min_level", 1)
+        expected = ({"PreMisIDOr": predecessors} if predecessors else {}) | (
+            {"LowLevel": level} if level > 1 else {}
+        )
+        if excluded := row.get("excluded_missions"):
+            expected["PreMisIDNot"] = excluded
+        expected.update(row.get("native_limit", {}))
+        if native_copy := row.get("native_copy"):
+            copy = tables["MisCopyScene"][int(reference["LogicID0"])]
+            if [
+                copy["m_EnterSceneID"],
+                copy["m_EnterNpcDataID"],
+                copy["m_SceneID"],
+            ] != native_copy:
+                raise ValueError(
+                    f"Mission {key} has an incompatible native copy binding"
+                )
+        if limit != expected or reward_fields & mission.keys():
+            raise ValueError(
+                f"Mission {key} differs from its reviewed native admission or awards: {limit}"
+            )
+        bonus = tables["MisBonus"][reward_id]
+        if row.get("empty_tool_slot"):
+            if (bonus["m_ToolID"], bonus["m_ToolNum"]) != ([-1, -1], [1, 0]):
+                raise ValueError(f"Mission {key} has a different empty tool slot")
+            bonus = bonus | {"m_ToolNum": [0, 0]}
+        profession_items = {}
+        if row.get("profession_awards"):
+            pairs = zip(bonus["m_ProItemID"], bonus["m_ProNum"], strict=True)
+            for profession, (item, quantity) in enumerate(pairs):
+                if item > 0 and quantity == 1:
+                    profession_items[str(profession)] = item
+                elif item > 0 or quantity > 0:
+                    raise ValueError(
+                        f"Mission {key} has an unsupported profession reward"
+                    )
+            if not profession_items:
+                raise ValueError(f"Mission {key} has no profession item to import")
+            bonus = bonus | {"m_ProItemID": [], "m_ProNum": []}
+        reward = route_awards(reward_id, bonus, row.get("fixed_only", False))
+        if profession_items:
+            reward["profession_items"] = profession_items
+        if "experience_override" in row:
+            value = row["experience_override"]
+            if type(value) is not int or not 0 <= value <= reward.get("experience", 0):
+                raise ValueError(f"Mission {key} has an invalid experience adjustment")
+            reward["experience"] = value
+        result.append(mission | reward)
+    return result
+
+
+def verify_client_actions(root, rows, links, references, tables):
+    """Match client survey receipts to native objectives, duration and graph."""
+    bridges = {
+        row["area_prerequisite"]["area_mission_id"]: row
+        for row in rows
+        if row.get("verify_client_area")
+    }
+    source_actions = {key: int(references[key]["LogicID0"]) for key in bridges}
+    actions = (
+        localized_rows(
+            root,
+            "MisAction",
+            set(source_actions.values()),
+            (
+                "TarSceneID",
+                "TarPosX",
+                "TarPosY",
+                "TarPosZ",
+                "TarPosRadius",
+                "ActionTime",
+                "ActionIdPlayer",
+            ),
+        )
+        if bridges
+        else {}
+    )
+    for key, row in bridges.items():
+        client, next_ids, (_, kind) = links[key]
+        source = actions[source_actions[key]]
+        declared = row["verify_client_area"]
+        (area,) = row["area_prerequisite"]["areas"]
+        native_limits = limit_fields(
+            tables["MisLimit"][int(references[key]["LimitID"])]
+        )
+        if (
+            client is not True
+            or kind != 14
+            or row["mission_id"] not in next_ids.values()
+            or row["prerequisite_id"] not in native_limits.get("PreMisIDOr", ())
+            or area["seconds"] != float(source["ActionTime"])
+            or area["radius"] > float(source["TarPosRadius"])
+            or int(source["ActionIdPlayer"]) <= 0
+            or declared
+            != [
+                int(source["TarSceneID"]),
+                *(float(source[f"TarPos{axis}"]) for axis in "XYZ"),
+            ]
+        ):
+            raise ValueError(f"Client action {key} has incompatible area evidence")
+
+
+def copy_profile(root, row):
+    """Prepare a fresh numbered scene using its mounted POLE and authorized exit."""
+    key = row["class_id"]
+    native = localized_rows(root, "SceneClass", {key}, (*SCENE_FIELDS, "Near_SceneID"))[
+        key
+    ]
+    source = int(native["SourceSceneClass"])
+    if source <= 0:
+        source = int(native["Near_SceneID"])
+    if (
+        native["Type"] != "2"
+        or int(native["CopySceneID"]) <= 0
+        or source != row["native_source"]
+    ):
+        raise ValueError(f"Route scene {key} has an incompatible native map")
+    path, ground = mounted_ground(root, native, key)
+    position = row.get("spawn") or [float(native[f"Entry_{axis}"]) for axis in "xyz"]
+    try:
+        spawn = (
+            tuple(position)
+            if row.get("allow_pole_swim") and ground.in_water(position)
+            else ground.resolve_entry(position)
+        )
+    except ValueError as error:
+        raise ValueError(
+            f"Route scene {key} has an invalid entry hint: {position}"
+        ) from error
+    layout = {key: value for key, value in row.items() if key != "native_source"}
+    layout.update(
+        spawn=list(spawn),
+        ground_poles=str(path),
+        require_ground_contact=True,
+        safe_point_fallback=row.get("safe_point_fallback", list(spawn)),
+    )
+    return layout
+
+
+def prepare_scenes(root, profiles, scenes, pack):
+    """Apply supported scene additions while validating actors and POLE changes."""
+    layout_index = {
+        row["class_id"]: row
+        for row in (profiles["scene"], *profiles["extra_scene"])
+        if isinstance(row, dict)
+    }
+    selected = set()
+    for row in pack.get("copies", []):
+        key = row["class_id"]
+        if key in scenes or key in selected:
+            raise ValueError(f"Route scene {key} is already installed")
+        layout = copy_profile(root, row)
+        profiles["extra_scene"].append(layout)
+        layout_index[key] = profiles["extra_scene"][-1]
+        selected.add(key)
+    for row in pack.get("scene_changes", []):
+        key = row["class_id"]
+        profile = layout_index[key]
+        if row.keys() - {
+            "class_id",
+            "practice_jump",
+            "allow_pole_swim",
+            "player_data_ids",
+            "practice_flight",
+        }:
+            raise ValueError(f"Route scene {key} has an unsupported scene change")
+        for field in row.keys() - {"class_id"}:
+            if field in profile:
+                raise ValueError(f"Route scene {key} already defines {field}")
+            profile[field] = row[field]
+    for row in pack.get("actors", []):
+        key = row["scene_class"]
+        layout_index[key].setdefault("npcs", []).append(
+            {field: value for field, value in row.items() if field != "scene_class"}
+        )
+
+
+def verify_geometry(routes, missions, added, options, scenes):
+    """Validate the new contacts, movement approaches and private destinations."""
+    movement_routes(missions, scenes, scene_players=options.get("scene_players", False))
+    scripted, returns = {}, {}
+    for key in added:
+        quest = missions[key]
+        for contact in (quest.npc, quest.turn_in_npc):
+            if contact is not None and contact.area is not None:
+                scene = scenes[contact.scene_class]
+                if not any(
+                    npc.data_id == contact.data_id
+                    and npc.force in (0, 1)
+                    and scene.reaches_objective(npc.position, contact.area)
+                    for npc in scene.npcs
+                ):
+                    raise ValueError(
+                        f"Mission {key} lacks its local contact in scene {scene.class_id}"
+                    )
+        if quest.area_prerequisite is not None:
+            validate_area_scene(quest, scenes)
+        if quest.trail is not None:
+            check_trail_scene(quest, scenes[quest.trail_scene])
+        if quest.arrival_scene is not None:
+            validate_arrival_scene(quest, scenes)
+        if quest.turn_in_on_move or quest.arrival_report:
+            validate_arrival_walk(quest, scenes)
+        if quest.turn_in_on_defeat:
+            validate_arrival_defeat(quest, scenes)
+        if quest.copy_scene is not None:
+            register_copy_route(quest, scenes, scripted, returns)
+    for route in routes:
+        scene = scenes[route["class_id"]]
+        for area in route["areas"]:
+            route_to(
+                scene, scene.spawn, MissionArea(tuple(area[:3]), area[3]), dry_only=True
+            )
+    parse_combat(options.get("combat"), scenes, missions)
+
+
+def stage_companions(stack, configs, outputs, profiles, targets, bag_items):
+    """Stage selected bag items and combat target rules beside their final outputs."""
+    owner = configs[0]
+    mapping, staged = {}, []
+    if bag_items:
+        if outputs["bag"] is None:
+            raise ValueError("Provide --bag-output for the selected route rewards")
+        bag = tomlkit.parse(
+            (owner.parent / profiles["bag"]).read_text(encoding="utf-8-sig")
+        )
+        for item in sorted(bag_items):
+            bag["items"].setdefault(str(item), {"bound": True})
+        staged.append(
+            (stack.enter_context(staged_toml(outputs["bag"], bag)), outputs["bag"])
+        )
+        profiles["bag"] = str(staged[-1][0])
+    if targets:
+        if outputs["combat"] is None:
+            raise ValueError("Provide --combat-output for the selected opponents")
+        combat_owner = ConfigFiles.load(configs).owners[COMBAT_OWNER]
+        combat = tomlkit.parse(combat_owner.read_text(encoding="utf-8-sig"))
+        rebase_owner_paths(combat, combat_owner.parent)
+        combat["scenario"]["profiles"]["combat"]["targets"].extend(targets)
+        combat_stage = stack.enter_context(staged_toml(outputs["combat"], combat))
+        mapping[combat_owner] = combat_stage
+        staged.append((combat_stage, outputs["combat"]))
+    return mapping, staged
+
+
+@cache_catalog_reads()
+def attach(configs, pack, apk, schema, outputs):
+    """Install verified route actions without altering previous effective quests."""
+    if pack.keys() - {
+        "missions",
+        "copies",
+        "scene_changes",
+        "actors",
+        "combat_targets",
+        "approaches",
+        "successors",
+        "flight_passages",
+        "choice_attachments",
+    }:
+        raise ValueError("Unsupported authored route section")
+    owner, output = configs[0], outputs["world"]
+    filenames = [path for path in outputs.values() if path is not None]
+    if len(set(filenames)) != len(filenames) or any(
+        path.exists() for path in filenames
+    ):
+        raise FileExistsError("All route outputs must be distinct unused paths")
+    launch, primary, options = load_profile(configs)
+    root = Path(launch["game_profession_cdn_root"])
+    tables = {
+        name: rows
+        for name, (rows, _) in load_tables(
+            apk,
+            schema.read_text(encoding="utf-8-sig"),
+            ("MisLimit", "MisBonus", "MisCopyScene"),
+        ).items()
+    }
+    references, links = read_mission_server_rows(root), read_mission_links(root)
+    verify_client_actions(root, pack["missions"], links, references, tables)
+    rows = authored_missions(pack["missions"], references, links, tables)
+    previous = parse_missions(options["quest"])
+    added = {row["mission_id"] for row in rows}
+    if not added or len(added) != len(rows) or added.intersection(previous):
+        raise ValueError("Authored route mission IDs must be new and distinct")
+    document = tomlkit.parse(owner.read_text(encoding="utf-8-sig"))
+    rebase_owner_paths(document, owner.parent)
+    profiles = document["scenario"]["profiles"]
+    installed = {row["mission_id"]: row for row in profiles["quest"]}
+    successors = {}
+    for entry in pack.get("successors", []):
+        key, successor = entry["mission_id"], entry["auto_accept_next"]
+        if (
+            key not in installed
+            or "auto_accept_next" in installed[key]
+            or successor not in added
+            or key in successors
+        ):
+            raise ValueError(f"Unexpected installed successor for mission {key}")
+        installed[key]["auto_accept_next"] = successors[key] = successor
+    choices = {}
+    for entry in pack.get("choice_attachments", []):
+        key, choice = entry["mission_id"], entry["choice_prerequisite"]
+        original = installed.get(key)
+        if (
+            original is None
+            or "choice_prerequisite" in original
+            or key in choices
+            or choice not in added
+        ):
+            raise ValueError(f"Unexpected installed choice for mission {key}")
+        original["choice_prerequisite"] = choices[key] = choice
+        original["choice_alternative"] = True
+    upgraded = set()
+    for entry in pack.get("flight_passages", []):
+        key, copy = entry["mission_id"], entry["copy_scene"]
+        original = installed.get(key)
+        if (
+            original is None
+            or original["action"] != {"arrival_scene": copy}
+            or key in upgraded
+        ):
+            raise ValueError(
+                f"Flight upgrade requires the original arrival record for mission {key}"
+            )
+        original["action"]["movement_checkpoint"] = {
+            "mode": "fly",
+            "position": entry["position"],
+            "radius": entry["radius"],
+        }
+        upgraded.add(key)
+    profiles["quest"].extend(rows)
+    scenes = {scene.class_id: scene for scene in (primary, *options["extra_scenes"])}
+    prepare_scenes(root, profiles, scenes, pack)
+    bag_items = {item["item_id"] for row in rows for item in row.get("items", [])} | {
+        item for row in rows for item in row.get("profession_items", {}).values()
+    }
+    with ExitStack() as stack:
+        mapping, staged = stage_companions(
+            stack, configs, outputs, profiles, pack.get("combat_targets", []), bag_items
+        )
+        stage = stack.enter_context(staged_toml(output, document))
+        _, primary, combined = load_profile(
+            [stage, *(mapping.get(path, path) for path in configs[1:])]
+        )
+        parsed = parse_missions(combined["quest"])
+        if set(parsed) != previous.keys() | added or any(
+            parsed[key]
+            != replace(
+                rule,
+                movement_checkpoint=parsed[key].movement_checkpoint
+                if key in upgraded
+                else rule.movement_checkpoint,
+                auto_accept_next=successors.get(key, rule.auto_accept_next),
+                choice_prerequisite=choices.get(key, rule.choice_prerequisite),
+                choice_alternative=key in choices or rule.choice_alternative,
+            )
+            for key, rule in previous.items()
+        ):
+            raise ValueError("Route composition changed an unrelated mission")
+        scenes = {
+            scene.class_id: scene for scene in (primary, *combined["extra_scenes"])
+        }
+        verify_geometry(
+            pack.get("approaches", []), parsed, added | upgraded, combined, scenes
+        )
+        if bag_items:
+            profiles["bag"] = str(outputs["bag"])
+            stage = stack.enter_context(staged_toml(output, document))
+        publish_profiles((*staged, (stage, output)))
+    return {"added": sorted(added), "loaded": len(parsed)}
+
+
+def main(argv=None):
+    """Compile the selected route pack from the local release and world layers."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--config",
+        type=Path,
+        action="append",
+        required=True,
+        help="World owner first, then support layers",
+    )
+    for option in ("pack", "apk", "schema", "world-output"):
+        parser.add_argument(f"--{option}", type=Path, required=True)
+    parser.add_argument("--bag-output", type=Path)
+    parser.add_argument("--combat-output", type=Path)
+    args = parser.parse_args(argv)
+    outputs = {
+        name: getattr(args, f"{name}_output") for name in ("world", "bag", "combat")
+    }
+    outputs = {
+        name: path.resolve() if path is not None else None
+        for name, path in outputs.items()
+    }
+    result = attach(
+        [path.resolve() for path in args.config],
+        read_profile_document(args.pack),
+        args.apk,
+        args.schema,
+        outputs,
+    )
+    print(json.dumps(result))
+
+
+if __name__ == "__main__":
+    main()

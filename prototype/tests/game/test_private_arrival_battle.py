@@ -44,6 +44,14 @@ class PrivateArrivalBattleTest(unittest.TestCase):
             return stages, wallet_balance(database, role, SILVER_COIN, 0)
 
     def test_arrival_combat_is_private_and_next_battle_waits_for_the_previous_victory(self):
+        """Count each required target kind only once in the private instance."""
+        self.assert_private_battle(7004)
+
+    def test_arrival_combat_legacy_same_kind_requires_two_distinct_actors(self):
+        """Keep same-kind private defeat counts for the existing profiles."""
+        self.assert_private_battle(7001)
+
+    def assert_private_battle(self, second_kind):
         """Use an accepted-stage portal, defeat actual actors, resume and reward once."""
         floor = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
         ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 4.0, 0.5, 0.0, 8, 1) + floor * 8)
@@ -60,7 +68,7 @@ class PrivateArrivalBattleTest(unittest.TestCase):
         ]
         actors = (
             SceneNpc(601, 7001, (2.75, 2.5, 0.25), 1, 3),
-            SceneNpc(602, 7001, (3.25, 2.5, 0.25), 1, 3),
+            SceneNpc(602, second_kind, (3.25, 2.5, 0.25), 1, 3),
             SceneNpc(603, 7002, (2.25, 2.5, 0.25), 1, 3),
         )
         private = Scene(
@@ -89,7 +97,14 @@ class PrivateArrivalBattleTest(unittest.TestCase):
                 "mission_id": FIGHT,
                 "npc": None,
                 "turn_in_on_defeat": True,
-                "action": {"loot": {"npc_data_id": 7001, "count": 2, "per_defeat": 1}},
+                "action": {
+                    "loot": {
+                        "npc_data_id": 7001,
+                        "count": 2,
+                        "per_defeat": 1,
+                        **({"additional_npc_data_ids": [second_kind]} if second_kind != 7001 else {}),
+                    }
+                },
                 "silver": 7,
                 "auto_accept_next": BOSS,
             },
@@ -121,7 +136,7 @@ class PrivateArrivalBattleTest(unittest.TestCase):
                     "scene_class": PRIVATE,
                     "server_id": actor.server_id,
                     "hp": 10,
-                    "requires_mission": FIGHT if actor.data_id == 7001 else BOSS,
+                    "requires_mission": BOSS if actor.data_id == 7002 else FIGHT,
                 }
                 for actor in actors
             ],

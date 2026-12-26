@@ -615,6 +615,7 @@ from pwm.game.mesh_navigation import GroundMesh
 from pwm.game.mission_trade import TradeOffice
 from pwm.game.navigation import PoleGrid, wire_height
 from pwm.game.system_market import parse_system_market
+from pwm.game.trail_trials import check_trail_scene
 from pwm.protocol import catalog
 from pwm.protocol.catalog import command_type, exact_arguments, first_argument
 from pwm.protocol.global_market_wire import (
@@ -1775,6 +1776,8 @@ class PositionSaveResult:
     missions: tuple[int, ...]
     maze_event: int | None = None
     turn_ins: tuple[tuple[MissionProfile, tuple], ...] = ()
+    trails: tuple[tuple[int, object], ...] = ()
+    trail_progress: tuple[tuple[int, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -3433,6 +3436,8 @@ class GameHandler(BaseRequestHandler):
         self.area_attempt = None
         self.pickup_attempt = None
         self.observation_attempts = ()
+        self.trail_attempts = {}
+        self.trail_guides = {}
         self.achievement_level_seen = None
         self.fate_level_seen = None
         self.next_mission_deadline = None
@@ -4190,7 +4195,14 @@ class GameHandler(BaseRequestHandler):
             role = owned_role(database, self.account.id, self.role_id)
             if role is None or not route.contains_role(database, role, self.scene):
                 return None
-            return route.pending(database, role["id"])
+            pending = route.pending(database, role["id"])
+            if (
+                pending is not None
+                and self.scene.jump_landing is not None
+                and not pending.movement_checkpoint.departure.contains(self.position)
+            ):
+                return None
+            return pending
 
     def landing_jump_report(self, report, role_id, *, checkpoint=None):
         """Acknowledge reports on the scoped route without moving the saved role.
@@ -4599,6 +4611,8 @@ class GameHandler(BaseRequestHandler):
                 except storage_errors.OperationalError as error:
                     if not write_contention(error, include_locked=False):
                         raise
+            if self.trail_attempts and self.owns_scene_player(self.scene_player) and not self.role_selection_pending:
+                self.publish_trail_guides()
             self.reply(HEARTBEAT_RESULT, b"")
             return
         payload = transform(body, self.nonce) if is_crypto_packet(message) else body
@@ -5643,7 +5657,9 @@ class GameHandler(BaseRequestHandler):
                             SYNC_COMMON_FLAGS, command_type(SYNC_COMMON_FLAGS)(f1=[BIRTH_INTRO_PLAYED], f2=[True])
                         )
                     self.sync_pre_season()
-                    if self.scene.jump_landing is not None or self.scene.arrival_only and self.scene.practice_jump:
+                    if self.scene.jump_landing is not None or (
+                        self.scene.practice_jump and self.scene.class_id in self.server.movement_routes
+                    ):
                         self.reply(
                             SYNC_CLIENT_MOVE_SERIAL, command_type(SYNC_CLIENT_MOVE_SERIAL)(f1=self.client_move_serial)
                         )
@@ -11773,6 +11789,9 @@ class GameHandler(BaseRequestHandler):
         result = MissionAbandonResult(mission_id=mission_id, result=int(abandoned))
         self.reply(MISSION_ABANDON_RESULT, result.SerializeToString())
         if abandoned:
+            if quest.trail is not None:
+                self.trail_attempts.pop(mission_id, None)
+                self.publish_trail_guides()
             if quest.move_recipient:
                 self.refresh_recipient(quest)
             if quest.personal_defeat and self.scene.class_id == quest.scene_class:
@@ -12130,7 +12149,7 @@ class GameHandler(BaseRequestHandler):
         if quest is not None and quest.guild_commission is not None:
             self.server.guild_commissions.enter(self, quest)
             return
-        if quest is not None and quest.movement_checkpoint is not None and quest.arrival_scene is None:
+        if quest is not None and quest.movement_checkpoint is not None and quest.npc is None:
             route = self.server.movement_routes[quest.scene_class]
             with self.server.world.transaction() as database:
                 if quest is not route.pending(database, self.role_id):
@@ -12210,7 +12229,7 @@ class GameHandler(BaseRequestHandler):
     def complete_arrival_missions(self):
         """Acknowledge accepted journeys and settle those that end on arrival."""
         for quest in self.server.arrival_quests.get(self.scene.class_id, ()):
-            if quest.movement_checkpoint is not None:
+            if quest.movement_checkpoint is not None or quest.trail is not None:
                 continue
             try:
                 result = self.server.change_mission(
@@ -12708,21 +12727,28 @@ class GameHandler(BaseRequestHandler):
         definition = quest.area_definition()
         with self.server.world.transaction(write=True) as database:
             role = owned_role(database, self.account.id, self.role_id)
+            private_area = quest.remote_arrival_report or quest.area_in_arrival
             reached = (
-                self.server.private_arrival_role(database, role, quest, scene)
+                role is not None
+                and (
+                    self.server.trail_role_met(database, role, quest, scene)
+                    if quest.area_after_entry
+                    else self.server.private_arrival_role(database, role, quest, scene)
+                )
                 and scene.reaches_objective(tuple(role[axis] for axis in "xyz"), area, inclusive=False)
-                if quest.remote_arrival_report
+                if private_area
                 else self.server.public_walk_contact(database, role, quest, scene, area, inclusive=False)
             )
             if (
                 not reached
                 or (
-                    quest.remote_arrival_report
+                    private_area
                     and (self.scene is not scene or not self.scene_acknowledged or self.role_selection_pending)
                 )
                 or tuple(role[axis] for axis in "xyz") != self.position
                 or not self.server.permits_room_action(database, role, scene)
-                or mission_stage(database, self.role_id, quest.mission_id) is not None
+                or mission_stage(database, self.role_id, quest.mission_id)
+                != (ACCEPTED if quest.area_after_entry else None)
                 or self.account.game_socket is not self.request
             ):
                 self.area_attempt = None
@@ -12775,6 +12801,25 @@ class GameHandler(BaseRequestHandler):
             diagnose_request(self.server, MISSION_STATE_REQUEST, accepted_transition="area_confirmed")
         else:
             diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
+
+    def publish_trail_guides(self):
+        """Refresh only this role's guide projection from server time."""
+        now = self.server.world.clock()
+        current = {}
+        for key, phase in self.trail_attempts.items():
+            trail = self.server.missions[key].trail
+            if trail.actor_data_id is not None and 0 <= now - phase.started <= trail.maximum_seconds:
+                current[key] = trail.actor_position(phase, now)
+        for key in self.trail_guides.keys() | current.keys():
+            if self.trail_guides.get(key) == current.get(key):
+                continue
+            actor_id = 900_000_000 + key
+            if key in self.trail_guides:
+                self.reply(DELETE_OBJECT, command_type(DELETE_OBJECT)(f1=actor_id))
+            if key in current:
+                actor = SceneNpc(actor_id, self.server.missions[key].trail.actor_data_id, current[key], 1, 1)
+                self.reply(CREATE_NPC, npc_message(actor, owner_id=self.role_id))
+        self.trail_guides = current
 
     def begin_observations(self):
         """Start the next eligible observation after a validated public walk."""
@@ -15203,9 +15248,11 @@ class GameHandler(BaseRequestHandler):
         self.area_attempt = None
         self.pickup_attempt = None
         self.observation_attempts = ()
+        self.trail_attempts = {}
+        self.trail_guides = {}
         self.role_id = role["id"]
         self.scene = scene
-        if scene.arrival_only and scene.practice_jump:
+        if scene.practice_jump and scene.class_id in self.server.movement_routes:
             self.client_move_serial = self.client_move_serial % MAX_STAT + 1
         if airbus_ride is not None and airbus_ride.crossed is not None:
             position = airbus_ride.crossed.resume.position
@@ -15721,6 +15768,15 @@ class GameHandler(BaseRequestHandler):
                     public_walk=public_walk,
                     route_motion=route_motion,
                     route_origin=tuple(self.position) if route_motion is not None else None,
+                    trail_attempts=(
+                        self.trail_attempts
+                        if public_walk
+                        and scene.class_id in self.server.trail_quests
+                        and self.owns_scene_player(self.scene_player)
+                        and self.copy_mount is None
+                        and (self.selected_mount_skin is None or not self.selected_mount_skin.riding)
+                        else None
+                    ),
                 )
         except storage_errors.OperationalError as error:
             if not write_contention(error, include_locked=False):
@@ -15769,6 +15825,11 @@ class GameHandler(BaseRequestHandler):
         if moved and self.pending_cast is not None and isinstance(self.pending_cast[0], RecoveryCast):
             self.publish_cast_break(self.clear_pending_cast())
         self.position = position
+        if moved and (completed.trails or self.trail_attempts or self.trail_guides):
+            self.trail_attempts = dict(completed.trails)
+            self.publish_trail_guides()
+        for mission_id, observed in completed.trail_progress:
+            self.reply(MISSION_PARAM, mission_parameter(mission_id, observed))
         if public_walk and (
             scene.class_id in self.server.observation_quests or scene.class_id in self.server.contact_pickups
         ):
@@ -16742,6 +16803,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.arrival_quests = {}
         self.return_quests = {}
         self.arrival_walk_quests = {}
+        self.trail_quests = {}
         self.public_walk_quests = {}
         self.arrival_defeat_quests = {}
         self.arrival_report_quests = {}
@@ -16829,7 +16891,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 prerequisite = quest.area_prerequisite
                 if (
                     prerequisite.scene_class in admission_counts.keys() | self.visit_maps
-                    or not quest.remote_arrival_report
+                    or not (quest.remote_arrival_report or quest.area_in_arrival)
                     and prerequisite.scene_class in copy_destinations
                     or home_scene is not None
                     and prerequisite.scene_class == home_scene.class_id
@@ -16863,6 +16925,16 @@ class GlobalGameServer(ThreadingTCPServer):
             if quest.arrival_scene is not None:
                 validate_arrival_scene(quest, self.scenes)
                 self.arrival_quests.setdefault(quest.arrival_scene, []).append(quest)
+            if quest.trail is not None:
+                trail_scene = self.scenes.get(quest.trail_scene)
+                if (
+                    not scene_players
+                    or trail_scene is None
+                    or any(900_000_000 + quest.mission_id == actor.server_id for actor in trail_scene.npcs)
+                ):
+                    raise ValueError(f"Trial {quest.mission_id} needs a tracked scene and an unused guide ID")
+                check_trail_scene(quest, trail_scene)
+                self.trail_quests.setdefault(trail_scene.class_id, []).append(quest)
             if quest.turn_in_on_move:
                 validate_arrival_walk(quest, self.scenes)
                 self.arrival_walk_quests.setdefault(quest.scene_class, []).append(quest)
@@ -17149,7 +17221,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     or quest is None
                     or not quest.turn_in_on_defeat
                     or quest.scene_class != scene_class
-                    or quest.loot.npc_data_id != actor.data_id
+                    or actor.data_id not in quest.loot.target_kinds
                 ):
                     raise ValueError("A private arrival combat target requires its exact defeat mission")
             if target.shared_respawn_ms is None:
@@ -17255,12 +17327,16 @@ class GlobalGameServer(ThreadingTCPServer):
                 actors = [
                     actor
                     for actor in scene.npcs
-                    if actor.data_id == quest.loot.npc_data_id
+                    if actor.data_id in quest.loot.target_kinds
                     and (target := self.combat_targets.get((scene.class_id, actor.server_id))) is not None
                     and target.requires_mission == quest.mission_id
                     and target.shared_respawn_ms is None
                 ]
-                if len(actors) * quest.loot.per_defeat < quest.loot.count:
+                if (
+                    len(actors) * quest.loot.per_defeat < quest.loot.count
+                    or quest.loot.additional_npc_data_ids
+                    and sorted(actor.data_id for actor in actors) != sorted(quest.loot.target_kinds)
+                ):
                     raise ValueError(f"Mission {quest.mission_id} lacks its private defeat targets")
                 self.copy_battle_missions.setdefault(scene.class_id, set()).add(quest.mission_id)
             copy = quest.copy_scene
@@ -20010,7 +20086,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     if (
                         mission.loot is not None
                         and mission.scene_class == scene.class_id
-                        and mission.loot.npc_data_id == actor.data_id
+                        and actor.data_id in mission.loot.target_kinds
                         and (owner_quest is None or owner_quest == mission.mission_id)
                         and (not mission.loot.personal_targets or owner_quest == mission.mission_id)
                         and (
@@ -22504,7 +22580,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 return None
             if (commit or not quest.captures_actors) and not quest.pickup_met(database, role_id):
                 return None
-            if not quest.area_met(database, role_id):
+            if (commit or not quest.area_after_entry) and not quest.area_met(database, role_id):
                 return None
             if quest.remote_arrival_report:
                 if (
@@ -22591,6 +22667,16 @@ class GlobalGameServer(ThreadingTCPServer):
                     return None
             elif commit and quest.turn_in_on_defeat:
                 return None
+            if quest.trail is not None and commit:
+                if (
+                    not from_move
+                    or contact_scene is None
+                    or contact_scene.class_id != quest.trail_scene
+                    or mission_store.active_objective_count(database, role_id, quest.mission_id)
+                    != quest.trail.goal_count
+                    or not self.trail_role_met(database, role, quest, contact_scene)
+                ):
+                    return None
             if quest.movement_checkpoint is not None and commit:
                 route = self.movement_routes.get(quest.arrival_scene or quest.scene_class)
                 if (
@@ -22620,7 +22706,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     )
                 ):
                     return None
-            elif from_move:
+            elif from_move and quest.trail is None:
                 if (
                     not commit
                     or not quest.turn_in_on_move
@@ -22636,7 +22722,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     )
                 ):
                     return None
-            elif commit and (quest.turn_in_on_move or quest.turn_in_on_public_move):
+            elif commit and not from_move and (quest.turn_in_on_move or quest.turn_in_on_public_move):
                 return None
             if from_arrival:
                 if not commit or quest.arrival_scene is None or from_interaction:
@@ -22660,6 +22746,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 commit
                 and quest.arrival_scene is not None
                 and quest.movement_checkpoint is None
+                and quest.trail is None
                 and return_handler is None
             ):
                 return None
@@ -24756,6 +24843,67 @@ class GlobalGameServer(ThreadingTCPServer):
                     raise storage_errors.OperationalError("Could not initialize starting mission")
             return owned_role(database, account_id, role_id)
 
+    def trail_role_met(self, database, role, quest, scene):
+        """Require the living role to be assigned to this exact public line or private copy."""
+        if scene.arrival_only:
+            return (
+                role["scene_class"] == scene.class_id
+                and role["scene_instance"] == scene.instance == role["id"]
+                and role["ground_profile"] == scene.ground_profile
+                and bool(role["hp"])
+                and self.can_restore_arrival(database, role, self.scenes[scene.class_id])
+                and (
+                    quest.arrival_scene is None
+                    or mission_store.mission_arrival(database, role["id"], quest.mission_id) == scene.class_id
+                )
+                and quest.prerequisite_met(database, role["id"])
+            )
+        saved = tuple(role[axis] for axis in "xyz")
+        return self.public_walk_contact(
+            database,
+            role,
+            quest,
+            scene,
+            MissionArea(saved, quest.trail.radius),
+            inclusive=True,
+            contact_scene_class=quest.trail_scene,
+        )
+
+    def advance_trails(self, database, role, scene, origin, destination, attempts):
+        """Credit ordered trial legs only within the accepted movement transaction."""
+        now, role_id = self.world.clock(), role["id"]
+        pending, progress, finished = [], [], []
+        for quest in self.trail_quests.get(scene.class_id, ()):
+            key, trail = quest.mission_id, quest.trail
+            index = mission_store.active_objective_count(database, role_id, key)
+            if (
+                index is None
+                or not 0 <= index < trail.goal_count
+                or not self.trail_role_met(database, role, quest, scene)
+                or not quest.area_met(database, role_id)
+            ):
+                continue
+            if trail.underwater and not all(scene.ground.in_water(point) for point in (origin, destination)):
+                continue
+            phase, credit = trail.advance(index, attempts.get(key), origin, destination, now)
+            if trail.mode == "swim":
+                deadline = mission_store.copy_deadline(database, role_id, key)
+                if deadline is not None and (now >= deadline or phase is None and not credit):
+                    mission_store.reset_trial_attempt(database, role_id, key)
+                    progress.append((key, 0))
+                    continue
+                if deadline is None and phase is not None:
+                    mission_store.start_attempt(database, role_id, key, math.ceil(now + trail.maximum_seconds))
+            if phase is not None:
+                pending.append((key, phase))
+            if credit and mission_store.credit_objective(
+                database, role_id, key, 1, trail.goal_count + 1, expected_count=index
+            ):
+                progress.append((key, index + 1))
+                if index + 1 == trail.goal_count:
+                    finished.append(quest)
+        return tuple(pending), tuple(progress), tuple(finished)
+
     def save_position(
         self,
         account_id,
@@ -24770,6 +24918,7 @@ class GlobalGameServer(ThreadingTCPServer):
         public_walk=False,
         route_motion=None,
         route_origin=None,
+        trail_attempts=None,
     ):
         """Store a position before publishing it and advance any reached objectives.
 
@@ -24787,6 +24936,7 @@ class GlobalGameServer(ThreadingTCPServer):
             public_walk: Whether an acknowledged local move can complete a public journey.
             route_motion: Verified native jump or flight mode from the owning connection.
             route_origin: Last position confirmed by the owning connection.
+            trail_attempts: Pacing state from an acknowledged ordinary movement request.
 
         Returns:
             Completed missions and any newly reached authored maze event, or
@@ -24843,13 +24993,10 @@ class GlobalGameServer(ThreadingTCPServer):
         with self.world.transaction(write=True) as database:
             walking_quests, report_quests = (), ()
             route_checkpoint = None
-            if scene.arrival_only or self.group_admission and scene.class_id in self.visit_maps:
+            if route_motion is not None and (route := self.movement_routes.get(scene.class_id)) is not None:
                 role = owned_role(database, account_id, role_id)
-                if role is None or not self.permits_room_action(database, role, scene):
-                    return None
                 if (
-                    route_motion is not None
-                    and (route := self.movement_routes.get(scene.class_id)) is not None
+                    role is not None
                     and route.contains_role(database, role, scene)
                     and route_origin == tuple(role[axis] for axis in "xyz")
                     and (
@@ -24867,6 +25014,10 @@ class GlobalGameServer(ThreadingTCPServer):
                         and target.landing.contains(position)
                     ):
                         route_checkpoint = pending
+            if scene.arrival_only or self.group_admission and scene.class_id in self.visit_maps:
+                role = owned_role(database, account_id, role_id)
+                if role is None or not self.permits_room_action(database, role, scene):
+                    return None
                 if (
                     scene.arrival_only
                     and mission_progress
@@ -24878,7 +25029,8 @@ class GlobalGameServer(ThreadingTCPServer):
                     walking_quests = tuple(
                         quest
                         for quest in self.arrival_walk_quests.get(scene.class_id, ())
-                        if mission_stage(database, role_id, quest.mission_id) == ACCEPTED
+                        if quest.trail is None
+                        and mission_stage(database, role_id, quest.mission_id) == ACCEPTED
                         and scene.reaches_objective(position, quest.action, inclusive=False)
                     )
                     report_quests = tuple(
@@ -24920,7 +25072,8 @@ class GlobalGameServer(ThreadingTCPServer):
                     walking_quests = tuple(
                         quest
                         for quest in self.public_walk_quests[scene.class_id]
-                        if mission_stage(database, role_id, quest.mission_id) == ACCEPTED
+                        if quest.trail is None
+                        and mission_stage(database, role_id, quest.mission_id) == ACCEPTED
                         and quest.prerequisite_met(database, role_id)
                         and scene.reaches_objective(position, quest.action, inclusive=False)
                     )
@@ -24930,6 +25083,14 @@ class GlobalGameServer(ThreadingTCPServer):
                     passage = events[phase].closed_passage
                     if passage is not None and passage.blocks_move(move_from, position):
                         return None
+            trails, trail_progress = (), ()
+            if trail_attempts is not None:
+                role = owned_role(database, account_id, role_id)
+                if role is not None and move_from == tuple(role[axis] for axis in "xyz"):
+                    trails, trail_progress, finished = self.advance_trails(
+                        database, role, scene, move_from, position, trail_attempts
+                    )
+                    walking_quests += finished
             updated = role_store.update_role_position(database, account_id, role_id, position, scene, ground_profile)
             if updated != 1:
                 raise storage_errors.IntegrityError("Could not save role position")
@@ -24955,4 +25116,4 @@ class GlobalGameServer(ThreadingTCPServer):
                     database.rollback()
                     return None
                 turn_ins.append((quest, result))
-            return PositionSaveResult(completed, maze_event, tuple(turn_ins))
+            return PositionSaveResult(completed, maze_event, tuple(turn_ins), trails, trail_progress)

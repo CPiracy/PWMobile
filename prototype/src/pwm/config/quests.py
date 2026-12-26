@@ -264,6 +264,7 @@ class Counter(Model):
     count: Id
     per_defeat: Id
     personal_targets: bool | None = None
+    additional_npc_data_ids: list[Id] | None = None
 
 
 class Loot(Model):
@@ -702,6 +703,27 @@ class LegacyReport(Model):
     turn_in_npc: Contact | None = None
 
 
+class TrailHazard(Model):
+    """A closed detection area encountered along a movement trial."""
+
+    position: Point
+    radius: int | float
+
+
+class TrailRule(Model):
+    """An ordered movement trial with server-controlled pace and hazards."""
+
+    mode: Literal["follow", "escort", "evade", "stealth", "swim"]
+    positions: list[Point]
+    radius: int | float
+    seconds: int | float
+    leash: int | float | None = None
+    maximum_seconds: int | float | None = None
+    actor_data_id: Id | None = None
+    underwater: bool | None = None
+    hazards: list[TrailHazard] | None = None
+
+
 class Quest(Model):
     """Preserve the authored acceptance, objective, delivery and reward fields."""
 
@@ -745,6 +767,7 @@ class Quest(Model):
     pickup_prerequisite: PickupPrerequisiteProfile | None = None
     pickup_chain: Annotated[list[PickupPrerequisiteProfile], Field(min_length=2)] | None = None
     legacy_admission: LegacyReport | None = None
+    area_in_arrival: bool | None = None
     turn_in_npc: Destination | None = None
     silver: Balance | None = None
     prerequisite_id: MissionId | NullMarker | None = None
@@ -770,6 +793,8 @@ class Quest(Model):
     move_recipient: bool | None = None
     turn_in_on_interaction: bool | None = None
     turn_in_on_move: bool | None = None
+    accept_in_arrival: bool | None = None
+    trail: TrailRule | None = None
     turn_in_on_public_move: bool | None = None
     public_walk_scene: Id | None = None
     turn_in_on_defeat: bool | None = None

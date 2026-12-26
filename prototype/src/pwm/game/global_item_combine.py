@@ -16,32 +16,64 @@ class CombineRecipe:
     second_material: int | None = None
     second_quantity: int | None = None
 
+    @property
+    def item_ids(self):
+        """Return the inputs and output that must be configured in the backpack."""
+        return (self.material, self.product) + (() if self.second_material is None else (self.second_material,))
+
+
+def parse_combine_recipe(row):
+    """Validate ingredients and product for one Combine recipe.
+
+    Args:
+        row: Inline recipe with one or two materials, amounts and product.
+
+    Returns:
+        Parsed recipe with mutually distinct item IDs.
+
+    Raises:
+        ValueError: A quantity, item ID or material field is invalid.
+    """
+    required = {"material", "quantity", "product"}
+    with_second = required | {"second_material", "second_quantity"}
+    if (
+        not isinstance(row, dict)
+        or row.keys() not in (required, with_second)
+        or not all(map(positive_item_integer, row.values()))
+    ):
+        raise ValueError("Item Combine requires a material, quantity and product, with both second fields if used")
+    recipe = CombineRecipe(**row)
+    if len(set(recipe.item_ids)) != len(recipe.item_ids):
+        raise ValueError("Item Combine requires different configured backpack items")
+    return recipe
+
 
 def parse_item_combine(config, bag):
+    """Load ordinary Combine recipes keyed by the native formula ID.
+
+    Args:
+        config: Optional catalog of recipes keyed by decimal ID.
+        bag: Backpack catalog holding the recipes' input and output items.
+
+    Returns:
+        Recipes keyed by integer formula ID, or an empty mapping when disabled.
+
+    Raises:
+        ValueError: A recipe or its backpack item references are invalid.
+    """
     if config is None:
         return {}
     if bag is None or not isinstance(config, dict) or not config:
         raise ValueError("Item Combine requires a backpack and a recipe profile")
     recipes = {}
-    required = {"material", "quantity", "product"}
-    with_second = required | {"second_material", "second_quantity"}
     for key, row in config.items():
         if not isinstance(key, str) or not key.isascii() or not key.isdecimal() or len(key) > 10:
             raise ValueError("Invalid Item Combine recipe ID")
         recipe_id = int(key)
         if not positive_item_integer(recipe_id) or recipe_id in recipes:
             raise ValueError("Invalid or duplicated Item Combine recipe ID")
-        if (
-            not isinstance(row, dict)
-            or row.keys() not in (required, with_second)
-            or not all(map(positive_item_integer, row.values()))
-        ):
-            raise ValueError("Item Combine requires a material, quantity and product, with both second fields if used")
-        recipe = CombineRecipe(**row)
-        items = [recipe.material, recipe.product]
-        if recipe.second_material is not None:
-            items.append(recipe.second_material)
-        if len(set(items)) != len(items) or not bag.items.keys() >= set(items):
+        recipe = parse_combine_recipe(row)
+        if not bag.items.keys() >= set(recipe.item_ids):
             raise ValueError("Item Combine requires different configured backpack items")
         recipes[recipe_id] = recipe
     return recipes

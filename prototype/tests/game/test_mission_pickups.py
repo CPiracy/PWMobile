@@ -15,6 +15,7 @@ from protocol.fixture_fields import integer
 
 from pwm.db import missions as mission_store
 from pwm.game.global_game import MissionPortal, Scene, SceneNpc
+from pwm.game.global_inventory import BagItem, BagProfile, load_bag, spend_material
 from pwm.game.global_missions import (
     ACCEPTED,
     COMPLETED,
@@ -351,3 +352,174 @@ class MissionPickupTest(unittest.TestCase):
                 client.send(11257, integer(1, NEXT))
                 self.assertEqual(self.reply(client, 10482)[2], 1)
                 self.assertEqual(self.state(game, role), (COMPLETED, set(OBJECTS)))
+
+
+@pytest.mark.parametrize("operation", ["grant_item", "consume_item"])
+def test_pickup_receipt_and_item_mutation_commit_together(tmp_path, operation):
+    """Retry a refused final action without losing the two earlier receipts."""
+    case = MissionPickupTest()
+    case.database = tmp_path / "pickup-bag.sqlite3"
+    quests = profiles(False)
+    item, filler = 7001, 7002
+    quests[-1]["pickup_prerequisite"][operation] = {"item_id": item, "quantity": 1}
+    bag = BagProfile(1, {item: BagItem(1, True), filler: BagItem(1, True)})
+    now = [1000.0]
+    with case.serve(flat_scene(), quest=quests, bag=bag, starting_stats=fixture.LAB_STARTING_STATS) as (web, game):
+        web.clock = lambda: now[0]
+        with case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
+            case.take(client, 10003)
+            role = case.create(client, "PickupBag")
+            case.assignment(client, role, CITY)
+            client.send(11257, integer(1, PRIOR))
+            case.reply(client, 10482)
+            client.send(12895, integer(1, PRIOR))
+            assert case.reply(client, 12550) == {1: PRIOR, 2: 1}
+            for index in (0, 0, 1):
+                case.send_move(client, POINTS[index])
+                case.send_pickup(client, index, ACCEPTED)
+                now[0] += 2
+                case.send_pickup(client, index, COMPLETED)
+            assert case.state(game, role) == (None, set(OBJECTS[:2]))
+            if operation == "grant_item":
+                assert game.grant_item("local", role, filler, 1)
+            case.send_move(client, POINTS[2])
+            case.send_pickup(client, 2, ACCEPTED)
+            now[0] += 2
+            case.send_pickup(client, 2, COMPLETED)
+            assert case.state(game, role) == (None, set(OBJECTS[:2]))
+            case.send_move(client, RECIPIENT)
+            client.send(11257, integer(1, NEXT))
+            assert case.reply(client, 10482) == {2: 0}
+
+            if operation == "grant_item":
+                with game.world.transaction(write=True) as database:
+                    assert spend_material(database, role, filler, 1) is not None
+            else:
+                assert game.grant_item("local", role, item, 1)
+            case.send_move(client, POINTS[2])
+            case.send_pickup(client, 2, ACCEPTED)
+            now[0] += 2
+            case.send_pickup(client, 2, COMPLETED)
+            assert case.state(game, role) == (None, set(OBJECTS))
+            case.send_pickup(client, 2, ACCEPTED)
+            now[0] += 2
+            case.send_pickup(client, 2, COMPLETED)
+            with game.world.transaction() as database:
+                inventory = [(stack.item_id, stack.quantity) for stack in load_bag(database, role).values()]
+            assert inventory == ([(item, 1)] if operation == "grant_item" else [])
+            case.send_move(client, RECIPIENT)
+            client.send(11257, integer(1, NEXT))
+            assert case.reply(client, 10482)[2] == 1
+
+
+@pytest.mark.parametrize("old_stage", [ACCEPTED, COMPLETED, TURNED_IN, None])
+def test_existing_report_keeps_its_predecessor_and_contact(tmp_path, old_stage):
+    """Restart a save after a predecessor and its NPC route are replaced."""
+    case = MissionPickupTest()
+    case.database = tmp_path / "report-upgrade.sqlite3"
+    source = flat_scene()
+    old = profiles(False)
+    old[-1].pop("pickup_prerequisite")
+    old[-1]["action"] = {"speak": True}
+    with case.serve(source, quest=old, starting_stats=fixture.LAB_STARTING_STATS) as (web, game):
+        with case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
+            case.take(client, 10003)
+            role = case.create(client, "OldReport")
+            case.assignment(client, role, CITY)
+            client.send(11257, integer(1, PRIOR))
+            assert case.reply(client, 10482)[2] == 1
+            client.send(12895, integer(1, PRIOR))
+            assert case.reply(client, 12550) == {1: PRIOR, 2: 1}
+            case.send_move(client, RECIPIENT)
+            if old_stage is not None:
+                client.send(11257, integer(1, NEXT))
+                assert case.reply(client, 10482)[2] == 1
+            if old_stage in (COMPLETED, TURNED_IN):
+                speech = integer(1, NEXT) + integer(3, 3) + integer(4, 6003)
+                client.send(10254, speech)
+                assert case.reply(client, 11827)[3] == COMPLETED
+            if old_stage == TURNED_IN:
+                client.send(12895, integer(1, NEXT))
+                assert case.reply(client, 12550) == {1: NEXT, 2: 1}
+
+    replacement = profiles(False)
+    new_parent = PRIOR - 1
+    old_report = old[-1]["turn_in_npc"]
+    first = replacement[0]
+    replacement.insert(1, first | {"mission_id": new_parent, "prerequisite_id": None})
+    replacement[-1].update(
+        prerequisite_id=new_parent,
+        npc=first["npc"],
+        turn_in_npc=first["npc"],
+        action={"speak": True},
+        legacy_admission={"prerequisite_id": PRIOR, "turn_in_npc": old_report | {"scene_class": CITY}},
+    )
+    with case.serve(source, quest=replacement, starting_stats=fixture.LAB_STARTING_STATS) as (web, game):
+        with case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
+            case.take(client, 10003)
+            client.send(11271, integer(1, role))
+            case.reply(client, 12354)
+            case.assignment(client, role, CITY)
+            if old_stage == ACCEPTED:
+                client.send(10254, integer(1, NEXT) + integer(3, 3) + integer(4, 6003))
+                assert case.reply(client, 11827)[3] == COMPLETED
+            client.send(12895, integer(1, NEXT))
+            expected = int(old_stage in (ACCEPTED, COMPLETED))
+            assert case.reply(client, 12550) == {1: NEXT, 2: expected}
+            client.send(12895, integer(1, NEXT))
+            assert case.reply(client, 12550) == {1: NEXT, 2: 0}
+            case.send_move(client, SPAWN)
+            client.send(11257, integer(1, NEXT))
+            assert case.reply(client, 10482) == {2: 0}
+            assert case.state(game, role) == (TURNED_IN if old_stage is not None else None, set())
+
+
+def test_native_completion_requires_stationary_contact_and_a_request(tmp_path):
+    """Credit a completion-only client action only after staying at its own target."""
+    case = MissionPickupTest()
+    case.database = tmp_path / "native-contact.sqlite3"
+    quests = profiles(False)
+    pickup = quests[-1]["pickup_prerequisite"]
+    pickup["confirm_after_contact"] = True
+    item = 7001
+    pickup["grant_item"] = {"item_id": item, "quantity": 1}
+    bag = BagProfile(1, {item: BagItem(1, True)})
+    now = [1000.0]
+    with case.serve(flat_scene(), quest=quests, bag=bag, starting_stats=fixture.LAB_STARTING_STATS) as (web, game):
+        web.clock = lambda: now[0]
+        with case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
+            case.take(client, 10003)
+            role = case.create(client, "NativeContact")
+            case.assignment(client, role, CITY)
+            client.send(11257, integer(1, PRIOR))
+            assert case.reply(client, 10482)[2] == 1
+            client.send(12895, integer(1, PRIOR))
+            assert case.reply(client, 12550) == {1: PRIOR, 2: 1}
+            case.send_move(client, POINTS[0])
+            now[0] += 1
+            case.send_pickup(client, 0, COMPLETED)
+            assert case.state(game, role) == (None, set())
+            case.send_move(client, SPAWN)
+            now[0] += 10
+            case.send_pickup(client, 0, COMPLETED)
+            assert case.state(game, role) == (None, set())
+            case.send_move(client, POINTS[0])
+            now[0] += 1
+            case.send_pickup(client, 0, COMPLETED)
+            assert case.state(game, role) == (None, set())
+            now[0] += 1
+            case.send_pickup(client, 0, COMPLETED)
+            assert case.state(game, role) == (None, {OBJECTS[0]})
+            case.send_move(client, POINTS[1])
+            now[0] += 2
+            case.send_pickup(client, 1, COMPLETED)
+            case.send_move(client, POINTS[2])
+            now[0] += 10
+            assert case.state(game, role) == (None, set(OBJECTS[:2]))
+            with game.world.transaction() as database:
+                assert not load_bag(database, role)
+            case.send_pickup(client, 2, COMPLETED)
+            case.send_pickup(client, 2, COMPLETED)
+            assert case.state(game, role) == (None, set(OBJECTS))
+            with game.world.transaction() as database:
+                assert [(stack.item_id, stack.quantity) for stack in load_bag(database, role).values()] == [(item, 1)]

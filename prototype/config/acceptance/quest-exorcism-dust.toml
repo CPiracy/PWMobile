@@ -1,0 +1,85 @@
+# Global 1.799.0. MisBase and MisLimit give 2308 → 2309 → 2310 → 2311 → 2312 → 2313.
+# 2309 and 2311 are client actions (type 3/14); 2310 is a server copy mission (3/7).
+predecessor = 2308
+sampling = 2309
+production = 2310
+application = 2311
+report = 2312
+continuation = 2313
+
+# Profile 2480 used 2183 → 2312 and 2308 → 2313. Preserve existing assignments.
+previous_report_parent = 2183
+previous_continuation_parent = 2308
+
+# MisCopyScene[25], SceneClass[84], CopyScene[46] and MisLimit[2310].
+source_scene = 34
+copy_reference = 25
+copy_class = 84
+minimum_level = 1
+
+# MisDictionary lines 1588–1591, MisDialog lines 4979–4984 and NpcAttr.
+# The placements match the mounted contact X/Z and use their supported surface height.
+# Local server actor identities use the source NPC data IDs as the stable wire IDs.
+[scholar]
+data_id = 2723
+position = [180.57, 308.02, 139.78]
+radius = 2.0
+
+[lady]
+data_id = 8500
+position = [312.06, 313.30, 162.97]
+radius = 2.0
+
+# Author rule. MisAction contains no item identity for these actions. Use one
+# bound kit for all three pickups and one bound product. Use two otherwise inactive
+# native display IDs to keep the mounted backpack and unchanged client's item lookup.
+# 1030 displays Man-eater Petal and 6997 displays Mystic Dust. Both lack a use,
+# sale, storage, drop, combine or decomposition action in the accepted profile.
+# The recipe runs through the server's ordinary one-material Combine transaction.
+[recipe]
+material = 1030
+quantity = 1
+product = 6997
+
+# Author rule. No workstation placement is supplied by MisCopyScene.
+# Place the interaction on the checked spawn of SceneClass[84].
+[workstation]
+radius = 2.0
+move_speed = 3.6
+environment_id = 1
+
+# Author rule. Use the same small reward budget as its neighbors in profile 2480.
+# Keep the existing 2312 payment for roles that started before the route changed.
+[payment]
+experience = 3
+silver = 5
+
+# MisDictionary and MisAction[502..504] agree on three public target slots.
+# The action commands are -1, 20 and 20; the client supplies the animations.
+[[gather]]
+logic_id = 502
+position = [144.17, 306.51, 155.15]
+radius = 2.0
+seconds = 2.0
+
+[[gather]]
+logic_id = 503
+position = [164.79, 307.52, 189.98]
+radius = 2.0
+seconds = 2.0
+action_id = 20
+
+[[gather]]
+logic_id = 504
+position = [182.26, 314.09, 231.01]
+radius = 2.0
+seconds = 2.0
+action_id = 20
+
+# MisAction[508] requires a separate timed client action in the public scene.
+[use]
+logic_id = 508
+position = [301.41, 313.30, 163.12]
+radius = 2.0
+seconds = 2.0
+action_id = 20

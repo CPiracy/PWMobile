@@ -21,6 +21,7 @@ from pwm.config.profile_fields import (
     Pair,
     Point,
 )
+from pwm.config.skills import Combine
 
 MissionId = Annotated[int, Field(gt=0, le=8191)]
 
@@ -157,6 +158,7 @@ class Interaction(Event):
     """Interaction area for the current event."""
 
     interaction: Area
+    recipe: Combine | None = None
 
 
 class Instance(ProfessionAdmission):
@@ -571,6 +573,40 @@ class Immediate(Model):
         return self
 
 
+class PickupEntry(Area):
+    """One distinct timed local target with its mounted action identity."""
+
+    object_id: Id
+    seconds: Annotated[int | float, Field(gt=0)]
+    local_action_id: Literal[20] | None = None
+
+
+class PickupRequirement(Model):
+    """Required distinct objects for one client target slot."""
+
+    count: Id
+    objects: Annotated[list[PickupEntry], Field(min_length=1)]
+
+
+class PickupPrerequisiteProfile(Model):
+    """Timed client objectives and their optional final inventory mutation."""
+
+    pickup_mission_id: MissionId
+    scene_class: Id
+    targets: Annotated[list[PickupRequirement], Field(min_length=1, max_length=3)]
+    grant_item: ItemAmount | None = None
+    consume_item: ItemAmount | None = None
+    accept_on_completion: bool | None = None
+    confirm_after_contact: bool | None = None
+
+
+class LegacyReport(Model):
+    """Complete an existing assignment through its previous predecessor and recipient."""
+
+    prerequisite_id: MissionId
+    turn_in_npc: Contact | None = None
+
+
 class Quest(Model):
     """Preserve the authored acceptance, objective, delivery and reward fields."""
 
@@ -605,6 +641,8 @@ class Quest(Model):
     profession_items: ProfessionItems | None = None
     refinement_prerequisite: RefinementPrerequisite | None = None
     area_prerequisite: AreaAdmission | None = None
+    pickup_prerequisite: PickupPrerequisiteProfile | None = None
+    legacy_admission: LegacyReport | None = None
     turn_in_npc: Destination | None = None
     silver: Balance | None = None
     prerequisite_id: MissionId | NullMarker | None = None

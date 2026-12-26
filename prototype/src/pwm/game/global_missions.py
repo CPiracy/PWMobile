@@ -7,6 +7,7 @@ from time import time
 
 from pwm.config.mission_access import MissionAccess
 from pwm.config.mission_trade_cycle import TradePrerequisite
+from pwm.config.profile_fields import ItemAmount
 from pwm.config.quests import CaptureGroup, ChoiceBranches, CommissionEncounter, ItemOperationTarget
 from pwm.db import airbus as airbus_store
 from pwm.db import mission_periods
@@ -23,6 +24,7 @@ from pwm.db.roles import mission_access_role
 from pwm.game.global_craft import FISHING, HERB_GATHERING
 from pwm.game.global_equipment import EQUIPMENT_PACK
 from pwm.game.global_inventory import BACKPACK, load_bag, positive_item_integer
+from pwm.game.global_item_combine import CombineRecipe, parse_combine_recipe
 from pwm.game.global_shop import MAX_BALANCE
 from pwm.game.global_world_time import next_world_reset, world_day
 from pwm.protocol.catalog import command_type
@@ -272,6 +274,10 @@ class PickupPrerequisite:
     pickup_mission_id: int
     scene_class: int
     targets: tuple[PickupTarget, ...]
+    grant_item: ItemAmount | None = field(default=None, hash=False)
+    consume_item: ItemAmount | None = field(default=None, hash=False)
+    accept_on_completion: bool = False
+    confirm_after_contact: bool = False
 
     def definition(self, target_index, obj):
         """Return the identity of the collection that a receipt must attest to.
@@ -292,6 +298,12 @@ class PickupPrerequisite:
         )
         if obj.local_action_id is not None:
             identity += (obj.local_action_id,)
+        if self.confirm_after_contact:
+            identity += ("contact-confirmation",)
+        if self.grant_item is not None:
+            identity += ("grant", self.grant_item.item_id, self.grant_item.quantity)
+        if self.consume_item is not None:
+            identity += ("consume", self.consume_item.item_id, self.consume_item.quantity, self.accept_on_completion)
         if obj.actor_data_id is not None:
             identity += ("capture", obj.actor_data_id)
         return repr(identity)
@@ -340,7 +352,16 @@ def parse_pickup_prerequisite(config):
     Raises:
         ValueError: A step, target, contact or timed object definition is invalid.
     """
-    if not isinstance(config, dict) or config.keys() != {"pickup_mission_id", "scene_class", "targets"}:
+    if not isinstance(config, dict) or config.keys() - {
+        "grant_item",
+        "consume_item",
+        "accept_on_completion",
+        "confirm_after_contact",
+    } != {
+        "pickup_mission_id",
+        "scene_class",
+        "targets",
+    }:
         raise ValueError("A pickup prerequisite requires a mission, scene and targets")
     mission_id, scene_class, targets = config["pickup_mission_id"], config["scene_class"], config["targets"]
     if (
@@ -381,7 +402,18 @@ def parse_pickup_prerequisite(config):
             area = parse_area(entry["position"], entry["radius"])
             objects.append(PickupObject(object_id, area, seconds, action_id))
         result.append(PickupTarget(count, tuple(objects)))
-    return PickupPrerequisite(mission_id, scene_class, tuple(result))
+    mutations = {key: ItemAmount.model_validate(config[key]) for key in ("grant_item", "consume_item") if key in config}
+    if len(mutations) > 1:
+        raise ValueError("A pickup step can grant or consume one item type on completion")
+    accept = config.get("accept_on_completion", False)
+    if type(accept) is not bool or accept and "consume_item" not in mutations:
+        raise ValueError("Automatic pickup follow-up requires consuming an item")
+    contact = config.get("confirm_after_contact", False)
+    if type(contact) is not bool or contact and any(len(target.objects) != 1 for target in result):
+        raise ValueError("Completion-only pickup requires one unambiguous object in each target")
+    return PickupPrerequisite(
+        mission_id, scene_class, tuple(result), accept_on_completion=accept, confirm_after_contact=contact, **mutations
+    )
 
 
 @dataclass(frozen=True)
@@ -488,6 +520,7 @@ class MissionCopyEvent:
     npc_ids: tuple[int, ...]
     closed_passage: MissionArea | None = None
     interaction: MissionArea | None = None
+    recipe: CombineRecipe | None = None
 
 
 @dataclass(frozen=True)
@@ -519,6 +552,11 @@ class MissionCopyScene:
     enter_on_accept: bool = True
     entry_area: MissionArea | None = None
     professions: tuple[int, ...] = ()
+
+    @property
+    def production(self):
+        """Return the recipe of the one-event personal crafting copy, when configured."""
+        return self.events[0].recipe if len(self.events) == 1 and not self.defeat_targets else None
 
     @property
     def allowed_professions(self):
@@ -659,6 +697,14 @@ def parse_movement_checkpoint(config):
 
 
 @dataclass(frozen=True)
+class LegacyAdmission:
+    """Previous admission and optional recipient for already accepted reports."""
+
+    prerequisite_id: int
+    turn_in_npc: MissionNpc | None = None
+
+
+@dataclass(frozen=True)
 class MissionProfile:
     scene_class: int
     mission_id: int
@@ -708,6 +754,7 @@ class MissionProfile:
     transfer_profession: int | None = None
     public_transfer: bool = False
     pickup_prerequisite: PickupPrerequisite | None = None
+    legacy_admission: LegacyAdmission | None = None
     area_prerequisite: AreaPrerequisite | None = None
     choice: tuple[int, int] | None = None
     choice_prerequisite: int | None = None
@@ -832,6 +879,38 @@ class MissionProfile:
         """
         return all(mission_stage(database, role_id, key) is None for key in (self.choice or ()))
 
+    def uses_legacy_admission(self, database, role_id):
+        """Select the old route only for an assignment already present in the save.
+
+        Args:
+            database: Transaction containing current mission stages.
+            role_id: Character whose report is being delivered.
+
+        Returns:
+            Whether the started mission came through its replaced predecessor.
+        """
+        legacy = self.legacy_admission
+        return (
+            legacy is not None
+            and mission_stage(database, role_id, self.mission_id) is not None
+            and mission_is_turned_in(database, role_id, legacy.prerequisite_id)
+            and not any(mission_is_turned_in(database, role_id, key) for key in self.prerequisites)
+        )
+
+    def report_contact(self, database, role_id):
+        """Return the report recipient for this character's saved route.
+
+        Args:
+            database: Transaction containing current mission stages.
+            role_id: Character delivering this report.
+
+        Returns:
+            The active recipient for that route.
+        """
+        if self.uses_legacy_admission(database, role_id):
+            return self.legacy_admission.turn_in_npc or self.turn_in_npc
+        return self.turn_in_npc
+
     def prerequisite_met(self, database, role_id):
         """Check the positive prerequisites and mission exclusions.
 
@@ -841,9 +920,8 @@ class MissionProfile:
         A successor already started before its choice was configured keeps
         that admission while there is no recorded choice for its parent.
         A choice alternative also retains its ordinary predecessor and contact
-        until the player starts the declaring choice.
-        A contact accepted before a route was added keeps its prior admission
-        only while the new predecessor has no saved stage.
+        until the player starts the declaring choice. An explicitly migrated
+        report can finish using the previous requirements in its saved route.
 
         Args:
             database: Connection holding the current mission state.
@@ -901,7 +979,11 @@ class MissionProfile:
         ):
             if mission_stage(database, role_id, self.prerequisite_id) is None:
                 return mission_is_turned_in(database, role_id, self.legacy_predecessor_id)
-        return not prerequisites or any(mission_is_turned_in(database, role_id, key) for key in prerequisites)
+        return (
+            not prerequisites
+            or any(mission_is_turned_in(database, role_id, key) for key in prerequisites)
+            or self.uses_legacy_admission(database, role_id)
+        )
 
     @property
     def captures_actors(self):
@@ -918,7 +1000,11 @@ class MissionProfile:
         Returns:
             Whether every configured pickup target is satisfied or none is required.
         """
-        return self.pickup_prerequisite is None or self.pickup_prerequisite.met(database, role_id)
+        return (
+            self.pickup_prerequisite is None
+            or self.pickup_prerequisite.met(database, role_id)
+            or self.uses_legacy_admission(database, role_id)
+        )
 
     def area_definition(self):
         """Return the complete current identity of this mission's area prerequisite."""
@@ -1288,6 +1374,21 @@ def validate_mission_rewards(missions, bag, *, delivery="bag"):
     """
     for mission in missions.values():
         fixed = mission.items
+        if mission.copy_scene is not None and (recipe := mission.copy_scene.production) is not None:
+            if (
+                bag is None
+                or not bag.items.keys() >= set(recipe.item_ids)
+                or recipe.quantity > bag.items[recipe.material].max_stack * bag.slots
+            ):
+                raise ValueError(f"Mission {mission.mission_id}: production items do not fit in the backpack")
+        if (pickup := mission.pickup_prerequisite) is not None:
+            action_item = pickup.grant_item or pickup.consume_item
+            if action_item is not None and (
+                bag is None
+                or (item := bag.items.get(action_item.item_id)) is None
+                or action_item.quantity > item.max_stack * bag.slots
+            ):
+                raise ValueError(f"Mission {mission.mission_id}: pickup item cannot fit in the backpack")
         operation = mission.item_operation
         if operation is not None and operation.item_id is not None:
             item = bag.items.get(operation.item_id) if bag is not None else None
@@ -1575,6 +1676,8 @@ def parse_missions(profile):
         mission = parse_mission(entry, prerequisite_id)
         if mission.mission_id in missions:
             raise ValueError("Duplicate mission ID")
+        if mission.legacy_admission is not None and mission.legacy_admission.prerequisite_id not in missions:
+            raise ValueError("A legacy admission requires its earlier predecessor")
         if any(prerequisite not in missions for prerequisite in mission.prerequisites) or (
             mission.legacy_predecessor_id is not None and mission.legacy_predecessor_id not in missions
         ):
@@ -1613,6 +1716,8 @@ def parse_missions(profile):
         references = set(mission.prerequisites)
         if mission.legacy_predecessor_id is not None:
             references.add(mission.legacy_predecessor_id)
+        if mission.legacy_admission is not None:
+            references.add(mission.legacy_admission.prerequisite_id)
         if access := mission.access:
             references.update(access.mission_ids)
         if daily.intersection(references):
@@ -2111,8 +2216,12 @@ def register_copy_route(quest, scenes, scripted_quests, leave_positions):
         raise ValueError("A mission copy cannot have public lines or use a private arrival scene")
     if quest.repeat_daily and not destination.personal_copy:
         raise ValueError("A daily copy objective requires a personal instance")
-    if destination.personal_copy and (copy.events or not copy.defeat_targets or quest.start_professions):
-        raise ValueError("A personal copy requires a separately accepted battle without scripted events")
+    if copy.production is not None and not destination.personal_copy:
+        raise ValueError("Mission production requires a personal copy")
+    if destination.personal_copy and (
+        (copy.production is None and (copy.events or not copy.defeat_targets)) or quest.start_professions
+    ):
+        raise ValueError("A personal copy requires a separately accepted battle or production event")
     if destination.practice_recovery:
         raise ValueError("Practice recovery cannot be used in a mission copy")
     if destination.practice_flight is not None:
@@ -2175,7 +2284,7 @@ def parse_copy_events(config, mission_id):
     requests = set()
     interactions = []
     for event in config:
-        if not isinstance(event, dict) or len(keys := event.keys() - {"npcs", "closed_passage"}) != 1:
+        if not isinstance(event, dict) or len(keys := event.keys() - {"npcs", "closed_passage", "recipe"}) != 1:
             raise ValueError("A mission copy event requires one story, cutscene, trigger or interaction")
         (kind,) = keys
         if kind != "interaction" and kind not in COPY_SCENE_EVENTS:
@@ -2194,6 +2303,13 @@ def parse_copy_events(config, mission_id):
                 raise ValueError("A closed copy passage requires a position and radius")
             passage = parse_area(blocker["position"], blocker["radius"])
         interaction = None
+        recipe = None
+        if "recipe" in event:
+            if kind != "interaction" or len(config) != 1:
+                raise ValueError("A production copy requires one interaction event")
+            recipe = parse_combine_recipe(event["recipe"])
+            if recipe.second_material is not None:
+                raise ValueError("Mission production uses one material type")
         if kind == "interaction":
             area = event[kind]
             if not isinstance(area, dict) or area.keys() != {"position", "radius"}:
@@ -2224,7 +2340,7 @@ def parse_copy_events(config, mission_id):
             if request in requests:
                 raise ValueError("Duplicate mission copy event request")
             requests.add(request)
-        events.append(MissionCopyEvent(request, start, tuple(npc_ids), passage, interaction))
+        events.append(MissionCopyEvent(request, start, tuple(npc_ids), passage, interaction, recipe))
     return tuple(events)
 
 
@@ -2332,6 +2448,7 @@ def parse_mission(profile, previous_mission_id):
         "transfer_profession",
         "public_transfer",
         "pickup_prerequisite",
+        "legacy_admission",
         "area_prerequisite",
         "refinement_prerequisite",
         "choice_prerequisite",
@@ -2689,6 +2806,8 @@ def parse_mission(profile, previous_mission_id):
         ):
             raise ValueError("Invalid mission copy scene defeat targets")
         events = parse_copy_events(values["events"], mission_id) if "events" in values else ()
+        if events and events[0].recipe is not None and defeat_targets:
+            raise ValueError("A production copy completes on the recipe instead of a battle")
         enter_on_accept = values.get("enter_on_accept", bool(events))
         if type(enter_on_accept) is not bool or (enter_on_accept and not events):
             raise ValueError("Immediate mission copy entry requires scripted events")
@@ -3142,6 +3261,32 @@ def parse_mission(profile, previous_mission_id):
         pickup = parse_pickup_prerequisite(profile["pickup_prerequisite"])
         if pickup_departure and pickup.scene_class != scene_class:
             raise ValueError("A departure requires pickup in its source scene")
+    if (
+        pickup is not None
+        and pickup.accept_on_completion
+        and (not speak or pickup.scene_class != scene_class or repeat_daily or access is not None)
+    ):
+        raise ValueError("Automatic pickup follow-up requires an ordinary speaking objective in its scene")
+    legacy = None
+    if "legacy_admission" in profile:
+        old = profile["legacy_admission"]
+        if (
+            not isinstance(old, dict)
+            or old.keys() - {"turn_in_npc"} != {"prerequisite_id"}
+            or not positive_item_integer(old["prerequisite_id"])
+            or old["prerequisite_id"] in (*prerequisites, *excluded_missions, mission_id)
+            or not speak
+            or not prerequisites
+            or turn_in_npc is None
+            or turn_in_npc.data_id is None
+            or repeat_daily
+            or "choice_prerequisite" in profile
+            or "legacy_predecessor_id" in profile
+            or profile.get("merge_choices")
+        ):
+            raise ValueError("Legacy admission requires a previous predecessor for an ordinary speaking objective")
+        old_contact = parse_mission_npc(old["turn_in_npc"], scene_class) if "turn_in_npc" in old else None
+        legacy = LegacyAdmission(old["prerequisite_id"], old_contact)
     area_prerequisite = None
     if "area_prerequisite" in profile:
         area_prerequisite = parse_area_prerequisite(profile["area_prerequisite"])
@@ -3351,6 +3496,7 @@ def parse_mission(profile, previous_mission_id):
         transfer_profession=transfer_profession,
         public_transfer=public_transfer,
         pickup_prerequisite=pickup,
+        legacy_admission=legacy,
         area_prerequisite=area_prerequisite,
         choice=choice,
         choice_prerequisite=choice_prerequisite,

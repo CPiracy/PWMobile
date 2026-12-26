@@ -1,19 +1,25 @@
 """Exercise the opt-in mentor board with owned roles and a real personal battle."""
 
 import tomllib
+from contextlib import closing
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
+from time import monotonic, sleep
 
 import test_global_game as fixture
+import test_mission_pickups as pickup_fixture
 import test_personal_open_defeats as personal
 from protocol.fixture_fields import integer
+from test_mission_pickups import CITY, POINTS, SPAWN, flat_scene
 from test_personal_open_defeats import ACTORS, COMBAT, OTHER, POINT, QUESTS, SCENE_PROFILE
 
 from pwm.config.models import Settings
 from pwm.db import missions as mission_store
+from pwm.db.roles import owned_role
 from pwm.db.wallet import wallet_balance
 from pwm.game.global_craft import MAKE
-from pwm.game.global_inventory import BagItem, BagProfile, load_bag
+from pwm.game.global_inventory import BagItem, BagProfile, load_bag, spend_material
 from pwm.game.global_missions import MISSION_COMMIT, parse_mission
 from pwm.game.global_shop import SILVER_COIN
 
@@ -370,3 +376,102 @@ def test_authored_mentor_workshop_uses_separate_cooking_and_alchemy_recipes():
     offers = profiles["common_limit_shop"]["offers"]
     assert {offer["item_id"] for offer in offers.values()} == {705, 7000, 7100}
     assert all(not offer["include_in_rotation"] for offer in offers.values())
+
+
+def test_personal_crafting_uses_ordinary_recipe_with_no_mentor(tmp_path):
+    """Retry a full-bag craft, then return to the public contact exactly once."""
+    case = pickup_fixture.MissionPickupTest()
+    case.database = tmp_path / "craft-room.sqlite3"
+    quest_id, room_id = 7463, 812
+    public = flat_scene()
+    room = replace(public, class_id=room_id, exit_to=CITY, environment_id=9, personal_copy=True, npcs=())
+    raw, dust = 7001, 7002
+    recipe = {"material": raw, "quantity": 1, "product": dust}
+    quest = {
+        "scene_class": CITY,
+        "mission_id": quest_id,
+        "npc": {"data_id": 602, "position": list(SPAWN), "radius": 0.3},
+        "action": {
+            "copy_scene": {
+                "scene_class": room_id,
+                "profession": 1,
+                "min_level": 1,
+                "excluded_missions": [],
+                "return_position": list(SPAWN),
+                "events": [{"interaction": {"position": list(POINTS[0]), "radius": 0.2}, "recipe": recipe}],
+                "enter_on_accept": False,
+            }
+        },
+        "silver": 11,
+    }
+    bag = BagProfile(1, {raw: BagItem(2, True), dust: BagItem(1, True)})
+    serve = partial(
+        case.serve, public, extra_scenes=(room,), quest=quest, bag=bag, starting_stats=fixture.LAB_STARTING_STATS
+    )
+
+    def saved(game, role):
+        """Read role, bag and mission stage from the same world snapshot."""
+        with game.world.transaction() as database:
+            stacks = {stack.item_id: stack.quantity for stack in load_bag(database, role).values()}
+            state = mission_store.mission_stage(database, role, quest_id)
+            owner = owned_role(database, "local", role)
+            return owner["scene_class"], state, stacks
+
+    interaction = integer(1, quest_id) + integer(2, 0) + integer(3, mission_store.COMPLETED)
+    with serve() as (web, game), case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
+        case.take(client, 10003)
+        earlier = create(game, "local")
+        role = case.create(client, "CraftRoom")
+        assert role != earlier and role != room.instance
+        case.assignment(client, role, CITY)
+        assert game.grant_item("local", role, raw, 2)
+        client.send(11257, integer(1, quest_id))
+        assert case.reply(client, 10482)[2] == 1
+        client.send(12040, interaction)
+        case.barrier(client)
+        assert saved(game, role) == (CITY, mission_store.ACCEPTED, {raw: 2})
+        client.send(11385, integer(1, quest_id))
+        entry = case.reply(client, 10954)
+        assert (entry[1], entry[2], entry[5]) == (room_id, role, role)
+        case.reply(client, 12507)
+        client.send(10276, integer(1, 1))
+        case.barrier(client)
+        client.send(12040, interaction)
+        case.barrier(client)
+        assert saved(game, role) == (room_id, mission_store.ACCEPTED, {raw: 2})
+        case.send_move(client, POINTS[0])
+        client.send(12040, interaction)
+        case.barrier(client)
+        assert saved(game, role) == (room_id, mission_store.ACCEPTED, {raw: 2})
+        with game.world.transaction(write=True) as database:
+            assert spend_material(database, role, raw, 1)
+        with closing(web.connect()) as database:
+            database.execute(
+                f"CREATE TRIGGER reject_return BEFORE UPDATE OF scene_class ON global_roles "
+                f"WHEN OLD.scene_class = {room_id} AND NEW.scene_class = {CITY} "
+                "BEGIN SELECT RAISE(ABORT, 'return rejected'); END"
+            )
+        client.send(12040, interaction)
+        case.barrier(client)
+        assert saved(game, role) == (room_id, mission_store.ACCEPTED, {raw: 1})
+        with closing(web.connect()) as database:
+            database.execute("DROP TRIGGER reject_return")
+        client.send(12040, interaction)
+        expected = (CITY, mission_store.COMPLETED, {dust: 1})
+        deadline = monotonic() + 3
+        while saved(game, role) != expected and monotonic() < deadline:
+            sleep(0.01)
+        assert saved(game, role) == expected
+
+    with serve() as (web, game), case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
+        case.take(client, 10003)
+        client.send(11271, integer(1, role))
+        case.reply(client, 12354)
+        case.assignment(client, role, CITY)
+        client.send(12040, interaction)
+        case.barrier(client)
+        assert saved(game, role) == (CITY, mission_store.COMPLETED, {dust: 1})
+        for result in (1, 0):
+            client.send(MISSION_COMMIT, integer(1, quest_id))
+            assert case.reply(client, 12550) == {1: quest_id, 2: result}
+        assert saved(game, role) == (CITY, mission_store.TURNED_IN, {dust: 1})

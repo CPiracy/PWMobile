@@ -5596,6 +5596,7 @@ class GameHandler(BaseRequestHandler):
                         self.entry_bag_updates = set()
                 record("game_scene_acknowledged", role_id=self.role_id, scene=self.scene.class_id)
                 if first_ack:
+                    self.begin_pickup_contact()
                     if self.restore_birth_intro_flag:
                         self.reply(
                             SYNC_COMMON_FLAGS, command_type(SYNC_COMMON_FLAGS)(f1=[BIRTH_INTRO_PLAYED], f2=[True])
@@ -11302,7 +11303,10 @@ class GameHandler(BaseRequestHandler):
         quest = self.server.missions.get(mission_id)
         commit = message == MISSION_COMMIT
         checked_report = quest is not None and (
-            quest.choice_alternative or quest.airbus_prerequisite is not None or quest.guild_commission is not None
+            quest.choice_alternative
+            or quest.airbus_prerequisite is not None
+            or quest.guild_commission is not None
+            or quest.legacy_admission is not None
         )
         operation = quest.item_operation if quest is not None else None
         item_hand_in = (
@@ -11340,6 +11344,9 @@ class GameHandler(BaseRequestHandler):
             npc = quest.turn_in_npc if commit else quest.npc
             if commit and quest.choice_alternative:
                 npc = self.server.choice_report_contact(quest, self.role_id)
+            elif commit and quest.legacy_admission is not None:
+                with self.server.world.transaction() as database:
+                    npc = quest.report_contact(database, self.role_id)
             near_npc = (
                 npc is not None
                 and self.scene.class_id == npc.scene_class
@@ -11987,13 +11994,32 @@ class GameHandler(BaseRequestHandler):
             self.reply(*start)
 
     def advance_copy_event(self, message, payload):
+        """Apply the next copy interaction and publish its committed results.
+
+        Args:
+            message: Native command identifying the expected event.
+            payload: Canonical encoded event arguments.
+        """
         quest = self.server.copy_event_quests.get(self.scene.class_id)
         if quest is None:
             return
-        progress = self.server.advance_copy_event(self.account.id, self.role_id, quest, (message, payload))
+        production = quest.copy_scene.production is not None
+        if production and (
+            self.role_selection_pending or self.server.active_handler(self.account, self.role_id) is not self
+        ):
+            return
+        try:
+            progress = self.server.advance_copy_event(self.account.id, self.role_id, quest, (message, payload))
+        except storage_errors.Error as error:
+            if not production:
+                raise
+            record("game_mission_production_rejected", role_id=self.role_id, reason=type(error).__name__)
+            return
         if progress is None:
             return
-        phase, role = progress
+        phase, role, slots = progress
+        if slots:
+            self.publish_bag_slots(slots)
         copy = quest.copy_scene
         record(
             "game_copy_event",
@@ -12107,7 +12133,11 @@ class GameHandler(BaseRequestHandler):
             or self.role_id is None
             or (quest.transfers_on_accept and self.role_selection_pending)
             or (
-                (quest.choice_alternative or quest.airbus_prerequisite is not None)
+                (
+                    quest.choice_alternative
+                    or quest.airbus_prerequisite is not None
+                    or quest.legacy_admission is not None
+                )
                 and (
                     self.role_selection_pending
                     or self.airbus_ride is not None
@@ -12125,6 +12155,10 @@ class GameHandler(BaseRequestHandler):
         if quest.choice_alternative:
             contact = self.server.choice_report_contact(quest, self.role_id)
             action, scene_class = contact.area, contact.scene_class
+        elif quest.legacy_admission is not None:
+            with self.server.world.transaction() as database:
+                contact = quest.report_contact(database, self.role_id)
+            action, scene_class = contact.area, contact.scene_class
         if (
             scene_class != self.scene.class_id
             or actor is None
@@ -12141,12 +12175,16 @@ class GameHandler(BaseRequestHandler):
             diagnose_request(self.server, MISSION_OPERATE_NPC, "path_blocked")
             return
         with self.server.world.transaction(write=True) as database:
-            if quest.choice_alternative or quest.airbus_prerequisite is not None:
+            if quest.choice_alternative or quest.airbus_prerequisite is not None or quest.legacy_admission is not None:
                 role = owned_role(database, self.account.id, self.role_id)
                 if (
-                    quest.choice_alternative
-                    and contact != self.server.choice_report_contact(quest, self.role_id, database=database)
-                ) or not self.server.saved_mission_contact_reached(database, role, self.scene, contact):
+                    (
+                        quest.choice_alternative
+                        and contact != self.server.choice_report_contact(quest, self.role_id, database=database)
+                    )
+                    or (quest.legacy_admission is not None and contact != quest.report_contact(database, self.role_id))
+                    or not self.server.saved_mission_contact_reached(database, role, self.scene, contact)
+                ):
                     diagnose_request(self.server, MISSION_OPERATE_NPC, "wrong_contact")
                     return
             if quest.transfers_on_accept:
@@ -12172,12 +12210,53 @@ class GameHandler(BaseRequestHandler):
         else:
             diagnose_request(self.server, MISSION_OPERATE_NPC, "mission_not_available")
 
+    def begin_pickup_contact(self):
+        """Track an eligible stationary contact for clients that send completion only.
+
+        Record the current live role, source, scene instance and position after
+        acknowledgment or committed movement. A later completion request will
+        revalidate the stored role and must refer to this same contact.
+        """
+        scene, position = self.scene, self.position
+        profiles = self.server.contact_pickups.get(scene.class_id, ())
+        if (
+            not profiles
+            or self.practice_aircraft is not None
+            or self.airbus_ride is not None
+            or self.server.active_handler(self.account, self.role_id) is not self
+        ):
+            return
+        nearby = [
+            (quest, index)
+            for quest in profiles
+            for index, target in enumerate(quest.pickup_prerequisite.targets)
+            if target.objects[0].area.contains(position)
+        ]
+        if len(nearby) != 1:
+            return
+        ((quest, index),) = nearby
+        with self.server.world.transaction() as database:
+            role = owned_role(database, self.account.id, self.role_id)
+            obj, _ = self.server.pickup_contact(database, role, quest, scene, position, index)
+        if obj is not None:
+            self.pickup_attempt = PickupAttempt(
+                self.role_id,
+                quest.pickup_prerequisite.pickup_mission_id,
+                index,
+                scene.instance,
+                obj.object_id,
+                position,
+                self.server.world.clock(),
+            )
+
     def collect_mission_pickup(self, quest, target_index, state):
         """Start or finish one timed object interaction for a local pickup prerequisite.
 
         An explicit start and completion bind the elapsed server clock to one
         stationary contact. Only distinct verified objects count, and their
         receipts survive the connection without carrying an unfinished attempt.
+        Opted-in completion-only clients provide their start through a checked
+        stationary contact. Commit any final item with its receipt.
 
         Args:
             quest: Visible mission owning the pickup prerequisite.
@@ -12202,6 +12281,8 @@ class GameHandler(BaseRequestHandler):
         now = self.server.world.clock()
         recorded = False
         completed = False
+        accepted = False
+        slots = {}
         with self.server.world.transaction(write=True) as database:
             role = owned_role(database, self.account.id, self.role_id)
             obj, reason = self.server.pickup_contact(database, role, quest, scene, self.position, target_index)
@@ -12233,13 +12314,29 @@ class GameHandler(BaseRequestHandler):
             recorded = mission_store.record_pickup_receipt(
                 database, self.role_id, pickup.pickup_mission_id, obj.object_id, pickup.definition(target_index, obj)
             )
-            if recorded and quest.captures_actors and pickup.met(database, self.role_id):
-                completed = quest.advance(database, self.role_id, ACCEPTED, COMPLETED)
-                if not completed:
+            if recorded and pickup.met(database, self.role_id):
+                if (item := pickup.grant_item) is not None:
+                    slots = add_items(database, self.role_id, self.server.bag, item.item_id, item.quantity)
+                elif (item := pickup.consume_item) is not None:
+                    slots = spend_material(database, self.role_id, item.item_id, item.quantity)
+                completed = quest.captures_actors and quest.advance(database, self.role_id, ACCEPTED, COMPLETED)
+                if slots is not None and pickup.accept_on_completion:
+                    accepted = quest.accept(database, self.role_id, now=now, require_record=True)
+                if (
+                    slots is None
+                    or quest.captures_actors
+                    and not completed
+                    or pickup.accept_on_completion
+                    and not accepted
+                ):
                     database.rollback()
                     recorded = False
-        self.pickup_attempt = None
+        self.pickup_attempt = (
+            replace(attempt, started_at=now) if not recorded and pickup.confirm_after_contact else None
+        )
         if recorded:
+            if slots:
+                self.publish_bag_slots(slots)
             record(
                 "game_mission_capture" if quest.captures_actors else "game_mission_pickup_completed",
                 role_id=self.role_id,
@@ -12250,6 +12347,9 @@ class GameHandler(BaseRequestHandler):
             )
             if completed:
                 self.publish_completed_mission(quest.mission_id)
+            elif accepted:
+                record("game_mission_accepted", role_id=self.role_id, mission_id=quest.mission_id)
+                self.publish_mission_acceptance(quest, include_state=True)
             diagnose_request(
                 self.server,
                 MISSION_STATE_REQUEST,
@@ -14586,6 +14686,19 @@ class GameHandler(BaseRequestHandler):
             saved_class = role["scene_class"]
         if arrival_return is not None:
             scene, entry_position = arrival_return
+        workshop = self.server.copy_event_quests.get(scene.class_id)
+        if workshop is not None and workshop.copy_scene.production is not None:
+            with self.server.world.transaction() as database:
+                admitted = (
+                    workshop.prerequisite_met(database, role["id"])
+                    and workshop.pickup_met(database, role["id"])
+                    and mission_stage(database, role["id"], workshop.mission_id) == ACCEPTED
+                )
+            if admitted:
+                scene = replace(scene, instance=role["id"])
+            else:
+                scene = self.server.scenes[scene.exit_to]
+                entry_position = workshop.copy_scene.return_position
         if scene.arrival_only:
             if destination is None:
                 with self.server.world.transaction() as database:
@@ -15377,9 +15490,12 @@ class GameHandler(BaseRequestHandler):
         if moved and self.pending_cast is not None and isinstance(self.pending_cast[0], RecoveryCast):
             self.publish_cast_break(self.clear_pending_cast())
         self.position = position
-        if public_walk and scene.class_id in self.server.observation_quests:
+        if public_walk and (
+            scene.class_id in self.server.observation_quests or scene.class_id in self.server.contact_pickups
+        ):
             try:
                 self.begin_observations()
+                self.begin_pickup_contact()
             except storage_errors.OperationalError as error:
                 if not write_contention(error, include_locked=False):
                     raise
@@ -16320,6 +16436,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.area_quests = {}
         self.observation_quests = {}
         self.pickup_quests = {}
+        self.contact_pickups = {}
         self.arrival_quests = {}
         self.return_quests = {}
         self.arrival_walk_quests = {}
@@ -16407,9 +16524,11 @@ class GlobalGameServer(ThreadingTCPServer):
                 ):
                     raise ValueError("An area prerequisite cannot use a restricted scene")
                 self.area_quests[prerequisite.area_mission_id] = quest
-            if quest.pickup_prerequisite is not None:
+            if (pickup := quest.pickup_prerequisite) is not None:
                 validate_pickup_scene(quest, self.scenes)
-                self.pickup_quests[quest.pickup_prerequisite.pickup_mission_id] = quest
+                self.pickup_quests[pickup.pickup_mission_id] = quest
+                if pickup.confirm_after_contact:
+                    self.contact_pickups.setdefault(pickup.scene_class, []).append(quest)
             if quest.transfers_on_accept:
                 validate_transfer_scene(quest, self.scenes)
                 if (
@@ -21928,10 +22047,12 @@ class GlobalGameServer(ThreadingTCPServer):
                 database, account_id, role, quest, contact_scene, commit=commit
             ):
                 return None
-            if quest.choice_alternative or quest.airbus_prerequisite is not None:
+            if quest.choice_alternative or quest.airbus_prerequisite is not None or quest.legacy_admission is not None:
                 contact = quest.turn_in_npc if commit else quest.npc
                 if commit and quest.choice_alternative:
                     contact = self.choice_report_contact(quest, role_id, database=database)
+                elif commit and quest.legacy_admission is not None:
+                    contact = quest.report_contact(database, role_id)
                 if not self.saved_mission_contact_reached(
                     database, role, contact_scene, contact
                 ) or not quest.prerequisite_met(database, role_id):
@@ -22898,8 +23019,8 @@ class GlobalGameServer(ThreadingTCPServer):
             request: Message ID and the normalized action or exact event acknowledgement.
 
         Returns:
-            The acknowledged event index and the updated role on completion,
-            or None when the request cannot advance the saved state.
+            The acknowledged event index, role on final return, and changed
+            backpack slots, or None when the saved state cannot advance.
 
         Raises:
             storage_errors.Error: The event or return position could not be committed.
@@ -22921,6 +23042,20 @@ class GlobalGameServer(ThreadingTCPServer):
                 deadline = mission_store.copy_deadline(database, role_id, quest.mission_id)
                 if deadline is None or self.world.clock() >= deadline:
                     return None
+            slots = {}
+            if (recipe := copy.production) is not None:
+                if (
+                    role["hp"] == 0
+                    or role["scene_instance"] != role_id
+                    or role["ground_profile"] != replace(self.scenes[copy.scene_class], instance=role_id).ground_profile
+                    or not quest.prerequisite_met(database, role_id)
+                    or not quest.pickup_met(database, role_id)
+                ):
+                    return None
+                slots = combine_items(database, role_id, self.bag, recipe, non_bound_only=False, force_bound=True)
+                if slots is None:
+                    database.rollback()
+                    return None
             if phase + 1 == len(copy.events) and not copy.defeat_targets:
                 if not quest.advance(database, role_id, ACCEPTED, COMPLETED):
                     database.rollback()
@@ -22932,9 +23067,9 @@ class GlobalGameServer(ThreadingTCPServer):
                     self.scenes[quest.copy_source_scene_class],
                     position=copy.return_position,
                 )
-                return phase, returned
+                return phase, returned, slots
             mission_store.save_event(database, role_id, quest.mission_id, phase + 1)
-            return phase, None
+            return phase, None, slots
 
     def advance_level(self, account_id, role_id):
         """Advance an eligible character using the configured progression table.

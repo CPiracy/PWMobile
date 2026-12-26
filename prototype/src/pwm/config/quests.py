@@ -369,7 +369,9 @@ class ItemOperationTarget(Model):
     """Match one server-confirmed item operation to an objective."""
 
     model_config = ConfigDict(frozen=True)
-    kind: Literal["deliver", "exchange", "pickup", "gather", "fish", "craft", "dig_treasure", "heal", "socket", "engrave"]
+    kind: Literal[
+        "deliver", "exchange", "pickup", "gather", "fish", "craft", "dig_treasure", "heal", "socket", "engrave"
+    ]
     item_id: Id | None = None
     count: Id
     source_id: Id | None = None

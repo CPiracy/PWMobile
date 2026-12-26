@@ -40,12 +40,19 @@ def test_fishing_counts_confirmed_catches_instead_of_grants_or_herbs(tmp_path):
     fish = CRAFT["source"] | {"pos_id": SHOAL, "item_id": FISH, "skill_type": 1, "vigor": 3, "quantity": 1}
     profile = CRAFT | {"fishing_level": 1, "additional_sources": [fish]}
     lesson = {
-        "scene_class": CITY, "mission_id": LESSON, "prerequisite_id": None, "repeat_daily": True, "npc": CONTACT,
+        "scene_class": CITY,
+        "mission_id": LESSON,
+        "prerequisite_id": None,
+        "repeat_daily": True,
+        "npc": CONTACT,
         "action": {"item_operation": {"kind": "fish", "count_by": "operations", "count": 2}},
     }
 
     with (
-        case.serve(scene, quest=lesson, bag=bag, craft=profile, starting_stats=fixture.LAB_STARTING_STATS) as (web, game),
+        case.serve(scene, quest=lesson, bag=bag, craft=profile, starting_stats=fixture.LAB_STARTING_STATS) as (
+            web,
+            game,
+        ),
         case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client,
     ):
         case.take(client, LOGIN_RESULT)
@@ -60,9 +67,9 @@ def test_fishing_counts_confirmed_catches_instead_of_grants_or_herbs(tmp_path):
                 client.send(message, b"".join(integer(field, value) for field, value in enumerate(values, 1)))
             return practice.GlobalPracticeTest.replies(case, client)
 
-        levels, = packets_for(request(ENTER_SCENE_OK, 1), LIFE_SKILL_LEVELS)
+        (levels,) = packets_for(request(ENTER_SCENE_OK, 1), LIFE_SKILL_LEVELS)
         assert levels[1] == 1
-        accepted, = packets_for(request(MISSION_ACCEPT, LESSON), MISSION_ACCEPT_RESULT)
+        (accepted,) = packets_for(request(MISSION_ACCEPT, LESSON), MISSION_ACCEPT_RESULT)
         assert accepted[2] == 1 and dict(scalar_fields(accepted[1]))[1] == LESSON
         assert game.grant_item("local", role, FISH, 1)
         assert not packets_for(request(GATHER, GATHER_POINT, 0), MISSION_PARAM)

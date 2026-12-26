@@ -377,7 +377,12 @@ def craft_ranks(database, role_id, profile):
 def save_craft_ranks(database, role_id, levels, contribution):
     """Persist the independent life skills and their shared Contribution balance."""
     craft.save_ranks(
-        database, role_id, levels[HERB_GATHERING], levels[COOKING], levels[PRODUCT_DRUG], contribution,
+        database,
+        role_id,
+        levels[HERB_GATHERING],
+        levels[COOKING],
+        levels[PRODUCT_DRUG],
+        contribution,
         fishing=levels.get(FISHING),
     )
 

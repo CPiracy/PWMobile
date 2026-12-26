@@ -7267,7 +7267,8 @@ class GameHandler(BaseRequestHandler):
             arguments = catalog.unsigned_arguments(message, payload, 1, decoded=decoded)
             if profile.rank_up is not None and (
                 arguments in ((HERB_GATHERING,), (COOKING,), (PRODUCT_DRUG,))
-                or arguments == (FISHING,) and profile.fishing_level is not None
+                or arguments == (FISHING,)
+                and profile.fishing_level is not None
             ):
                 self.raise_life_skill(arguments[0])
             return

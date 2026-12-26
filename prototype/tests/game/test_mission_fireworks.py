@@ -54,9 +54,23 @@ def effects(packets):
     return [command_type(SHOW).FromString(body) for key, body in packets if key == SHOW]
 
 
-@pytest.mark.parametrize("kind", ["launch", "watch"])
-def test_fireworks_require_the_accepted_native_action_and_pay_once(tmp_path, kind):
-    """Verify separation of play, preview and ordinary completion across a world day."""
+def test_accepted_launch_pays_once(tmp_path):
+    """Verify the active launch request and receipt across two daily attempts."""
+    check_daily_fireworks(tmp_path, "launch")
+
+
+def test_accepted_watch_pays_once(tmp_path):
+    """Verify the viewing request and receipt across two daily attempts."""
+    check_daily_fireworks(tmp_path, "watch")
+
+
+def check_daily_fireworks(tmp_path, kind):
+    """Verify separation of play, preview and ordinary completion across a world day.
+
+    Args:
+        tmp_path: Isolated save for this action.
+        kind: The assigned action whose own request must trigger the effect.
+    """
     case = fixture.GlobalGameTest()
     case.database = tmp_path / "fireworks.sqlite3"
     scene, quest = festival_scene(kind)

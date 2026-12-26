@@ -280,6 +280,7 @@ class Counter(Model):
     count: Id
     per_defeat: Id
     personal_targets: bool | None = None
+    airborne: bool | None = None
     additional_npc_data_ids: list[Id] | None = None
     auto_report: bool | None = None
 

@@ -528,6 +528,7 @@ class MissionLoot:
     personal_targets: bool = False
     auto_report: bool = False
     additional_npc_data_ids: tuple[int, ...] = ()
+    airborne: bool = False
 
     @property
     def target_kinds(self):
@@ -3012,12 +3013,15 @@ def parse_mission(profile, previous_mission_id):
         fields = {"npc_data_id", "count", "per_defeat"}
         if (
             not isinstance(values, dict)
-            or values.keys() - {"auto_report", "personal_targets", "additional_npc_data_ids"} != fields
+            or values.keys() - {"auto_report", "personal_targets", "additional_npc_data_ids", "airborne"} != fields
             or not all(positive_item_integer(values[field]) for field in fields)
             or type(values.get("personal_targets", False)) is not bool
+            or type(values.get("airborne", False)) is not bool
             or type(values.get("auto_report", False)) is not bool
         ):
             raise ValueError("A mission loot objective requires positive npc_data_id, count and per_defeat")
+        if values.get("airborne") and not values.get("personal_targets"):
+            raise ValueError("An airborne hunt requires individual targets")
         if values.get("personal_targets") and (values["per_defeat"] != 1 or turn_in_on_defeat):
             raise ValueError("An open personal defeat requires one credit per target and ordinary turn-in")
         if auto_report_defeat and (

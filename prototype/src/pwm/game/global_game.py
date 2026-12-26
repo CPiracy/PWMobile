@@ -2375,6 +2375,20 @@ class Scene:
             and practice_air_position(self.ground, point, highest=flight.highest_surface)
         )
 
+    def above_surface(self, point):
+        """Check that the position is airborne within this map's flight envelope.
+
+        Args:
+            point: Authoritative point for a target or attacking role.
+
+        Returns:
+            True for authorized flight with positive clearance over the terrain.
+        """
+        if not self.supports_air_objective(point):
+            return False
+        floor = practice_surface(self.ground, point, highest=self.practice_flight.highest_surface)
+        return floor is not None and point[1] > floor[1] + 0.05
+
     def accepts_saved_position(self, position, ground_profile):
         if self.require_ground_contact:
             if ground_profile != self.ground_profile:
@@ -17434,6 +17448,16 @@ class GlobalGameServer(ThreadingTCPServer):
                     )
                 ):
                     raise ValueError(f"Mission {quest.mission_id} lacks its exact personal open targets")
+                if (
+                    quest.loot is not None
+                    and quest.loot.airborne
+                    and any(
+                        not scene.above_surface(actor.position)
+                        for actor in scene.npcs
+                        if (scene.class_id, actor.server_id) in targets
+                    )
+                ):
+                    raise ValueError(f"Mission {quest.mission_id} requires reachable airborne targets")
                 if quest.defeat_groups:
                     self.defeat_group_actors[quest.mission_id] = tuple(
                         tuple(actor_id for _, actor_id in targets if actor_data[actor_id] == group.npc_data_id)
@@ -20013,6 +20037,19 @@ class GlobalGameServer(ThreadingTCPServer):
                 if actor.server_id == blocked_score_target:
                     return 0
                 target = self.combat_targets.get((scene.class_id, actor.server_id))
+                if target is not None and target.requires_mission is not None:
+                    objective = self.missions[target.requires_mission].loot
+                    if (
+                        objective is not None
+                        and objective.airborne
+                        and (
+                            not scene.above_surface(position)
+                            or role["ground_profile"] != scene.ground_profile
+                            or not scene.practice_flight.admits(role["profession"])
+                            or flight_state(database, role_id) != (scene.class_id, scene.practice_flight.aircraft_id)
+                        )
+                    ):
+                        return 0
                 if actor.server_id != primary_actor_id and target is not None and target.power_combo is not None:
                     return 0
                 if actor.server_id in shared:

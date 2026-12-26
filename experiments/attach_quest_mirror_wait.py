@@ -7,7 +7,13 @@ from typing import Annotated
 
 import tomlkit
 from attach_quest_attuned import native_bonus
-from attach_quest_defeats import COMBAT_OWNER, append_scene_actors, build_clear_trials, build_encounters, staged_toml
+from attach_quest_defeats import (
+    COMBAT_OWNER,
+    append_scene_actors,
+    build_clear_trials,
+    build_encounters,
+    staged_toml,
+)
 from attach_quest_dialogues import load_profile, toml_values
 from attach_quest_progression_levels import publish_profiles
 from attach_quest_veteran_reports import selected_reward_catalog

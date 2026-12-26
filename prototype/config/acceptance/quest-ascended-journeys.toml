@@ -7,6 +7,7 @@ other_predecessors = [4827]
 source = 11
 native_source = 1333
 destination = 631
+safe_point = [197.43, 265.78, 171.3]
 minimum_level = 509
 followup = 4829
 experience = 0

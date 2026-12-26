@@ -20,7 +20,7 @@ from pwm.config.mission_catalog import (
     read_mission_links,
     read_mission_server_rows,
 )
-from pwm.config.profile_fields import Balance, Id
+from pwm.config.profile_fields import Balance, Id, Point
 from pwm.game.global_game import parse_scene
 from pwm.game.global_missions import parse_missions, validate_arrival_scene
 from pydantic import Field
@@ -39,6 +39,7 @@ class Journey(Model):
     followup: Id | None = None
     contact: Id | None = None
     safe_point_at_arrival: bool = False
+    safe_point: Point | None = None
     experience: Balance
     silver: Balance
 
@@ -157,7 +158,9 @@ def build_journeys(root, rules, scenes, previous, *, apk=None, schema=None):
                 },
             )
             profile["exit_position"] = list(actor.position)
-            if rule.safe_point_at_arrival:
+            if rule.safe_point is not None:
+                profile["safe_point_fallback"] = list(rule.safe_point)
+            elif rule.safe_point_at_arrival:
                 profile["safe_point_fallback"] = profile["spawn"]
             destination = parse_scene(profile)
             if destination.ground.in_water(destination.spawn):

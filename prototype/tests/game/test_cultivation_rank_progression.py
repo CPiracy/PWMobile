@@ -5,6 +5,8 @@ from functools import partial
 
 import pytest
 import test_global_game as fixture
+from test_compiled_cultivation_reports import NPC, PARENTS, REPORTS, TRIAL, game_profiles
+
 from pwm.config.acceptance import acceptance_gaps
 from pwm.db import missions as mission_store
 from pwm.db import roles as role_store
@@ -15,7 +17,6 @@ from pwm.game.global_game import CULTIVATION_TRIAL_ENTER, GlobalGameServer
 from pwm.game.global_missions import parse_missions
 from pwm.game.global_shop import SILVER_COIN
 from pwm.protocol.catalog import command_type
-from test_compiled_cultivation_reports import NPC, PARENTS, REPORTS, TRIAL, game_profiles
 
 
 def test_earned_rank_transitions_keep_the_previous_rank_and_survive_restart(tmp_path):

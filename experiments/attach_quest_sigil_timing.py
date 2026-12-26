@@ -2,20 +2,22 @@
 
 import argparse
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import tomlkit
 from acceptance_navigation import route_to
 from attach_quest_attuned import native_bonus
 from attach_quest_defeats import staged_toml
-from attach_quest_dialogues import attach_quests
+from attach_quest_dialogues import load_profile, toml_values
+from attach_quest_progression_levels import publish_profiles
 from attach_quest_veteran_reports import selected_reward_catalog
 from audit_mission_limits import load_tables
 from pwm.config.base import Model, read_profile_document
 from pwm.config.documents import ConfigFiles
 from pwm.config.mission_catalog import read_mission_links
 from pwm.config.profile_fields import Id
-from pwm.config.scenario import resolve_scenario
+from pwm.game.global_missions import parse_missions
 
 
 class SigilTiming(Model):
@@ -105,31 +107,40 @@ def verified_awards(policy, root, apk, schema):
 
 def attach(configs, policy, apk, schema, output, bag_output):
     """Preserve the play-tested seal hunt and publish its activated continuation."""
-    settings = resolve_scenario(ConfigFiles.load(configs))
+    owner = configs[0]
+    if output in configs or output == bag_output or output.parent != owner.parent or output.exists():
+        raise ValueError("Sigil output must be a new profile beside the original quest owner")
+    if ConfigFiles.load(configs).owners.get(("scenario", "profiles", "quest")) != owner:
+        raise ValueError("Pass the world that defines scenario.profiles.quest first")
+    settings, primary, options = load_profile(configs)
     awards = verified_awards(
         policy, Path(settings["game_profession_cdn_root"]), apk, schema.read_text(encoding="utf-8-sig")
     )
-
-    def build(scenes, previous):
-        parent = previous[policy.pickup]
-        rows = build_sigil_quests(policy, parent, awards)
-        scene = scenes[parent.scene_class]
-        if not scene.supports_public_return or not scene.require_ground_contact:
-            raise ValueError("The sigil must be handed in at a checked public contact")
-        route_to(scene, scene.spawn, parent.turn_in_npc.area, dry_only=True)
-        return rows
-
-    owner = configs[0]
+    previous = parse_missions(options["quest"])
+    parent = previous[policy.pickup]
+    rows = build_sigil_quests(policy, parent, awards)
+    scene = next(scene for scene in (primary, *options["extra_scenes"]) if scene.class_id == parent.scene_class)
+    if not scene.supports_public_return or not scene.require_ground_contact:
+        raise ValueError("The sigil must be handed in at a checked public contact")
+    route_to(scene, scene.spawn, parent.turn_in_npc.area, dry_only=True)
     with selected_reward_catalog(configs, bag_output, {policy.sigil}) as (bag_world, *extras):
         world = tomlkit.parse(bag_world.read_text(encoding="utf-8-sig"))
-        quest = next(row for row in world["scenario"]["profiles"]["quest"] if row["mission_id"] == policy.pickup)
+        quests = world["scenario"]["profiles"]["quest"]
+        quest = next(row for row in quests if row["mission_id"] == policy.pickup)
         if quest.get("items"):
             raise ValueError("The mounted seal report already grants another item")
         quest["items"] = awards[policy.pickup]["items"]
+        quests.extend(tomlkit.item(toml_values(list(rows))))
         with staged_toml(owner, world) as stage:
-            return attach_quests(
-                [stage, *extras], output, build, "Includes the sigil handover and its timer.", with_previous=True
-            )
+            _, _, resolved = load_profile([stage, *extras])
+            after = parse_missions(resolved["quest"])
+            expected = previous | {policy.pickup: replace(parent, items=((policy.sigil, 1),))}
+            if after.keys() - previous.keys() != {policy.activation, policy.wait} or any(
+                after[key] != value for key, value in expected.items()
+            ):
+                raise ValueError("The sigil handover changed an unrelated mission")
+            publish_profiles(((stage, output),))
+    return {"base": len(previous), "added": len(rows), "loaded": len(after)}
 
 
 def main(argv=None):

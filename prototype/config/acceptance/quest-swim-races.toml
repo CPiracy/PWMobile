@@ -1,0 +1,68 @@
+[[actors]]
+scene_class = 4
+server_id = 40008023
+data_id = 8023
+position = [155.33, 299.12, 82.59]
+level = 10
+force = 1
+
+[[actors]]
+scene_class = 4
+server_id = 40018023
+data_id = 8023
+position = [129.61, 299.09, 172.84]
+level = 10
+force = 1
+
+[[actors]]
+scene_class = 4
+server_id = 40028023
+data_id = 8023
+position = [214.87, 281.32, 193.53]
+level = 10
+force = 1
+
+[[copies]]
+class_id = 253
+native_source = 4
+exit_to = 4
+exit_position = [129.61, 299.09, 172.84]
+move_speed = 3.6
+arrival_only = true
+allow_pole_swim = true
+spawn = [152.33, 289.0, 100.59]
+safe_point_fallback = [155.33, 299.12, 82.59]
+
+[[copies]]
+class_id = 254
+native_source = 4
+exit_to = 4
+exit_position = [214.87, 281.32, 193.53]
+move_speed = 3.6
+arrival_only = true
+allow_pole_swim = true
+spawn = [129.61, 290.332, 154.84]
+safe_point_fallback = [129.61, 299.09, 172.84]
+
+[[missions]]
+mission_id = 2752
+scene_class = 4
+native_logic = 7
+native_copy = [4, 8023, 253]
+prerequisite_id = {json_null = true}
+npc = {data_id = 8023, position = [155.33, 299.12, 82.59], radius = 0.75}
+turn_in_npc = {data_id = 8023, position = [129.61, 299.09, 172.84], radius = 0.75}
+access = {min_level = 59}
+action = {arrival_scene = 253}
+trail = {mode = "swim", manual_report = true, positions = [[152.33, 289.0, 100.59], [152.33, 289.0, 102.59], [152.33, 289.0, 104.59], [152.33, 289.0, 106.59], [152.33, 289.0, 108.59]], radius = 0.42, seconds = 0.8, maximum_seconds = 17}
+
+[[missions]]
+mission_id = 2753
+scene_class = 4
+native_logic = 7
+native_copy = [4, 8023, 254]
+prerequisite_id = 2752
+npc = {data_id = 8023, position = [129.61, 299.09, 172.84], radius = 0.75}
+turn_in_npc = {data_id = 8023, position = [214.87, 281.32, 193.53], radius = 0.75}
+action = {arrival_scene = 254}
+trail = {mode = "swim", manual_report = true, positions = [[129.61, 290.332, 154.84], [131.61, 290.332, 154.84], [133.61, 290.332, 154.84], [135.61, 290.332, 154.84], [137.61, 290.332, 154.84], [139.61, 290.332, 154.84]], radius = 0.42, seconds = 0.8, maximum_seconds = 12}

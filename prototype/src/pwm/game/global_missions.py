@@ -743,6 +743,7 @@ class MissionProfile:
     entry_items: tuple[tuple[int, int], ...] = ()
     entry_cost: tuple[tuple[int, int], ...] = ()
     requires_interaction: bool = False
+    gestures: tuple[int, ...] = ()
     silver: int = 0
     skill_soul: int = 0
     loot: MissionLoot | None = None
@@ -2909,6 +2910,7 @@ def parse_mission(profile, previous_mission_id):
     defeat_groups = ()
     area = None
     requires_interaction = False
+    gestures = ()
     copy_scene = None
     guild_commission = None
     guild_circle = None
@@ -3376,12 +3378,24 @@ def parse_mission(profile, previous_mission_id):
     elif action.keys() == {"next_world_reset"} and action["next_world_reset"] is True:
         wait_for_world_reset = True
     else:
-        if action.keys() - {"requires_interaction", "allow_npc_talk"} != {"position", "radius"}:
+        if action.keys() - {"requires_interaction", "allow_npc_talk", "gestures"} != {"position", "radius"}:
             raise ValueError("A mission action requires position and radius")
         area = parse_area(action["position"], action["radius"])
         requires_interaction = action.get("requires_interaction", False)
         if type(requires_interaction) is not bool:
             raise ValueError("Mission requires_interaction must be a boolean")
+        if "gestures" in action:
+            values = action["gestures"]
+            if (
+                not requires_interaction
+                or action.get("allow_npc_talk", False)
+                or not isinstance(values, list)
+                or not values
+                or any(type(value) is not int or not 0 < value < 2**31 for value in values)
+                or len(values) != len(set(values))
+            ):
+                raise ValueError("A gesture objective requires its own interaction and distinct positive IDs")
+            gestures = tuple(values)
     move_recipient = profile.get("move_recipient", False)
     if (
         type(move_recipient) is not bool
@@ -3918,6 +3932,7 @@ def parse_mission(profile, previous_mission_id):
         entry_items=entry_items,
         entry_cost=entry_cost,
         requires_interaction=requires_interaction,
+        gestures=gestures,
         allow_npc_talk=allow_npc_talk or speak,
         speak=speak,
         move_recipient=move_recipient,

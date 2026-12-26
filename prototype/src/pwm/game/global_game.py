@@ -737,6 +737,8 @@ ABYSSAL_TICKET_ITEM_FIELD = 1912
 UNLOCK_FUNCTION = 10433
 ENTER_MAZE = 11899
 SCENE_TRIGGER = 11637
+SINGLE_INTERACT = 12498
+SINGLE_INTERACT_RESULT = 10391
 MAZE_SCENE_CLASS = 463
 MAZE_MIN_LEVEL = 20
 MAZE_LEAVE_TRIGGER = 283
@@ -5524,6 +5526,9 @@ class GameHandler(BaseRequestHandler):
                 self.use_practice_maze(enter=False)
             else:
                 self.advance_copy_event(message, payload)
+            return
+        if message == SINGLE_INTERACT and self.scene_acknowledged:
+            self.complete_mission_gesture(decoded, payload)
             return
         if message == MOUNT_MARK:
             if self.scene_acknowledged and self.copy_mount is None:
@@ -12981,13 +12986,41 @@ class GameHandler(BaseRequestHandler):
             return
         if quest.read_message:
             return self.confirm_read_message(quest)
-        if not quest.requires_interaction:
+        if not quest.requires_interaction or quest.gestures:
             return diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
+        self.finish_mission_interaction(quest, MISSION_STATE_REQUEST)
+
+    def complete_mission_gesture(self, decoded, payload):
+        """Apply a native solo gesture for the current grounded character."""
+        if (
+            not self.scene_acknowledged
+            or self.role_selection_pending
+            or self.role_id is None
+            or self.practice_aircraft is not None
+            or self.airbus_ride is not None
+            or self.copy_mount is not None
+            or self.jump_attempt is not None
+            or self.server.active_handler(self.account, self.role_id) is not self
+        ):
+            return
+        gesture = catalog.first_argument(decoded)
+        if gesture is None or not (
+            exact_arguments(decoded, payload, gesture) or exact_arguments(decoded, payload, gesture, False)
+        ):
+            return
+        quest = self.server.gesture_quests.get((self.scene.class_id, gesture))
+        if quest is not None and self.finish_mission_interaction(quest, SINGLE_INTERACT):
+            self.reply(
+                SINGLE_INTERACT_RESULT, command_type(SINGLE_INTERACT_RESULT)(f1=gesture, f2=self.role_id)
+            )
+
+    def finish_mission_interaction(self, quest, message):
+        """Validate reachability and apply a configured mission interaction."""
         if quest.scene_class != self.scene.class_id:
-            return diagnose_request(self.server, MISSION_STATE_REQUEST, "wrong_scene")
+            return diagnose_request(self.server, message, "wrong_scene")
         if not self.scene.reaches_objective(self.position, quest.action, inclusive=False):
             reason = "path_blocked" if quest.action.contains(self.position, inclusive=False) else "out_of_range"
-            return diagnose_request(self.server, MISSION_STATE_REQUEST, reason, contact=(self.position, quest.action))
+            return diagnose_request(self.server, message, reason, contact=(self.position, quest.action))
         if quest.turn_in_on_interaction:
             try:
                 result = self.server.change_mission(
@@ -12997,13 +13030,13 @@ class GameHandler(BaseRequestHandler):
                 record("game_mission_interaction_failed", role_id=self.role_id, reason=type(error).__name__)
                 return
             if result is None:
-                return diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
+                return diagnose_request(self.server, message, "mission_not_available")
             self.publish_completed_mission(quest.mission_id)
             record("game_mission_turned_in", role_id=self.role_id, mission_id=quest.mission_id)
             self.publish_mission_turn_in(quest, result)
             if quest.enter_scene_on_turn_in is not None:
                 self.enter_scene(result[0], destination=self.server.scenes[quest.enter_scene_on_turn_in])
-            return
+            return True
         with self.server.world.transaction(write=True) as database:
             updated = quest.pickup_met(database, self.role_id) and quest.advance(
                 database, self.role_id, ACCEPTED, COMPLETED
@@ -13011,7 +13044,8 @@ class GameHandler(BaseRequestHandler):
         if updated:
             self.publish_completed_mission(quest.mission_id)
         else:
-            diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
+            diagnose_request(self.server, message, "mission_not_available")
+        return updated
 
     def publish_completed_mission(self, mission_id, *, target_index=0):
         record("game_mission_completed", role_id=self.role_id, mission_id=mission_id)
@@ -16192,6 +16226,13 @@ class GlobalGameServer(ThreadingTCPServer):
             and quest.item_operation.use_recipe is not None
             and quest.item_operation.use_recipe.trigger_item is not None
         }
+        self.gesture_quests = {}
+        for mission in self.missions.values():
+            for gesture in mission.gestures:
+                key = mission.scene_class, gesture
+                if key in self.gesture_quests:
+                    raise ValueError("Mission gestures must be distinct within a scene")
+                self.gesture_quests[key] = mission
         self.has_daily_missions = any(mission.repeat_daily for mission in self.missions.values())
         self.daily_field_missions = {}
         for mission in self.missions.values():

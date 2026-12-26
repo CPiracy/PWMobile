@@ -73,6 +73,27 @@ def test_acceptance_requires_a_possible_loot_source(target, mission, possible):
     assert bool(missing) is not possible
 
 
+@pytest.mark.parametrize(
+    ("daily", "personal", "target_id", "possible"),
+    [
+        (True, False, 2002, True),
+        (True, False, 2003, False),
+        (False, False, 2002, False),
+        (True, True, 2002, False),
+    ],
+)
+def test_shared_population_only_supplies_matching_daily_field_objectives(daily, personal, target_id, possible):
+    """Match strict validation to the shared victory dispatch used by the game server."""
+    scene = Scene(11, (0, 0, 0), npcs=(SceneNpc(1002, target_id, (1, 0, 0), 1, 2),))
+    scenes = {scene.class_id: scene}
+    objective = dict(QUEST["action"]["loot"], count=500, personal_targets=personal)
+    missions = parse_missions([dict(QUEST, turn_in_npc=GUIDE, repeat_daily=daily, action={"loot": objective})])
+    _, targets, _ = parse_combat(
+        {"attacks": [ATTACK], "targets": [dict(TARGET, shared_respawn_ms=12000)]}, scenes, missions
+    )
+    assert bool(mission_loot_gaps(missions, scenes, targets, fixed_instance_scenes={11})) is not possible
+
+
 def test_isolated_combat_parser_allows_a_partially_authored_quest():
     """Keep the ordinary parser usable for isolated tests without a combat profile."""
     missions = parse_missions(QUEST)

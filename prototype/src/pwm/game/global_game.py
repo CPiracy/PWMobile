@@ -15290,10 +15290,8 @@ class GlobalGameServer(ThreadingTCPServer):
         self.has_daily_missions = any(mission.repeat_daily for mission in self.missions.values())
         self.daily_field_missions = {}
         for mission in self.missions.values():
-            if mission.repeat_daily and mission.loot is not None and not mission.loot.personal_targets:
-                self.daily_field_missions.setdefault((mission.scene_class, mission.loot.npc_data_id), []).append(
-                    mission
-                )
+            if source := mission.shared_defeat_source:
+                self.daily_field_missions.setdefault(source, []).append(mission)
         self.craft_missions = {
             key: mission
             for key, mission in sorted(self.missions.items())

@@ -754,7 +754,7 @@ def copy_victory_gaps(quest, destination, targets, *, scripted_quest=None):
 def mission_loot_gaps(missions, scenes, targets, *, fixed_instance_scenes=()):
     """Report unreachable loot sources and proved shortages of one-time defeats.
 
-    Shared targets skip mission defeat credit. A target gated by a mission
+    Shared targets supply matching daily field objectives. A target gated by a mission
     completed on acceptance, a mandatory predecessor or a dependent mission
     cannot be defeated while the loot objective is active. Independent or
     alternative gates may be compatible. In fixed instances, each compatible
@@ -771,16 +771,21 @@ def mission_loot_gaps(missions, scenes, targets, *, fixed_instance_scenes=()):
         Strict acceptance diagnostics for objectives without enough possible sources.
     """
     sources = defaultdict(Counter)
+    populations = set()
     for scene in scenes.values():
         for actor in scene.npcs:
             target = targets.get((scene.class_id, actor.server_id))
-            if target is not None and target.shared_respawn_ms is None:
+            if target is None:
+                continue
+            if target.shared_respawn_ms is None:
                 sources[scene.class_id, actor.data_id][target.requires_mission] += 1
+            else:
+                populations.add((scene.class_id, actor.data_id))
 
     order = {key: index for index, key in enumerate(missions)}
     gaps = []
     for mission in missions.values():
-        if mission.loot is None:
+        if mission.loot is None or mission.shared_defeat_source in populations:
             continue
         gates = sources[mission.scene_class, mission.loot.npc_data_id]
         direct = gates[None] + gates[mission.mission_id]

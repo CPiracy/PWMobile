@@ -1073,6 +1073,13 @@ class MissionProfile:
                     return True
         return False
 
+    @property
+    def shared_defeat_source(self):
+        """Return the public population eligible for this daily objective, if any."""
+        if self.repeat_daily and self.loot is not None and not self.loot.personal_targets:
+            return self.scene_class, self.loot.npc_data_id
+        return None
+
     def credit_defeat(self, database, role_id):
         """Apply progress for one qualifying defeat up to the configured objective.
 

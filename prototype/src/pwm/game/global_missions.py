@@ -3180,8 +3180,12 @@ def parse_mission(profile, previous_mission_id):
             entrance = values["entry_area"]
             if not isinstance(entrance, dict) or entrance.keys() != {"position", "radius"}:
                 raise ValueError("Mission copy entry_area requires a position and radius")
-            if npc is not None or "client_accept" in profile or not prerequisites or enter_on_accept:
-                raise ValueError("Mission copy entry_area requires an automatic predecessor and delayed entry")
+            automatic = npc is None and bool(prerequisites)
+            daily_trial = repeat_daily and npc is not None and bool(defeat_targets) and not events
+            if "client_accept" in profile or enter_on_accept or not (automatic or daily_trial):
+                raise ValueError(
+                    "Mission copy entry_area requires an automatic predecessor and delayed entry or a daily trial"
+                )
             entry_area = parse_area(entrance["position"], entrance["radius"])
         if events and "return_position" not in values:
             raise ValueError("Scripted mission copies require a return position")

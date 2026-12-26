@@ -9,6 +9,8 @@ import pytest
 import test_global_game as fixture
 import test_global_practice as practice
 from protocol.fixture_fields import integer
+from test_mission_choice_objectives import move_client
+from test_mission_choice_objectives import send as request_packets
 from test_personal_copy_trials import CONTACT, COPY, ENTER_SCENE, PUBLIC, SKILL, START, TARGETS, fields, trial_profiles
 
 from pwm.db import missions
@@ -83,6 +85,38 @@ def select(case, web, game, role):
         client.send(ENTER_SCENE_OK, integer(1, 1))
         practice.GlobalPracticeTest.replies(case, client)
         yield client
+
+
+def test_daily_copy_separates_signup_from_the_checked_entrance(tmp_path):
+    """Keep admission at the coordinator and require reaching the assigned arena gate.
+
+    Args:
+        tmp_path: Isolated save for the admitted character.
+    """
+    case = fixture.GlobalGameTest()
+    case.database = tmp_path / "daily-entrance.sqlite3"
+    scene, extras, quest, combat = lesson_profiles("copy")
+    key = quest["mission_id"]
+    gate = (1.25, 2.5, 0.25)
+    quest["action"]["copy_scene"]["entry_area"] = {"position": list(gate), "radius": 0.125}
+    with case.serve(
+        scene, extra_scenes=extras, quest=quest, combat=combat, starting_stats=fixture.LAB_STARTING_STATS
+    ) as (
+        web,
+        game,
+    ):
+        role = game.create_role("local", "Gate Witness", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+        with select(case, web, game, role) as client:
+            move_client(client, gate)
+            assert fields(request_packets(client, MISSION_ACCEPT, key), MISSION_ACCEPT_RESULT)[0][2] == 0
+            assert not fields(request_packets(client, MISSION_SPECIAL_OPERATE, key), ENTER_SCENE)
+            move_client(client, START)
+            assert fields(request_packets(client, MISSION_ACCEPT, key), MISSION_ACCEPT_RESULT)[0][2] == 1
+            assert not fields(request_packets(client, MISSION_SPECIAL_OPERATE, key), ENTER_SCENE)
+        with select(case, web, game, role) as client:
+            assert not fields(request_packets(client, MISSION_SPECIAL_OPERATE, key), ENTER_SCENE)
+            move_client(client, gate)
+            assert fields(request_packets(client, MISSION_SPECIAL_OPERATE, key), ENTER_SCENE)[0][1] == COPY
 
 
 @pytest.mark.parametrize("objective", ("inspect", "field", "copy"))

@@ -12280,9 +12280,8 @@ class GameHandler(BaseRequestHandler):
         )
         position = tuple(role[axis] for axis in "xyz")
 
-        for area in (quest.npc.area if quest.npc else None, quest.copy_scene.entry_area):
-            if area is None:
-                continue
+        area = quest.copy_scene.entry_area or (quest.npc.area if quest.npc else None)
+        if area is not None:
             reached = area.contains(position) if flying else self.scene.reaches_objective(position, area)
             if not reached:
                 return

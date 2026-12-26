@@ -1,0 +1,50 @@
+[commission]
+mission_id = 2055
+legacy_parent = 2051
+story_parent = 479
+rank_reports = [2270, 2272, 2274, 5635]
+
+[rank]
+minimum_level = 19
+previous_rank = 1
+rank_id = 2
+rank_value = 21
+path_id = 2058
+trial_id = 2059
+report_id = 2245
+original_report_parent = 2050
+scene_class = 11
+room_class = 188
+path_location = [136.25, 300.41, 77.25]
+path_radius = 1.0
+contact = { server_id = 55310580, data_id = 5804, position = [131.25, 300.44, 74.25] }
+contact_radius = 1.6
+opponent_server_id = 55312059
+opponent_data_id = 5408
+opponent_hp = 320
+
+[milestone_travel]
+hub = 6
+destinations = [34]
+radius = 1.5
+
+[[milestones]]
+mission_id = 581
+predecessor = 580
+level = 35
+scene_class = 6
+actor = 690
+
+[[milestones]]
+mission_id = 692
+predecessor = 664
+level = 40
+scene_class = 34
+actor = 358
+
+[[milestones]]
+mission_id = 1952
+predecessor = 678
+level = 45
+scene_class = 34
+actor = 359

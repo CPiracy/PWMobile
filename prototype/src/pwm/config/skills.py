@@ -174,6 +174,7 @@ class Craft(Model):
     gather_level: Count
     cooking_level: Count
     fishing_level: Count | None = None
+    lucky_level: Count | None = None
     potion_level: Count | None = None
     source: Source
     additional_sources: list[AdditionalSource] | None = None

@@ -211,6 +211,7 @@ from pwm.game.global_craft import (
     LIFE_SKILL_LEVEL_UP,
     LIFE_SKILL_LEVEL_UP_RESULT,
     LIFE_SKILL_LEVELS,
+    LUCKY_STAR,
     MAKE,
     MAKE_COUNT,
     MAKE_LIMIT_FIELD,
@@ -7376,6 +7377,8 @@ class GameHandler(BaseRequestHandler):
                     fields[1] = levels[FISHING]
                 if levels[PRODUCT_DRUG] or any(recipe.skill_type == PRODUCT_DRUG for recipe in profile.recipes):
                     fields[3] = levels[PRODUCT_DRUG]
+                if LUCKY_STAR in levels:
+                    fields[5] = levels[LUCKY_STAR]
                 self.reply(LIFE_SKILL_LEVELS, encode_attributes(fields, message=LIFE_SKILL_LEVELS))
             for source in profile.sources:
                 if self.scene.class_id == source.scene_class and source_available(
@@ -7433,6 +7436,7 @@ class GameHandler(BaseRequestHandler):
                 arguments in ((HERB_GATHERING,), (COOKING,), (PRODUCT_DRUG,))
                 or arguments == (FISHING,)
                 and profile.fishing_level is not None
+                or arguments == (LUCKY_STAR,) and profile.lucky_level is not None
             ):
                 self.raise_life_skill(arguments[0])
             return

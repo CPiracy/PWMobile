@@ -23,6 +23,7 @@ def test_progress_upgrade_is_repeatable(tmp_path):
         run_ddl(db, "ALTER TABLE global_gather_depleted DROP COLUMN respawn_announced")
         run_ddl(db, "ALTER TABLE global_craft_ranks DROP COLUMN product_drug")
         run_ddl(db, "ALTER TABLE global_craft_ranks DROP COLUMN fishing")
+        run_ddl(db, "ALTER TABLE global_craft_ranks DROP COLUMN lucky")
         run_ddl(db, "INSERT INTO global_craft_ranks VALUES(1,2,3,18)")
         run_ddl(db, "INSERT INTO global_gather_depleted VALUES(7,1,71,2)")
     for fishing in (None, 1):
@@ -36,7 +37,8 @@ def test_progress_upgrade_is_repeatable(tmp_path):
             assert "ready_at" in table_columns(db, "global_gather_depleted")
             assert tuple(craft.load_ranks(db, 1)) == (2, 3, None, 18)
             assert tuple(craft.load_ranks(db, 1, with_fishing=True)) == (2, 3, None, 18, fishing)
+            assert tuple(craft.load_ranks(db, 1, with_lucky=True)) == (2, 3, None, 18, fishing)
             if fishing is None:
-                craft.save_ranks(db, 1, 2, 3, None, 18, fishing=1)
+                craft.save_ranks(db, 1, 2, 3, None, 18, fishing=1, lucky=1)
             node = craft.DepletedSource
             assert db.execute(select(node.ready_at, node.respawn_announced)).one() == (None, False)

@@ -43,6 +43,7 @@ class CraftRanks(Base):
     contribution: Mapped[int] = mapped_column(CheckConstraint("contribution >= 0"))
     product_drug: Mapped[int | None] = mapped_column(CheckConstraint("product_drug BETWEEN 0 AND 999"))
     fishing: Mapped[int | None] = mapped_column(CheckConstraint("fishing BETWEEN 0 AND 999"))
+    lucky: Mapped[int | None] = mapped_column(CheckConstraint("lucky BETWEEN 0 AND 999"))
 
 
 class Contribution(Base):
@@ -74,6 +75,8 @@ def initialize_craft_ranks(database):
         add_column(database, CraftRanks.product_drug)
     if "fishing" not in columns:
         add_column(database, CraftRanks.fishing)
+    if "lucky" not in columns:
+        add_column(database, CraftRanks.lucky)
     run_ddl(database, create_table(Contribution))
 
 
@@ -85,12 +88,27 @@ def contribution_balance(database, role_id, default):
     return execute(database, query).fetchone()[0]
 
 
-def load_ranks(database, role_id, *, with_fishing=False):
-    """Read persisted skill levels and Contribution, or None before the first rank change."""
+def load_ranks(database, role_id, *, with_fishing=False, with_lucky=False):
+    """Read persisted skill levels and Contribution.
+
+    Keep the four standard fields stable for older callers, with optional
+    skill levels appended in order.
+
+    Args:
+        database: Transaction containing current skill ranks.
+        role_id: Character whose levels are being read.
+        with_fishing: Append the optionally stored fishing rank.
+        with_lucky: Append the optionally stored Lucky Star rank.
+
+    Returns:
+        The saved rank and balance row or None before the first rank change.
+    """
     row = CraftRanks
     fields = (row.gathering, row.cooking, row.product_drug, row.contribution)
     if with_fishing:
         fields += (row.fishing,)
+    if with_lucky:
+        fields += (row.lucky,)
     query = select(*fields).where(row.role_id == role_id)
     return execute(database, query).fetchone()
 
@@ -107,11 +125,27 @@ def save_craft_contribution(database, role_id, contribution):
     change_one(database, statement, "Could not save Contribution balance")
 
 
-def save_ranks(database, role_id, gathering, cooking, potion, contribution, *, fishing=None):
-    """Save all ranks before retiring a standalone Contribution deposit."""
+def save_ranks(database, role_id, gathering, cooking, potion, contribution, *, fishing=None, lucky=None):
+    """Save all ranks before retiring a standalone Contribution deposit.
+
+    Args:
+        database: Transaction paying for a rank change.
+        role_id: Owner of the new rank.
+        gathering: Retained herb-gathering rank.
+        cooking: Retained cooking rank.
+        potion: Retained alchemy rank.
+        contribution: Updated shared Contribution balance.
+        fishing: Updated fishing rank, when enabled.
+        lucky: Updated Lucky Star rank, when enabled.
+
+    Raises:
+        IntegrityError: A rank could not be saved.
+    """
     values = dict(gathering=gathering, cooking=cooking, product_drug=potion, contribution=contribution)
     if fishing is not None:
         values["fishing"] = fishing
+    if lucky is not None:
+        values["lucky"] = lucky
     row = upsert(database, CraftRanks).values(role_id=role_id, **values)
     statement = row.on_conflict_do_update(index_elements=[CraftRanks.role_id], set_=values)
     change_one(database, statement, "Could not save craft ranks")

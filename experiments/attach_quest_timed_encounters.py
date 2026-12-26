@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 import tomlkit
-from acceptance_navigation import cache_route_searches
+from acceptance_navigation import cache_route_searches, route_to
 from attach_guild_commissions import dictionary_point
 from attach_quest_attuned import contact
 from attach_quest_defeats import (
@@ -36,8 +36,16 @@ from pwm.config.mission_catalog import (
 from pwm.config.profile_fields import Id, Point
 from pwm.game.global_combat import parse_combat
 from pwm.game.global_game import Scene, SceneNpc
-from pwm.game.global_missions import parse_missions
+from pwm.game.global_missions import MissionArea, parse_missions
 from pydantic import Field
+
+
+class ClientStep(Model):
+    """Describe a timed native client action preceding the room entry."""
+
+    id: Id
+    position: Point
+    seconds: Id
 
 
 class Episode(Model):
@@ -52,6 +60,7 @@ class Episode(Model):
     damage: Id
     opponents: Annotated[list[Id], Field(min_length=1, max_length=9)]
     enemy_hp: Id
+    scripted_opponents: list[Id] = Field(default_factory=list)
     ward: Id | None = None
     ward_hp: Id | None = None
     goal: Literal["hold", "eliminate"] = "hold"
@@ -59,6 +68,7 @@ class Episode(Model):
     report: Point | None = None
     arena: Point
     continuation: Id | None = None
+    area_step: ClientStep | None = None
 
 
 class TrialPack(Model):
@@ -96,7 +106,9 @@ def resolve_episodes(root, apk, schema, pack, balance, installed):
                 for key in ("m_PreMisIDAnd", "m_PreMisIDNot")
                 for value in rule[key]
             )
-            or set(parents) - (installed.keys() | result.keys())
+            or entry.area_step is None
+            and set(parents) - (installed.keys() | result.keys())
+            or not set(entry.scripted_opponents).issubset(entry.opponents)
             or counts[entry.id] != [1]
             or goal.kind != entry.role
             or entry.role == "survive"
@@ -109,6 +121,10 @@ def resolve_episodes(root, apk, schema, pack, balance, installed):
         ):
             raise ValueError(f"Native trial conditions changed for {entry.id}")
         parent = parents[0]
+        if (step := entry.area_step) is not None:
+            parent = resolve_area_step(
+                root, step, entry, parent, graph, refs, limits, installed
+            )
         auto_report = bool(int(source["AutoComit"]))
         report = None
         giver = None
@@ -162,6 +178,33 @@ def resolve_episodes(root, apk, schema, pack, balance, installed):
             goal.pay,
         )
     return result
+
+
+def resolve_area_step(root, step, entry, step_parent, graph, refs, limits, installed):
+    """Check a native public action between the documented report and room."""
+    spec = refs[step.id]
+    (prior,) = (
+        value for value in limits[int(spec["LimitID"])]["m_PreMisIDOr"] if value > 0
+    )
+    target = read_mission_contacts(root, {step.id})[step.id]
+    native = dictionary_point(target, "Tar", "0")
+    previous = installed.get(prior)
+    report = previous.turn_in_npc if previous is not None else None
+    if (
+        step_parent != step.id
+        or graph[step.id] != (True, {"NextMisID0": entry.id}, (4, 14))
+        or graph[prior][1].get("NextMisID0") != step.id
+        or int(target["TarNpcSceneID0"]) != entry.scene
+        or dist(native, step.position) > 0.3
+        or entry.continuation is not None
+        or report is None
+        or report.scene_class != entry.scene
+        or report.data_id != int(target["AceptNpcDataID"])
+    ):
+        raise ValueError(
+            f"Trial {entry.id} has no verified client action after its public report"
+        )
+    return prior
 
 
 def checked_rooms(root, pack, installed_scenes, profile):
@@ -232,7 +275,14 @@ def stage_episode(
         force = int(data["ForceId"])
         point = grounded_position(scene, location)
         if (
-            (enemy and (force not in (2, 3) or int(data["CombatNPC"]) != 1))
+            (
+                enemy
+                and (
+                    force not in (2, 3)
+                    or int(data["CombatNPC"])
+                    != (0 if model in entry.scripted_opponents else 1)
+                )
+            )
             or (not enemy and force != 1)
             or actor_start + slot in occupied
             or any(
@@ -250,7 +300,16 @@ def stage_episode(
 
     npc, recipient = None, None
     if giver:
-        npc = place(0, giver[0], source, giver[1])
+        if entry.area_step is not None:
+            position = grounded_position(source, giver[1])
+            (npc,) = (
+                candidate
+                for candidate in source.npcs
+                if candidate.data_id == giver[0]
+                and dist(candidate.position, position) < CONTACT_RADIUS
+            )
+        else:
+            npc = place(0, giver[0], source, giver[1])
         start = contact_point(source, source.spawn, npc, CONTACT_RADIUS)
         if report:
             recipient = (
@@ -301,6 +360,21 @@ def stage_episode(
     }
     if recipient is not None:
         row["turn_in_npc"] = contact(recipient, CONTACT_RADIUS)
+    if (step := entry.area_step) is not None:
+        area = MissionArea(grounded_position(source, step.position), 0.6)
+        stop = route_to(source, start, area, dry_only=True)[-1]
+        contact_point(source, stop, npc, CONTACT_RADIUS)
+        row["area_prerequisite"] = {
+            "area_mission_id": step.id,
+            "scene_class": entry.scene,
+            "areas": [
+                {
+                    "position": list(area.position),
+                    "radius": area.radius,
+                    "seconds": step.seconds,
+                }
+            ],
+        }
     if entry.continuation is not None:
         row["auto_accept_next"] = entry.continuation
     targets = [
@@ -382,7 +456,8 @@ def attach(configs, policy, apk, schema, output, combat_output):
         ]
         _, scene, reloaded = load_profile(layers)
         mounted = parse_missions(reloaded["quest"])
-        if mounted.keys() != installed.keys() | resolved.keys() or any(
+        added_ids = {row["mission_id"] for row in rows}
+        if mounted.keys() != installed.keys() | added_ids or any(
             mounted[key] != prior for key, prior in installed.items()
         ):
             raise ValueError("Timed encounters changed an installed mission")
@@ -393,7 +468,7 @@ def attach(configs, policy, apk, schema, output, combat_output):
         )
         publish_profiles(((first, output), (second, combat_output)))
     return {
-        "missions": sorted(resolved),
+        "missions": sorted(added_ids),
         "rooms": sorted(scenes.keys() - installed_scenes.keys()),
         "regular_total": len(mounted),
     }

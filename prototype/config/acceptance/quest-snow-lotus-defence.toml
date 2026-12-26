@@ -1,0 +1,25 @@
+actor_base = 74500000
+
+# The mounted introductory contact remains on the upper trail. Reuse that
+# flower grower for entry after the native client inspection below the hill.
+[[episodes]]
+id = 2855
+role = "defend"
+scene = 298
+room = 357
+interval = 4
+seconds = 24
+damage = 4
+opponents = [6518]
+scripted_opponents = [6518]
+enemy_hp = 48
+ward = 6517
+ward_hp = 12
+goal = "eliminate"
+entry = [302.22, 344.09, 395.44]
+arena = [265.6, 309.62, 294.0]
+
+[episodes.area_step]
+id = 2854
+position = [265.6, 309.62, 294.0]
+seconds = 2

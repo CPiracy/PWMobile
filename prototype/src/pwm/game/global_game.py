@@ -15816,8 +15816,7 @@ class GlobalGameServer(ThreadingTCPServer):
             and room.personal_copy
         }
         if personal_copy_missions and any(
-            quest.auto_accept_next in personal_copy_missions or personal_copy_missions.intersection(quest.choice or ())
-            for quest in self.missions.values()
+            quest.auto_accept_next in personal_copy_missions for quest in self.missions.values()
         ):
             raise ValueError("A personal copy cannot be accepted by turning in another mission")
         self.open_defeat_actors = {}
@@ -20951,6 +20950,8 @@ class GlobalGameServer(ThreadingTCPServer):
         Returns:
             The parent choice's contact for a selected successor, or its ordinary contact.
         """
+        if not quest.speak:
+            return quest.turn_in_npc
         with self.world.transaction() if database is None else nullcontext(database) as database:
             if mission_store.selected_successor(database, role_id, quest.choice_prerequisite) == quest.mission_id:
                 return self.missions[quest.choice_prerequisite].turn_in_npc
@@ -21326,6 +21327,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     type(choice_option) is not int
                     or choice_option not in (0, 1)
                     or quest.choice[choice_option] != choice_selection
+                    or not self.mission_copy_acceptance_met(database, role, self.missions[choice_selection])
                 ):
                     return None
             elif choice_selection is not None or choice_option is not None:
@@ -21497,23 +21499,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 ):
                     return None
                 copy = quest.copy_scene
-                if copy is not None:
-                    scene = self.scenes.get(role["scene_class"], self.scene)
-                    if (
-                        not copy.admits(database, role)
-                        or not self.cultivation_trial_allowed(database, role_id, quest.mission_id)
-                        or (copy.events and scene.practice_recovery and role["hp"] == 0)
-                    ):
-                        return None
-                    room = self.scenes[copy.scene_class]
-                    if (
-                        room.personal_copy
-                        and ACCEPTED
-                        in mission_store.access_stages(
-                            database, role_id, self.copy_battle_missions.get(room.class_id, ())
-                        ).values()
-                    ):
-                        return None
+                if not self.mission_copy_acceptance_met(database, role, quest):
+                    return None
                 item_entry = operation is not None and operation.has_entry
                 balance = None
                 if item_entry:
@@ -21714,6 +21701,11 @@ class GlobalGameServer(ThreadingTCPServer):
                     database.rollback()
                     return None
                 follow_up = None
+            if follow_up is not None and choice_selection is not None and follow_up.area_prerequisite is not None:
+                if not follow_up.prerequisite_met(database, role_id):
+                    database.rollback()
+                    return None
+                follow_up = None
             if follow_up is not None and not follow_up.accept(
                 database, role_id, now=self.world.clock(), automatic_parent=quest.mission_id
             ):
@@ -21748,6 +21740,39 @@ class GlobalGameServer(ThreadingTCPServer):
                     }
                 )
             return role, slots, balances, follow_up, role["level"] != previous_level, title_acquired_at, grant
+
+    def mission_copy_acceptance_met(self, database, role, quest):
+        """Check room admission under the same transaction as accepting a trial.
+
+        A personal room can have only one accepted battle for a given role.
+        A committed choice must reserve that slot under the same rule as a
+        manually accepted battle.
+
+        Args:
+            database: Transaction containing current mission stages.
+            role: Stored character accepting a quest.
+            quest: Mission being accepted, optionally a private trial.
+
+        Returns:
+            Whether the requested mission can be accepted.
+        """
+        copy = quest.copy_scene
+        if copy is None:
+            return True
+        source = self.scenes.get(role["scene_class"], self.scene)
+        room = self.scenes[copy.scene_class]
+        return (
+            copy.admits(database, role)
+            and self.cultivation_trial_allowed(database, role["id"], quest.mission_id)
+            and not (copy.events and source.practice_recovery and role["hp"] == 0)
+            and (
+                not room.personal_copy
+                or ACCEPTED
+                not in mission_store.access_stages(
+                    database, role["id"], self.copy_battle_missions.get(room.class_id, ())
+                ).values()
+            )
+        )
 
     def reset_open_defeat_targets(self, database, role_id, quest):
         """Restore only the targets of an open quest newly accepted by the role.

@@ -1,0 +1,115 @@
+[[menus]]
+id = 960
+after = 473
+contact_from = 2346
+left = 474
+right = 972
+left_deltas = [0, 0, 0, 3, 0, 3]
+right_deltas = [3, 0, 0, 0, 3, 0]
+experience = 0
+silver = 100
+skill_soul = 20
+
+[[menus]]
+id = 962
+after = 569
+via = [589]
+left = 599
+right = 963
+client_report = 599
+left_deltas = [0, 3, 0, 0, 0, 0]
+right_deltas = [0, 0, 0, 0, 3, 0]
+experience = 0
+silver = 100
+skill_soul = 20
+
+[[menus]]
+id = 966
+after = 965
+left = 669
+right = 967
+left_deltas = [0, 3, 0, 0, 0, 0]
+right_deltas = [0, 0, 3, 0, 0, 0]
+experience = 0
+silver = 100
+skill_soul = 20
+
+[[menus]]
+id = 970
+after = 969
+other_parents = [778]
+left = 779
+right = 971
+left_deltas = [3, 0, 0, 0, 0, 0]
+right_deltas = [0, 3, 0, 0, 0, 0]
+experience = 0
+silver = 100
+skill_soul = 20
+
+[[menus]]
+id = 1825
+after = 1824
+left = 1826
+right = 1829
+left_deltas = [0, 0, 0, 0, 0, 3]
+right_deltas = [0, 0, 0, 0, 3, 0]
+experience = 3
+silver = 66
+skill_soul = 190
+
+[[menus]]
+id = 2939
+after = 2938
+left = 2940
+right = 2942
+left_deltas = [0, 0, 0, 0, 0, 0]
+right_deltas = [0, 0, 0, 0, 0, 0]
+experience = 0
+silver = 200
+skill_soul = 80
+
+[[menus]]
+id = 7336
+after = 7335
+left = 7337
+right = 7338
+left_deltas = [0, 0, 0, 0, 3, 0]
+right_deltas = [0, 0, 0, 0, 0, 3]
+experience = 5
+silver = 65
+skill_soul = 380
+followups = [{ id = 7339, after = 7337 }]
+
+[[menus]]
+id = 968
+after = 777
+left = 778
+right = 969
+left_deltas = [3, 0, 0, 0, 0, 0]
+right_deltas = [0, 3, 0, 0, 0, 0]
+experience = 0
+silver = 100
+skill_soul = 20
+
+[[area_reports]]
+id = 777
+after = 2008
+source_after = 794
+source_scene = 92
+experience = 2
+silver = 3
+areas = [{ position = [112.86, 299.67, 79.92], radius = 2, seconds = 3 }]
+
+[[area_reports]]
+id = 778
+after = 968
+source_after = 968
+source_scene = 92
+experience = 2
+silver = 3
+selected = true
+areas = [
+    { position = [130.64, 299.78, 54.82], radius = 2, seconds = 3 },
+    { position = [108.25, 300.27, 65.25], radius = 2, seconds = 3 },
+    { position = [101.32, 301.37, 77.32], radius = 2, seconds = 3 },
+]

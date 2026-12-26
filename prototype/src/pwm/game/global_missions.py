@@ -1504,11 +1504,12 @@ def parse_missions(profile):
                 if mission.remote_arrival_report
                 else parent.turn_in_npc is not None and parent.turn_in_npc.scene_class == prerequisite.scene_class
             )
+            selected_report = mission.choice_prerequisite == parent.mission_id and not mission.choice_alternative
             if (
-                step_id in missions
+                (step_id in missions and not (step_id == mission.mission_id and mission.speak))
                 or step_id in local_ids
                 or parent.auto_accept_next is not None
-                or parent.choice is not None
+                or (parent.choice is not None and not selected_report)
                 or not parent_in_scene
             ):
                 raise ValueError(
@@ -1538,7 +1539,7 @@ def parse_missions(profile):
                 if (
                     successor is None
                     or successor.choice_prerequisite != mission.mission_id
-                    or not successor.speak
+                    or (not successor.speak and successor.scene_class != mission.scene_class)
                     or successor.abandonable
                     or successor.visit_before_speech is not None
                     or successor.pickup_prerequisite is not None
@@ -1546,12 +1547,17 @@ def parse_missions(profile):
                         not successor.choice_alternative
                         and (
                             successor.prerequisites != (mission.mission_id,)
-                            or successor.npc is not None
-                            or successor.turn_in_npc != mission.turn_in_npc
+                            or (
+                                successor.speak
+                                and (
+                                    successor.turn_in_npc != mission.turn_in_npc
+                                    or (successor.npc is not None and successor.area_prerequisite is None)
+                                )
+                            )
                         )
                     )
                 ):
-                    raise ValueError("A mission choice requires exclusive speaking successors at its contact")
+                    raise ValueError("A mission choice requires eligible successors in its authorized routes")
         if mission.choice_prerequisite is not None:
             parent = missions.get(mission.choice_prerequisite)
             if parent is None or parent.choice is None or mission.mission_id not in parent.choice:
@@ -2845,7 +2851,7 @@ def parse_mission(profile, previous_mission_id):
             or copy_scene is not None
             or public_transfer
             or transfer_profession is not None
-            or "choice_prerequisite" in profile
+            or ("choice_prerequisite" in profile and (not speak or profile.get("choice_alternative")))
         ):
             raise ValueError("A client area step requires one predecessor and manual local acceptance")
     refinement_prerequisite = None
@@ -2872,29 +2878,39 @@ def parse_mission(profile, previous_mission_id):
         refinement_prerequisite = MissionRefinementPrerequisite(**value)
     choice_prerequisite = profile.get("choice_prerequisite")
     choice_alternative = profile.get("choice_alternative", False)
+    choice_copy = (
+        copy_scene is not None
+        and bool(copy_scene.defeat_targets)
+        and not copy_scene.enter_on_accept
+        and not turn_in_on_return
+    )
+    choice_fee = action.keys() == {"pay_silver"}
     if type(choice_alternative) is not bool or (
-        choice_alternative
-        and (
-            choice_prerequisite is None
-            or action != {"speak": True}
-            or npc is None
-            or npc.scene_class != scene_class
-            or npc.data_id is None
-            or turn_in_npc.scene_class != scene_class
-            or turn_in_npc.data_id is None
-            or choice_prerequisite in prerequisites
-        )
+        choice_alternative and (choice_prerequisite is None or choice_prerequisite in prerequisites)
     ):
-        raise ValueError("A choice alternative requires its ordinary local speaking route")
+        raise ValueError("A choice alternative requires an independent ordinary route")
     if "choice_prerequisite" in profile and (
         type(choice_prerequisite) is not int
         or not 1 <= choice_prerequisite <= MAX_MISSION_ID
-        or (not choice_alternative and (prerequisites != (choice_prerequisite,) or npc is not None))
-        or not speak
+        or (not choice_alternative and prerequisites != (choice_prerequisite,))
+        or not (speak or choice_copy or choice_fee)
         or client_accept is not None
         or can_abandon
     ):
-        raise ValueError("A selected successor requires one valid choice and a speaking objective")
+        raise ValueError("A selected successor requires one valid choice and a supported objective")
+    if "choice_prerequisite" in profile:
+        if choice_alternative or not speak or area_prerequisite is not None:
+            if (
+                npc is None
+                or npc.scene_class != scene_class
+                or npc.data_id is None
+                or turn_in_npc is None
+                or turn_in_npc.scene_class != scene_class
+                or turn_in_npc.data_id is None
+            ):
+                raise ValueError("A selected successor requires its own local acceptance and report contacts")
+        elif npc is not None:
+            raise ValueError("An exclusive speaking successor uses its choice contact")
     airbus_prerequisite = profile.get("airbus_prerequisite")
     if "airbus_prerequisite" in profile and (
         type(airbus_prerequisite) is not int

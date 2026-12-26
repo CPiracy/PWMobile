@@ -416,6 +416,20 @@ class ObservationStop(Area):
     seconds: Annotated[int | float, Field(gt=0, lt=2**31)]
 
 
+class AreaVisit(Area):
+    """One explicitly submitted client-area action."""
+
+    seconds: Annotated[int | float, Field(ge=0, lt=2**31)] = 0
+
+
+class AreaAdmission(Model):
+    """Require the confirmed positions and durations before accepting the report."""
+
+    area_mission_id: MissionId
+    scene_class: Id
+    areas: Annotated[list[AreaVisit], Field(min_length=1, max_length=3)]
+
+
 class ObserveSequence(Model):
     """Two or more public viewpoints visited in order."""
 
@@ -471,6 +485,7 @@ class Quest(Model):
     items: list[ItemAmount] | None = None
     profession_items: ProfessionItems | None = None
     refinement_prerequisite: RefinementPrerequisite | None = None
+    area_prerequisite: AreaAdmission | None = None
     turn_in_npc: Destination | None = None
     silver: Balance | None = None
     prerequisite_id: MissionId | NullMarker | None = None

@@ -1,6 +1,7 @@
 """Attach local timed preparations and repeat their family's private trial."""
 
 import argparse
+import itertools
 import json
 from pathlib import Path
 
@@ -11,7 +12,11 @@ from attach_quest_defeats import append_scene_actors, build_clear_trials, staged
 from attach_quest_dialogues import load_profile
 from prepare_quest_level_nine import order_quests
 from pwm.config.base import read_profile_document
-from pwm.config.mission_catalog import localized_rows, progress_counts, read_mission_links
+from pwm.config.mission_catalog import (
+    localized_rows,
+    progress_counts,
+    read_mission_links,
+)
 from pwm.game.global_missions import MissionArea, parse_mission, parse_missions
 
 
@@ -23,7 +28,7 @@ def area_preparations(root, policy, graph):
     for row in routes:
         family = [row[field] for field in ("first_trial", "report", "action", "second_trial", "next_report")]
         if (
-            any(step not in graph[parent][1].values() for parent, step in zip(family, family[1:]))
+            any(step not in graph[parent][1].values() for parent, step in itertools.pairwise(family))
             or graph[row["second_trial"]][2][1] != 7
             or counts.get(row["second_trial"]) != [1]
         ):

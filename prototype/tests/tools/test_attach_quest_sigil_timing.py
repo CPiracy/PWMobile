@@ -2,6 +2,7 @@
 
 import pytest
 from attach_quest_sigil_timing import SigilTiming, build_sigil_quests
+
 from pwm.game.global_missions import parse_mission, parse_missions
 
 

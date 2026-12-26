@@ -18,6 +18,7 @@ from pwm.game.global_missions import ACCEPTED, COMPLETED, TURNED_IN, parse_missi
 from pwm.game.global_shop import SILVER_COIN, wallet_balance
 
 PRIOR, CHOICE, LEFT, RIGHT = 2914, 2915, 2930, 2931
+LEFT_MENU, RIGHT_MENU, JOIN = 2932, 2933, 2934
 
 
 def profiles():
@@ -69,6 +70,73 @@ def test_choice_profile_requires_two_exclusive_automatic_successors(problem):
         quests[1]["auto_accept_next"] = RIGHT
     with pytest.raises(ValueError):
         parse_missions(quests)
+
+
+def joined_profiles():
+    """Create two exclusive dialogues leading to one shared report.
+
+    Returns:
+        A complete profile containing an initial split and two converging menus.
+    """
+    quests = profiles()
+    contact = quests[1]["npc"]
+    for previous, menu, other in ((LEFT, LEFT_MENU, RIGHT_MENU), (RIGHT, RIGHT_MENU, LEFT_MENU)):
+        quests.append(
+            dict(
+                scene_class=CITY,
+                mission_id=menu,
+                npc=contact,
+                prerequisite_id=previous,
+                excluded_missions=[other],
+                action={"choose_branch": dict(left_mission_id=JOIN, right_mission_id=JOIN, shared_successor=True)},
+            )
+        )
+    quests.append(
+        dict(
+            scene_class=CITY,
+            mission_id=JOIN,
+            npc=None,
+            turn_in_npc=contact,
+            merge_choices=True,
+            prerequisite_any_of=[LEFT_MENU, RIGHT_MENU],
+            action={"speak": True},
+            silver=17,
+        )
+    )
+    return quests
+
+
+@pytest.mark.parametrize(
+    "problem", ["no_opt_in", "ordinary", "self", "no_mutex", "manual", "branch", "contact", "ambiguous", "flag"]
+)
+def test_choice_join_rejects_mixed_admissions(problem):
+    """Require explicit, exclusive declarations at both ends of a join.
+
+    Args:
+        problem: Configuration conflict introduced into an otherwise valid route.
+    """
+    rows = joined_profiles()
+    destination = rows[-1]
+    if problem == "no_opt_in":
+        del destination["merge_choices"]
+    elif problem == "ordinary":
+        destination["prerequisite_any_of"] = [LEFT_MENU, RIGHT]
+    elif problem == "self":
+        destination["prerequisite_any_of"] = [LEFT_MENU, JOIN]
+    elif problem == "no_mutex":
+        del rows[-2]["excluded_missions"]
+    elif problem == "manual":
+        destination["npc"] = destination["turn_in_npc"]
+    elif problem == "branch":
+        rows[-2]["action"]["choose_branch"].update(shared_successor=False, right_mission_id=LEFT)
+    elif problem == "contact":
+        destination["turn_in_npc"] = dict(destination["turn_in_npc"], data_id=999)
+    elif problem == "ambiguous":
+        destination["choice_prerequisite"] = LEFT_MENU
+    elif problem == "flag":
+        destination["merge_choices"] = 1
+    with pytest.raises(ValueError):
+        parse_missions(rows)
 
 
 class MissionChoiceTest(unittest.TestCase):
@@ -224,6 +292,63 @@ class MissionChoiceTest(unittest.TestCase):
                                 mission_store.selected_choice_outcome(database, role, CHOICE), (index, tuple(deltas))
                             )
                         self.assertEqual(self.state(game, role), ([TURNED_IN, ACCEPTED, None], LEFT, 11))
+
+    def test_exclusive_menus_merge_into_one_persistent_reward(self):
+        """Pay the shared successor once after either dialogue, even across a restart."""
+        quests = joined_profiles()
+        branches = ((LEFT, LEFT_MENU), (RIGHT, RIGHT_MENU))
+        roles = []
+        with self.serve(flat_scene(), quest=quests, starting_stats=fixture.LAB_STARTING_STATS) as (web, game):
+            for index, (report, menu) in enumerate(branches):
+                with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                    self.take(client, 10003)
+                    role = self.create(client, f"Joined{index}")
+                    roles.append(role)
+                    self.assignment(client, role, CITY)
+                    client.send(11257, integer(1, PRIOR))
+                    self.reply(client, 10482)
+                    client.send(12895, integer(1, PRIOR))
+                    self.assertEqual(self.reply(client, 12550)[2], 1)
+                    self.move(client, RECIPIENT)
+                    client.send(11257, integer(1, CHOICE))
+                    self.reply(client, 10482)
+                    self.choose(client, index)
+                    self.reply(client, 11827)
+                    self.assert_mission_entry(self.reply(client, 10482)[1], report, ACCEPTED)
+                    self.assertEqual(self.reply(client, 12550)[2], 1)
+                    client.send(10254, integer(1, report) + integer(3, 3) + integer(4, 6003))
+                    self.reply(client, 11827)
+                    client.send(12895, integer(1, report))
+                    self.assertEqual(self.reply(client, 12550)[2], 1)
+                    client.send(11257, integer(1, JOIN))
+                    self.assertEqual(self.reply(client, 10482)[2], 0)
+                    client.send(11257, integer(1, menu))
+                    self.assert_mission_entry(self.reply(client, 10482)[1], menu, ACCEPTED)
+                    answer = integer(1, menu) + integer(2, 1 - index) + integer(3, COMPLETED)
+                    client.send(12040, answer)
+                    self.reply(client, 11827)
+                    self.assert_mission_entry(self.reply(client, 10482)[1], JOIN, ACCEPTED)
+                    self.assertEqual(self.reply(client, 12550)[2], 1)
+                    self.assertEqual(self.state(game, role)[2], 13)
+
+        with self.serve(flat_scene(), quest=quests, starting_stats=fixture.LAB_STARTING_STATS) as (web, game):
+            for index, role in enumerate(roles):
+                with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                    self.take(client, 10003)
+                    client.send(11271, integer(1, role))
+                    self.reply(client, 12354)
+                    self.assignment(client, role, CITY)
+                    client.send(11257, integer(1, branches[1 - index][1]))
+                    self.assertEqual(self.reply(client, 10482)[2], 0)
+                    client.send(10254, integer(1, JOIN) + integer(3, 3) + integer(4, 6003))
+                    self.reply(client, 11827)
+                    for expected in (1, 0):
+                        client.send(12895, integer(1, JOIN))
+                        self.assertEqual(self.reply(client, 12550)[2], expected)
+                    self.assertEqual(self.state(game, role)[2], 30)
+                    with game.world.transaction() as database:
+                        self.assertEqual(mission_store.selected_successor(database, role, branches[index][1]), JOIN)
+                        self.assertIsNone(mission_store.mission_stage(database, role, branches[1 - index][1]))
 
     def test_existing_successor_survives_enabling_the_choice(self):
         """Keep ordinary predecessor progress and rewards across a profile switch."""

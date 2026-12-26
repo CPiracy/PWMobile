@@ -54,6 +54,38 @@ def test_independent_scenarios_do_not_pool_trades_or_choices(tmp_path, rules):
         price_history(seen[1], rules, prices, None)
 
 
+@pytest.mark.parametrize("menus", [(), (20,), (21,), (20, 21)])
+def test_merged_report_requires_exactly_one_menu_receipt(tmp_path, menus):
+    """Keep incompatible branches out of the same reward history.
+
+    Args:
+        tmp_path: Isolated log directory.
+        menus: Menu deliveries observed before the common report.
+    """
+    choice = dict(left_mission_id=22, right_mission_id=22, shared_successor=True)
+    rules = {key: {"action": {"choose_branch": choice}} for key in (20, 21)}
+    rules[22] = {"merge_choices": True, "prerequisite_any_of": [20, 21], "action": {"speak": True}}
+    events = [*menus, 22]
+    source = log(tmp_path / "joined.log", events)
+    if len(menus) == 1:
+        assert observed_paths([source], rules, set())[0]["steps"] == events
+    else:
+        with pytest.raises(ValueError, match="choice"):
+            observed_paths([source], rules, set())
+
+
+def test_choice_metadata_does_not_count_as_a_successor(tmp_path, rules):
+    """Ignore notice lists and stat vectors when comparing selected mission IDs.
+
+    Args:
+        tmp_path: Isolated log directory.
+        rules: Authoritative route definitions keyed by mission ID.
+    """
+    rules[11]["action"]["choose_branch"]["notice_ids"] = [15, 16]
+    source = log(tmp_path / "notices.log", [11, 12])
+    assert observed_paths([source], rules, set())[0]["steps"] == [11, 12]
+
+
 @pytest.mark.parametrize("events", [[11, 11], [11, 12, 13], [12], [14], [17]])
 def test_conflicting_or_held_receipts_are_rejected(tmp_path, rules, events):
     """Reject duplicate claims, absent choices, wrong professions and held missions."""

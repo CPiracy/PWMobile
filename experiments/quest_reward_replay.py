@@ -7,10 +7,11 @@ from collections import Counter
 from pathlib import Path
 
 from compile_quest_balance import compile_balance
-from pwm.config.base import read_json_profile, read_profile_document
-from pwm.config.quests import ItemOperationTarget
 from quest_access_replay import REFINEMENT_EVENT, REFINEMENT_FIELDS, observations
 from quest_batch_report import read_package
+
+from pwm.config.base import read_json_profile, read_profile_document
+from pwm.config.quests import ItemOperationTarget
 
 
 def file_id(path):
@@ -90,12 +91,21 @@ def observed_paths(logs, rules, held):
                 or rule.get("branch", {}).get("profession", roles[role]) != roles[role]
             ):
                 raise ValueError(f"Unknown, incompatible or duplicate receipt {scenario}/{role}/{key}")
-            if parent := rule.get("choice_prerequisite"):
+            parent = rule.get("choice_prerequisite")
+            if rule.get("merge_choices"):
+                parents = [key_id for key_id in rule["prerequisite_any_of"] if (role, key_id) in delivered]
+                if len(parents) != 1:
+                    raise ValueError(f"Expected one choice before {key}")
+                parent = parents[0]
+            if parent is not None:
                 choice = rules.get(parent, {}).get("action", {}).get("choose_branch", {})
+                successors = choice.get("left_mission_id"), choice.get("right_mission_id")
                 if (
-                    key not in choice.values()
+                    key not in successors
                     or (role, parent) not in delivered
-                    or any((role, k) in delivered for k in choice.values())
+                    or any((role, k) in delivered for k in successors)
+                    or rule.get("merge_choices")
+                    and successors != (key, key)
                 ):
                     raise ValueError(f"Conflicting choice for {key}")
             delivered.add((role, key))

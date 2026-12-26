@@ -673,6 +673,7 @@ class MissionProfile:
     choice: tuple[int, int] | None = None
     choice_prerequisite: int | None = None
     choice_alternative: bool = False
+    merge_choices: bool = False
     choice_deltas: tuple[tuple[int, ...], tuple[int, ...]] = ((), ())
     choice_notices: tuple[int, int] = (0, 0)
     refine_gear: MissionRefineGear | None = None
@@ -721,6 +722,13 @@ class MissionProfile:
     def prerequisites(self):
         """Return the missions that can independently satisfy the prerequisite."""
         return (self.prerequisite_id,) if self.prerequisite_id is not None else self.prerequisite_any_of
+
+    @property
+    def choice_parents(self):
+        """Return the menus authorized to select this mission."""
+        if self.merge_choices:
+            return self.prerequisite_any_of
+        return (self.choice_prerequisite,) if self.choice_prerequisite is not None else ()
 
     @property
     def copy_source_scene_class(self):
@@ -825,6 +833,13 @@ class MissionProfile:
                 return False
         if not self.exclusions_clear(database, role_id):
             return False
+        if self.merge_choices:
+            parents = [key for key in self.prerequisites if mission_is_turned_in(database, role_id, key)]
+            if not parents:
+                return mission_stage(database, role_id, self.mission_id) in (ACCEPTED, COMPLETED)
+            return (
+                len(parents) == 1 and mission_store.selected_successor(database, role_id, parents[0]) == self.mission_id
+            )
         if self.choice_prerequisite is not None:
             selected = mission_store.selected_successor(database, role_id, self.choice_prerequisite)
             if self.choice_alternative:
@@ -1562,7 +1577,7 @@ def parse_missions(profile):
     transfer_branches, local_ids = set(), set()
     for mission in missions.values():
         if mission.access is not None and (
-            mission.start_professions or (mission.choice_prerequisite is not None and not mission.choice_alternative)
+            mission.start_professions or (mission.choice_parents and not mission.choice_alternative)
         ):
             raise ValueError("Mission access is not supported on starting or automatic choice missions")
         if target := mission.refine_gear:
@@ -1647,7 +1662,7 @@ def parse_missions(profile):
                 successor = missions.get(successor_id)
                 if (
                     successor is None
-                    or successor.choice_prerequisite != mission.mission_id
+                    or mission.mission_id not in successor.choice_parents
                     or (not successor.speak and successor.scene_class != mission.scene_class)
                     or successor.abandonable
                     or successor.visit_before_speech is not None
@@ -1655,7 +1670,7 @@ def parse_missions(profile):
                     or (
                         not successor.choice_alternative
                         and (
-                            successor.prerequisites != (mission.mission_id,)
+                            mission.mission_id not in successor.prerequisites
                             or (
                                 successor.speak
                                 and (
@@ -1667,10 +1682,15 @@ def parse_missions(profile):
                     )
                 ):
                     raise ValueError("A mission choice requires eligible successors in its authorized routes")
-        if mission.choice_prerequisite is not None:
-            parent = missions.get(mission.choice_prerequisite)
+        for parent_id in mission.choice_parents:
+            parent = missions.get(parent_id)
             if parent is None or parent.choice is None or mission.mission_id not in parent.choice:
                 raise ValueError("A selected successor requires its declaring choice mission")
+            if mission.merge_choices and (
+                parent.choice != (mission.mission_id, mission.mission_id)
+                or not set(mission.choice_parents).difference({parent_id}).issubset(parent.excluded_missions)
+            ):
+                raise ValueError("A merged report needs mutually exclusive menus with one shared outcome")
         if (
             mission.read_message
             and not mission.deliver_on_arrival
@@ -1703,7 +1723,7 @@ def parse_missions(profile):
                 target is None
                 or mission.mission_id not in target.prerequisites
                 or target.client_accept is not None
-                or (target.choice_prerequisite is not None and not target.choice_alternative)
+                or (target.choice_parents and not target.choice_alternative)
                 or (target.item_operation is not None and target.item_operation.has_entry)
                 or target.transfers_on_accept
                 or target.area_prerequisite is not None
@@ -1740,7 +1760,7 @@ def parse_missions(profile):
         ):
             if not mission.prerequisites or any(
                 missions[prerequisite].auto_accept_next != mission.mission_id
-                and mission.choice_prerequisite != prerequisite
+                and prerequisite not in mission.choice_parents
                 for prerequisite in mission.prerequisites
             ):
                 raise ValueError(f"Mission {mission.mission_id} requires an automatic predecessor for every route")
@@ -2266,6 +2286,7 @@ def parse_mission(profile, previous_mission_id):
         "refinement_prerequisite",
         "choice_prerequisite",
         "choice_alternative",
+        "merge_choices",
         "enter_scene_on_turn_in",
         "personal_level_report",
     }
@@ -3081,6 +3102,21 @@ def parse_mission(profile, previous_mission_id):
         refinement_prerequisite = MissionRefinementPrerequisite(**value)
     choice_prerequisite = profile.get("choice_prerequisite")
     choice_alternative = profile.get("choice_alternative", False)
+    merge_choices = profile.get("merge_choices", False)
+    if type(merge_choices) is not bool:
+        raise ValueError("Mission merge_choices must be a boolean")
+    if merge_choices and (
+        action != {"speak": True}
+        or len(alternatives) < 2
+        or npc is not None
+        or choice_prerequisite is not None
+        or choice_alternative
+        or client_accept is not None
+        or area_prerequisite is not None
+        or start_professions
+        or can_abandon
+    ):
+        raise ValueError("A merged choice requires one automatic speaking report after multiple menus")
     choice_copy = (
         copy_scene is not None
         and bool(copy_scene.defeat_targets)
@@ -3224,6 +3260,7 @@ def parse_mission(profile, previous_mission_id):
         choice=choice,
         choice_prerequisite=choice_prerequisite,
         choice_alternative=choice_alternative,
+        merge_choices=merge_choices,
         choice_deltas=choice_deltas,
         choice_notices=choice_notices,
         silver=silver,

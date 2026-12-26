@@ -570,6 +570,7 @@ class Quest(Model):
     auto_accept_next: MissionId | NullMarker | None = None
     choice_prerequisite: MissionId | None = None
     choice_alternative: bool | None = None
+    merge_choices: bool | None = None
     start_professions: list[Count] | None = None
     title_id: Id | NullMarker | None = None
     client_accept: ClientAccept | None = None

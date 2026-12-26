@@ -183,6 +183,50 @@ def test_verified_supply_prefers_a_real_history_never_the_union():
     assert result["professions"]["1"]["level_proved_for_all_models"] is None
 
 
+@pytest.mark.parametrize("branch", [0, 1])
+def test_earned_experience_follows_one_converging_menu(branch):
+    """Keep the original payout of each path when both reach a common report.
+
+    Args:
+        branch: Index of the selected history.
+    """
+    primary, profile = Scene(6, (0, 0, 0)), settings()
+    contact = profile["quest"][0]["npc"]
+    for key, previous, other in ((7, 3, 8), (8, 4, 7)):
+        profile["quest"].append(
+            dict(
+                scene_class=6,
+                mission_id=key,
+                npc=contact,
+                prerequisite_id=previous,
+                excluded_missions=[other],
+                action={"choose_branch": dict(left_mission_id=9, right_mission_id=9, shared_successor=True)},
+            )
+        )
+    profile["quest"].append(
+        dict(
+            scene_class=6,
+            mission_id=9,
+            npc=None,
+            turn_in_npc=contact,
+            merge_choices=True,
+            prerequisite_any_of=[7, 8],
+            action={"speak": True},
+            experience=1,
+        )
+    )
+    proof = histories(primary, profile)[branch]
+    key = 7 + branch
+    before = proof["final"]
+    stages = proof["receipts"][-1]["stages"] | {str(key): TURNED_IN}
+    proof["receipts"].append(receipt(key, before, before, stages | {"9": ACCEPTED}, 9))
+    proof["final"] = [before[0], before[1] + 1]
+    proof["receipts"].append(receipt(9, before, proof["final"], stages | {"9": TURNED_IN}))
+    report = verify_xp_supply(primary, profile, SOURCE, [proof])["models"]["1:0"]
+    assert report["missions"][-2:] == [key, 9]
+    assert report["mission_xp"] == (11, 7)[branch]
+
+
 @pytest.mark.parametrize("route", ["legacy", "left", "right", "late_choice", "unselected_sibling"])
 def test_supply_replays_either_legacy_chain_or_one_selected_alternative(route):
     """Keep receipts for both entry methods and reject a history combining their payouts."""

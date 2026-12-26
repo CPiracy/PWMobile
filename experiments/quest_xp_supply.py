@@ -189,7 +189,10 @@ def _eligible(mission, role, stages, selections, cultivation):
     minimum, jobs = mission_numeric_gate(mission)
     owner = mission.choice_prerequisite
     predecessor_met = not mission.prerequisites or any(stages.get(key) == TURNED_IN for key in mission.prerequisites)
-    if owner is not None:
+    if mission.merge_choices:
+        selected = [k for k in mission.prerequisites if stages.get(k) == TURNED_IN]
+        predecessor_met = len(selected) == 1 and selections.get(selected[0]) == mission.mission_id
+    elif owner is not None:
         if mission.choice_alternative:
             predecessor_met = (
                 selections[owner] == mission.mission_id

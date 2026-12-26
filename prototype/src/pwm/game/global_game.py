@@ -7022,8 +7022,16 @@ class GameHandler(BaseRequestHandler):
                 ):
                     return
                 result = global_treasure.dig(
-                    database, self.server.bag, self.server.treasure_maps, self.server.treasure_missions,
-                    self.server.wallet_defaults[SILVER_COIN], role, scene, guid, requested, self.position,
+                    database,
+                    self.server.bag,
+                    self.server.treasure_maps,
+                    self.server.treasure_missions,
+                    self.server.wallet_defaults[SILVER_COIN],
+                    role,
+                    scene,
+                    guid,
+                    requested,
+                    self.position,
                 )
                 if result is None:
                     return
@@ -16174,12 +16182,18 @@ class GlobalGameServer(ThreadingTCPServer):
         local_mentor.validate(self.mentor, self.missions, self.scenes)
         self.treasure_maps = global_treasure.validate_maps(world.settings.game.treasure_maps, self.scenes, self.bag)
         self.treasure_missions = {
-            key: mission for key, mission in sorted(self.missions.items())
+            key: mission
+            for key, mission in sorted(self.missions.items())
             if mission.item_operation is not None and mission.item_operation.kind == "dig_treasure"
         }
         validate_item_operation_sources(
-            self.missions, self.scenes, self.craft, self.exchange, self.combat_targets,
-            bag=self.bag, treasure_maps=self.treasure_maps,
+            self.missions,
+            self.scenes,
+            self.craft,
+            self.exchange,
+            self.combat_targets,
+            bag=self.bag,
+            treasure_maps=self.treasure_maps,
         )
         self.relocated_contacts = {}
         for quest in self.missions.values():

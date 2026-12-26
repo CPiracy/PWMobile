@@ -193,7 +193,8 @@ def validate(policy, missions, scenes):
         personal_battle = mission is not None and mission.loot is not None and mission.loot.personal_targets
         if (
             not (skill_assignment or personal_battle)
-            or mission.repeat_daily and not skill_assignment
+            or mission.repeat_daily
+            and not skill_assignment
             or mission_id in implicit
             or mission.npc is None
             or mission.turn_in_npc is None

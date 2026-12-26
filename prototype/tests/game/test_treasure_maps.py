@@ -6,6 +6,9 @@ from unittest.mock import Mock
 import test_global_game as fixture
 import test_global_practice as practice
 from protocol.fixture_fields import integer
+from test_daily_mission_attempts import select
+from test_personal_copy_trials import CONTACT, PUBLIC, START, fields, trial_profiles
+
 from pwm.config.models import Settings
 from pwm.db import missions
 from pwm.db.wallet import wallet_balance
@@ -20,8 +23,6 @@ from pwm.game.global_missions import (
 from pwm.game.global_shop import SILVER_COIN
 from pwm.game.global_world_time import DAY_SECONDS
 from pwm.protocol.catalog import command_type
-from test_daily_mission_attempts import select
-from test_personal_copy_trials import CONTACT, PUBLIC, START, fields, trial_profiles
 
 DIG, DIG_RESULT = 11611, 11488
 MAP = 25640
@@ -43,16 +44,40 @@ def test_treasure_map_spends_one_owned_unit_per_valid_dig_and_credits_the_quest(
         "turn_in_npc": contact,
         "repeat_daily": True,
         "silver": 11,
-        "action": {"item_operation": {"kind": "dig_treasure", "count_by": "operations", "count": 2,
-                                      "item_id": MAP, "source_id": MAP, "scene_class": PUBLIC}},
+        "action": {
+            "item_operation": {
+                "kind": "dig_treasure",
+                "count_by": "operations",
+                "count": 2,
+                "item_id": MAP,
+                "source_id": MAP,
+                "scene_class": PUBLIC,
+            }
+        },
     }
-    settings = Settings.model_validate({
-        "game": {"treasure_maps": [{"item_id": MAP, "scene_class": PUBLIC, "position": list(START),
-                                    "radius": 0.2, "min_level": 1, "silver": 3}]}
-    })
+    settings = Settings.model_validate(
+        {
+            "game": {
+                "treasure_maps": [
+                    {
+                        "item_id": MAP,
+                        "scene_class": PUBLIC,
+                        "position": list(START),
+                        "radius": 0.2,
+                        "min_level": 1,
+                        "silver": 3,
+                    }
+                ]
+            }
+        }
+    )
     serve = partial(
-        case.serve, scene, settings=settings, quest=quest,
-        starting_stats=fixture.LAB_STARTING_STATS, bag=BagProfile(8, {MAP: BagItem(99, False)}),
+        case.serve,
+        scene,
+        settings=settings,
+        quest=quest,
+        starting_stats=fixture.LAB_STARTING_STATS,
+        bag=BagProfile(8, {MAP: BagItem(99, False)}),
     )
     now = Mock(return_value=DAY)
     request = command_type(DIG)

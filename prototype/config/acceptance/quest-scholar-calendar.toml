@@ -1,0 +1,14 @@
+# A local series of six lessons. Receipt 1962 opens the first meeting.
+# The guide keeps the journal near the previous workshop report.
+# Client-only conversations never grant rewards, including the final fork.
+# Each accepted report crosses its own world reset and pays two silver.
+mission_count = 6
+
+[calendar]
+scene_class = 11
+contact = 2005657
+contact_radius = 0.8
+prerequisite_id = 1962
+reports = [7939, 7940, 7941, 7942, 7943, 7944]
+profession_paths = 15
+silver = 2

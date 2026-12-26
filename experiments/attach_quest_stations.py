@@ -3,12 +3,15 @@
 import argparse
 import json
 import tomllib
+from graphlib import TopologicalSorter
 from math import dist
 from pathlib import Path
 
 from acceptance_navigation import cache_route_searches, route_to
 from attach_quest_dialogues import attach_quests, contact_point
-
+from pwm.config.documents import ConfigFiles
+from pwm.config.mission_catalog import predecessor_links, read_mission_links
+from pwm.config.scenario import resolve_scenario
 from pwm.game.global_missions import MissionArea
 
 
@@ -146,6 +149,51 @@ def attach_reading_followups(config, output, readings):
     )
 
 
+def calendar_steps(policy, catalog):
+    """Resolve daily reports joined exclusively by client-side story steps.
+
+    Args:
+        policy: Initial receipt, ordered reports, branch count and local payout.
+        catalog: Mounted mission links including client flags and goal types.
+
+    Returns:
+        Sequential manual reports with a separate world reset after each acceptance.
+
+    Raises:
+        ValueError: A route is missing, cyclic or requires another server receipt.
+    """
+    incoming = predecessor_links(catalog, catalog)
+    previous = policy["prerequisite_id"]
+    steps = []
+    for key in policy["reports"]:
+        if key not in catalog or catalog[key][0] or catalog[key][2][1] != 19 or key == previous:
+            raise ValueError(f"Expected a server calendar objective at {key}")
+        pending, routes = [key], {}
+        while pending:
+            current = pending.pop()
+            if current in routes:
+                continue
+            parents = incoming[current]
+            if not parents:
+                raise ValueError(f"Calendar route to {key} has no previous report")
+            routes[current] = tuple(parents)
+            for parent in parents:
+                if catalog[parent][0]:
+                    pending.append(parent)
+                elif parent != previous:
+                    raise ValueError(f"Calendar route to {key} needs a different report: {parent}")
+        TopologicalSorter(routes).prepare()
+        branches = max(len(parents) for parents in routes.values())
+        expected = policy.get("profession_paths", 1) if key == policy["reports"][-1] else 1
+        if branches != expected:
+            raise ValueError(f"Expected {expected} converging paths before report {key}")
+        steps.append(
+            {"mission_id": key, "experience": 0, "silver": policy["silver"], "action": {"next_world_reset": True}}
+        )
+        previous = key
+    return steps
+
+
 def main():
     """Compile an authored station pack in the operator's mounted world."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -156,6 +204,12 @@ def main():
     with args.pack.open("rb") as stream:
         policy = tomllib.load(stream)
     config, output = [path.resolve() for path in args.config], args.output.resolve()
+    if "calendar" in policy:
+        source = resolve_scenario(ConfigFiles.load(config))
+        catalog = read_mission_links(Path(source["game_profession_cdn_root"]))
+        chain = policy.pop("calendar")
+        chain["steps"] = calendar_steps(chain, catalog)
+        policy["chains"] = [chain]
     if "reading_followups" in policy:
         report = attach_reading_followups(config, output, policy["reading_followups"])
     else:

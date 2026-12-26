@@ -22021,7 +22021,15 @@ class GlobalGameServer(ThreadingTCPServer):
                     database.rollback()
                     return None
                 follow_up = None
-            if follow_up is not None and choice_selection is not None and follow_up.area_prerequisite is not None:
+            if (
+                follow_up is not None
+                and choice_selection is not None
+                and (
+                    follow_up.area_prerequisite is not None
+                    or follow_up.item_operation is not None
+                    and follow_up.item_operation.issue_at_accept
+                )
+            ):
                 if not follow_up.prerequisite_met(database, role_id):
                     database.rollback()
                     return None

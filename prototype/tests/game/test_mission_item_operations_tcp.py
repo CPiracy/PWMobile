@@ -7,6 +7,11 @@ import test_global_game as fixture
 import test_global_practice as practice
 from loopback_client import integer, position
 from protocol.fixture_fields import scalar_fields
+from test_mission_choice_objectives import move_client, send
+from test_mission_choices import CHOICE, LEFT, PRIOR, RIGHT
+from test_mission_choices import profiles as choice_profiles
+from test_mission_pickups import flat_scene
+from test_read_message_quest import request_result
 
 from pwm.db import missions as mission_store
 from pwm.db.wallet import wallet_balance
@@ -22,6 +27,7 @@ from pwm.game.global_missions import (
     MISSION_COMMIT,
     MISSION_COMMIT_RESULT,
     MISSION_PARAM,
+    MISSION_STATE_REQUEST,
 )
 from pwm.game.global_shop import SILVER_COIN
 from pwm.protocol.global_wire import LOGIN_RESULT
@@ -296,3 +302,64 @@ def test_native_item_operation_earns_one_mission_reward(tmp_path, kind, source_i
             check_state(mission_store.TURNED_IN, {ITEM: 4, REWARD: 1})
             with web.transaction() as database:
                 assert craft_state(database, role, 10) == (2, 2, 0)
+
+
+def test_selected_delivery_issues_its_item_only_at_the_original_giver(tmp_path):
+    """Keep the selection while waiting for the ordinary item issue transaction."""
+    quests = choice_profiles()
+    prior, menu, delivery, _ = quests
+    giver, recipient = prior["npc"], menu["npc"]
+    delivery.update(
+        npc=giver,
+        prerequisite_id=PRIOR,
+        choice_alternative=True,
+        action={
+            "item_operation": {
+                "kind": "deliver",
+                "item_id": ITEM,
+                "count": 1,
+                "source_id": recipient["data_id"],
+                "issue_at_accept": True,
+            }
+        },
+    )
+    case = fixture.GlobalGameTest()
+    case.database = tmp_path / "selected-delivery.sqlite3"
+    with (
+        case.serve(
+            flat_scene(),
+            quest=quests,
+            bag=BagProfile(4, {ITEM: BagItem(10, False)}),
+            starting_stats=fixture.LAB_STARTING_STATS,
+        ) as (web, game),
+        case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client,
+    ):
+        case.take(client, LOGIN_RESULT)
+        role = case.create(client, "ParcelChoice")
+        case.read_scene(client, role, class_id=prior["scene_class"])
+        send(client, ENTER_SCENE_OK, 1)
+        assert request_result(client, MISSION_ACCEPT, PRIOR, MISSION_ACCEPT_RESULT)[2] == 1
+        assert request_result(client, MISSION_COMMIT, PRIOR, MISSION_COMMIT_RESULT)[2] == 1
+        move_client(client, recipient["position"])
+        assert request_result(client, MISSION_ACCEPT, CHOICE, MISSION_ACCEPT_RESULT)[2] == 1
+        chosen = send(client, MISSION_STATE_REQUEST, CHOICE, 0, mission_store.COMPLETED)
+        assert packets_for(chosen, MISSION_COMMIT_RESULT) == [{1: CHOICE, 2: 1}]
+        assert not packets_for(chosen, MISSION_ACCEPT_RESULT)
+        assert request_result(client, MISSION_ACCEPT, LEFT, MISSION_ACCEPT_RESULT)[2] == 0
+        assert request_result(client, MISSION_ACCEPT, RIGHT, MISSION_ACCEPT_RESULT)[2] == 0
+        with web.transaction() as db:
+            assert mission_store.selected_successor(db, role, CHOICE) == LEFT
+            assert mission_store.mission_stage(db, role, LEFT) is None
+            assert not load_bag(db, role)
+        move_client(client, giver["position"])
+        assert request_result(client, MISSION_ACCEPT, LEFT, MISSION_ACCEPT_RESULT)[2] == 1
+        assert request_result(client, MISSION_ACCEPT, LEFT, MISSION_ACCEPT_RESULT)[2] == 0
+        with web.transaction() as db:
+            (parcel,) = load_bag(db, role).values()
+            assert (parcel.item_id, parcel.quantity) == (ITEM, 1)
+        move_client(client, recipient["position"])
+        assert request_result(client, MISSION_COMMIT, LEFT, MISSION_COMMIT_RESULT)[2] == 1
+        assert request_result(client, MISSION_COMMIT, LEFT, MISSION_COMMIT_RESULT)[2] == 0
+        with web.transaction() as db:
+            assert mission_store.mission_stage(db, role, RIGHT) is None
+            assert not load_bag(db, role)

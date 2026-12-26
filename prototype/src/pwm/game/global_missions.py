@@ -2728,6 +2728,7 @@ def parse_mission(profile, previous_mission_id):
             or start_professions
             or profile.get("client_accept") is not None
             or profile.get("choice_prerequisite") is not None
+            and not item_operation.issue_at_accept
         ):
             raise ValueError("An NPC item grant requires a non-abandonable manual quest")
     elif action.keys() == {"countdown_seconds"}:
@@ -3038,7 +3039,11 @@ def parse_mission(profile, previous_mission_id):
         and not turn_in_on_return
     )
     choice_fee = action.keys() == {"pay_silver"}
-    choice_delivery = item_operation is not None and item_operation.kind == "deliver" and not item_operation.has_entry
+    choice_delivery = (
+        item_operation is not None
+        and item_operation.kind == "deliver"
+        and (not item_operation.has_entry or item_operation.issue_at_accept)
+    )
     choice_walk = action.keys() in ({"position", "radius"}, {"position", "radius", "requires_interaction"}) and not (
         turn_in_on_move or public_move or turn_in_on_interaction
     )

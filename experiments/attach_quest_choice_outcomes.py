@@ -372,10 +372,13 @@ def author_choices(rows, pack):
             elif heir in by_id:
                 existing = by_id[heir]
                 action = existing.get("action", {})
+                operation = action.get("item_operation", {})
+                issued_delivery = operation.get("kind") == "deliver" and operation.get("issue_at_accept") is True
                 if {"choice_prerequisite", "choice_alternative"} & existing.keys() or not (
                     action == {"speak": True}
                     or action.keys()
                     in ({"pay_silver"}, {"position", "radius"}, {"position", "radius", "requires_interaction"})
+                    or issued_delivery
                 ):
                     raise ValueError(f"Menu {key} needs a compatible installed heir for {heir}")
                 existing.update(choice_prerequisite=key, choice_alternative=True)

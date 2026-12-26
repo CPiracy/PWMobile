@@ -1,0 +1,12 @@
+[[menus]]
+id = 4963
+after = 4962
+minimum_level = 571
+left = 4964
+right = 4965
+left_deltas = [0, 0, 0, 0, 0, 0]
+right_deltas = [0, 0, 0, 0, 0, 0]
+experience = 0
+silver = 0
+skill_soul = 0
+followups = [{ id = 4966, after = [4964, 4965] }]

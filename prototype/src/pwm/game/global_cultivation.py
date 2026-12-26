@@ -111,16 +111,18 @@ class CultivationRanks:
         if "legacy_admission" in value:
             legacy = LegacyCultivationAdmission.model_validate(value["legacy_admission"])
             alternatives = missions[trial_ids[0]].prerequisite_any_of
+            previous_stories = set(legacy.prerequisites)
             if (
                 floor is None
                 or public
                 or len(trial_ids) != 1
-                or len(alternatives) != 2
-                or legacy.prerequisite_id not in alternatives
+                or len(previous_stories) != len(legacy.prerequisites)
+                or not previous_stories.issubset(alternatives)
+                or len(alternatives) != len(previous_stories) + 1
                 or len(legacy.professions) != len(set(legacy.professions))
             ):
                 raise ValueError("Legacy cultivation admission requires an existing alternative and a rank floor")
-            (rank_prerequisite,) = set(alternatives) - {legacy.prerequisite_id}
+            (rank_prerequisite,) = set(alternatives) - previous_stories
         return RankTransition(
             rank_id,
             level,
@@ -225,7 +227,10 @@ class CultivationRanks:
             legacy_allowed = (
                 legacy is not None
                 and role["profession"] in legacy.professions
-                and mission_store.mission_stage(database, role_id, legacy.prerequisite_id) == mission_store.TURNED_IN
+                and any(
+                    mission_store.mission_stage(database, role_id, key) == mission_store.TURNED_IN
+                    for key in legacy.prerequisites
+                )
             )
             rank_prerequisite = trial.rank_prerequisite
             if not legacy_allowed and (

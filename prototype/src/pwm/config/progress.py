@@ -117,7 +117,13 @@ class LegacyCultivationAdmission(Model):
     """Existing private battle route accepted independently of cultivation progress."""
 
     prerequisite_id: Id
+    alternative_ids: list[Id] = Field(default_factory=list)
     professions: Annotated[list[Count], Field(min_length=1)]
+
+    @property
+    def prerequisites(self):
+        """Return every earlier storyline that had access before promotion was linked."""
+        return (self.prerequisite_id, *self.alternative_ids)
 
 
 class CultivationRank(Model):

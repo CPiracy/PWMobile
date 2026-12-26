@@ -206,3 +206,42 @@ def test_legacy_clear_keeps_its_admission_and_waits_for_the_rank_floor(
     role["level"] = 29
     assert ranks.earned(None, 1).level == 21
     assert ranks.report_level_from_stages(ranks.trial_stages(None, 1), rules[REPORTS[0]]) == 11
+
+
+@pytest.mark.parametrize(
+    ("legacy", "profession", "allowed"),
+    [(183, 6, True), (1986, 6, True), (1986, 4, False), (2251, 6, False), (None, 6, False)],
+)
+def test_second_legacy_path_preserves_the_original_professions_and_rank_gate(monkeypatch, legacy, profession, allowed):
+    """Keep both local stories without treating the new report as an early battle permit."""
+    _, room, quests = game_profiles()
+    trial = quests[0]
+    trial["action"]["copy_scene"]["enter_on_accept"] = False
+    trial["action"]["copy_scene"]["events"] = [{"interaction": {"position": list(room.spawn), "radius": 0.2}}]
+    gate = dict(trial, mission_id=2244, prerequisite_any_of=[183, 1986, 2251])
+    del gate["prerequisite_id"]
+    legacy_route = {"prerequisite_id": 183, "alternative_ids": [1986], "professions": [6]}
+    second = {
+        "rank_id": 10,
+        "level": 81,
+        "camp": 1,
+        "previous_rank": 1,
+        "trial_missions": [2244],
+        "min_role_level": 79,
+        "legacy_admission": legacy_route,
+    }
+    definitions = [{"rank_id": 1, "level": 11, "camp": -1, "trial_missions": [TRIAL]}, second]
+    admissions = [dict(quests[1], mission_id=key) for key in gate["prerequisite_any_of"]]
+    rules = parse_missions([*quests, *admissions, gate])
+    ranks = CultivationRanks(definitions, rules)
+    saved = {legacy: TURNED_IN} if legacy else {}
+    monkeypatch.setattr(
+        mission_store, "access_stages", lambda _db, _id, keys: {k: saved[k] for k in keys if k in saved}
+    )
+    monkeypatch.setattr(mission_store, "mission_stage", lambda _db, _id, key: saved.get(key))
+    monkeypatch.setattr(role_store, "mission_access_role", lambda *_: {"level": 20, "profession": profession})
+    assert ranks.allows_trial(None, 1, 2244) == allowed
+    for alternatives in ([183], [777], [1986, 2251]):
+        legacy_route["alternative_ids"] = alternatives
+        with pytest.raises(ValueError):
+            CultivationRanks(definitions, rules)

@@ -4,6 +4,7 @@ import struct
 from functools import partial
 from unittest.mock import patch
 
+import pytest
 import test_global_game as fixture
 import test_global_practice as practice
 from loopback_client import integer
@@ -115,15 +116,18 @@ def trial_profiles():
     return source, room, quests, combat
 
 
-def test_native_trial_reuses_positions_without_mixing_players_or_rewards(tmp_path):
+@pytest.mark.parametrize("second_exit", [START, TARGET_POSITIONS[-1]])
+def test_native_trial_reuses_positions_without_mixing_players_or_rewards(tmp_path, second_exit):
     """Keep admission, visibility and combat private across a complete return.
 
     Args:
         tmp_path: Isolated world database directory.
+        second_exit: Destination of the second player's independent assignment.
     """
     case = fixture.GlobalGameTest()
     case.database = tmp_path / "reuse.db"
     source, room, quests, combat = trial_profiles()
+    quests[1]["action"]["copy_scene"]["return_position"] = list(second_exit)
     clock = 1_000_000_000
     with (
         patch("pwm.game.global_game.time_ns", side_effect=lambda: clock),
@@ -173,9 +177,13 @@ def test_native_trial_reuses_positions_without_mixing_players_or_rewards(tmp_pat
             assert not fields(snapshot, CREATE_PLAYER)
 
         assert not fields(send(first, USE_SKILL, SKILL, TARGETS[1][0]), TARGET_HP)
+        assert fields(send(second, LEAVE_COPY_SCENE), ENTER_SCENE)[0][1] == PUBLIC
+        send(second, ENTER_SCENE_OK, 1)
+        assert tuple(game.role("second", roles[1])[axis] for axis in "xyz") == second_exit
         assert fields(send(first, MISSION_COMMIT, QUESTS[0]), MISSION_COMMIT_RESULT) == [{1: QUESTS[0], 2: 0}]
         assert fields(send(first, LEAVE_COPY_SCENE), ENTER_SCENE)[0][1] == PUBLIC
         send(first, ENTER_SCENE_OK, 1)
+        assert tuple(game.role("local", roles[0])[axis] for axis in "xyz") == START
         refused = send(first, MISSION_ACCEPT, QUESTS[1])
         assert fields(refused, MISSION_ACCEPT_RESULT) == [{2: 0}]
         assert not fields(refused, ENTER_SCENE)
@@ -192,6 +200,7 @@ def test_native_trial_reuses_positions_without_mixing_players_or_rewards(tmp_pat
                 assert fields(hit, MISSION_STATE) == [{1: QUESTS[0], 2: 0, 3: mission_store.COMPLETED}]
                 assert fields(hit, ENTER_SCENE)[0][1] == PUBLIC
         send(first, ENTER_SCENE_OK, 1)
+        assert tuple(game.role("local", roles[0])[axis] for axis in "xyz") == START
         assert fields(send(first, MISSION_COMMIT, QUESTS[0]), MISSION_COMMIT_RESULT) == [{1: QUESTS[0], 2: 1}]
         assert fields(send(first, MISSION_COMMIT, QUESTS[0]), MISSION_COMMIT_RESULT) == [{1: QUESTS[0], 2: 0}]
         assert fields(send(first, MISSION_ACCEPT, QUESTS[1]), MISSION_ACCEPT_RESULT)[0][2] == 1

@@ -1,0 +1,52 @@
+[[menus]]
+id = 4825
+after = 4824
+minimum_level = 509
+left = 4826
+right = 4827
+left_deltas = [0, 0, 0, 0, 0, 0]
+right_deltas = [0, 0, 0, 0, 0, 0]
+experience = 0
+silver = 0
+skill_soul = 0
+
+[[menus]]
+id = 4978
+after = 4977
+minimum_level = 571
+left = 4979
+right = 4980
+left_deltas = [0, 0, 0, 0, 0, 0]
+right_deltas = [0, 0, 0, 0, 0, 0]
+experience = 0
+silver = 0
+skill_soul = 0
+followups = [{ id = 4981, after = [4979, 4980] }]
+
+[[reports]]
+id = 4826
+after = 4825
+selected = true
+experience = 0
+silver = 0
+
+[[reports]]
+id = 4827
+after = 4825
+selected = true
+experience = 0
+silver = 0
+
+[[reports]]
+id = 4979
+after = 4978
+selected = true
+experience = 0
+silver = 0
+
+[[reports]]
+id = 4980
+after = 4978
+selected = true
+experience = 0
+silver = 0

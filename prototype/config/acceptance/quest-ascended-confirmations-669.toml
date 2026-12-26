@@ -1,0 +1,16 @@
+menus = []
+
+[[reports]]
+id = 2547
+after = 2554
+minimum_level = 639
+experience = 0
+silver = 0
+
+[[reports]]
+id = 2582
+after = 2581
+contact_from = 2554
+minimum_level = 669
+experience = 0
+silver = 0

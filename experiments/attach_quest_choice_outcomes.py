@@ -72,9 +72,10 @@ def validate_sources(root, pack):
         ):
             raise ValueError(f"Menu {key} expects an existing client dialogue to confirm")
         for route in menu.get("followups", []):
-            if (
-                route["after"] not in (menu["left"], menu["right"])
-                or route["id"] not in graph[route["after"]][1].values()
+            after = route["after"] if isinstance(route["after"], list) else [route["after"]]
+            if not after or any(
+                child not in (menu["left"], menu["right"]) or route["id"] not in graph[child][1].values()
+                for child in after
             ):
                 raise ValueError(f"Menu {key} cannot add an unrelated successor route {route}")
     for entry in pack.get("client_entries", []):
@@ -93,6 +94,11 @@ def validate_sources(root, pack):
             or counters.get(key) != [entry["count"]]
         ):
             raise ValueError(f"Item report {key} does not match the mounted delivery count")
+    for entry in pack.get("reports", []):
+        key = entry["id"]
+        client, _, (_, objective) = graph[key]
+        if client or objective != 3 or key not in graph[entry["after"]][1].values():
+            raise ValueError(f"Dialogue report {key} does not match the mounted transition")
     if pack.get("area_reports"):
         validate_area_sources(root, pack["area_reports"], graph)
     return graph
@@ -185,6 +191,26 @@ def author_item_report(entry, contact, scene_class):
     return row
 
 
+def author_report(entry, contact, scene_class):
+    """Require the installed reporting NPC before settling the mounted dialogue."""
+    row = {
+        "scene_class": scene_class,
+        "mission_id": entry["id"],
+        "npc": contact,
+        "turn_in_npc": contact,
+        "prerequisite_id": entry["after"],
+        "action": {"speak": True},
+        "experience": entry["experience"],
+        "silver": entry["silver"],
+    }
+    if entry.get("selected"):
+        row["npc"] = {"json_null": True}
+        row["choice_prerequisite"] = entry["after"]
+    else:
+        row["access"] = {"min_level": entry["minimum_level"]}
+    return row
+
+
 def author_choices(rows, pack):
     """Add each menu and annotate its existing heirs without replacing legacy routes.
 
@@ -226,8 +252,20 @@ def author_choices(rows, pack):
         by_id[key] = tomlkit.item(report)
     area_reports = {entry["id"]: entry for entry in pack.get("area_reports", [])}
     item_reports = {entry["id"]: entry for entry in pack.get("item_reports", [])}
+    reports = {entry["id"]: entry for entry in pack.get("reports", [])}
     if item_reports.keys() & (by_id.keys() | set(keys) | area_reports.keys()):
         raise ValueError("An authored item report must be a new quest")
+    if reports.keys() & (by_id.keys() | set(keys) | area_reports.keys() | item_reports.keys()):
+        raise ValueError("An authored dialogue report must be a new quest")
+    for key, entry in reports.items():
+        if entry.get("selected", False) != (key in heirs):
+            raise ValueError(f"Dialogue report {key} must declare whether it is an outcome")
+        if key not in heirs:
+            anchor = by_id[entry.get("contact_from", entry["after"])]
+            contact = (anchor.get("turn_in_npc") or anchor["npc"]).unwrap()
+            bridge = author_report(entry, contact, int(anchor["scene_class"]))
+            bridges.append(bridge)
+            by_id[key] = tomlkit.item(bridge)
     for key, entry in item_reports.items():
         if entry.get("selected", True) != (key in heirs):
             raise ValueError(f"Item report {key} must declare whether it is an outcome")
@@ -279,7 +317,12 @@ def author_choices(rows, pack):
         else:
             menu["prerequisite_id"] = parent if parent is not None else {"json_null": True}
         for heir in dict.fromkeys((entry["left"], entry["right"])):
-            if heir in item_reports:
+            if heir in reports:
+                report = reports[heir]
+                if report["after"] != key:
+                    raise ValueError(f"Menu {key} cannot select dialogue report {heir}")
+                bridges.append(author_report(report, contact, scene_class))
+            elif heir in item_reports:
                 report = item_reports[heir]
                 if report["after"] != key:
                     raise ValueError(f"Menu {key} cannot select item report {heir}")
@@ -323,7 +366,8 @@ def author_choices(rows, pack):
             if report["action"] != {"speak": True} or not isinstance(prior, int) or "prerequisite_any_of" in report:
                 raise ValueError(f"Menu {key} cannot extend the prior admission for {route['id']}")
             report.pop("prerequisite_id")
-            report["prerequisite_any_of"] = sorted({prior, route["after"]})
+            after = route["after"] if isinstance(route["after"], list) else [route["after"]]
+            report["prerequisite_any_of"] = sorted({prior, *after})
         if fee_id := entry.get("continuing_fee"):
             fee = by_id[fee_id]
             outcomes = {entry["left"], entry["right"]}
@@ -364,7 +408,7 @@ def compile_package(config, pack_path, battle_config, output, combat_output):
     automatic = (options.get("progression") or {}).get("automatic") or {}
     cap = automatic.get("max_auto_level", 1)
     trial_policy = pack.get("trials", {})
-    gate_groups = [pack.get(group, []) for group in ("menus", "client_entries", "area_reports")]
+    gate_groups = [pack.get(group, []) for group in ("menus", "client_entries", "area_reports", "reports")]
     gate_groups.extend(trial_policy.get(group, []) for group in ("starts", "outcomes"))
     if any(entry.get("minimum_level", 1) > cap for group in gate_groups for entry in group):
         raise ValueError(f"The available level cap {cap} cannot reach this package's admissions")

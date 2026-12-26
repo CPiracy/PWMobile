@@ -18,7 +18,9 @@ from pwm.game.global_missions import (
     MISSION_ABANDON_RESULT,
     TURNED_IN,
     WAIT_ENTER_COPY_SCENE,
+    parse_mission,
     parse_missions,
+    validate_arrival_scene,
 )
 from pwm.game.global_shop import MAX_BALANCE, SILVER_COIN, save_wallet_balance, wallet_balance
 from pwm.game.navigation import PoleGrid
@@ -36,9 +38,9 @@ FRONT_POINT = [2.25, 2.5, 0.25]
 NPC = {"data_id": 602, "position": SPAWN, "radius": 0.2}
 
 
-@pytest.mark.parametrize("return_turn_in", [False, True])
-def test_arrival_reward_respects_the_configured_return(tmp_path, return_turn_in):
-    """Wait for a native leave and acknowledged public return when requested."""
+@pytest.fixture
+def arrival_scenes():
+    """Create a grounded private entrance with a separate public handover."""
     cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
     ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 3.0, 0.5, 0.0, 6, 1) + cell * 6)
     source = Scene(
@@ -57,6 +59,40 @@ def test_arrival_reward_respects_the_configured_return(tmp_path, return_turn_in)
         arrival_only=True,
         exit_position=tuple(SPAWN),
     )
+    return source, private
+
+
+@pytest.mark.parametrize(
+    ("area", "on_return"),
+    [
+        ({"position": REPORT_POINT, "radius": 0.3}, False),
+        ({"position": REPORT_POINT}, True),
+        ({"position": REPORT_POINT, "radius": 0}, True),
+        ({"position": ENTRY, "radius": 0.2}, True),
+        ({"position": [100, 2.5, 0.25], "radius": 0.2}, True),
+    ],
+)
+def test_invalid_escape_area_is_rejected_at_load(area, on_return, arrival_scenes):
+    """Reject invalid, ungrounded and already satisfied escape requirements."""
+    source, private = arrival_scenes
+    row = {
+        "scene_class": SOURCE,
+        "mission_id": ARRIVAL,
+        "npc": NPC,
+        "action": {"arrival_scene": PRIVATE, "return_area": area},
+        "turn_in_on_return": on_return,
+    }
+    if on_return:
+        row["turn_in_npc"] = NPC
+    with pytest.raises(ValueError):
+        quest = parse_mission(row, PRIOR)
+        validate_arrival_scene(quest, {SOURCE: source, PRIVATE: private})
+
+
+@pytest.mark.parametrize(("return_turn_in", "escape"), [(False, False), (True, False), (True, True)])
+def test_arrival_reward_respects_the_configured_return(tmp_path, return_turn_in, escape, arrival_scenes):
+    """Wait for a native leave and acknowledged public return when requested."""
+    source, private = arrival_scenes
     quests = [
         {"scene_class": SOURCE, "mission_id": PRIOR, "npc": NPC, "action": {"complete_on_accept": True}},
         {
@@ -69,6 +105,8 @@ def test_arrival_reward_respects_the_configured_return(tmp_path, return_turn_in)
             **({"turn_in_on_return": True, "turn_in_npc": NPC} if return_turn_in else {}),
         },
     ]
+    if escape:
+        quests[1]["action"]["return_area"] = {"position": REPORT_POINT, "radius": 0.2}
     case = ArrivalWalkTest()
     with (
         LocalWorldServer(
@@ -108,6 +146,16 @@ def test_arrival_reward_respects_the_configured_return(tmp_path, return_turn_in)
                     assert case.state(game, role) == ([TURNED_IN, None, None], 11)
                     assert game.role("local", role)["experience"] == 7
                     return
+                if escape:
+                    client.send(LEAVE_COPY_SCENE)
+                    case.assignment(client, role, SOURCE)
+                    client.send(12895, integer(1, ARRIVAL))
+                    case.barrier(client)
+                    assert case.state(game, role) == ([ACCEPTED, None, None], 0)
+                    client.send(11385, integer(1, ARRIVAL))
+                    case.assignment(client, role, PRIVATE)
+                    client.send(13032, position(REPORT_POINT))
+                    case.barrier(client)
                 assert case.state(game, role) == ([ACCEPTED, None, None], 0)
                 client.send(LEAVE_COPY_SCENE)
                 assert case.reply(client, 10954)[1] == SOURCE

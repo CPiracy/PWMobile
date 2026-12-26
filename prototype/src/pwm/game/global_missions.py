@@ -684,6 +684,7 @@ class MissionProfile:
     access: MissionAccess | None = None
     public_walk_scene: int | None = None
     arrival_entry: MissionArea | None = None
+    arrival_return_area: MissionArea | None = None
     turn_in_on_return: bool = False
     temporary_report: bool = False
     wait_for_world_reset: bool = False
@@ -1783,6 +1784,12 @@ def validate_arrival_scene(quest, scenes):
         or not destination.accepts_entry_position(destination.spawn, destination.ground_profile)
     ):
         raise ValueError("Mission arrival requires a checked private destination and public exit")
+    area = quest.arrival_return_area
+    if area is not None and (
+        not destination.accepts_entry_position(area.position, destination.ground_profile)
+        or destination.reaches_objective(destination.spawn, area)
+    ):
+        raise ValueError("Mission return area requires a valid destination away from the arrival point")
     if quest.turn_in_on_return:
         contact = quest.turn_in_npc
         if (
@@ -2315,7 +2322,7 @@ def parse_mission(profile, previous_mission_id):
         type(auto_accept_next) is not int or not 1 <= auto_accept_next <= MAX_MISSION_ID
     ):
         raise ValueError("Invalid automatic follow-up ID")
-    arrival_objective = isinstance(action, dict) and action.keys() - {"entry_area"} == {"arrival_scene"}
+    arrival_objective = isinstance(action, dict) and action.keys() - {"entry_area", "return_area"} == {"arrival_scene"}
     read_message = (
         isinstance(action, dict)
         and action.keys() - {"recover_reading_after_turn_in", "deliver_on_arrival"} == {"read_message"}
@@ -2452,12 +2459,18 @@ def parse_mission(profile, previous_mission_id):
     visit_before_speech = None
     destination_on_arrival = None
     arrival_entry = None
+    arrival_return_area = None
     choice = None
     choice_deltas = ((), ())
     pickup = None
     choice_notices = (0, 0)
     if arrival_objective:
         destination_on_arrival = action["arrival_scene"]
+        if "return_area" in action:
+            area = action["return_area"]
+            if not turn_in_on_return or not isinstance(area, dict) or area.keys() != {"position", "radius"}:
+                raise ValueError("Mission return_area requires return turn-in, a position and a radius")
+            arrival_return_area = parse_area(area["position"], area["radius"])
         if "entry_area" in action:
             entrance = action["entry_area"]
             if not isinstance(entrance, dict) or entrance.keys() != {"position", "radius"}:
@@ -3186,6 +3199,7 @@ def parse_mission(profile, previous_mission_id):
         temporary_report=temporary_report,
         arrival_scene=destination_on_arrival,
         arrival_entry=arrival_entry,
+        arrival_return_area=arrival_return_area,
         visit_before_speech=visit_before_speech,
         turn_in_on_move=turn_in_on_move,
         accept_in_arrival=accept_in_arrival,

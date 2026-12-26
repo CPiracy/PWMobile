@@ -20018,7 +20018,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     and previous.exit_to == scene.class_id
                 ):
                     returning = [
-                        quest.mission_id
+                        quest
                         for quest in self.arrival_quests.get(previous.class_id, ())
                         if quest.turn_in_on_return and quest.scene_class == scene.class_id
                     ]
@@ -20036,7 +20036,15 @@ class GlobalGameServer(ThreadingTCPServer):
                             )
                         ):
                             raise storage_errors.IntegrityError("Arrival changed before the character could return")
-                        mission_store.complete_arrival_returns(database, role["id"], previous.class_id, returning)
+                        departure = tuple(current[axis] for axis in "xyz")
+                        finished = [
+                            quest.mission_id
+                            for quest in returning
+                            if quest.arrival_return_area is None
+                            or private_scene.reaches_objective(departure, quest.arrival_return_area)
+                        ]
+                        if finished:
+                            mission_store.complete_arrival_returns(database, role["id"], previous.class_id, finished)
                 if previous is None or previous.arrival_only:
                     mission_store.clear_arrivals(database, role["id"], role["scene_class"])
                 battle_store.clear_entry(database, role["id"], role["scene_class"])

@@ -12,6 +12,8 @@ from pwm.config.quests import (
     CaptureGroup,
     ChoiceBranches,
     CommissionEncounter,
+    DefeatGroup,
+    DefeatGroups,
     GuildCircle,
     ItemOperationTarget,
     LifeSkillRank,
@@ -214,14 +216,16 @@ def mission_entry(mission_id, state, loot_count=0):
     return entry
 
 
-def mission_target_state(mission_id, state):
-    """Encode the state of the first mission target."""
-    return MissionTargetState(mission_id=mission_id, target_index=0, state=state).SerializeToString()
+def mission_target_state(mission_id, state, *, target_index=0):
+    """Encode the state of a single mission target."""
+    return MissionTargetState(mission_id=mission_id, target_index=target_index, state=state).SerializeToString()
 
 
-def mission_parameter(mission_id, value):
-    """Encode the first target's progress or remaining seconds."""
-    return MissionParam(mission_id=mission_id, target_index=0, parameter_index=0, value=value).SerializeToString()
+def mission_parameter(mission_id, value, *, target_index=0):
+    """Encode a target's progress or remaining seconds."""
+    return MissionParam(
+        mission_id=mission_id, target_index=target_index, parameter_index=0, value=value
+    ).SerializeToString()
 
 
 @dataclass(frozen=True)
@@ -726,6 +730,7 @@ class MissionProfile:
     silver: int = 0
     skill_soul: int = 0
     loot: MissionLoot | None = None
+    defeat_groups: tuple[DefeatGroup, ...] = ()
     copy_scene: MissionCopyScene | None = None
     complete_on_accept: bool = False
     auto_accept_next: int | None = None
@@ -834,12 +839,18 @@ class MissionProfile:
         """Return the copy's source scene from its entrance NPC or mission scene."""
         return self.npc.scene_class if self.npc is not None else self.scene_class
 
-    def entry(self, state, loot_count=0, *, scene_class=None):
+    @property
+    def personal_defeat(self):
+        """Return whether the mission alone owns its open battle targets."""
+        return bool(self.defeat_groups or (self.loot and self.loot.personal_targets))
+
+    def entry(self, state, loot_count=0, *, scene_class=None, group_counts=None):
         """Encode a mission's stage for the character's current scene.
 
         Args:
             state: Persisted mission stage.
             loot_count: Current objective count.
+            group_counts: Confirmed kills in each configured group.
             scene_class: Current map to determine whether entry is still required.
 
         Returns:
@@ -856,7 +867,16 @@ class MissionProfile:
             and destination != scene_class
         ):
             state = WAIT_ENTER_COPY_SCENE
-        return mission_entry(self.mission_id, state, loot_count)
+        if not self.defeat_groups:
+            return mission_entry(self.mission_id, state, loot_count)
+        counts = group_counts if group_counts is not None else (0,) * len(self.defeat_groups)
+        entry = Mission(mission_id=self.mission_id, target_count=len(self.defeat_groups))
+        for group, count in zip(self.defeat_groups, counts, strict=True):
+            target_state = COMPLETED if count == group.count else state
+            entry.targets.add(state=target_state, parameters=[count, 0, 0, 0, 0])
+        for _ in range(3 - len(counts)):
+            entry.targets.add(state=0, parameters=[0] * 5)
+        return entry
 
     @property
     def speech_visit_key(self):
@@ -1331,7 +1351,9 @@ def credit_item_operation(
     return changed
 
 
-def mission_snapshot(database, missions, role_id, *, scene_class=None, extra_entries=(), daily_day=None):
+def mission_snapshot(
+    database, missions, role_id, *, scene_class=None, extra_entries=(), daily_day=None, defeat_counts=None
+):
     """Collect active mission entries and completed flags for the character.
 
     Args:
@@ -1341,6 +1363,7 @@ def mission_snapshot(database, missions, role_id, *, scene_class=None, extra_ent
         scene_class: Current scene for resolving objective locations, when known.
         extra_entries: Active entries persisted outside ordinary mission rows.
         daily_day: World-day key when publishing daily availability in a write transaction.
+        defeat_counts: Optional loader for the saved actor counts of a grouped defeat.
 
     Returns:
         Serialized mission state for entry or synchronization.
@@ -1362,7 +1385,8 @@ def mission_snapshot(database, missions, role_id, *, scene_class=None, extra_ent
             word, bit = divmod(mission_id, 32)
             done_flags[word] |= 1 << bit
         else:
-            active.append(mission.entry(stage, loot_count, scene_class=scene_class))
+            counts = defeat_counts(database, role_id, mission) if mission.defeat_groups and defeat_counts else None
+            active.append(mission.entry(stage, loot_count, scene_class=scene_class, group_counts=counts))
     active.extend(extra_entries)
     return MissionSyncList(missions=active, done_flag=done_flags).SerializeToString()
 
@@ -2676,6 +2700,7 @@ def parse_mission(profile, previous_mission_id):
     ):
         raise ValueError("A mission requires a turn-in NPC")
     loot = None
+    defeat_groups = ()
     area = None
     requires_interaction = False
     copy_scene = None
@@ -2783,6 +2808,19 @@ def parse_mission(profile, previous_mission_id):
         if values.get("personal_targets") and (values["per_defeat"] != 1 or turn_in_on_defeat):
             raise ValueError("An open personal defeat requires one credit per target and ordinary turn-in")
         loot = MissionLoot(**values)
+    elif action.keys() == {"defeat_groups"}:
+        groups = DefeatGroups.model_validate(action).defeat_groups
+        if (
+            repeat_daily
+            or turn_in_on_defeat
+            or npc is None
+            or npc.scene_class != scene_class
+            or turn_in_npc is None
+            or turn_in_npc.scene_class != scene_class
+            or len({group.npc_data_id for group in groups}) != len(groups)
+        ):
+            raise ValueError("A grouped defeat requires distinct targets and ordinary local acceptance and delivery")
+        defeat_groups = tuple(groups)
     elif action.keys() == {"mentor_result"}:
         mentor_result = MentorResult.model_validate(action["mentor_result"])
         if not repeat_daily or prerequisites:
@@ -3539,6 +3577,7 @@ def parse_mission(profile, previous_mission_id):
         silver=silver,
         skill_soul=skill_soul,
         loot=loot,
+        defeat_groups=defeat_groups,
         copy_scene=copy_scene,
         complete_on_accept=complete_on_accept,
         auto_accept_next=auto_accept_next,

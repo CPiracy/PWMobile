@@ -6919,11 +6919,13 @@ class GameHandler(BaseRequestHandler):
             if hp == 0 and npc.server_id not in shared:
                 self.reply(BROADCAST_ATTRIBUTES, command_type(BROADCAST_ATTRIBUTES)(f1=npc.server_id, f6=1))
                 self.reply(DELETE_OBJECT, command_type(DELETE_OBJECT)(f1=npc.server_id))
-        for mission_id, mission_count, stage in progress:
+        for mission_id, mission_count, stage, (target_index, target_completed) in progress:
             if mission_count is not None:
-                self.reply(MISSION_PARAM, mission_parameter(mission_id, mission_count))
+                self.reply(MISSION_PARAM, mission_parameter(mission_id, mission_count, target_index=target_index))
             if stage == COMPLETED:
-                self.publish_completed_mission(mission_id)
+                self.publish_completed_mission(mission_id, target_index=target_index)
+            elif target_completed:
+                self.reply(MISSION_STATE, mission_target_state(mission_id, COMPLETED, target_index=target_index))
 
         if activeness is not None:
             self.reply(ACTIVENESS_UPDATE, activeness)
@@ -11671,7 +11673,7 @@ class GameHandler(BaseRequestHandler):
         if abandoned:
             if quest.move_recipient:
                 self.refresh_recipient(quest)
-            if quest.loot and quest.loot.personal_targets and self.scene.class_id == quest.scene_class:
+            if quest.personal_defeat and self.scene.class_id == quest.scene_class:
                 for actor_id, mission_id in self.server.open_defeat_actors.get(self.scene.class_id, {}).items():
                     if mission_id == quest.mission_id:
                         self.reply(DELETE_OBJECT, command_type(DELETE_OBJECT)(f1=actor_id))
@@ -11691,7 +11693,7 @@ class GameHandler(BaseRequestHandler):
             self.refresh_recipient(quest)
         if (
             quest is not None
-            and (quest.turn_in_on_defeat or (quest.loot and quest.loot.personal_targets))
+            and (quest.turn_in_on_defeat or quest.personal_defeat)
             and self.scene_acknowledged
             and scene.class_id == quest.scene_class
         ):
@@ -11906,6 +11908,7 @@ class GameHandler(BaseRequestHandler):
                     scene_class=self.scene.class_id,
                     extra_entries=extra_entries,
                     daily_day=daily_day,
+                    defeat_counts=self.server.grouped_defeat_counts,
                 )
         self.next_mission_deadline = min((deadline for _, deadline in active), default=None)
         if send_list:
@@ -12748,9 +12751,9 @@ class GameHandler(BaseRequestHandler):
         else:
             diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
 
-    def publish_completed_mission(self, mission_id):
+    def publish_completed_mission(self, mission_id, *, target_index=0):
         record("game_mission_completed", role_id=self.role_id, mission_id=mission_id)
-        self.reply(MISSION_STATE, mission_target_state(mission_id, COMPLETED))
+        self.reply(MISSION_STATE, mission_target_state(mission_id, COMPLETED, target_index=target_index))
         if any(bar.unlock_mission == mission_id for bar in self.server.skill_bars.values()):
             role = self.server.role(self.account.id, self.role_id)
             profile = self.server.skill_bars.get(role["profession"]) if role is not None else None
@@ -16546,6 +16549,7 @@ class GlobalGameServer(ThreadingTCPServer):
         ):
             raise ValueError("A personal copy cannot be accepted by turning in another mission")
         self.open_defeat_actors = {}
+        self.defeat_group_actors = {}
         self.copy_leave_positions = {}
         for profile in profiles:
             if profile.exit_position is not None:
@@ -16992,7 +16996,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 ):
                     raise ValueError("An active portal requires at least one remaining target")
         for quest in self.missions.values():
-            if quest.loot and quest.loot.personal_targets:
+            if quest.personal_defeat:
                 scene = self.scenes[quest.scene_class]
                 targets = {
                     (scene_class, actor_id): target
@@ -17000,18 +17004,25 @@ class GlobalGameServer(ThreadingTCPServer):
                     if target.requires_mission == quest.mission_id
                 }
                 actor_data = {actor.server_id: actor.data_id for actor in scene.npcs}
+                expected = (
+                    {group.npc_data_id: group.count for group in quest.defeat_groups}
+                    if quest.defeat_groups
+                    else {quest.loot.npc_data_id: quest.loot.count}
+                )
                 if (
                     not scene.supports_public_return
-                    or len(targets) != quest.loot.count
+                    or Counter(actor_data.get(actor_id) for _, actor_id in targets) != expected
                     or any(
-                        scene_class != scene.class_id
-                        or actor_data.get(actor_id) != quest.loot.npc_data_id
-                        or target.shared_respawn_ms is not None
-                        or target.experience
-                        for (scene_class, actor_id), target in targets.items()
+                        scene_class != scene.class_id or target.shared_respawn_ms is not None or target.experience
+                        for (scene_class, _), target in targets.items()
                     )
                 ):
                     raise ValueError(f"Mission {quest.mission_id} lacks its exact personal open targets")
+                if quest.defeat_groups:
+                    self.defeat_group_actors[quest.mission_id] = tuple(
+                        tuple(actor_id for _, actor_id in targets if actor_data[actor_id] == group.npc_data_id)
+                        for group in quest.defeat_groups
+                    )
                 self.open_defeat_actors.setdefault(scene.class_id, {}).update(
                     {actor_id: quest.mission_id for _, actor_id in targets}
                 )
@@ -19355,6 +19366,13 @@ class GlobalGameServer(ThreadingTCPServer):
                     health[target] = saved
         return health
 
+    def grouped_defeat_counts(self, database, role_id, quest):
+        """Read each group's saved defeats across public lines for quest log restoration."""
+        health = self.target_health(database, role_id, self.scenes[quest.scene_class])
+        return tuple(
+            sum(health.get(actor) == 0 for actor in group) for group in self.defeat_group_actors[quest.mission_id]
+        )
+
     def combat_target_hp(self, database, role_id, scene, actor, health):
         target = self.combat_targets.get((scene.class_id, actor.server_id))
         if (
@@ -19715,7 +19733,21 @@ class GlobalGameServer(ThreadingTCPServer):
                     defeat_quests = self.missions.values()
                     if activity is not None:
                         activeness = activity.award_defeat(database, role, activity_day, actor.data_id) or activeness
+                if shared_target is None:
+                    health[actor.server_id] = 0
                 owner_quest = self.open_defeat_actors.get(scene.class_id, {}).get(actor.server_id)
+                if groups := self.defeat_group_actors.get(owner_quest):
+                    quest = self.missions[owner_quest]
+                    slot, roster = next(
+                        (index, group) for index, group in enumerate(groups) if actor.server_id in group
+                    )
+                    count = sum(health.get(member) == 0 for member in roster)
+                    total = sum(group.count for group in quest.defeat_groups)
+                    result = mission_store.credit_defeat(database, role_id, quest.mission_id, 1, total)
+                    if result is None:
+                        raise storage_errors.IntegrityError("Could not save an accepted grouped defeat")
+                    progress.append((quest.mission_id, count, result[1], (slot, count == len(roster))))
+                    continue
                 for mission in defeat_quests:
                     if (
                         mission.loot is not None
@@ -19730,7 +19762,7 @@ class GlobalGameServer(ThreadingTCPServer):
                         )
                         and (result := mission.credit_defeat(database, role_id)) is not None
                     ):
-                        progress.append((mission.mission_id, *result))
+                        progress.append((mission.mission_id, *result, (0, False)))
                         if mission.turn_in_on_defeat and result[1] == COMPLETED:
                             reward = self.change_mission(
                                 account_id, role_id, mission, commit=True, from_defeat=True, database=database
@@ -19739,8 +19771,6 @@ class GlobalGameServer(ThreadingTCPServer):
                                 database.rollback()
                                 return None
                             turn_ins.append((mission, reward))
-                if shared_target is None:
-                    health[actor.server_id] = 0
             if defeated:
                 defeated_ids = {actor.server_id for actor in defeated}
                 for actor in scene_npcs:
@@ -19781,7 +19811,7 @@ class GlobalGameServer(ThreadingTCPServer):
                         if not quest.advance(database, role_id, ACCEPTED, COMPLETED):
                             database.rollback()
                             return None
-                        progress.append((quest.mission_id, None, COMPLETED))
+                        progress.append((quest.mission_id, None, COMPLETED, (0, False)))
                         if scene.requires_solo_admission or group_room:
                             continue
                         return_scene = self.scenes[scene.exit_to]
@@ -22742,7 +22772,7 @@ class GlobalGameServer(ThreadingTCPServer):
             role_id: Affected character.
             quest: Newly accepted mission profile.
         """
-        if quest.loot and quest.loot.personal_targets:
+        if quest.personal_defeat:
             targets = self.open_defeat_actors.get(quest.scene_class, {})
             combat_store.reset_personal_targets(
                 database,

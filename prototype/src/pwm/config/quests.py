@@ -269,6 +269,19 @@ class Loot(Model):
     loot: Counter
 
 
+class DefeatGroup(Model):
+    """A personal objective requiring a distinct set of matching actors."""
+
+    npc_data_id: Id
+    count: Id
+
+
+class DefeatGroups(Model):
+    """Ordered groups that must each be defeated before delivery."""
+
+    defeat_groups: list[DefeatGroup] = Field(min_length=2, max_length=3)
+
+
 class CaptureActor(Model):
     """A fixed scene actor identified independently of its appearance."""
 
@@ -659,6 +672,7 @@ class Quest(Model):
         | LifeSkillRankAction
         | MentorResultAction
         | Loot
+        | DefeatGroups
         | Capture
         | Reach
         | Wait

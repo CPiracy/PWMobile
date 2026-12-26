@@ -374,7 +374,8 @@ def add_scene_profiles(profiles, scenes, root, routes):
         profiles["extra_scene"].append(tomlkit.item(profile))
         inline[key] = profiles["extra_scene"][-1]
     for key, additions in routes.items():
-        inline[key]["feitian_routes"] = [*inline[key].get("feitian_routes", []), *additions]
+        if additions:
+            inline[key]["feitian_routes"] = [*inline[key].get("feitian_routes", []), *additions]
 
 
 @cache_catalog_reads()

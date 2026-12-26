@@ -1,0 +1,57 @@
+# Capture an actor by holding position. Each instance counts once per character.
+# A local placement is a server rule. It never imports an unmounted room's height.
+mission_count = 5
+radius = 0.65
+seconds = 2
+
+# The riverbank stays accessible from the workshop. The direct 475 -> 1962
+# report remains available to professions that never take the optional detour.
+[[assignments]]
+id = 402
+after = [475]
+via = [476]
+city = 11
+contact = 2005657
+actors = [{ server_id = 4304021, position = [113.8, 299.14, 43.75] }]
+
+# Follow the witness to the checkpoint. Bind the report and the suspect to
+# the public map's original dictionary slots, including the native height hints.
+[[assignments]]
+id = 2438
+after = [2436]
+via = [2437]
+city = 34
+min_level = 49
+actors = [{ server_id = 4324381 }]
+
+# The earlier witness on map 298 also receives the report. Leave one flock free.
+[[assignments]]
+id = 2484
+after = [2481]
+via = [2482, 2483]
+city = 298
+contact = 2008711
+count = 4
+actors = [
+    { server_id = 4324841, model = 8714, position = [146.75, 303.31, 282.7] },
+    { server_id = 4324842, model = 8715, position = [144.9, 303.31, 286.7] },
+    { server_id = 4324843, model = 8716, position = [143.0, 303.31, 288.5] },
+    { server_id = 4324844, model = 8717, position = [142.0, 303.31, 281.75] },
+    { server_id = 4324845, model = 8718, position = [141.5, 303.31, 285.3] },
+]
+
+# Meet the monk at the end of the chase near the river steps.
+[[assignments]]
+id = 2870
+after = [2869]
+city = 11
+contact = 2005657
+actors = [{ server_id = 4328701, model = 6532, position = [108.75, 299.29, 51.75] }]
+
+# Report to the scholar. Place the unruly flame on the east approach at ground level.
+[[assignments]]
+id = 7699
+after = [7698]
+city = 6
+contact = 2005727
+actors = [{ server_id = 4376991, position = [199.5, 300.01, 257.9] }]

@@ -228,21 +228,21 @@ def test_selected_area_is_pending_until_every_timed_receipt(tmp_path):
             assert request_result(client, MISSION_COMMIT, LEFT, MISSION_COMMIT_RESULT)[2] == 0
 
 
-def test_selected_walk_uses_the_missions_own_goal_and_report_contact(tmp_path):
-    """Keep the original route and check movement before claiming the chosen report.
-
-    Args:
-        tmp_path: Isolated world database directory.
-    """
+@pytest.mark.parametrize("interaction", [False, True])
+def test_selected_walk_uses_the_missions_own_goal_and_report_contact(tmp_path, interaction):
+    """Keep the route and require its movement and optional interaction before settling."""
     quests = profiles()
     contact = quests[0]["npc"]
     goal = (1.75, 2.5, 0.25)
+    action = {"position": list(goal), "radius": 0.2}
+    if interaction:
+        action["requires_interaction"] = True
     quests[2].update(
         choice_alternative=True,
         prerequisite_id=PRIOR,
         npc=contact,
         turn_in_npc=contact,
-        action={"position": list(goal), "radius": 0.2},
+        action=action,
     )
     case = fixture.GlobalGameTest()
     case.database = tmp_path / "walking-choice.sqlite3"
@@ -259,7 +259,13 @@ def test_selected_walk_uses_the_missions_own_goal_and_report_contact(tmp_path):
             assert fields(send(client, MISSION_STATE_REQUEST, CHOICE, 0, missions.COMPLETED), MISSION_COMMIT_RESULT)
             move_client(client, SPAWN)
             assert request_result(client, MISSION_COMMIT, LEFT, MISSION_COMMIT_RESULT)[2] == 0
+            if interaction:
+                send(client, MISSION_STATE_REQUEST, LEFT, 0, missions.COMPLETED)
             move_client(client, goal)
+            if interaction:
+                with web.transaction() as connection:
+                    assert missions.mission_stage(connection, role, LEFT) == missions.ACCEPTED
+                send(client, MISSION_STATE_REQUEST, LEFT, 0, missions.COMPLETED)
             with web.transaction() as connection:
                 assert missions.mission_stage(connection, role, LEFT) == missions.COMPLETED
             move_client(client, RECIPIENT)

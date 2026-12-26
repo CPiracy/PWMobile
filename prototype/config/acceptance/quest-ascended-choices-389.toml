@@ -1,0 +1,11 @@
+[[menus]]
+id = 4507
+after = 4506
+minimum_level = 389
+left = 4508
+right = 4508
+left_deltas = [0, 0, 0, 0, 0, 0]
+right_deltas = [0, 0, 0, 0, 0, 0]
+experience = 0
+silver = 0
+skill_soul = 0

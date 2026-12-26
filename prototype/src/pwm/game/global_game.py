@@ -4016,7 +4016,11 @@ class GameHandler(BaseRequestHandler):
             wall_time = int(time())
             if self.scene_acknowledged:
                 effect_time = self.server.world.clock()
-                if self.mission_trial_due(effect_time) and self.advance_mission_trial(effect_time):
+                if (
+                    self.server.mission_trials
+                    and self.mission_trial_due(effect_time)
+                    and self.advance_mission_trial(effect_time)
+                ):
                     self.reply(HEARTBEAT, UInt64Value(value=wall_time).SerializeToString())
                     return
                 if self.story_timeout_due(effect_time):
@@ -19006,7 +19010,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 if not heartbeat_due and not (
                     handler.mission_timer_due(wall_time)
                     or handler.story_timeout_due(wall_time)
-                    or handler.mission_trial_due(wall_time)
+                    or (self.mission_trials and handler.mission_trial_due(wall_time))
                     or handler.practice_counter_buff_due(wall_time)
                     or handler.practice_result_due(wall_time)
                     or handler.copy_victory_due(wall_time)

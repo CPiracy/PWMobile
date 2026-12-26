@@ -658,6 +658,7 @@ class MissionProfile:
     accept_in_arrival: bool = False
     turn_in_on_public_move: bool = False
     reach_level: int | None = None
+    ready_for_ascension: int | None = None
     reach_cultivation: int | None = None
     cultivation_trial_id: int | None = None
     pay_silver: int | None = None
@@ -984,36 +985,13 @@ class MissionProfile:
 
     @property
     def progression_objective(self):
-        """Return whether the mission requires an earned level or cultivation rank."""
-        return self.reach_level is not None or self.reach_cultivation is not None
+        """Identify reports that need a fresh check of the character's progression.
 
-    def progression_met(self, database, role, cultivation):
-        """Check a progression objective against authoritative saved state.
-
-        Args:
-            database: Transaction containing the character and mission data.
-            role: Stored character snapshot.
-            cultivation: Earned cultivation rank or zero if none was earned.
         Returns:
-            Whether the objective and admission requirements are satisfied.
+            Whether the objective is a level, a cultivation rank or a pending ascension.
         """
         return (
-            (self.reach_level is not None and role["level"] >= self.reach_level)
-            or (self.reach_cultivation is not None and cultivation == self.reach_cultivation)
-        ) and self.prerequisite_met(database, role["id"])
-
-    def complete_progression_objective(self, database, role, cultivation):
-        """Complete an accepted progression objective using stored character state.
-
-        Args:
-            database: Transaction containing the character and mission data.
-            role: Stored character snapshot.
-            cultivation: Earned cultivation rank or zero if none was earned.
-        Returns:
-            Whether the objective newly completed.
-        """
-        return self.progression_met(database, role, cultivation) and self.advance(
-            database, role["id"], ACCEPTED, COMPLETED
+            self.reach_level is not None or self.reach_cultivation is not None or self.ready_for_ascension is not None
         )
 
     def complete_refinement_objective(
@@ -2419,7 +2397,7 @@ def parse_mission(profile, previous_mission_id):
             "personal_level_report",
         }
         if (
-            action.keys() != {"reach_level"}
+            action.keys() not in ({"reach_level"}, {"ready_for_ascension"})
             or npc is not None
             or len(prerequisites) != 1
             or can_abandon
@@ -2450,6 +2428,7 @@ def parse_mission(profile, previous_mission_id):
     pay_silver = None
     item_operation = None
     reach_level = None
+    ready_for_ascension = None
     reach_cultivation = None
     observe_sequence = ()
     cultivation_trial_id = None
@@ -2727,6 +2706,10 @@ def parse_mission(profile, previous_mission_id):
         reach_level = action["reach_level"]
         if not positive_item_integer(reach_level):
             raise ValueError("A mission level objective requires a positive level")
+    elif action.keys() == {"ready_for_ascension"}:
+        ready_for_ascension = action["ready_for_ascension"]
+        if not personal_level_report or not positive_item_integer(ready_for_ascension):
+            raise ValueError("A personal ascension report requires a positive boundary")
     elif action.keys() - {"cultivation_trial_id"} == {"reach_cultivation"}:
         reach_cultivation = action["reach_cultivation"]
         cultivation_trial_id = action.get("cultivation_trial_id")
@@ -3227,6 +3210,7 @@ def parse_mission(profile, previous_mission_id):
         countdown_seconds=countdown_seconds,
         wait_for_world_reset=wait_for_world_reset,
         reach_level=reach_level,
+        ready_for_ascension=ready_for_ascension,
         reach_cultivation=reach_cultivation,
         cultivation_trial_id=cultivation_trial_id,
         pay_silver=pay_silver,

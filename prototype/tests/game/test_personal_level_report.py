@@ -94,6 +94,140 @@ def select_level_two(case, client, role, city):
     case.read_scene(client, role, class_id=city, level=2)
 
 
+def ascension_profiles(boundary):
+    """Build two manual crossings and a personal report at the selected one.
+
+    Args:
+        boundary: Level at which the character must hold the full price.
+
+    Returns:
+        Mission and progression profiles for two separate ascensions.
+    """
+    quests = profiles()
+    quests[1]["action"] = {"ready_for_ascension": boundary}
+    for key in (7901, 7902):
+        quests.append(dict(quests[0], mission_id=key, prerequisite_id=None))
+        del quests[-1]["auto_accept_next"]
+    rules = {
+        "automatic": {
+            "max_auto_level": 5,
+            "server_level": 5,
+            "ascension_gates": {"2": 7901, "4": 7902},
+            "levels": {
+                str(level): {"exp_required": 10, "stat_increases_by_profession": {"1": {}}} for level in range(1, 5)
+            },
+        }
+    }
+    return quests, rules
+
+
+@pytest.mark.parametrize("boundary", [2, 4])
+def test_ascension_readiness_does_not_spend_xp(tmp_path, boundary):
+    """Require the current unpaid gate and the exact price from this profession.
+
+    Args:
+        tmp_path: Isolated directory for the character's database.
+        boundary: Configured ascension being tested.
+    """
+    source, _ = scenes()
+    case = fixture.GlobalGameTest()
+    case.database = tmp_path / "ascension.db"
+    quests, rules = ascension_profiles(boundary)
+    with case.serve(source, quest=quests, progression=rules, starting_stats=fixture.LAB_STARTING_STATS) as (web, game):
+        role = game.create_role("local", "Pathfinder", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+        if boundary == 4:
+            assert game.grant_experience("local", role, 20)
+            assert game.change_mission("local", role, game.missions[7901], commit=False)
+            assert game.change_mission("local", role, game.missions[7901], commit=True)
+            assert game.advance_level("local", role)["level"] == 3
+        assert game.grant_experience("local", role, 19)
+        current = game.role("local", role)
+        assert (current["level"], current["experience"]) == (boundary, 9)
+        with web.transaction() as database:
+            assert not game.ascension_ready(database, current, boundary)
+        assert game.grant_experience("local", role, 1)
+        current = game.role("local", role)
+        with web.transaction() as database:
+            assert game.ascension_ready(database, current, boundary)
+            assert not game.ascension_ready(database, current, boundary + 1)
+            assert not game.ascension_ready(database, dict(current, profession=99), boundary)
+            assert not game.ascension_ready(database, dict(current, experience=None), boundary)
+        assert game.role("local", role)["experience"] == 10
+        gate = game.missions[game.ascension_gates[boundary]]
+        assert game.change_mission("local", role, gate, commit=False)
+        assert game.change_mission("local", role, gate, commit=True)
+        current = game.role("local", role)
+        with web.transaction() as database:
+            assert not game.ascension_ready(database, current, boundary)
+        assert game.advance_level("local", role)["level"] == boundary + 1
+        assert game.role("local", role)["experience"] == 0
+
+
+@pytest.mark.parametrize("boundary", [True, 0, 3])
+def test_personal_ascension_report_requires_an_installed_gate(tmp_path, boundary):
+    """Reject malformed or absent crossings when loading the world.
+
+    Args:
+        tmp_path: Isolated test directory.
+        boundary: Invalid target level or a level without a manual crossing.
+    """
+    source, _ = scenes()
+    case = fixture.GlobalGameTest()
+    case.database = tmp_path / "missing-gate.db"
+    quests, rules = ascension_profiles(boundary)
+    with (
+        pytest.raises(ValueError, match="ascension"),
+        case.serve(source, quest=quests, progression=rules, starting_stats=fixture.LAB_STARTING_STATS),
+    ):
+        pytest.fail("The server accepted a report without a usable ascension gate")
+
+
+def test_ascension_report_waits_for_the_owners_experience_across_restarts(tmp_path):
+    """Keep the wait personal and require a native claim before advancing.
+
+    Args:
+        tmp_path: Isolated directory shared by both server instances.
+    """
+    source, _ = scenes()
+    case = fixture.GlobalGameTest()
+    case.database = tmp_path / "report.db"
+    quests, progression = ascension_profiles(2)
+    options = dict(quest=quests, progression=progression, starting_stats=fixture.LAB_STARTING_STATS)
+    with case.serve(source, **options) as (web, game):
+        other = game.create_role("second", "Another", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+        assert game.grant_experience("second", other, 30)
+        with case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
+            case.take(client, 10003)
+            role = case.create(client, "Seeker")
+            case.read_scene(client, role, class_id=source.class_id)
+            acknowledge(client)
+            assert request_result(client, MISSION_ACCEPT, LEVEL, MISSION_ACCEPT_RESULT)[2] == 0
+            assert request_result(client, MISSION_ACCEPT, PARENT, MISSION_ACCEPT_RESULT)[2] == 1
+            assert request_result(client, MISSION_COMMIT, PARENT, MISSION_COMMIT_RESULT)[2] == 1
+            assert game.grant_experience("local", role, 19)
+            packets_through_heartbeat(client)
+            assert saved_stage(web, role) == mission_store.ACCEPTED
+            assert request_result(client, MISSION_COMMIT, LEVEL, MISSION_COMMIT_RESULT)[2] == 0
+            assert silver(web, role) == 0
+    with case.serve(source, **options) as (web, game):
+        tomorrow = web.clock() + 86400
+        web.clock = lambda: tomorrow
+        with case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
+            select_level_two(case, client, role, source.class_id)
+            acknowledge(client)
+            assert saved_stage(web, role) == mission_store.ACCEPTED
+            assert request_result(client, MISSION_COMMIT, LEVEL, MISSION_COMMIT_RESULT)[2] == 0
+            assert game.grant_experience("local", role, 1)
+            packets_through_heartbeat(client)
+            assert saved_stage(web, role) == mission_store.COMPLETED
+            assert game.advance_level("local", role) is None
+            assert request_result(client, MISSION_COMMIT, LEVEL, MISSION_COMMIT_RESULT)[2] == 1
+            assert request_result(client, MISSION_COMMIT, LEVEL, MISSION_COMMIT_RESULT)[2] == 0
+            assert saved_stage(web, role) == mission_store.TURNED_IN
+            assert silver(web, role) == 11 and silver(web, other) == 0
+            assert game.role("local", role)["experience"] == 10
+
+
 def test_personal_level_requires_saved_level_and_explicit_owned_commit(tmp_path):
     """Refuse early or foreign rewards and grant once after actual progression and reconnection."""
     source, other = scenes()

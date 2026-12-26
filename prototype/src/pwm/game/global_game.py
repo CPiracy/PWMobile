@@ -11437,7 +11437,7 @@ class GameHandler(BaseRequestHandler):
                 self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id} | attributes))
         else:
             if experience_only:
-                self.reply(GET_EXPERIENCE, command_type(GET_EXPERIENCE)(f1=quest.experience))
+                self.notify_experience(role, quest.experience)
             self.publish_bag_slots(slots)
             if follow_up is not None:
                 record(
@@ -11720,9 +11720,8 @@ class GameHandler(BaseRequestHandler):
                 levels = tuple(
                     mission.mission_id
                     for mission in self.server.progression_missions
-                    if mission.complete_progression_objective(
-                        database, role, self.server.cultivation_report_level(database, self.role_id, mission)
-                    )
+                    if self.server.progression_met(database, role, mission)
+                    and mission.advance(database, self.role_id, ACCEPTED, COMPLETED)
                 )
                 for mission in recoverable:
                     if (
@@ -12688,9 +12687,26 @@ class GameHandler(BaseRequestHandler):
         if advanced:
             self.publish_level(role)
             self.sync_fate_level(role, refresh_items=not quest_turn_in)
-        self.reply(GET_EXPERIENCE, command_type(GET_EXPERIENCE)(f1=amount))
+        self.notify_experience(role, amount, advanced=advanced)
         if advanced and not quest_turn_in:
             self.sync_mission_function_unlocks(role)
+
+    def notify_experience(self, role, amount, *, advanced=False):
+        """Publish the award and notice a newly funded, still locked crossing.
+
+        A level change already refreshes progression. At a manual boundary the
+        price can be reached without a level change or a new scene acknowledgement.
+
+        Args:
+            role: Stored character after the award.
+            amount: Experience credited by the operation.
+            advanced: Whether a level change already refreshed objectives.
+        """
+        self.reply(GET_EXPERIENCE, command_type(GET_EXPERIENCE)(f1=amount))
+        if not advanced and self.scene_acknowledged and role["level"] in self.server.ascension_gates:
+            rule = self.server.automatic_progression.rules.get(role["profession"], {}).get(role["level"])
+            if rule is not None and role["experience"] - amount < rule[0] <= role["experience"]:
+                self.sync_missions()
 
     def accept_chat_charge(self, role, channel, sequence):
         """Debit an accepted request before any local or remote fanout.
@@ -15606,6 +15622,11 @@ class GlobalGameServer(ThreadingTCPServer):
             or set(self.ascension_gates.values()) - self.missions.keys()
         ):
             raise ValueError("Ascension gates require installed quests and cannot overlap a manual level gate")
+        for mission in self.progression_missions:
+            if (boundary := mission.ready_for_ascension) is not None and (
+                boundary not in self.ascension_gates or self.ascension_gates[boundary] == mission.mission_id
+            ):
+                raise ValueError("A readiness report requires a separate ascension gate at its level")
         self.level_limits = self.level_gate or self.automatic_progression
         self.bigworld_chat = global_bigworld_chat.BigWorldChat.parse(bigworld_chat, world_id=world_id)
         if self.bigworld_chat and self.bigworld_chat.relay_directory and not scene_players:
@@ -20336,6 +20357,25 @@ class GlobalGameServer(ThreadingTCPServer):
                     return self.cultivation_target
         return 0
 
+    def progression_met(self, database, role, mission):
+        """Check a report at synchronization and again before paying it.
+
+        Args:
+            database: Transaction containing the role and its mission stages.
+            role: Stored character from this transaction.
+            mission: Progression objective being evaluated.
+
+        Returns:
+            Whether the objective and its current prerequisites hold.
+        """
+        if mission.ready_for_ascension is not None:
+            ready = self.ascension_ready(database, role, mission.ready_for_ascension)
+        elif mission.reach_cultivation is not None:
+            ready = self.cultivation_report_level(database, role["id"], mission) == mission.reach_cultivation
+        else:
+            ready = mission.reach_level is not None and role["level"] >= mission.reach_level
+        return ready and mission.prerequisite_met(database, role["id"])
+
     def cultivation_report_level(self, database, role_id, mission):
         """Return the threshold earned for a cultivation report.
 
@@ -20481,6 +20521,28 @@ class GlobalGameServer(ThreadingTCPServer):
             if role["level"] <= boundary:
                 return ManualLevelGate(boundary, self.level_limits.server_level, boundary + 1, 0, mission)
         return None
+
+    def ascension_ready(self, database, role, boundary):
+        """Check saved experience while the current ascension is still locked.
+
+        Only a manual advance after the gate mission may spend the experience.
+
+        Args:
+            database: Transaction holding the progression and mission records.
+            role: Character snapshot read in this transaction.
+            boundary: Required raw level before crossing.
+
+        Returns:
+            Whether this profession has earned the full price at the pending gate.
+        """
+        if role["level"] != boundary or boundary not in self.ascension_gates or role["experience"] is None:
+            return False
+        rule = self.automatic_progression.rules.get(role["profession"], {}).get(boundary)
+        return (
+            rule is not None
+            and role["experience"] >= rule[0]
+            and not self.role_level_gate(role).is_mission_complete(database, role["id"])
+        )
 
     def starplate_element_attack(self, role):
         """Project the owned Constellation's Earth or Metal ATK and its exact conversion at level 20."""
@@ -22008,10 +22070,9 @@ class GlobalGameServer(ThreadingTCPServer):
             ):
                 return None
             if quest.progression_objective:
-                cultivation = self.cultivation_report_level(database, role_id, quest)
-                if not quest.progression_met(database, role, cultivation):
+                if not self.progression_met(database, role, quest):
                     return None
-                quest.complete_progression_objective(database, role, cultivation)
+                quest.advance(database, role_id, ACCEPTED, COMPLETED)
             if quest.experience and (
                 role["experience"] is None or role["experience"] > MAX_EXPERIENCE - quest.experience
             ):

@@ -1,0 +1,82 @@
+maximum_level = 120
+respawn_ms = 8000
+
+[[camps]]
+scene_class = 38
+levels = [80, 84]
+health = 400
+experience = 6650000
+targets = [
+    { server_id = 55310029, data_id = 6354, position = [295.75, 299.55, 107.25] },
+    { server_id = 55310030, data_id = 17105, position = [298.25, 299.77, 109.75] },
+]
+
+[[camps]]
+scene_class = 38
+levels = [85, 89]
+health = 425
+experience = 12400000
+targets = [
+    { server_id = 55310031, data_id = 3241, position = [299.75, 299.87, 116.25] },
+    { server_id = 55310032, data_id = 5031, position = [299.75, 299.70, 119.75] },
+]
+
+[[camps]]
+scene_class = 38
+levels = [90, 94]
+health = 450
+experience = 21500000
+targets = [
+    { server_id = 55310033, data_id = 3243, position = [299.75, 299.67, 123.25] },
+    { server_id = 55310034, data_id = 17106, position = [299.75, 300.36, 126.75] },
+]
+
+[[camps]]
+scene_class = 38
+levels = [95, 99]
+health = 475
+experience = 35500000
+targets = [
+    { server_id = 55310035, data_id = 3245, position = [303.75, 299.58, 135.75] },
+    { server_id = 55310036, data_id = 8825, position = [307.25, 299.58, 136.25] },
+]
+
+[[camps]]
+scene_class = 91
+levels = [100, 104]
+health = 500
+experience = 54700000
+targets = [
+    { server_id = 55310037, data_id = 3246, position = [95.25, 306.48, 350.75] },
+    { server_id = 55310038, data_id = 17108, position = [96.25, 307.55, 349.25] },
+]
+
+[[camps]]
+scene_class = 91
+levels = [105, 109]
+health = 525
+experience = 79200000
+targets = [
+    { server_id = 55310039, data_id = 6403, position = [98.75, 307.88, 346.75] },
+    { server_id = 55310040, data_id = 3248, position = [100.25, 307.07, 345.25] },
+]
+
+[[camps]]
+scene_class = 91
+levels = [110, 114]
+health = 550
+experience = 114300000
+targets = [
+    { server_id = 55310041, data_id = 2752, position = [100.75, 307.62, 343.25] },
+    { server_id = 55310042, data_id = 2785, position = [103.75, 308.40, 342.75] },
+]
+
+[[camps]]
+scene_class = 91
+levels = [115, 119]
+health = 575
+experience = 164400000
+targets = [
+    { server_id = 55310043, data_id = 3339, position = [105.75, 311.33, 337.25] },
+    { server_id = 55310044, data_id = 6641, position = [107.75, 312.29, 334.75] },
+]

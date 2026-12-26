@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 
+import pytest
 import test_global_game as fixture
 from acceptance_late_progression import fields
 from loopback_client import integer, position
@@ -129,3 +130,99 @@ def test_open_defeat_departs_only_with_its_actual_paid_victory(tmp_path):
             assert fields(packets, MISSION_COMMIT_RESULT) == [{1: DEFEAT, 2: 1}]
             assert fields(packets, 10954)[0][1] == DESTINATION
             assert rewards(web, game, role) == (before[0], before[1] + 11)
+
+
+@pytest.mark.parametrize("auto_report", [True, False])
+def test_private_capture_requires_admission_then_the_exact_actor(tmp_path, auto_report):
+    """Keep the preliminary pickup and the real quarry distinct across two scenes."""
+    case = fixture.GlobalGameTest()
+    case.database = tmp_path / "private-capture.sqlite3"
+    source = flat_scene()
+    private = replace(
+        source,
+        class_id=DESTINATION,
+        arrival_only=True,
+        exit_to=CITY,
+        npcs=(
+            SceneNpc(ENEMY, ENEMY, POINTS[0], 1, 1),
+            SceneNpc(ENEMY + 1, ENEMY + 1, POINTS[1], 1, 1),
+            SceneNpc(ENEMY + 2, ENEMY + 2, POINTS[2], 1, 1),
+        ),
+    )
+    plan = profiles(False)
+    lead, capture = plan
+    capture["action"] = {
+        "arrival_scene": DESTINATION,
+        "capture": {
+            "count": 1,
+            "seconds": 2,
+            "radius": 0.2,
+            "auto_report": auto_report,
+            "actors": [{"server_id": ENEMY, "data_id": ENEMY, "position": list(POINTS[0])}],
+        },
+    }
+    if auto_report:
+        del capture["turn_in_npc"]
+    else:
+        capture["turn_in_npc"] = {
+            "scene_class": DESTINATION,
+            "data_id": ENEMY + 2,
+            "position": list(POINTS[2]),
+            "radius": 0.2,
+        }
+    step = capture["pickup_prerequisite"]
+    step["targets"] = step["targets"][:1]
+    now = [1000.0]
+    with case.serve(source, extra_scenes=(private,), quest=plan, starting_stats=fixture.LAB_STARTING_STATS) as (
+        web,
+        game,
+    ):
+        web.clock = lambda: now[0]
+        with case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
+            case.take(client, 10003)
+            role = case.create(client, "PrivateQuarry")
+            case.read_scene(client, role, class_id=CITY)
+            acknowledge(client)
+
+            def pickup(key, point):
+                """Move to a specimen or collection point, then perform its timed native action."""
+                now[0] += 1
+                client.send(MOVE, position(point))
+                packets_through_heartbeat(client)
+                payload = integer(1, key) + integer(2, 0)
+                client.send(MISSION_STATE_REQUEST, payload + integer(3, missions.ACCEPTED))
+                packets_through_heartbeat(client)
+                now[0] += 2
+                client.send(MISSION_STATE_REQUEST, payload + integer(3, missions.COMPLETED))
+                return packets_through_heartbeat(client)
+
+            assert request_result(client, MISSION_ACCEPT, PRIOR, MISSION_ACCEPT_RESULT)[2] == 1
+            assert request_result(client, MISSION_COMMIT, PRIOR, MISSION_COMMIT_RESULT)[2] == 1
+            initial = rewards(web, game, role)
+            key = capture["mission_id"]
+            client.send(MOVE, position(tuple(capture["npc"]["position"])))
+            packets_through_heartbeat(client)
+            assert request_result(client, MISSION_ACCEPT, key, MISSION_ACCEPT_RESULT)[2] == 0
+            pickup(step["pickup_mission_id"], POINTS[0])
+            client.send(MOVE, position(tuple(capture["npc"]["position"])))
+            packets_through_heartbeat(client)
+            assert request_result(client, MISSION_ACCEPT, key, MISSION_ACCEPT_RESULT)[2] == 1
+            assert not fields(pickup(key, POINTS[0]), MISSION_COMMIT_RESULT)
+            client.send(MOVE, position(tuple(capture["npc"]["position"])))
+            packets_through_heartbeat(client)
+            client.send(11385, integer(1, key))
+            assert fields(packets_through_heartbeat(client), 10954)[0][1] == DESTINATION
+            acknowledge(client)
+            assert not fields(pickup(key, POINTS[1]), MISSION_COMMIT_RESULT)
+            assert rewards(web, game, role) == initial
+            paid = fields(pickup(key, POINTS[0]), MISSION_COMMIT_RESULT)
+            if auto_report:
+                assert paid == [{1: key, 2: 1}]
+            else:
+                assert not paid
+                assert request_result(client, MISSION_COMMIT, key, MISSION_COMMIT_RESULT)[2] == 0
+                client.send(MOVE, position(POINTS[2]))
+                packets_through_heartbeat(client)
+                assert request_result(client, MISSION_COMMIT, key, MISSION_COMMIT_RESULT)[2] == 1
+            assert request_result(client, MISSION_COMMIT, key, MISSION_COMMIT_RESULT)[2] == 0
+            assert rewards(web, game, role) == (initial[0], initial[1] + 11)

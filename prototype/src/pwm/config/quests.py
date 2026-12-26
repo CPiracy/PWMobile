@@ -372,6 +372,7 @@ class Arrival(Model):
     entry_area: Area | None = None
     return_area: Area | None = None
     walk_area: Area | None = None
+    capture: CaptureGroup | None = None
     movement_checkpoint: MovementCheckpoint | None = None
 
 

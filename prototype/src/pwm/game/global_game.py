@@ -11666,6 +11666,8 @@ class GameHandler(BaseRequestHandler):
                         quest.turn_in_on_public_move
                         or arrival_accept
                         or quest.remote_arrival_report
+                        or quest.captures_actors
+                        and quest.arrival_scene is not None
                         or quest.transfers_on_accept
                         or item_hand_in
                         or item_entry
@@ -12335,6 +12337,7 @@ class GameHandler(BaseRequestHandler):
                 or quest.trail is not None
                 or quest.turn_in_on_move
                 or quest.arrival_station_activity
+                or quest.captures_actors
             ):
                 continue
             try:
@@ -12686,6 +12689,7 @@ class GameHandler(BaseRequestHandler):
             diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
             return
         scene = self.scene
+        owns_step = quest.owns_pickup_step and pickup.pickup_mission_id == quest.mission_id
         now = self.server.world.clock()
         recorded = False
         completed = False
@@ -12728,7 +12732,7 @@ class GameHandler(BaseRequestHandler):
                     slots = add_items(database, self.role_id, self.server.bag, item.item_id, item.quantity)
                 elif (item := pickup.consume_item) is not None:
                     slots = spend_material(database, self.role_id, item.item_id, item.quantity)
-                completed = quest.owns_pickup_step and quest.advance(database, self.role_id, ACCEPTED, COMPLETED)
+                completed = owns_step and quest.advance(database, self.role_id, ACCEPTED, COMPLETED)
                 if completed and quest.auto_report_capture:
                     capture_reward = self.server.change_mission(
                         self.account.id, self.role_id, quest, commit=True, database=database
@@ -12736,13 +12740,7 @@ class GameHandler(BaseRequestHandler):
                     completed = capture_reward is not None
                 if slots is not None and pickup.accept_on_completion:
                     accepted = quest.accept(database, self.role_id, now=now, require_record=True)
-                if (
-                    slots is None
-                    or quest.owns_pickup_step
-                    and not completed
-                    or pickup.accept_on_completion
-                    and not accepted
-                ):
+                if slots is None or owns_step and not completed or pickup.accept_on_completion and not accepted:
                     database.rollback()
                     recorded = False
         self.pickup_attempt = (
@@ -12752,7 +12750,7 @@ class GameHandler(BaseRequestHandler):
             if slots:
                 self.publish_bag_slots(slots)
             record(
-                "game_mission_capture" if quest.captures_actors else "game_mission_pickup_completed",
+                "game_mission_capture" if owns_step and quest.captures_actors else "game_mission_pickup_completed",
                 role_id=self.role_id,
                 mission_id=pickup.pickup_mission_id,
                 target_index=target_index,
@@ -12769,7 +12767,7 @@ class GameHandler(BaseRequestHandler):
             diagnose_request(
                 self.server,
                 MISSION_STATE_REQUEST,
-                accepted_transition="capture_recorded" if quest.captures_actors else "pickup_completed",
+                accepted_transition="capture_recorded" if owns_step and quest.captures_actors else "pickup_completed",
             )
         else:
             diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
@@ -20872,7 +20870,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 mission_stage(database, role["id"], quest.mission_id)
                 in (
                     (ACCEPTED, COMPLETED, TURNED_IN)
-                    if quest.arrival_report or quest.manual_arrival_report
+                    if quest.arrival_report or quest.manual_arrival_report or quest.captures_actors
                     else (ACCEPTED, TURNED_IN)
                 )
                 and mission_store.mission_arrival(database, role["id"], quest.mission_id) == scene.class_id
@@ -22516,13 +22514,13 @@ class GlobalGameServer(ThreadingTCPServer):
         ):
             return None, "mission_not_available"
         stage = mission_stage(database, role["id"], quest.mission_id)
-        if quest.owns_pickup_step and stage != ACCEPTED:
+        if pickup.pickup_mission_id == quest.mission_id and stage != ACCEPTED:
             return None, "mission_not_available"
         if stage == TURNED_IN or (stage is None and quest.npc is None):
             return None, "mission_not_available"
         if quest.pickup_chain and any(
             not previous.met(database, role["id"])
-            for previous in quest.pickup_chain[: quest.pickup_chain.index(pickup)]
+            for previous in quest.pickup_steps[: quest.pickup_steps.index(pickup)]
         ):
             return None, "mission_not_available"
         collected = pickup.collected(database, role["id"])
@@ -23014,7 +23012,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 or not self.personal_report_context_valid(database, role, quest, reading_handler)
             ):
                 return None
-            if (commit or not quest.owns_pickup_step) and not quest.pickup_met(database, role_id):
+            if not quest.pickup_met(database, role_id, include_objective=commit):
                 return None
             if (commit or not quest.area_after_entry) and not quest.area_met(database, role_id):
                 return None
@@ -23170,7 +23168,13 @@ class GlobalGameServer(ThreadingTCPServer):
             elif commit and not from_move and (quest.turn_in_on_move or quest.turn_in_on_public_move):
                 return None
             if from_arrival:
-                if not commit or quest.arrival_scene is None or from_interaction or quest.turn_in_on_move:
+                if (
+                    not commit
+                    or quest.arrival_scene is None
+                    or from_interaction
+                    or quest.turn_in_on_move
+                    or quest.captures_actors
+                ):
                     return None
                 if (
                     role["scene_class"] != quest.arrival_scene
@@ -23194,6 +23198,17 @@ class GlobalGameServer(ThreadingTCPServer):
                 and quest.trail is None
                 and not (quest.turn_in_on_move and from_move)
                 and not quest.arrival_station_activity
+                and not (
+                    quest.captures_actors
+                    and role["hp"] != 0
+                    and role["scene_class"] == quest.arrival_scene
+                    and role["scene_instance"] == role_id
+                    and mission_store.mission_arrival(database, role_id, quest.mission_id) == quest.arrival_scene
+                    and (
+                        quest.auto_report_capture
+                        or self.saved_mission_contact_reached(database, role, contact_scene, quest.turn_in_npc)
+                    )
+                )
                 and return_handler is None
             ):
                 return None

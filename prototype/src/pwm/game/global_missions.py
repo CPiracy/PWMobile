@@ -433,6 +433,21 @@ def parse_pickup_prerequisite(config):
     )
 
 
+def actor_capture_step(config, mission_id, scene_class):
+    """Build the timed pickup receipts for each exact configured actor."""
+    capture = CaptureGroup.model_validate(config)
+    objects = tuple(
+        PickupObject(
+            actor.server_id,
+            parse_area(list(actor.position), capture.radius),
+            capture.seconds,
+            actor_data_id=actor.data_id,
+        )
+        for actor in capture.actors
+    )
+    return PickupPrerequisite(mission_id, scene_class, (PickupTarget(capture.count, objects),))
+
+
 @dataclass(frozen=True)
 class AreaTarget(MissionArea):
     """One client area and its required stationary interaction time."""
@@ -1100,21 +1115,21 @@ class MissionProfile:
     @property
     def pickup_steps(self):
         """Return the single local step or an ordered chain of client actions."""
-        return (self.pickup_prerequisite,) if self.pickup_prerequisite is not None else self.pickup_chain
+        return self.pickup_chain + ((self.pickup_prerequisite,) if self.pickup_prerequisite is not None else ())
 
-    def pickup_met(self, database, role_id):
+    def pickup_met(self, database, role_id, *, include_objective=True):
         """Check the optional collection step before accepting or completing this mission.
 
         Args:
             database: Transaction containing completed pickup receipts.
             role_id: Character whose collection evidence is checked.
+            include_objective: Include an owned action that can only happen after acceptance.
 
         Returns:
             Whether every configured pickup target is satisfied or none is required.
         """
-        return all(step.met(database, role_id) for step in self.pickup_steps) or self.uses_legacy_admission(
-            database, role_id
-        )
+        steps = (step for step in self.pickup_steps if include_objective or step.pickup_mission_id != self.mission_id)
+        return all(step.met(database, role_id) for step in steps) or self.uses_legacy_admission(database, role_id)
 
     def area_definition(self):
         """Return the complete current identity of this mission's area prerequisite."""
@@ -2305,9 +2320,21 @@ def validate_pickup_scene(quest, scenes):
     if quest.captures_actors:
         pickup = quest.pickup_prerequisite
         scene = scenes[pickup.scene_class]
+        report = quest.turn_in_npc if scene.arrival_only else None
+        if report is not None and (
+            report.scene_class != scene.class_id
+            or sum(
+                npc.data_id == report.data_id
+                and npc.force in (0, 1)
+                and scene.reaches_objective(npc.position, report.area)
+                for npc in scene.npcs
+            )
+            != 1
+        ):
+            raise ValueError("A private capture report requires one grounded recipient in its own room")
         actors = {npc.server_id: npc for npc in scene.npcs}
         if (
-            not scene.supports_public_return
+            not (scene.arrival_only if quest.arrival_scene == scene.class_id else scene.supports_public_return)
             or not scene.require_ground_contact
             or any(
                 (npc := actors.get(obj.object_id)) is None
@@ -2317,7 +2344,7 @@ def validate_pickup_scene(quest, scenes):
                 for obj in pickup.targets[0].objects
             )
         ):
-            raise ValueError("Capture targets require matching grounded public NPCs")
+            raise ValueError("Capture targets require matching grounded NPCs in their authorized scene")
 
 
 def validate_area_scene(quest, scenes):
@@ -2820,9 +2847,12 @@ def parse_mission(profile, previous_mission_id):
         if isinstance(action, dict) and action.keys() == {"home_objective"}
         else None
     )
-    arrival_objective = isinstance(action, dict) and action.keys() - {"entry_area", "return_area", "walk_area"} == {
-        "arrival_scene"
-    }
+    arrival_objective = isinstance(action, dict) and action.keys() - {
+        "entry_area",
+        "return_area",
+        "walk_area",
+        "capture",
+    } == {"arrival_scene"}
     read_message = (
         isinstance(action, dict)
         and action.keys() - {"recover_reading_after_turn_in", "deliver_on_arrival"} == {"read_message"}
@@ -2882,9 +2912,16 @@ def parse_mission(profile, previous_mission_id):
         and raw_area.get("area_mission_id") == mission_id
     )
     manual_arrival_report = manual_trail_report or arrival_station_activity
+    capture_report = arrival_objective and "capture" in action and "turn_in_npc" in profile
     turn_in_npc = (
         None
-        if (arrival_objective and not turn_in_on_return and not choice_trail_arrival and not manual_arrival_report)
+        if (
+            arrival_objective
+            and not turn_in_on_return
+            and not choice_trail_arrival
+            and not manual_arrival_report
+            and not capture_report
+        )
         or (read_message and not deliver_on_arrival)
         or personal_level_report
         or (public_move and "turn_in_npc" not in profile)
@@ -3010,6 +3047,20 @@ def parse_mission(profile, previous_mission_id):
     choice_notices = (0, 0)
     if arrival_objective:
         destination_on_arrival = action["arrival_scene"]
+        if "capture" in action:
+            if (
+                auto_report_capture == capture_report
+                or capture_report
+                and turn_in_npc.scene_class != destination_on_arrival
+                or npc is None
+                or can_abandon
+                or turn_in_on_return
+                or checkpoint is not None
+                or action.keys() != {"arrival_scene", "capture"}
+                or profile.keys() & {"area_prerequisite", "pickup_chain", "trail"}
+            ):
+                raise ValueError("A private capture requires an independent arrival and a consistent report")
+            pickup = actor_capture_step(action["capture"], mission_id, destination_on_arrival)
         if "walk_area" in action:
             stop = action["walk_area"]
             if (
@@ -3043,7 +3094,13 @@ def parse_mission(profile, previous_mission_id):
             and not manual_trail_report
             or (
                 "turn_in_npc" in profile
-                and not (turn_in_on_return or manual_arrival_report or choice_trail_arrival and npc == turn_in_npc)
+                and not (
+                    turn_in_on_return
+                    or manual_arrival_report
+                    or capture_report
+                    or choice_trail_arrival
+                    and npc == turn_in_npc
+                )
             )
             or turn_in_on_interaction
             or "client_accept" in profile
@@ -3357,17 +3414,7 @@ def parse_mission(profile, previous_mission_id):
             or profile.keys() & {"client_accept", "pickup_prerequisite", "area_prerequisite"}
         ):
             raise ValueError("A capture requires a prior report and a consistent delivery mode")
-        capture = CaptureGroup.model_validate(action["capture"])
-        objects = tuple(
-            PickupObject(
-                actor.server_id,
-                parse_area(list(actor.position), capture.radius),
-                capture.seconds,
-                actor_data_id=actor.data_id,
-            )
-            for actor in capture.actors
-        )
-        pickup = PickupPrerequisite(mission_id, scene_class, (PickupTarget(capture.count, objects),))
+        pickup = actor_capture_step(action["capture"], mission_id, scene_class)
     elif action.keys() == {"refine_gear"}:
         values = action["refine_gear"]
         if (
@@ -3758,19 +3805,26 @@ def parse_mission(profile, previous_mission_id):
         or client_accept is not None
     ):
         raise ValueError("A profession transfer requires manual acceptance and a remote speech objective")
+    arrival_pickup = ()
     if "pickup_prerequisite" in profile:
         if not prerequisites or start_professions or client_accept is not None or (npc is None and not speak):
             raise ValueError("A pickup prerequisite requires a prior mission and a manual or speaking objective")
-        pickup = parse_pickup_prerequisite(profile["pickup_prerequisite"])
-        if pickup_departure and pickup.scene_class != scene_class:
+        gate = parse_pickup_prerequisite(profile["pickup_prerequisite"])
+        if pickup_departure and gate.scene_class != scene_class:
             raise ValueError("A departure requires pickup in its source scene")
+        if pickup is None:
+            pickup = gate
+        else:
+            if gate.accept_on_completion or gate.pickup_mission_id == mission_id:
+                raise ValueError("An arrival capture requires a distinct public pickup prerequisite")
+            arrival_pickup = (gate,)
     if (
         pickup is not None
         and pickup.accept_on_completion
         and (not speak or pickup.scene_class != scene_class or repeat_daily or access is not None)
     ):
         raise ValueError("Automatic pickup follow-up requires an ordinary speaking objective in its scene")
-    pickup_chain = ()
+    pickup_chain = arrival_pickup
     if "pickup_chain" in profile:
         entries = profile["pickup_chain"]
         if (

@@ -168,7 +168,7 @@ def apply(database, game, policy, account_id, role_id, body=None):
 
 
 def validate(policy, missions, scenes):
-    """Validate one-time mentor battles and production offers at their public contact.
+    """Validate mentor battles and skill assignments at their public contact.
 
     Args:
         policy: Opt-in authored mentor board.
@@ -185,14 +185,15 @@ def validate(policy, missions, scenes):
     for mission_id in offers:
         mission = missions.get(mission_id)
         scene = scenes.get(mission.scene_class) if mission else None
-        valid_objective = mission is not None and (
-            (mission.loot is not None and mission.loot.personal_targets)
-            or (mission.item_operation is not None and mission.item_operation.kind == "craft")
+        skill_assignment = (
+            mission is not None
+            and mission.item_operation is not None
+            and mission.item_operation.kind in ("craft", "dig_treasure")
         )
+        personal_battle = mission is not None and mission.loot is not None and mission.loot.personal_targets
         if (
-            not valid_objective
-            or mission.repeat_daily
-            and (mission.item_operation is None or mission.item_operation.kind != "craft")
+            not (skill_assignment or personal_battle)
+            or mission.repeat_daily and not skill_assignment
             or mission_id in implicit
             or mission.npc is None
             or mission.turn_in_npc is None

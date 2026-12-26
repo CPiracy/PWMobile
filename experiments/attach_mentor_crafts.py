@@ -13,8 +13,8 @@ from pwm.config.documents import ConfigFiles
 from pwm.game.global_shop import SILVER_COIN
 
 
-def build_mentor_crafts(policy, scenes, previous):
-    """Bind each lesson to its configured recipe at the live workshop contact.
+def workshop_contact(policy, scenes, previous):
+    """Resolve the existing public mentor contact and validate its physical actor.
 
     Args:
         policy: Production and assignment rules.
@@ -22,7 +22,7 @@ def build_mentor_crafts(policy, scenes, previous):
         previous: Active ordinary missions by ID.
 
     Returns:
-        Native crafting objectives with the workshop's existing contact.
+        The contact's scene and mission NPC definition.
 
     Raises:
         ValueError: The workshop is unavailable in the selected world.
@@ -37,7 +37,12 @@ def build_mentor_crafts(policy, scenes, previous):
         for actor in scene.npcs
     ):
         raise ValueError("The mentor production lessons need a mounted public workshop")
-    npc = {"data_id": contact.data_id, "position": list(contact.area.position), "radius": contact.area.radius}
+    return scene, {"data_id": contact.data_id, "position": list(contact.area.position), "radius": contact.area.radius}
+
+
+def build_mentor_crafts(policy, scenes, previous):
+    """Bind each production objective to its recipe and the public workshop."""
+    scene, npc = workshop_contact(policy, scenes, previous)
     rows = []
     for lesson in policy["lessons"]:
         recipe = policy["recipes"][lesson["recipe"]]
@@ -95,7 +100,7 @@ def add_workshop_supplies(document, bag, policy):
             "price": supply["price"],
             "limit": supply["early_stock"],
             "expires_at": -1,
-            "min_level": 1,
+            "min_level": supply.get("min_level", 1),
             "include_in_rotation": False,
         }
         merchant[slot] = {"id": supply["item_id"], "quantity": 1, "currency": SILVER_COIN, "price": supply["price"]}
@@ -103,7 +108,7 @@ def add_workshop_supplies(document, bag, policy):
     profiles["common_limit_shop"] = common
     economy["shop"] = merchant
     document["economy"] = economy
-    for recipe in policy["recipes"].values():
+    for recipe in policy.get("recipes", {}).values():
         bag["items"].setdefault(str(recipe["item_id"]), {"bound": True})
 
 

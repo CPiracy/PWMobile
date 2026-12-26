@@ -1,0 +1,36 @@
+# The map and its site are verified against the mounted game data.
+contact_mission = 5243
+
+[map]
+item_id = 25642
+scene_class = 91
+position = [238.0, 299.0, 336.0]
+radius = 5
+min_level = 35
+silver = 1
+
+[[supplies]]
+item_id = 25642
+bound = true
+price = 3
+early_stock = 90
+vendor_slot = 4
+min_level = 35
+
+[[lessons]]
+mission_id = 5240
+count = 3
+experience = 3
+silver = 15
+
+[[lessons]]
+mission_id = 5241
+count = 5
+experience = 5
+silver = 25
+
+[[lessons]]
+mission_id = 5242
+count = 10
+experience = 10
+silver = 50

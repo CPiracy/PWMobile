@@ -96,6 +96,7 @@ from pwm.game import (
     global_starplate,
     global_study_bag,
     global_talismans,
+    global_treasure,
     global_world_time,
     lab_gem_socket,
     lab_refinement,
@@ -3414,6 +3415,7 @@ class GameHandler(BaseRequestHandler):
         self.airbus_ride = None
         self.store_trade_sequence = None
         self.craft_sequence = None
+        self.treasure_sequence = None
         self.gather_source_visible = False
         self.item_combine_sequence = None
         self.decompose_sequence = None
@@ -5199,6 +5201,10 @@ class GameHandler(BaseRequestHandler):
             else:
                 self.sync_limit_shop()
                 diagnose_request(self.server, message, accepted_transition="catalog_sent")
+            return
+        if message == global_treasure.DIG:
+            if self.server.treasure_maps and self.scene_acknowledged and not self.role_selection_pending:
+                self.dig_treasure(payload, sequence, decoded=decoded)
             return
         if message in (GATHER, MAKE, LIFE_SKILL_LEVEL_UP) and self.server.craft is not None and self.scene_acknowledged:
             self.use_life_skill(message, payload, sequence, decoded=decoded)
@@ -6988,6 +6994,48 @@ class GameHandler(BaseRequestHandler):
             self.publish_wallet({result.currency: result.balance})
             if message == SHOP_BUY and grant.letters:
                 self.sync_deliveries(grant.letters, grant.now)
+
+    def dig_treasure(self, payload, sequence, *, decoded=None):
+        """Spend an owned map at the role's grounded position and publish the successful dig."""
+        if (
+            sequence is None
+            or self.treasure_sequence is not None
+            and not 0 < (sequence - self.treasure_sequence) % (2**32) < 2**31
+        ):
+            return
+        self.treasure_sequence = sequence
+        order = global_treasure.dig_order(payload, decoded=decoded)
+        if order is None or self.practice_aircraft is not None or self.airbus_ride is not None:
+            return
+        guid, requested = order
+        scene = self.scene
+        try:
+            with self.server.world.transaction(write=True) as database:
+                role = owned_role(database, self.account.id, self.role_id)
+                if (
+                    role is None
+                    or not role["hp"]
+                    or self.account.game_socket is not self.request
+                    or self.server.saved_public_scene(database, role) != scene
+                    or tuple(role[axis] for axis in "xyz") != self.position
+                    or not self.server.permits_room_action(database, role, scene)
+                ):
+                    return
+                result = global_treasure.dig(
+                    database, self.server.bag, self.server.treasure_maps, self.server.treasure_missions,
+                    self.server.wallet_defaults[SILVER_COIN], role, scene, guid, requested, self.position,
+                )
+                if result is None:
+                    return
+        except storage_errors.Error:
+            record("game_treasure_write_rejected", role_id=self.role_id)
+            return
+        slots, balance, updates = result
+        self.reply(global_treasure.DIG_RESULT, command_type(global_treasure.DIG_RESULT)(f1=1))
+        self.publish_bag_slots(slots)
+        self.publish_wallet({SILVER_COIN: balance})
+        self.publish_item_mission_progress(updates)
+        record("game_treasure_dug", role_id=self.role_id, scene=scene.class_id, map_guid=guid)
 
     def trade_at_store(self, message, payload, sequence, *, decoded=None):
         """Apply one ordered NPC shop transaction and publish its result.
@@ -15571,6 +15619,7 @@ class GlobalGameServer(ThreadingTCPServer):
             self.mail is not None
             or self.new_server_gift
             or self.talismans
+            or world.settings.game.treasure_maps
             or any(
                 quest.silver
                 or quest.pay_silver
@@ -16123,8 +16172,14 @@ class GlobalGameServer(ThreadingTCPServer):
         }:
             raise ValueError("A public cultivation trial requires its own empowered combat target")
         local_mentor.validate(self.mentor, self.missions, self.scenes)
+        self.treasure_maps = global_treasure.validate_maps(world.settings.game.treasure_maps, self.scenes, self.bag)
+        self.treasure_missions = {
+            key: mission for key, mission in sorted(self.missions.items())
+            if mission.item_operation is not None and mission.item_operation.kind == "dig_treasure"
+        }
         validate_item_operation_sources(
-            self.missions, self.scenes, self.craft, self.exchange, self.combat_targets, bag=self.bag
+            self.missions, self.scenes, self.craft, self.exchange, self.combat_targets,
+            bag=self.bag, treasure_maps=self.treasure_maps,
         )
         self.relocated_contacts = {}
         for quest in self.missions.values():

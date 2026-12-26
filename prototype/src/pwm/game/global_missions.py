@@ -1137,7 +1137,7 @@ def credit_item_operation(
         if result := mission_store.credit_objective(database, role_id, key, award, target):
             progress, stage = result
             changed.append((key, progress, stage == COMPLETED))
-            if kind == "craft":
+            if kind in ("craft", "dig_treasure"):
                 break
         elif mission_store.mission_stage(database, role_id, key) == ACCEPTED:
             raise IntegrityError(f"Could not credit item operation for mission {key}")
@@ -1235,7 +1235,7 @@ def validate_mission_rewards(missions, bag, *, delivery="bag"):
                     )
 
 
-def validate_item_operation_sources(missions, scenes, craft, exchange, combat_targets, *, bag=None):
+def validate_item_operation_sources(missions, scenes, craft, exchange, combat_targets, *, bag=None, treasure_maps=None):
     """Require each item objective to have a matching live source.
 
     Args:
@@ -1245,6 +1245,7 @@ def validate_item_operation_sources(missions, scenes, craft, exchange, combat_ta
         exchange: Configured shop exchange profile or None.
         combat_targets: Verified combat targets keyed by scene and actor.
         bag: Backpack catalog with restorative and socket definitions.
+        treasure_maps: Verified digging sites keyed by map item ID.
 
     Raises:
         ValueError: A configured item cannot come from its specified operation source.
@@ -1304,6 +1305,9 @@ def validate_item_operation_sources(missions, scenes, craft, exchange, combat_ta
                     for recipe in craft.recipes
                 )
             )
+        elif operation.kind == "dig_treasure":
+            site = (treasure_maps or {}).get(operation.item_id)
+            valid = site is not None and site.scene_class == operation.scene_class
         elif operation.kind == "exchange":
             offer = exchange.offers.get(operation.source_id) if exchange is not None else None
             valid = (
@@ -3067,7 +3071,7 @@ def parse_mission(profile, previous_mission_id):
             and copy_scene.defeat_targets
             and not copy_scene.events
             or item_operation is not None
-            and item_operation.kind == "craft"
+            and item_operation.kind in ("craft", "dig_treasure")
         )
     ):
         raise ValueError("A daily mission requires an independent objective with manual local acceptance and delivery")

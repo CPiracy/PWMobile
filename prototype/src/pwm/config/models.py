@@ -18,6 +18,7 @@ from pydantic import (
 )
 
 from pwm.config.base import Model, Name
+from pwm.config.profile_fields import Balance, Distance, Id, Point
 from pwm.config.scenario import Scenario
 from pwm.config.trade import stall_percent
 
@@ -146,6 +147,17 @@ class MentorPilot(Model):
     missions: list[PositiveInt] = Field(min_length=1)
 
 
+class TreasureMap(Model):
+    """Server-authored site and reward for an owned treasure map."""
+
+    item_id: Id
+    scene_class: Id
+    position: Point
+    radius: Distance
+    min_level: Id
+    silver: Balance
+
+
 class Game(Model):
     """World rules independent of content records."""
 
@@ -159,6 +171,7 @@ class Game(Model):
     ground_seconds: Annotated[PositiveInt, Field(le=2**31 - 1)] | None = None
     pickup_protection_seconds: Annotated[NonNegativeInt, Field(le=2**31 - 1)] | None = None
     mentor: MentorPilot | None = None
+    treasure_maps: list[TreasureMap] = Field(default_factory=list)
 
 
 class Item(Model):

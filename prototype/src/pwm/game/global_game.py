@@ -11311,6 +11311,8 @@ class GameHandler(BaseRequestHandler):
         if "pneuma_update" in role.keys():
             self.publish_bag_slots(slots)
             self.reply(global_pneuma.SYNC_PNEUMA, role["pneuma_update"])
+            if updates := role.get("item_mission_progress"):
+                self.publish_item_mission_progress(updates)
             return
         if "acquired_artifact" in role.keys():
             record("game_artifact_acquired", role_id=self.role_id, data_id=role["acquired_artifact"])
@@ -12615,12 +12617,12 @@ class GameHandler(BaseRequestHandler):
                     slots = add_items(database, self.role_id, self.server.bag, item.item_id, item.quantity)
                 elif (item := pickup.consume_item) is not None:
                     slots = spend_material(database, self.role_id, item.item_id, item.quantity)
-                completed = quest.captures_actors and quest.advance(database, self.role_id, ACCEPTED, COMPLETED)
+                completed = quest.owns_pickup_step and quest.advance(database, self.role_id, ACCEPTED, COMPLETED)
                 if slots is not None and pickup.accept_on_completion:
                     accepted = quest.accept(database, self.role_id, now=now, require_record=True)
                 if (
                     slots is None
-                    or quest.captures_actors
+                    or quest.owns_pickup_step
                     and not completed
                     or pickup.accept_on_completion
                     and not accepted
@@ -12951,6 +12953,19 @@ class GameHandler(BaseRequestHandler):
             return diagnose_request(self.server, MISSION_STATE_REQUEST, "invalid_request")
         if quest is None:
             return diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_found")
+        operation = quest.item_operation
+        if (
+            operation is not None
+            and operation.use_recipe is not None
+            and operation.use_recipe.trigger_item is None
+            and pickup_interaction(payload) == (mission_id, 0, COMPLETED)
+        ):
+            with self.server.world.transaction(write=True) as database:
+                role = owned_role(database, self.account.id, self.role_id)
+                slots = self.server.assemble_quest_item(database, role, quest, self.scene)
+            if slots is not None:
+                self.publish_bag_slots(slots)
+            return
         if quest.read_message:
             return self.confirm_read_message(quest)
         if not quest.requires_interaction:
@@ -16150,7 +16165,9 @@ class GlobalGameServer(ThreadingTCPServer):
         self.mission_use_recipes = {
             quest.item_operation.use_recipe.trigger_item: quest
             for quest in self.missions.values()
-            if quest.item_operation is not None and quest.item_operation.use_recipe is not None
+            if quest.item_operation is not None
+            and quest.item_operation.use_recipe is not None
+            and quest.item_operation.use_recipe.trigger_item is not None
         }
         self.has_daily_missions = any(mission.repeat_daily for mission in self.missions.values())
         self.daily_field_missions = {}
@@ -22107,7 +22124,7 @@ class GlobalGameServer(ThreadingTCPServer):
         ):
             return None, "mission_not_available"
         stage = mission_stage(database, role["id"], quest.mission_id)
-        if quest.captures_actors and stage != ACCEPTED:
+        if quest.owns_pickup_step and stage != ACCEPTED:
             return None, "mission_not_available"
         if stage == TURNED_IN or (stage is None and quest.npc is None):
             return None, "mission_not_available"
@@ -22578,7 +22595,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 or not self.personal_report_context_valid(database, role, quest, reading_handler)
             ):
                 return None
-            if (commit or not quest.captures_actors) and not quest.pickup_met(database, role_id):
+            if (commit or not quest.owns_pickup_step) and not quest.pickup_met(database, role_id):
                 return None
             if (commit or not quest.area_after_entry) and not quest.area_met(database, role_id):
                 return None
@@ -22844,12 +22861,26 @@ class GlobalGameServer(ThreadingTCPServer):
                 if item_entry:
                     if quest.entry_items:
                         slots = {}
+                        for item_id, quantity in quest.entry_cost:
+                            spent = spend_material(database, role_id, item_id, quantity)
+                            if spent is None:
+                                database.rollback()
+                                return None
+                            slots.update(spent)
                         for item_id, quantity in quest.entry_items:
                             granted = add_items(database, role_id, self.bag, item_id, quantity)
                             if granted is None:
                                 database.rollback()
                                 return None
                             slots.update(granted)
+                        if (
+                            self.pneuma
+                            and quest.mission_id == global_pneuma.CARD_LESSON
+                            and mission_stage(database, role_id, global_pneuma.MISSION) is None
+                            and not mission_store.accept(database, role_id, global_pneuma.MISSION, TURNED_IN, None)
+                        ):
+                            database.rollback()
+                            return None
                     elif loadout is not None:
                         slots = lab_gem_socket.issue_training_kit(database, role_id, self.bag, loadout)
                     else:
@@ -22947,6 +22978,8 @@ class GlobalGameServer(ThreadingTCPServer):
                     or not self.saved_mission_contact_reached(database, role, contact_scene, contact)
                     or not quest.prerequisite_met(database, role_id)
                     or mission_stage(database, role_id, quest.mission_id) != ACCEPTED
+                    or operation.use_recipe is not None
+                    and not mission_store.has_item_operation(database, role_id, "quest_recipe", str(quest.mission_id))
                 ):
                     return None
                 payment = operation.payment
@@ -24504,27 +24537,28 @@ class GlobalGameServer(ThreadingTCPServer):
             save_wallet_balance(database, role_id, SILVER_COIN, balance)
             return slots, balance, updates
 
-    def use_mission_recipe(self, database, role, quest, item, scene):
-        """Exchange a complete set of bound ingredients at the active quest contact.
+    def assemble_quest_item(self, database, role, quest, scene):
+        """Exchange a complete set of bound ingredients once at an active quest contact.
 
         Args:
             database: The caller's inventory write transaction.
-            role: Stored character that owns the selected ingredient.
+            role: Stored character that owns the selected ingredients.
             quest: Active delivery whose product must be assembled.
-            item: Item rule for the selected ingredient.
-            scene: Live scene used for the contact and possession check.
+            scene: Live scene used for contact and possession verification.
 
         Returns:
-            Committed backpack changes and the item use result, or None if refused.
+            Backpack slots from the committed recipe or None if refused.
         """
-        role_id = role["id"]
-        contact = quest.turn_in_npc
+        contact = quest.npc
         target = quest.item_operation
+        if not self.saved_mission_contact_reached(database, role, scene, contact):
+            return None
+        role_id = role["id"]
+        receipt = str(quest.mission_id)
         if (
             mission_stage(database, role_id, quest.mission_id) != ACCEPTED
-            or not self.saved_mission_contact_reached(database, role, scene, contact)
             or not quest.prerequisite_met(database, role_id)
-            or any(stack.item_id == target.item_id for stack in load_bag(database, role_id).values())
+            or not mission_store.record_item_operation(database, role_id, "quest_recipe", receipt)
         ):
             return None
         first, *extra = target.use_recipe.materials
@@ -24538,7 +24572,7 @@ class GlobalGameServer(ThreadingTCPServer):
         if slots is None:
             database.rollback()
             return None
-        return dict(role, quest_use_recipe=True), slots, item, {}
+        return slots
 
     def use_inventory_item(self, account_id, role_id, guid, count=1, *, scene=None):
         """Commit a consumable's effect, stack and any cooldown together.
@@ -24599,7 +24633,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 slots = consume_item_stack(database, role_id, slot, stack, 1)
                 return dict(role, quest_item_timer=True), slots, item, {}
             if (quest := self.mission_use_recipes.get(stack.item_id)) is not None:
-                return self.use_mission_recipe(database, role, quest, item, scene)
+                slots = self.assemble_quest_item(database, role, quest, scene)
+                return (dict(role, quest_use_recipe=True), slots, item, {}) if slots is not None else None
             if rule := self.practice_pills.get(stack.item_id):
                 if rule.native:
                     return None
@@ -24656,10 +24691,25 @@ class GlobalGameServer(ThreadingTCPServer):
                     if update is None:
                         return None
                     slots = consume_item_stack(database, role_id, slot, stack, count)
+                    updates = (
+                        credit_item_operation(
+                            database,
+                            self.missions,
+                            role_id,
+                            kind="pneuma_use",
+                            item_id=stack.item_id,
+                            count=1,
+                            source_id=card_id,
+                            operation_id=f"pneuma-card:{stack.guid}",
+                            scene_class=role["scene_class"],
+                        )
+                        if scroll
+                        else ()
+                    )
                 except storage_errors.IntegrityError:
                     database.rollback()
                     return None
-                return dict(role, pneuma_update=update), slots, item, {}
+                return dict(role, pneuma_update=update, item_mission_progress=updates), slots, item, {}
             if stack.item_id == reward_item:
                 if (
                     not role["hp"]

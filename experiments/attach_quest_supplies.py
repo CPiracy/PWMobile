@@ -34,6 +34,8 @@ from pwm.game.global_missions import (
     validate_pickup_scene,
 )
 from pwm.game.global_shop import parse_shop
+from quest_g3_clues import mount_clues, verify_clues
+from quest_g3_media import attach_media, verify_media
 from quest_g3_spirit import mount_episodes, verify_episodes
 
 DEFAULT_PACK = Path(__file__).resolve().parents[1] / "prototype/config/acceptance/quest-supplies.toml"
@@ -217,6 +219,8 @@ def check_native(root, pack, apk, schema):
         "XianDanList",
         "SceneNpc",
         "MisTimer",
+        "MisQA",
+        "MisPickItem",
     )
     tables = {name: rows for name, (rows, _) in load_tables(apk, schema.read_text(encoding="utf-8-sig"), names).items()}
     buy, deliver, shoal, recipe = (pack[key] for key in ("purchase", "delivery", "shoal", "recipe"))
@@ -279,6 +283,8 @@ def check_native(root, pack, apk, schema):
     verify_garden(tables, pack["gardener"], english.with_name("MisDialog_JD.txt"))
     verify_training(tables, pack)
     verify_episodes(tables, pack)
+    verify_clues(tables, pack["clues"])
+    verify_media(root, tables, pack["media"])
 
 
 def verify_workshop(tables, spec):
@@ -716,8 +722,10 @@ def assemble(configs, pack, apk, schema, output, bag_output):
             replacements[successor] = dict(original, prerequisite_id=key, legacy_admission={"prerequisite_id": old})
             row["excluded_missions"] = [successor]
     episodes, episode_items = mount_episodes(root, pack, scenes, professions, profiles, actors, sales)
+    clues, clue_items = mount_clues(root, pack["clues"], scenes, profiles, actors)
+    media, media_items = attach_media(root, pack["media"], scenes, profiles, actors)
     append_scene_actors(document, actors)
-    new = [*regular, *gardens, *training_rows(pack, contacts, before), *episodes]
+    new = [*regular, *gardens, *training_rows(pack, contacts, before), *episodes, *clues, *media]
     profiles["quest"] = toml_values(place_followups(base, new, replacements))
     added_ids = {row["mission_id"] for row in new}
     profiles["bag"] = reference(bag_output, output.parent)
@@ -732,7 +740,7 @@ def assemble(configs, pack, apk, schema, output, bag_output):
     plus.update(
         dict.fromkeys((forge["product"], elixir["item_id"], *(item["item_id"] for item in forge["materials"])), True)
     )
-    plus.update(dict.fromkeys(episode_items, True))
+    plus.update(dict.fromkeys((*episode_items, *clue_items, *media_items), True))
     for key, bound in plus.items():
         bag["items"].setdefault(str(key), {"bound": bound})
     document.add(tomlkit.comment("Includes the authored G3 supply quests. See quest-supplies.toml."))

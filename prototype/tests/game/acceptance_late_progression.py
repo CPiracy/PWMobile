@@ -104,16 +104,24 @@ class Career:
         self.request(ENTER_SCENE_OK, (1, 1))
         assert self.scene().class_id == target
 
-    def walk(self, area, *, require_step=False, pickup=False):
-        """Follow dry supported segments and verify the persisted final position."""
+    def walk(self, area, *, require_step=False, pickup=False, dry_only=True):
+        """Follow supported terrain and verify the persisted final position.
+
+        Args:
+            area: Requested grounded or underwater objective.
+            require_step: Force an actual movement even when already in reach.
+            pickup: Choose the checked pickup approach for an interaction.
+            dry_only: Stay on dry terrain unless the route explicitly permits swimming.
+        """
         scene, role = self.scene(), self.role()
         start = tuple(role[axis] for axis in "xyz")
-        steps = route_to(scene, start, area, require_step=require_step, pickup=pickup, dry_only=True)
+        steps = route_to(scene, start, area, require_step=require_step, pickup=pickup, dry_only=dry_only)
         anchor, previous = start, start
         speed = scene.move_speed or 3.6
         short = []
         for endpoint in steps:
-            if dist(anchor, endpoint) > speed or not dry_step(scene, anchor, endpoint):
+            moved = dry_step(scene, anchor, endpoint) if dry_only else scene.accepts_move(anchor, endpoint)
+            if dist(anchor, endpoint) > speed or not moved:
                 assert anchor != previous
                 short.append(previous)
                 anchor = previous

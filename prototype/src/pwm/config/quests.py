@@ -479,7 +479,7 @@ class PaySilver(Model):
 class QuestUseRecipe(Model):
     """Ingredients and the backpack item that invokes their combination."""
 
-    trigger_item: Id
+    trigger_item: Id | None = None
     materials: Annotated[list[ItemAmount], Field(min_length=2)]
 
 
@@ -506,6 +506,7 @@ class ItemOperationTarget(Model):
         "socket",
         "engrave",
         "equip_elixir",
+        "pneuma_use",
         "recast",
     ]
     item_id: Id | None = None
@@ -547,7 +548,8 @@ class ItemOperationTarget(Model):
                 self.kind != "deliver"
                 or self.count != 1
                 or len(materials) != len(recipe.materials)
-                or recipe.trigger_item not in materials
+                or recipe.trigger_item is not None
+                and recipe.trigger_item not in materials
                 or self.item_id in materials
                 or self.issue_at_accept
             ):
@@ -586,6 +588,8 @@ class ItemOperationTarget(Model):
             raise ValueError("This objective counts items")
         if self.kind in action_kinds and self.count_by != "operations":
             raise ValueError("This objective counts successful operations")
+        if self.kind == "pneuma_use" and self.count != 1:
+            raise ValueError("A Pneuma lesson requires one verified card use")
         if self.kind == "equip_elixir" and (self.item_id != self.source_id or self.count != 1):
             raise ValueError("An elixir lesson requires one specific equipped item")
         if self.kind == "dig_treasure" and (self.item_id != self.source_id or self.scene_class is None):
@@ -760,6 +764,7 @@ class Quest(Model):
     experience: Balance | None = None
     items: list[ItemAmount] | None = None
     entry_items: Annotated[list[ItemAmount], Field(min_length=1)] | None = None
+    entry_cost: Annotated[list[ItemAmount], Field(min_length=1)] | None = None
     timer_item: Id | None = None
     profession_items: ProfessionItems | None = None
     refinement_prerequisite: RefinementPrerequisite | None = None

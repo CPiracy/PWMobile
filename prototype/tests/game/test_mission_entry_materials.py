@@ -11,7 +11,13 @@ from test_read_message_quest import packets_through_heartbeat, request_result
 from pwm.db import missions
 from pwm.game.global_game import ENTER_SCENE_OK, GlobalGameServer
 from pwm.game.global_inventory import USE_ITEM, add_items, load_bag
-from pwm.game.global_missions import MISSION_ACCEPT, MISSION_ACCEPT_RESULT, MISSION_COMMIT, MISSION_COMMIT_RESULT
+from pwm.game.global_missions import (
+    MISSION_ACCEPT,
+    MISSION_ACCEPT_RESULT,
+    MISSION_COMMIT,
+    MISSION_COMMIT_RESULT,
+    MISSION_STATE_REQUEST,
+)
 from pwm.protocol.global_wire import LOGIN_RESULT
 
 
@@ -134,3 +140,62 @@ def test_page_use_requires_all_materials_then_delivers_once(tmp_path):
         with game.world.transaction() as db:
             assert missions.mission_stage(db, role, 4181) == missions.TURNED_IN
             assert not load_bag(db, role)
+
+
+def test_crucible_contact_recipe_recognizes_production_not_preexisting_result(tmp_path):
+    """Require the explicit local assembly before accepting any matching Time Mark.
+
+    Args:
+        tmp_path: Isolated world database for the simulated Crucible.
+    """
+    materials, mark = (1153, 1154, 1155), 1157
+    actor = flat_scene().npcs[0]
+    row = {
+        "mission_id": 3412,
+        "prerequisite_id": None,
+        "scene_class": CITY,
+        "npc": {"position": list(SPAWN), "radius": 2, "data_id": actor.data_id},
+        "action": {
+            "item_operation": {
+                "kind": "deliver",
+                "item_id": mark,
+                "count": 1,
+                "source_id": actor.data_id,
+                "use_recipe": {"materials": [{"item_id": key, "quantity": 1} for key in materials]},
+            }
+        },
+        "entry_items": [{"item_id": key, "quantity": 1} for key in materials],
+    }
+    bag = {"slots": 4, "items": {str(key): {"bound": True, "max_stack": 10} for key in (*materials, mark)}}
+    case = fixture.GlobalGameTest()
+    case.database = tmp_path / "crucible.sqlite3"
+    configured = dict(
+        quest=[row],
+        bag=bag,
+        starting_stats=fixture.LAB_STARTING_STATS,
+        game_factory=partial(GlobalGameServer, scene_players=True),
+    )
+    with (
+        case.serve(flat_scene(), **configured) as (web, game),
+        case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client,
+    ):
+        case.take(client, LOGIN_RESULT)
+        role = case.create(client, "Refiner")
+        case.read_scene(client, role, class_id=CITY)
+        client.send(ENTER_SCENE_OK, integer(1, 1))
+        packets_through_heartbeat(client)
+        with game.world.transaction(write=True) as db:
+            assert add_items(db, role, game.bag, mark, 1)
+        assert request_result(client, MISSION_ACCEPT, 3412, MISSION_ACCEPT_RESULT)[2] == 1
+        assert request_result(client, MISSION_COMMIT, 3412, MISSION_COMMIT_RESULT)[2] == 0
+        use = integer(1, 3412) + integer(2, 0) + integer(3, missions.COMPLETED)
+        client.send(MISSION_STATE_REQUEST, use)
+        packets_through_heartbeat(client)
+        client.send(MISSION_STATE_REQUEST, use)
+        packets_through_heartbeat(client)
+        with game.world.transaction() as db:
+            assert {stack.item_id: stack.quantity for stack in load_bag(db, role).values()} == {mark: 2}
+        assert request_result(client, MISSION_COMMIT, 3412, MISSION_COMMIT_RESULT)[2] == 1
+        assert request_result(client, MISSION_COMMIT, 3412, MISSION_COMMIT_RESULT)[2] == 0
+        with game.world.transaction() as db:
+            assert {stack.item_id: stack.quantity for stack in load_bag(db, role).values()} == {mark: 1}

@@ -8,6 +8,7 @@ from pwm.game.global_missions import mission_is_turned_in
 from pwm.protocol.catalog import command_type, single_values
 
 MISSION = 1938
+CARD_LESSON = 1939
 FUNCTION = 108
 MIN_LEVEL = 40
 SNOWFOX_ITEM = 13000
@@ -27,13 +28,31 @@ DUST_PER_A_SHARD = 4
 def enabled(missions, bag):
     """Recognize the introduction only in a profile with its reward and unlock."""
     quest = missions.get(MISSION)
-    return (
+    if (
         quest is not None
         and quest.unlock_function == FUNCTION
         and quest.unlock_function_min_level == MIN_LEVEL
         and (SNOWFOX_ITEM, 1) in quest.items
         and bag is not None
         and SNOWFOX_ITEM in bag.items
+    ):
+        return True
+    lesson = missions.get(CARD_LESSON)
+    if (
+        bag is None
+        or lesson is None
+        or lesson.item_operation is None
+        or lesson.item_operation.kind != "pneuma_use"
+        or lesson.pickup_prerequisite is None
+        or lesson.pickup_prerequisite.pickup_mission_id != MISSION
+        or lesson.unlock_function != FUNCTION
+        or lesson.unlock_function_min_level != MIN_LEVEL
+        or not lesson.entry_cost
+    ):
+        return False
+    card = bag.items.get(lesson.item_operation.item_id)
+    return bool(
+        card and card.restore_resource == "pneuma_scroll" and card.pneuma_card == lesson.item_operation.source_id
     )
 
 

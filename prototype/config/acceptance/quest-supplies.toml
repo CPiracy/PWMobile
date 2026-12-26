@@ -260,3 +260,107 @@ public_spawn = [179.34, 306.88, 139.26]
 public_return = [183.34, 306.43, 139.26]
 private_spawn = [58.64, 315.01, 93.26]
 private_stops = [[58.64, 315.02, 97.26], [64.64, 314.35, 95.26]]
+
+# The two Crucible cases use exact clue items and independent publishers.
+# MisQA[999] is absent in this release. The local acknowledgement takes
+# place at the investigator after both earlier receipts.
+[[clues]]
+mission_id = 2984
+predecessor = 2980
+min_level = 38
+scene_class = 34
+giver = 8069
+recipient = 8071
+giver_position = [188.2962, 308.3045, 139.1158]
+recipient_position = [185.9812, 308.3475, 137.3717]
+product = 1115
+ingredients = [1111, 1112, 1113, 1114]
+title = 402
+steps = [
+  { id = 2981, logic = [29810], kind = "action", position = [186.38299560546875, 308.1619873046875, 140.56900024414062], seconds = 3 },
+  { id = 2982, logic = [29820], kind = "action", position = [184.24989318847656, 308.2059020996094, 139.36099243164062], seconds = 3 },
+  { id = 2983, logic = [999], kind = "acknowledgement" },
+]
+
+[[clues]]
+mission_id = 2995
+predecessor = 2991
+min_level = 38
+scene_class = 6
+giver = 8060
+recipient = 8062
+giver_position = [280.986, 300.0, 298.245]
+recipient_position = [279.8533, 300.0, 298.4946]
+product = 1108
+ingredients = [1104, 1105, 1106, 1107]
+reward = 1589
+silver = 200
+skill_soul = 80
+steps = [
+  { id = 2992, logic = [29920], kind = "action", position = [280.70989990234375, 300.0, 301.8504943847656], seconds = 3 },
+  { id = 2993, logic = [29930], kind = "static_pickup", group = 19, object_id = 184 },
+  { id = 2994, logic = [999], kind = "acknowledgement" },
+]
+
+# Object 302 requires swimming at its original native location. Both
+# pickups retain their original coordinates. The investigator uses the
+# already mounted public position below the unsupported airborne contact.
+[[clues]]
+mission_id = 3412
+predecessor = 3409
+min_level = 215
+scene_class = 4
+giver = 9030
+recipient = 9030
+giver_position = [193.39, 499.66, 212.15]
+recipient_position = [193.39, 499.66, 212.15]
+grounded_contact = [193.39, 300.54, 212.15]
+swim = true
+product = 1157
+ingredients = [1153, 1154, 1155]
+experience = 5
+silver = 8
+steps = [
+  { id = 3410, logic = [999], kind = "acknowledgement" },
+  { id = 3411, logic = [34110, 34111], kind = "mounted_pickups" },
+]
+
+# Gather 1937 is an additional native companion of the 17 selected G3 jobs.
+# Its three airborne targets lack a checked approach in the mounted map.
+# The local gathering lesson uses three ground sites and three bound stone
+# displays for Fire, Water and Shadow Media. The conversion sites are native.
+[media]
+mission_id = 1939
+gather_mission = 1937
+convert_mission = 1938
+predecessor = 1936
+min_level = 40
+scene_class = 93
+hub = 6
+return_portal = [78.0, 300.04, 59.0]
+gather_logic = [19370, 19371, 19372]
+convert_logic = [19380, 19381, 19382]
+native_gather = [
+  [304.0, 318.5199890136719, 211.9600067138672],
+  [71.5, 254.22000122070312, 215.52000427246094],
+  [67.05999755859375, 384.82000732421875, 170.9499969482422],
+]
+gather_sites = [
+  [61.25, 300.01, 56.25], [54.25, 301.09, 50.75], [66.25, 300.01, 46.25],
+]
+convert_sites = [
+  [41.2599983215332, 300.8699951171875, 42.38999938964844],
+  [39.16999816894531, 300.82000732421875, 46.2599983215332],
+  [45.900001525878906, 300.8699951171875, 41.11000061035156],
+]
+materials = [1118, 1119, 1120]
+giver = 6594
+giver_position = [41.26, 300.87, 42.39]
+recipient = 5418
+recipient_position = [48.37, 300.45, 43.76]
+card = 13040
+card_type = 3
+card_shard = 13052
+snowfox = 13000
+soul_gem = 10100
+soul_gem_count = 5

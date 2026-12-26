@@ -737,6 +737,7 @@ class MissionProfile:
     prerequisite_id: int | None
     items: tuple[tuple[int, int], ...] = ()
     entry_items: tuple[tuple[int, int], ...] = ()
+    entry_cost: tuple[tuple[int, int], ...] = ()
     requires_interaction: bool = False
     silver: int = 0
     skill_soul: int = 0
@@ -1043,9 +1044,14 @@ class MissionProfile:
         )
 
     @property
-    def captures_actors(self):
-        """Check whether the timed action belongs to this mission itself."""
+    def owns_pickup_step(self):
+        """Identify a timed objective performed after its owning quest is accepted."""
         return self.pickup_prerequisite is not None and self.pickup_prerequisite.pickup_mission_id == self.mission_id
+
+    @property
+    def captures_actors(self):
+        """Identify an owned timed step that uses world actors as its objectives."""
+        return self.owns_pickup_step and self.pickup_prerequisite.targets[0].objects[0].actor_data_id is not None
 
     @property
     def pickup_steps(self):
@@ -1450,6 +1456,10 @@ def validate_mission_rewards(missions, bag, *, delivery="bag"):
                 raise ValueError(f"Mission {mission.mission_id}: an item-started timer requires a unique bound item")
             use_triggers.add(trigger)
         fixed = mission.items
+        for item_id, quantity in mission.entry_cost:
+            item = bag.items.get(item_id) if bag is not None else None
+            if item is None or quantity > item.max_stack * bag.slots:
+                raise ValueError(f"Mission {mission.mission_id}: an entry payment item is unavailable")
         entry_slots = 0
         for item_id, quantity in mission.entry_items:
             item = bag.items.get(item_id) if bag is not None else None
@@ -1498,7 +1508,8 @@ def validate_mission_rewards(missions, bag, *, delivery="bag"):
                     raise ValueError(
                         f"Mission {mission.mission_id}: use recipes require unique bound materials and products"
                     )
-                use_triggers.add(recipe.trigger_item)
+                if recipe.trigger_item is not None:
+                    use_triggers.add(recipe.trigger_item)
             if operation.kind == "deliver" and operation.count > item.max_stack * bag.slots:
                 raise ValueError(f"Mission {mission.mission_id}: NPC item operation exceeds the backpack capacity")
             if operation.payment is not None:
@@ -1565,6 +1576,14 @@ def validate_item_operation_sources(
         if operation.kind == "heal":
             item = bag.items.get(operation.item_id) if bag is not None else None
             valid = item is not None and item.restore_resource == "hp" and operation.scene_class in scenes
+        elif operation.kind == "pneuma_use":
+            item = bag.items.get(operation.item_id) if bag is not None else None
+            valid = (
+                item is not None
+                and item.restore_resource == "pneuma_scroll"
+                and item.pneuma_card == operation.source_id
+                and (operation.scene_class is None or operation.scene_class in scenes)
+            )
         elif operation.kind == "equip_elixir":
             valid = (
                 bag is not None
@@ -1886,7 +1905,7 @@ def parse_missions(profile):
             local_ids.add(step_id)
         for pickup in mission.pickup_steps:
             pickup_id = pickup.pickup_mission_id
-            if (pickup_id in missions and not mission.captures_actors) or pickup_id in local_ids:
+            if (pickup_id in missions and not mission.owns_pickup_step) or pickup_id in local_ids:
                 raise ValueError("A pickup prerequisite must have a unique local mission ID")
             local_ids.add(pickup_id)
         if mission.area_prerequisite is not None:
@@ -2540,6 +2559,35 @@ def parse_profession_admission(values):
     raise ValueError("Mission admission requires one valid profession restriction")
 
 
+def parse_entry_bundle(config):
+    """Check a nonempty collection of distinct mission entry items.
+
+    Args:
+        config: Entry payment or grant with item IDs and quantities.
+
+    Returns:
+        Inventory entries ready for a single acceptance transaction.
+
+    Raises:
+        ValueError: A quantity, item ID or duplicate is invalid.
+    """
+    if (
+        not isinstance(config, list)
+        or not config
+        or not all(
+            isinstance(item, dict)
+            and item.keys() == {"item_id", "quantity"}
+            and all(map(positive_item_integer, item.values()))
+            for item in config
+        )
+    ):
+        raise ValueError("Mission entry items require positive item_id and quantity")
+    result = tuple((item["item_id"], item["quantity"]) for item in config)
+    if len({key for key, _ in result}) != len(result):
+        raise ValueError("Mission entry items require distinct item IDs")
+    return result
+
+
 def parse_mission(profile, previous_mission_id):
     """Validate and parse one mission profile.
 
@@ -2568,6 +2616,7 @@ def parse_mission(profile, previous_mission_id):
         "experience",
         "items",
         "entry_items",
+        "entry_cost",
         "timer_item",
         "profession_items",
         "turn_in_npc",
@@ -3708,20 +3757,15 @@ def parse_mission(profile, previous_mission_id):
         or repeat_daily
     ):
         raise ValueError("An item-started timer requires one ordinary countdown at a mission contact")
-    entry_items = ()
+    entry_items, entry_cost = (), ()
     if "entry_items" in profile:
-        raw_entry = profile["entry_items"]
-        if not isinstance(raw_entry, list) or not all(
-            isinstance(item, dict)
-            and item.keys() == {"item_id", "quantity"}
-            and all(map(positive_item_integer, item.values()))
-            for item in raw_entry
-        ):
-            raise ValueError("Mission entry items require positive item_id and quantity")
-        entry_items = tuple((item["item_id"], item["quantity"]) for item in raw_entry)
+        entry_items = parse_entry_bundle(profile["entry_items"])
+        if "entry_cost" in profile:
+            entry_cost = parse_entry_bundle(profile["entry_cost"])
+            if {key for key, _ in entry_items} & {key for key, _ in entry_cost}:
+                raise ValueError("A mission entry cannot return a payment item")
         if (
             not entry_items
-            or len({key for key, _ in entry_items}) != len(entry_items)
             or npc is None
             or npc.data_id is None
             or npc.scene_class != scene_class
@@ -3738,6 +3782,8 @@ def parse_mission(profile, previous_mission_id):
             and item_operation.has_entry
         ):
             raise ValueError("Mission entry items require one manual local acceptance")
+    elif "entry_cost" in profile:
+        raise ValueError("An entry item cost requires a manual exchange at acceptance")
     profession_items = profile.get("profession_items", {})
     if "profession_items" in profile and (
         not isinstance(profession_items, dict)
@@ -3791,6 +3837,7 @@ def parse_mission(profile, previous_mission_id):
         legacy_predecessor_id=legacy_predecessor_id,
         items=tuple((item["item_id"], item["quantity"]) for item in items),
         entry_items=entry_items,
+        entry_cost=entry_cost,
         requires_interaction=requires_interaction,
         allow_npc_talk=allow_npc_talk or speak,
         speak=speak,

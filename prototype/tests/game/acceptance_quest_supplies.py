@@ -18,6 +18,7 @@ from pwm.game.global_game import ENTER_SCENE, LEAVE_COPY_SCENE
 from pwm.game.global_inventory import USE_ITEM, load_bag
 from pwm.game.global_mission_forge import CRAFTSMAN_FORGE, ELIXIR_RESULT, EQUIP_ELIXIR
 from pwm.game.global_missions import MISSION_SPECIAL_OPERATE, MISSION_STATE_REQUEST, MissionArea
+from pwm.game.global_pneuma import SYNC_PNEUMA
 from pwm.game.global_shop import SHOP_BUY, SILVER_COIN
 
 
@@ -359,3 +360,107 @@ def test_garden_routes_tcp(tmp_path):
             gardener = checkpoint(game, f"Garden{key}", 2193)
             with selected(game, clock, gardener, account="local", ticket=TEST_KEY) as career:
                 garden(career, key, reset)
+
+
+def check_clue_route(career, key):
+    """Confirm all distinct native clue steps, assemble the result and pay it once.
+
+    Args:
+        career: Connected ordinary character in the cumulative profile.
+        key: One of the three Crucible hand-ins.
+    """
+    quest = career.game.missions[key]
+    open_later_chapter(career, quest)
+    travel(career, quest.scene_class)
+    dry = not career.scene().allow_pole_swim
+    career.walk(quest.npc.area, dry_only=dry)
+    career.accept(key, False)
+    for step in quest.pickup_chain:
+        for index, target in enumerate(step.targets):
+            obj = target.objects[0]
+            career.walk(obj.area, require_step=True, pickup=True, dry_only=dry)
+            timed_action(career, step.pickup_mission_id, index, seconds=obj.seconds)
+            assert obj.object_id in receipts(career, step.pickup_mission_id)
+    career.walk(quest.npc.area, dry_only=dry)
+    career.accept(key)
+    career.commit(key, False)
+    opening = inventory(career)
+    recipe = quest.item_operation.use_recipe
+    report = ((1, key), (2, 0), (3, missions.COMPLETED))
+    career.request(MISSION_STATE_REQUEST, *report)
+    career.request(MISSION_STATE_REQUEST, *report)
+    product = quest.item_operation.item_id
+    assert inventory(career)[product] == opening[product] + 1
+    assert all(
+        inventory(career)[entry.item_id] == opening[entry.item_id] - entry.quantity for entry in recipe.materials
+    )
+    career.walk(quest.turn_in_npc.area, dry_only=dry)
+    career.commit(key)
+    career.commit(key, False)
+    assert inventory(career)[product] == opening[product]
+    print(
+        json.dumps(
+            {
+                "mission": key,
+                "crucible": product,
+                "client_steps": [step.pickup_mission_id for step in quest.pickup_chain],
+            }
+        ),
+        flush=True,
+    )
+
+
+def check_media_route(career):
+    """Collect and convert three media before activating the real Flamedancer card."""
+    gather, lesson = (career.game.missions[key] for key in (1937, 1939))
+    open_later_chapter(career, gather)
+    travel(career, gather.scene_class)
+    career.walk(gather.npc.area)
+    career.accept(gather.mission_id)
+    career.commit(gather.mission_id, False)
+    for quest in (gather, lesson):
+        step = quest.pickup_prerequisite
+        for index, target in enumerate(step.targets):
+            obj = target.objects[0]
+            career.walk(obj.area, require_step=True, pickup=True)
+            timed_action(career, step.pickup_mission_id, index, seconds=obj.seconds)
+            assert obj.object_id in receipts(career, step.pickup_mission_id)
+        if quest == gather:
+            career.walk(quest.turn_in_npc.area)
+            career.commit(quest.mission_id)
+            career.commit(quest.mission_id, False)
+    materials = {item_id: quantity for item_id, quantity in gather.items}
+    assert all(inventory(career)[item_id] == quantity for item_id, quantity in materials.items())
+    career.walk(lesson.npc.area)
+    career.accept(lesson.mission_id)
+    career.commit(lesson.mission_id, False)
+    assert all(inventory(career)[item_id] == 0 for item_id in materials)
+    with career.game.world.transaction() as db:
+        item = lesson.item_operation.item_id
+        (guid,) = (stack.guid for stack in load_bag(db, career.role_id).values() if stack.item_id == item)
+        assert (
+            missions.mission_stage(db, career.role_id, lesson.pickup_prerequisite.pickup_mission_id)
+            == missions.TURNED_IN
+        )
+    assert fields(career.request(USE_ITEM, (1, 0), (2, guid), (3, 1)), SYNC_PNEUMA)
+    assert inventory(career)[item] == 0
+    career.commit(lesson.mission_id)
+    career.commit(lesson.mission_id, False)
+    print(json.dumps({"mission": 1939, "card": item, "converted": len(materials), "gathering": 1937}), flush=True)
+
+
+def test_native_crucibles_and_pneuma_tcp(tmp_path):
+    """Replay the four remaining G3 item objectives and the necessary earlier island lesson."""
+    profile = load_profile()
+    clock = Clock(1_810_000_000.0)
+    database = tmp_path / "crucibles.sqlite3"
+    with (
+        patch("pwm.game.global_game.time_ns", side_effect=lambda: int(clock.value * 1_000_000_000)),
+        cache_route_searches(),
+        serve_profile(profile, database, ACCOUNTS, clock=clock) as (_, game),
+    ):
+        role = checkpoint(game, "ClueCollector", 2193)
+        with selected(game, clock, role, account="local", ticket=TEST_KEY) as career:
+            for key in (2984, 2995, 3412):
+                check_clue_route(career, key)
+            check_media_route(career)

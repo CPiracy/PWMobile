@@ -5688,7 +5688,8 @@ class GameHandler(BaseRequestHandler):
                         if sync is not None:
                             self.reply(ARTIFACT_SYNC_DATA, sync)
                     if copy_quest is None:
-                        self.begin_mission_trial()
+                        if self.begin_mission_trial():
+                            return
                         self.publish_scene_npcs()
                     if self.server.market is not None and self.scene.class_id == self.server.market.scene_class:
                         with self.server.world.transaction() as database:
@@ -11746,12 +11747,24 @@ class GameHandler(BaseRequestHandler):
     def begin_mission_trial(self):
         """Start a continuous attempt after its actual room has been acknowledged."""
         if self.scene.class_id not in self.server.mission_trials:
-            return
-        self.active_mission_trial = global_mission_trials.start(
+            return False
+        trial = global_mission_trials.start(
             self.server, self.account.id, self.role_id, self.scene, self.server.world.clock()
         )
-        if trial := self.active_mission_trial:
+        if isinstance(trial, global_mission_trials.InterruptedTrial):
+            quest = self.server.missions[trial.quest_id]
+            self.reply(COPY_SCENE_RESULT, command_type(COPY_SCENE_RESULT)(f1=0, f2=self.scene.class_id, f11=0))
+            record("game_mission_encounter_interrupted", role_id=self.role_id, mission_id=quest.mission_id)
+            self.enter_scene(
+                trial.role,
+                destination=self.server.scenes[quest.copy_source_scene_class],
+                entry_position=quest.copy_scene.return_position,
+            )
+            return True
+        self.active_mission_trial = trial
+        if trial is not None:
             self.reply(COPY_SCENE_LEFT_TIME, command_type(COPY_SCENE_LEFT_TIME)(f1=trial.deadline))
+        return False
 
     def mission_trial_due(self, now):
         """Identify a pending pressure pulse on the current acknowledged connection."""
@@ -15001,6 +15014,7 @@ class GameHandler(BaseRequestHandler):
                 position=position_to_save,
                 clear_flight=clear_flight,
                 reset_story=self.server.copy_event_quests.get(saved_class) if waiting_missions else None,
+                reset_trial=self.active_mission_trial if waiting_missions else None,
                 clear_maze_phase=(
                     self.server.maze_phase_checkpoint is not None
                     and getattr(self, "scene", None) is not None
@@ -20444,6 +20458,7 @@ class GlobalGameServer(ThreadingTCPServer):
         clear_flight=False,
         clear_maze_phase=False,
         reset_story=None,
+        reset_trial=None,
         practice_lobby=None,
         observe_match=False,
         explicit_leave=False,
@@ -20461,6 +20476,7 @@ class GlobalGameServer(ThreadingTCPServer):
             clear_flight: Whether the saved flight is invalid at this entry.
             clear_maze_phase: Whether this verified exit clears the maze phase.
             reset_story: Accepted story to reset when leaving a timed attempt.
+            reset_trial: Active timed encounter to close on a deliberate return.
             practice_lobby: Source profile whose admission applies to a new match entry.
             observe_match: Whether a server transfer records entry to the current timed match.
             explicit_leave: Whether to apply the existing round leave action during native Leave.
@@ -20482,6 +20498,7 @@ class GlobalGameServer(ThreadingTCPServer):
             and not clear_flight
             and not clear_maze_phase
             and reset_story is None
+            and reset_trial is None
             and practice_lobby is None
             and not observe_match
             and not leaving_cuju
@@ -20642,6 +20659,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 flight_store.land(database, role["id"])
             if reset_story is not None and reset_story.copy_scene.time_limit_seconds is not None:
                 mission_store.reset_attempt(database, role["id"], reset_story.mission_id)
+            if reset_trial is not None:
+                mission_store.reset_attempt(database, role["id"], reset_trial.mission_id)
             if clear_maze_phase:
                 floors.clear_maze(database, role["id"])
             selected_mount_skin = self.restore_mount(database, role, scene)

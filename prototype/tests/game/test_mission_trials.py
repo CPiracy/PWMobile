@@ -12,7 +12,7 @@ from protocol.fixture_fields import integer
 
 from pwm.db import missions
 from pwm.game.global_combat import TARGET_HP, USE_SKILL
-from pwm.game.global_game import COPY_SCENE_LEFT_TIME, COPY_SCENE_RESULT, Scene, SceneNpc
+from pwm.game.global_game import COPY_SCENE_LEFT_TIME, COPY_SCENE_RESULT, LEAVE_COPY_SCENE, Scene, SceneNpc
 from pwm.game.global_mission_trials import Encounter, Pulse
 from pwm.game.global_missions import MISSION_ACCEPT, MISSION_COMMIT, MISSION_SPECIAL_OPERATE
 from pwm.game.navigation import PoleGrid
@@ -201,7 +201,17 @@ class TimedEncounterConnectionTest(TestCase):
                 self.assertEqual(self.stage(game, role, SURVIVE), missions.ACCEPTED)
             clock.value += 90
             with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
-                timer = fields(self.open(client, role, ROOM, selecting=True), COPY_SCENE_LEFT_TIME)
+                reconnect = self.open(client, role, ROOM, selecting=True)
+                self.assertEqual(fields(reconnect, COPY_SCENE_LEFT_TIME), [])
+                self.assertEqual(fields(reconnect, COPY_SCENE_RESULT)[0][1], 0)
+                self.assertEqual(game.role("local", role)["scene_class"], PUBLIC)
+                self.assertEqual(self.stage(game, role, SURVIVE), missions.ACCEPTED)
+                client.send(10276, integer(1, 1))
+                self.replies(client)
+                client.send(MISSION_SPECIAL_OPERATE, integer(1, SURVIVE))
+                self.assertEqual(fields(self.replies(client), 10954)[0][1], ROOM)
+                client.send(10276, integer(1, 1))
+                timer = fields(self.replies(client), COPY_SCENE_LEFT_TIME)
                 self.assertEqual(timer, [{1: 100_135}])
                 client.send(USE_SKILL, integer(1, 42001) + integer(2, ENEMY1))
                 self.replies(client)
@@ -266,6 +276,19 @@ class TimedEncounterConnectionTest(TestCase):
                     self.fail("Timed defence could not re-enter using its copy mission")
                 client.send(10276, integer(1, 1))
                 self.replies(client)
+                clock.value += 1
+                client.send(USE_SKILL, integer(1, 42001) + integer(2, ENEMY1))
+                self.replies(client)
+                client.send(LEAVE_COPY_SCENE)
+                self.assertEqual(fields(self.replies(client), 10954)[0][1], PUBLIC)
+                client.send(10276, integer(1, 1))
+                self.replies(client)
+                client.send(MISSION_SPECIAL_OPERATE, integer(1, DEFEND))
+                self.assertEqual(fields(self.replies(client), 10954)[0][1], ROOM)
+                client.send(10276, integer(1, 1))
+                replay = self.replies(client)
+                self.assertEqual(fields(replay, COPY_SCENE_RESULT), [])
+                self.assertEqual(fields(replay, COPY_SCENE_LEFT_TIME), [{1: 100_041}])
                 for enemy in (ENEMY1, ENEMY2):
                     clock.value += 1
                     client.send(USE_SKILL, integer(1, 42001) + integer(2, enemy))

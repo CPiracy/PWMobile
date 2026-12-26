@@ -87,6 +87,14 @@ class ActiveTrial:
 
 
 @dataclass(frozen=True)
+class InterruptedTrial:
+    """Return a role that disconnected from a continuous encounter."""
+
+    quest_id: int
+    role: dict
+
+
+@dataclass(frozen=True)
 class TrialUpdate:
     """Result of a committed pulse, including any reward and scene return."""
 
@@ -120,7 +128,16 @@ def start(game, account_id, role_id, scene, now):
         if not quest.prerequisite_met(database, role_id) or not quest.copy_scene.admits(database, role):
             return None
         rule = quest.copy_scene.encounter
-        missions.reset_attempt(database, role_id, mission_id)
+        if missions.copy_deadline(database, role_id, mission_id) is not None:
+            missions.reset_attempt(database, role_id, mission_id)
+            returned = game.save_copy_position(
+                database,
+                account_id,
+                role,
+                game.scenes[quest.copy_source_scene_class],
+                position=quest.copy_scene.return_position,
+            )
+            return InterruptedTrial(mission_id, returned)
         combat.reset_private_targets(database, role_id, scene)
         beginning = ceil(now)
         deadline = missions.start_attempt(database, role_id, mission_id, beginning + rule.seconds)

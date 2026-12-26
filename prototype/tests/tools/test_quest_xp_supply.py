@@ -5,6 +5,7 @@ from copy import deepcopy
 import pytest
 from quest_xp_supply import verify_xp_supply, xp_profile_id
 
+from pwm.config.inventory import TrainingSocket
 from pwm.db.missions import ACCEPTED, TURNED_IN
 from pwm.game.global_game import Scene
 from pwm.game.global_inventory import BagProfile
@@ -98,6 +99,17 @@ def histories(primary, profile):
         {"profile_id": identity, "model": "1:0", "receipts": left, "final": [3, 0]},
         {"profile_id": identity, "model": "1:0", "receipts": right, "final": [2, 2]},
     ]
+
+
+def test_training_loadout_changes_the_composed_profile_identity():
+    """Include nested profile models without relying on their string representation."""
+    primary = Scene(11, (0, 0, 0))
+    rules = TrainingSocket(min_level=2, loadouts={"4": {"item_id": 22505, "gem_id": 5000}})
+    profile = dict(settings(), bag=BagProfile(40, {}, training_socket=rules))
+    before = xp_profile_id(primary, profile)
+    assert before == xp_profile_id(primary, deepcopy(profile))
+    revised = rules.model_copy(update={"min_level": 5})
+    assert before != xp_profile_id(primary, dict(profile, bag=BagProfile(40, {}, training_socket=revised)))
 
 
 def test_loaded_bag_rules_are_part_of_the_career_identity():

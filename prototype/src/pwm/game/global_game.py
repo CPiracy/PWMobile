@@ -17098,12 +17098,11 @@ class GlobalGameServer(ThreadingTCPServer):
             if quest.enter_scene_on_turn_in is not None:
                 destination = self.scenes.get(quest.enter_scene_on_turn_in)
                 auto_defeat = quest.loot is not None and quest.loot.auto_report
-                if destination is None or not (
-                    destination.supports_public_return
-                    if auto_defeat
-                    else destination.accepts_turn_in_from(quest.scene_class)
-                ):
-                    raise ValueError("The objective's destination must allow its configured return")
+                if auto_defeat:
+                    if destination is None or not destination.supports_public_return:
+                        raise ValueError("A defeat report must return to a public scene")
+                elif destination is None or not destination.accepts_turn_in_from(quest.scene_class):
+                    raise ValueError("Interaction destination must return to the mission scene")
             register_copy_route(quest, self.scenes, self.copy_event_quests, self.copy_leave_positions)
             if quest.turn_in_on_return:
                 visited_scene = quest.arrival_scene if quest.copy_scene is None else quest.copy_scene.scene_class

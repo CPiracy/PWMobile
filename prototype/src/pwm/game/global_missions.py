@@ -1107,7 +1107,10 @@ def credit_item_operation(
         for quest in candidates
         if quest is not None
         and (rule := quest.item_operation) is not None
-        and (kind, item_id, source_id) == (rule.kind, rule.item_id, rule.source_id)
+        and kind == rule.kind
+        and (
+            (item_id, source_id) == (rule.item_id, rule.source_id) or (rule.training_socket and mission_id is not None)
+        )
         and (rule.scene_class is None or rule.scene_class == scene_class)
         and (rule.payment is None or mission_id is not None)
     ]
@@ -1171,7 +1174,7 @@ def validate_mission_rewards(missions, bag, *, delivery="bag"):
     for mission in missions.values():
         fixed = mission.items
         operation = mission.item_operation
-        if operation is not None:
+        if operation is not None and not operation.training_socket:
             item = bag.items.get(operation.item_id) if bag is not None else None
             if item is None:
                 raise ValueError(f"Mission {mission.mission_id}: objective item {operation.item_id} is missing")
@@ -1236,6 +1239,13 @@ def validate_item_operation_sources(missions, scenes, craft, exchange, combat_ta
         if operation.kind == "heal":
             item = bag.items.get(operation.item_id) if bag is not None else None
             valid = item is not None and item.restore_resource == "hp" and operation.scene_class in scenes
+        elif operation.training_socket:
+            valid = (
+                bag is not None
+                and bag.training_socket is not None
+                and (operation.scene_class is None or operation.scene_class in scenes)
+                and (not operation.issue_at_accept or not quest.abandonable)
+            )
         elif operation.kind == "socket":
             socket = bag.gem_socket if bag is not None else None
             valid = (

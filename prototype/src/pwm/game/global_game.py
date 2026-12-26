@@ -8878,35 +8878,49 @@ class GameHandler(BaseRequestHandler):
         self.publish_bag_slots(slots, refinement_levels={source: 0, destination: level})
 
     def inlay_role_gem(self, payload, *, decoded=None):
-        """Publish the new weapon gem only after its material and slot commit together.
+        """Publish a native socket change after inventory, slot and quest writes commit.
 
         Args:
             payload: Encoded client order selecting the role slot and stone GUID.
             decoded: Optional request model from the dispatcher.
         """
-        gem_guid = lab_gem_socket.role_socket_gem_guid(payload, decoded=decoded)
-        if gem_guid is None:
-            return
+        training = self.server.training_socket
+        if training is not None:
+            order = lab_gem_socket.training_socket_order(payload, decoded=decoded)
+            if order is None:
+                return
+            operation, gem_guid = order
+        else:
+            operation = lab_gem_socket.INLAY_GEM
+            gem_guid = lab_gem_socket.role_socket_gem_guid(payload, decoded=decoded)
+            if gem_guid is None:
+                return
         try:
             with self.server.world.transaction(write=True) as database:
                 role = owned_role(database, self.account.id, self.role_id)
                 if role is None:
                     return
-                rule = self.server.gem_socket
-                changes = lab_gem_socket.inlay_role_gem(database, role, rule, gem_guid)
-                if not changes:
-                    return
-                updates = credit_item_operation(
-                    database,
-                    self.server.missions,
-                    self.role_id,
-                    kind="socket",
-                    item_id=rule.gem_id,
-                    count=1,
-                    source_id=rule.item_id,
-                    scene_class=role["scene_class"],
-                    operation_id=f"role:{lab_gem_socket.WEAPON_GEM_SLOT}",
-                )
+                if training is not None:
+                    outcome = self.apply_training_socket(database, role, operation, gem_guid)
+                    if outcome is None:
+                        return
+                    changes, updates = outcome
+                else:
+                    rule = self.server.gem_socket
+                    changes = lab_gem_socket.inlay_role_gem(database, role, rule, gem_guid)
+                    if not changes:
+                        return
+                    updates = credit_item_operation(
+                        database,
+                        self.server.missions,
+                        self.role_id,
+                        kind="socket",
+                        item_id=rule.gem_id,
+                        count=1,
+                        source_id=rule.item_id,
+                        scene_class=role["scene_class"],
+                        operation_id=f"role:{lab_gem_socket.WEAPON_GEM_SLOT}",
+                    )
                 slots = lab_gem_socket.role_gem_slots(database, self.role_id)
         except storage_errors.Error:
             record("game_role_gem_write_rejected", role_id=self.role_id)
@@ -8916,10 +8930,67 @@ class GameHandler(BaseRequestHandler):
         self.sync_attributes(role)
         self.reply(
             lab_gem_socket.OPERATE_GEM_RESULT,
-            command_type(lab_gem_socket.OPERATE_GEM_RESULT)(f1=lab_gem_socket.INLAY_GEM),
+            command_type(lab_gem_socket.OPERATE_GEM_RESULT)(f1=operation),
         )
         self.publish_item_mission_progress(updates)
-        record("game_role_gem_inlaid", role_id=self.role_id, gem_guid=gem_guid, gem_slot=lab_gem_socket.WEAPON_GEM_SLOT)
+        if operation == lab_gem_socket.INLAY_GEM:
+            record(
+                "game_role_gem_inlaid", role_id=self.role_id, gem_guid=gem_guid, gem_slot=lab_gem_socket.WEAPON_GEM_SLOT
+            )
+
+    def apply_training_socket(self, database, role, operation, gem_guid):
+        """Mutate the training slot and credit at most one compatible accepted lesson.
+
+        Args:
+            database: Write transaction for the role, material and quest.
+            role: Authenticated character currently in a scene.
+            operation: Native insertion or removal operation.
+            gem_guid: Selected source stack for an insertion, or None for removal.
+
+        Returns:
+            Changed backpack slots and mission progress, or None when refused.
+
+        Raises:
+            storage_errors.Error: A required inventory, slot or objective write failed.
+        """
+        loadout = lab_gem_socket.training_loadout(role, self.server.training_socket)
+        if loadout is None:
+            return None
+        if operation == lab_gem_socket.REMOVE_GEM:
+            changes = lab_gem_socket.remove_training_gem(database, self.role_id, self.server.bag)
+            return (changes, []) if changes is not None else None
+        attached = lab_gem_socket.inlay_training_gem(database, self.role_id, loadout, gem_guid)
+        if attached is None:
+            return None
+        changes, weapon_guid = attached
+        quests = self.server.missions
+        scene_class = role["scene_class"]
+        mission_id = next(
+            (
+                key
+                for key in self.server.training_socket_missions
+                if quests[key].item_operation.scene_class in (None, scene_class)
+                and mission_store.mission_stage(database, self.role_id, key) == ACCEPTED
+            ),
+            None,
+        )
+        updates = (
+            credit_item_operation(
+                database,
+                quests,
+                self.role_id,
+                kind="socket",
+                item_id=loadout.gem_id,
+                count=1,
+                source_id=loadout.item_id,
+                scene_class=scene_class,
+                mission_id=mission_id,
+                operation_id=f"training:{weapon_guid}:{uuid4().hex}",
+            )
+            if mission_id is not None
+            else []
+        )
+        return changes, updates
 
     def equip_artifact(self, payload, *, decoded=None):
         """Commit an owned artifact selection before publishing its active position.
@@ -14448,7 +14519,9 @@ class GameHandler(BaseRequestHandler):
                 options[OPEN_HOME_LEVEL_FIELD] = self.server.home_min_level
             if self.server.native_role_socket:
                 options[lab_gem_socket.OPEN_GEM] = 1
-                options[lab_gem_socket.GEM_MIN_LEVEL] = self.server.gem_socket.min_level
+                options[lab_gem_socket.GEM_MIN_LEVEL] = (
+                    self.server.training_socket or self.server.gem_socket
+                ).min_level
             if self.server.has_practice_tames:
                 options[PET_TAME_SKILL_BASE_FIELD] = PET_TAME_SKILL_BASE
                 options[PET_SUMMON_SKILL_BASE_FIELD] = PET_SUMMON_SKILL_BASE
@@ -15120,6 +15193,13 @@ class GlobalGameServer(ThreadingTCPServer):
         self.starting_stats = parse_starting_stats(starting_stats)
         self.title_luck_bonuses = parse_title_luck_bonuses(title_luck_bonuses, MAX_STAT)
         self.missions = parse_missions(quest)
+        self.training_socket_missions = tuple(
+            sorted(
+                key
+                for key, mission in self.missions.items()
+                if mission.item_operation is not None and mission.item_operation.training_socket
+            )
+        )
         self.trade_office = None
         self.mentor = self.world.settings.game.mentor
         if mount_spirit_mission is not None and (
@@ -15286,16 +15366,25 @@ class GlobalGameServer(ThreadingTCPServer):
             )
         )
         self.gem_socket = self.bag.gem_socket if self.bag is not None else None
-        self.native_role_socket = self.gem_socket is not None and self.gem_socket.native_role_slot
-        if self.gem_socket is not None:
-            socket_equipment = self.bag.equipment.get(self.gem_socket.item_id)
+        self.training_socket = self.bag.training_socket if self.bag is not None else None
+        if self.training_socket is not None and self.gem_socket is not None:
+            raise ValueError("A backpack can mount only one gem socket profile")
+        self.native_role_socket = self.training_socket is not None or (
+            self.gem_socket is not None and self.gem_socket.native_role_slot
+        )
+        socket_rules = (self.gem_socket,) if self.gem_socket is not None else ()
+        if self.training_socket is not None:
+            lab_gem_socket.validate_training_socket(self.bag)
+            socket_rules = tuple(self.training_socket.loadouts.values())
+        for socket_rule in socket_rules:
+            socket_equipment = self.bag.equipment.get(socket_rule.item_id)
             if socket_equipment is None:
                 raise ValueError("Gem socket requires a supported equipment item")
-            if socket_bonus := self.gem_socket.physical_attack_bonus:
+            if socket_bonus := socket_rule.physical_attack_bonus:
                 if attack_base is None or socket_equipment.slot != WEAPON_SLOT:
                     raise ValueError("Gem socket physical attack requires a base range and a supported weapon")
                 rank_bonus = 0
-                if refinement is not None and self.gem_socket.item_id in refinement.eligible_item_ids:
+                if refinement is not None and socket_rule.item_id in refinement.eligible_item_ids:
                     rank_bonus = max(refinement.physical_attack_bonus_by_rank, default=0)
                 if attack_base[1] + socket_equipment.physical_attack_bonus[1] + rank_bonus + socket_bonus > MAX_STAT:
                     raise ValueError("The socketed physical attack range is out of bounds")
@@ -19753,6 +19842,8 @@ class GlobalGameServer(ThreadingTCPServer):
                     and lab_gem_socket.has_worn_gem(database, role_id, socket, equipment_slot=WEAPON_SLOT)
                 ):
                     flat_bonus += socket.physical_attack_bonus
+                if self.training_socket is not None:
+                    flat_bonus += lab_gem_socket.training_attack_bonus(database, role_id, self.training_socket, weapon)
                 bonus = rule.physical_attack_bonus
                 effective = base[0] + bonus[0] + flat_bonus, base[1] + bonus[1] + flat_bonus
                 weapon_guid = weapon.guid
@@ -21365,8 +21456,14 @@ class GlobalGameServer(ThreadingTCPServer):
             if not commit:
                 if not quest.refinement_ready(database, role, self.bag):
                     return None
+                loadout = None
+                if operation is not None and operation.training_socket:
+                    loadout = lab_gem_socket.training_loadout(role, self.training_socket)
+                    if loadout is None:
+                        return None
                 if (
                     self.native_role_socket
+                    and self.gem_socket is not None
                     and quest.item_operation is not None
                     and quest.item_operation.kind == "socket"
                     and not lab_gem_socket.role_socket_available(database, role, self.gem_socket)
@@ -21432,13 +21529,16 @@ class GlobalGameServer(ThreadingTCPServer):
                     return None
                 self.reset_open_defeat_targets(database, role_id, quest)
                 if item_entry:
-                    payment = operation.payment
-                    item_id, quantity = (
-                        (operation.item_id, operation.count)
-                        if operation.issue_at_accept
-                        else (payment.item_id, payment.quantity)
-                    )
-                    slots = add_items(database, role_id, self.bag, item_id, quantity)
+                    if loadout is not None:
+                        slots = lab_gem_socket.issue_training_kit(database, role_id, self.bag, loadout)
+                    else:
+                        payment = operation.payment
+                        item_id, quantity = (
+                            (operation.item_id, operation.count)
+                            if operation.issue_at_accept
+                            else (payment.item_id, payment.quantity)
+                        )
+                        slots = add_items(database, role_id, self.bag, item_id, quantity)
                     if slots is None:
                         database.rollback()
                         return None

@@ -334,9 +334,9 @@ class ItemOperationTarget(Model):
 
     model_config = ConfigDict(frozen=True)
     kind: Literal["deliver", "exchange", "pickup", "gather", "heal", "socket"]
-    item_id: Id
+    item_id: Id | None = None
     count: Id
-    source_id: Id
+    source_id: Id | None = None
     scene_class: Id | None = None
     payment: ItemAmount | None = None
     entry_fee_silver: Amount | None = None
@@ -348,6 +348,11 @@ class ItemOperationTarget(Model):
     def has_entry(self):
         """Identify a mission that issues its starting items at the acceptance contact."""
         return self.issue_at_accept or self.entry_fee_silver is not None
+
+    @property
+    def training_socket(self):
+        """Identify a socket lesson that selects its equipment by profession."""
+        return self.kind == "socket" and self.item_id is None and self.source_id is None
 
     @model_validator(mode="after")
     def valid_operation(self):
@@ -363,14 +368,16 @@ class ItemOperationTarget(Model):
             raise ValueError("An NPC exchange requires a distinct payment item")
         if self.entry_fee_silver is not None and self.payment is None:
             raise ValueError("An item operation entry fee requires an NPC exchange payment")
-        if self.issue_at_accept and self.kind not in ("deliver", "heal"):
-            raise ValueError("Only a delivery or recovery can issue its item on acceptance")
+        if not self.training_socket and (self.item_id is None or self.source_id is None):
+            raise ValueError("An item operation requires its item and source")
+        if self.issue_at_accept and self.kind not in ("deliver", "heal") and not self.training_socket:
+            raise ValueError("Only a delivery, recovery or socket lesson can issue its starting items on acceptance")
         if self.entry_injury is not None and (self.kind != "heal" or not self.issue_at_accept):
             raise ValueError("A recovery injury requires a restorative item issued on acceptance")
         if self.kind == "heal" and (self.item_id != self.source_id or self.scene_class is None):
             raise ValueError("A recovery must identify its restorative item and scene")
-        if self.kind == "socket" and (self.count != 1 or self.item_id == self.source_id):
-            raise ValueError("A socket objective requires one gem and its distinct equipment item")
+        if self.kind == "socket" and (self.count != 1 or (not self.training_socket and self.item_id == self.source_id)):
+            raise ValueError("A socket objective requires one gem and its compatible equipment")
         if self.count_by == "operations" and self.kind != "gather":
             raise ValueError("Only gathering can count repeated actions instead of items")
         return self

@@ -200,8 +200,10 @@ def _initialize_backpack(server, database):
     ensure_tables(database, equipment.Equipment, equipment.ContainerStack)
     if server.bag.refinement is not None:
         lab_refinement.create_refinement_schema(database)
-    if server.gem_socket is not None:
-        ensure_tables(database, gem_sockets.RoleSocket if server.native_role_socket else gem_sockets.ItemSocket)
+    if server.native_role_socket:
+        ensure_tables(database, gem_sockets.RoleSocket)
+    elif server.gem_socket is not None:
+        ensure_tables(database, gem_sockets.ItemSocket)
     if server.bag.mount_skins_enabled:
         create_mount_skin_schema(database)
     if server.costumes_enabled:

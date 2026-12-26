@@ -1,6 +1,6 @@
 """Persist the distinct per-character and per-equipment gem attachments."""
 
-from sqlalchemy import CheckConstraint, ForeignKey, insert, null, select, union_all
+from sqlalchemy import CheckConstraint, ForeignKey, delete, insert, null, select, union_all
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
@@ -49,15 +49,40 @@ def _worn(role_id, item_id, slot):
     )
 
 
-def wears_item(database, role_id, item_id, slot):
-    """Check that the configured item is equipped before consuming a stone."""
-    return execute(database, _worn(role_id, item_id, slot)).fetchone() is not None
+def worn_item_guid(database, role_id, item_id, slot):
+    """Return the instance GUID of a bound item currently worn in a given slot.
+
+    Args:
+        database: Transaction containing current equipment.
+        role_id: Equipment owner.
+        item_id: Configured equipment template.
+        slot: Required equipment position.
+
+    Returns:
+        The worn instance GUID or None when the role does not wear the item.
+    """
+    return execute(database, _worn(role_id, item_id, slot)).scalar_one_or_none()
 
 
 def attach_to_role(database, role_id, gem_id, gem_guid):
     """Require one durable role attachment in the caller's write transaction."""
     row = insert(RoleSocket).values(character_id=role_id, gem_item_id=gem_id, gem_guid=gem_guid)
     change_one(database, row, "Could not save the role gem slot")
+
+
+def detach_from_role(database, role_id, gem_id):
+    """Require the caller's observed gem to be removed inside its transaction.
+
+    Args:
+        database: Transaction holding the slot and the returned material.
+        role_id: Owner of the role slot.
+        gem_id: Installed gem returned to the backpack.
+
+    Raises:
+        IntegrityError: The expected slot was not removed.
+    """
+    row = delete(RoleSocket).where(RoleSocket.character_id == role_id, RoleSocket.gem_item_id == gem_id)
+    change_one(database, row, "Could not clear the role gem slot")
 
 
 def target(database, role_id, guid, item_id):

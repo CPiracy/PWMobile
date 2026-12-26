@@ -87,6 +87,7 @@ def backpack_from_tables(directory, selection, *, mount_skins=None):
         "chat_frame",
         "equipment_set",
         "gem_socket",
+        "training_socket",
         "physical_attack_base",
         "auto_sell",
         "paperclip_book_silver",

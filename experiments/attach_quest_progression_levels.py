@@ -56,7 +56,7 @@ class ProgressionPack(Model):
 
     maximum_level: Id
     respawn_ms: Id
-    travel: TravelLinks
+    travel: TravelLinks | None = None
     camps: Annotated[list[TrainingCamp], Field(min_length=1)]
 
 
@@ -277,7 +277,7 @@ def attach(configs, pack, apk, schema, world_output, combat_output):
     )
     with cache_route_searches():
         actors, targets = place_camps(pack, scenes, root, used_models)
-        routes = travel_routes(pack.travel, scenes, markers)
+        routes = travel_routes(pack.travel, scenes, markers) if pack.travel else {}
     append_scene_actors(world, actors)
     profiles = world["scenario"]["profiles"]
     for row in [profiles["scene"], *profiles["extra_scene"]]:

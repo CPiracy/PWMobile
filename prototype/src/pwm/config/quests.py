@@ -466,10 +466,16 @@ class RefineGear(Model):
     refine_gear: RefinementTarget
 
 
-class Survey(Model):
-    """Inspect an authored public area by crossing into it on foot."""
+class SurveyArea(Area):
+    """Choose whether the approved survey boundary is on foot or in flight."""
 
-    survey: Area
+    airborne: bool = False
+
+
+class Survey(Model):
+    """Inspect an authored public area by crossing into it in the required mode."""
+
+    survey: SurveyArea
 
 
 class ReachLevel(Model):

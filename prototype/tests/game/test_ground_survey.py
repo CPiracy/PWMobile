@@ -115,3 +115,31 @@ class SurveyTest(TestCase):
                 self.replies(client)
                 client.send(MISSION_SPECIAL_OPERATE, integer(1, FOLLOW_UP))
                 self.assertEqual(fields(self.replies(client), 10954)[0][1], ROOM)
+
+    def test_airborne_survey_requires_native_takeoff_and_an_actual_flight_step(self):
+        aircraft = 100
+        waypoint = (1.25, 3.5, 0.25)
+        scene = replace(PUBLIC, practice_flight={"aircraft_id": aircraft, "profession": 1})
+        survey = {
+            "mission_id": SURVEY,
+            "scene_class": scene.class_id,
+            "npc": None,
+            "action": {"survey": {"position": list(waypoint), "radius": 0.2, "airborne": True}},
+        }
+        with self.serve(scene, quest=[survey], starting_stats=fixture.LAB_STARTING_STATS) as (web, game):
+            role = game.create_role("local", "FlightSurvey", {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
+            with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.take(client, 12354)
+                self.read_scene(client, role)
+                client.send(10276, integer(1, 1))
+                self.replies(client)
+                client.send(13032, position(waypoint))
+                self.replies(client)
+                self.assertEqual(self.stages(game, role), {})
+                client.send(10285, position(scene.spawn) + integer(4, aircraft))
+                self.assertTrue(fields(self.replies(client), 10721))
+                client.send(13032, position(waypoint))
+                self.replies(client)
+                self.assertEqual(self.stages(game, role), {SURVEY: missions.TURNED_IN})

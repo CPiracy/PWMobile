@@ -15776,6 +15776,16 @@ class GameHandler(BaseRequestHandler):
                         route_motion = "jump"
                     elif self.practice_aircraft is not None:
                         route_motion = "fly"
+                if (
+                    self.practice_aircraft is not None
+                    and scene.class_id in self.server.air_survey_quests
+                    and moved
+                    and fields.get(5, 0) == 0
+                    and self.scene_acknowledged
+                    and not self.role_selection_pending
+                    and self.server.active_handler(self.account, self.role_id) is self
+                ):
+                    route_motion = "fly"
                 completed = self.server.save_position(
                     self.account.id,
                     self.role_id,
@@ -16827,6 +16837,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.arrival_walk_quests = {}
         self.trail_quests = {}
         self.public_walk_quests = {}
+        self.air_survey_quests = {}
         self.arrival_defeat_quests = {}
         self.arrival_report_quests = {}
         self.copy_event_quests = {}
@@ -16980,14 +16991,19 @@ class GlobalGameServer(ThreadingTCPServer):
                 self.public_walk_quests.setdefault(quest.public_walk_scene, []).append(quest)
             if quest.turn_in_on_survey:
                 scene = self.scenes.get(quest.scene_class)
-                if (
-                    scene is None
-                    or not scene.supports_public_return
-                    or not scene.require_ground_contact
-                    or not scene.accepts_saved_position(quest.action.position, scene.ground_profile)
-                ):
-                    raise ValueError("A survey requires checked public ground at its objective")
-                self.public_walk_quests.setdefault(quest.scene_class, []).append(quest)
+                if scene is None or not scene.supports_public_return or not scene.require_ground_contact:
+                    raise ValueError("A survey requires a checked public scene")
+                if quest.airborne_survey:
+                    flight = scene.practice_flight
+                    if flight is None or not practice_air_position(
+                        scene.ground, quest.action.position, highest=flight.highest_surface
+                    ):
+                        raise ValueError("An airborne survey requires a reachable authorized flight objective")
+                    self.air_survey_quests.setdefault(quest.scene_class, []).append(quest)
+                else:
+                    if not scene.accepts_saved_position(quest.action.position, scene.ground_profile):
+                        raise ValueError("A survey requires checked public ground at its objective")
+                    self.public_walk_quests.setdefault(quest.scene_class, []).append(quest)
             if quest.arrival_report:
                 validate_arrival_walk(quest, self.scenes)
                 if quest.remote_arrival_report:
@@ -25124,9 +25140,18 @@ class GlobalGameServer(ThreadingTCPServer):
                             and quest.area_met(database, role_id)
                         )
                     )
-            if public_walk and scene.class_id in self.public_walk_quests:
+            airborne = route_motion == "fly" and scene.class_id in self.air_survey_quests
+            candidates = (
+                self.air_survey_quests[scene.class_id]
+                if airborne
+                else self.public_walk_quests.get(scene.class_id, ())
+                if public_walk
+                else ()
+            )
+            if candidates:
                 role = owned_role(database, account_id, role_id)
                 registered = self.scenes[scene.class_id]
+                flight = scene.practice_flight
                 if (
                     role is not None
                     and bool(role["hp"])
@@ -25140,15 +25165,32 @@ class GlobalGameServer(ThreadingTCPServer):
                     and move_from is not None
                     and math.dist(move_from, position) > 0
                     and math.dist(move_from, tuple(role[axis] for axis in "xyz")) < 0.001
-                    and scene.accepts_move(move_from, position)
+                    and (
+                        not airborne
+                        and scene.accepts_move(move_from, position)
+                        or airborne
+                        and flight is not None
+                        and flight.admits(role["profession"])
+                        and tuple(flight_state(database, role_id) or ()) == (scene.class_id, flight.aircraft_id)
+                        and practice_air_move(
+                            scene.ground,
+                            move_from,
+                            position,
+                            step_limit=flight.fast_step_limit or AIR_STEP_LIMIT,
+                            highest=flight.highest_surface,
+                        )
+                    )
                 ):
                     reached = tuple(
                         quest
-                        for quest in self.public_walk_quests[scene.class_id]
+                        for quest in candidates
                         if quest.trail is None
-                        and mission_stage(database, role_id, quest.mission_id) == ACCEPTED
                         and quest.prerequisite_met(database, role_id)
-                        and scene.reaches_objective(position, quest.action, inclusive=False)
+                        and (
+                            quest.action.contains(position, inclusive=False)
+                            if airborne
+                            else scene.reaches_objective(position, quest.action, inclusive=False)
+                        )
                     )
                     stages = mission_store.access_stages(database, role_id, [quest.mission_id for quest in reached])
                     walking_quests = tuple(
@@ -25161,7 +25203,11 @@ class GlobalGameServer(ThreadingTCPServer):
                         for quest in reached
                         if quest.turn_in_on_survey
                         and quest.mission_id not in stages
-                        and not scene.reaches_objective(move_from, quest.action, inclusive=False)
+                        and not (
+                            quest.action.contains(move_from, inclusive=False)
+                            if airborne
+                            else scene.reaches_objective(move_from, quest.action, inclusive=False)
+                        )
                     )
             if check_passage:
                 phase = current_copy_event(database, role_id, copy_quest.mission_id)

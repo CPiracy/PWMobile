@@ -772,6 +772,7 @@ class MissionProfile:
     accept_in_arrival: bool = False
     turn_in_on_public_move: bool = False
     turn_in_on_survey: bool = False
+    airborne_survey: bool = False
     reach_level: int | None = None
     ready_for_ascension: int | None = None
     reach_cultivation: int | None = None
@@ -2865,6 +2866,7 @@ def parse_mission(profile, previous_mission_id):
                 "A personal level report requires one automatic predecessor, no contact or experience reward"
             )
     survey = set(action) == {"survey"}
+    airborne_survey = False
     copy_action = action.get("copy_scene")
     trial_action = copy_action.get("encounter") if isinstance(copy_action, dict) else None
     automatic_trial = isinstance(trial_action, dict) and trial_action.get("auto_report") is True
@@ -3010,7 +3012,8 @@ def parse_mission(profile, previous_mission_id):
         values = action["survey"]
         if (
             not isinstance(values, dict)
-            or values.keys() != {"position", "radius"}
+            or values.keys() - {"airborne"} != {"position", "radius"}
+            or type(values.get("airborne", False)) is not bool
             or npc is not None
             or turn_in_npc is not None
             or repeat_daily
@@ -3023,6 +3026,7 @@ def parse_mission(profile, previous_mission_id):
         ):
             raise ValueError("A survey requires a one-time automatic area without contacts")
         area = parse_area(values["position"], values["radius"])
+        airborne_survey = values.get("airborne", False)
     elif action.keys() == {"defeat_groups"}:
         groups = DefeatGroups.model_validate(action).defeat_groups
         if (
@@ -3881,6 +3885,7 @@ def parse_mission(profile, previous_mission_id):
         accept_in_arrival=accept_in_arrival,
         turn_in_on_public_move=public_move,
         turn_in_on_survey=survey,
+        airborne_survey=airborne_survey,
         public_walk_scene=walk_scene,
         turn_in_on_defeat=turn_in_on_defeat,
         trail=trail,

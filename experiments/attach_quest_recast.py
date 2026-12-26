@@ -13,6 +13,7 @@ from attach_quest_dialogues import attach_quests, load_profile
 from pwm.config.documents import ConfigFiles
 from pwm.config.mission_catalog import cache_catalog_reads
 from pwm.game.global_recast import validate_rules
+from pwm.game.global_shop import parse_shop
 
 
 def build_lesson(policy, scenes, previous):
@@ -79,7 +80,9 @@ def attach_recast(config, policy, output, bag_output):
         with staged_toml(owner, document) as stage:
             staged = [stage.resolve(), *extras]
             _, _, options = load_profile(staged)
-            validate_rules(ConfigFiles.load(staged).model.game.recast, options["bag"])
+            settings = ConfigFiles.load(staged).model
+            validate_rules(settings.game.recast, options["bag"])
+            parse_shop(options["shop"], options["bag"], offers=settings.economy.shop)
             report = attach_quests(
                 staged,
                 output,

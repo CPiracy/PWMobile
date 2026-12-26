@@ -1,0 +1,94 @@
+[[approaches]]
+class_id = 93
+areas = [[77.0, 300.04, 61.0, 0.65], [78.0, 300.04, 61.0, 0.65]]
+
+[[actors]]
+scene_class = 93
+server_id = 93008020
+data_id = 8020
+position = [78.0, 300.04, 61.0]
+level = 39
+force = 1
+
+[[successors]]
+mission_id = 2746
+auto_accept_next = 2747
+
+[[missions]]
+mission_id = 2747
+scene_class = 93
+native_logic = 13
+npc = {json_null = true}
+prerequisite_id = 2746
+auto_accept_next = 2748
+turn_in_on_interaction = true
+
+[missions.action]
+position = [77.0, 300.04, 61.0]
+radius = 0.65
+requires_interaction = true
+gestures = [6]
+
+[[missions]]
+mission_id = 2748
+scene_class = 93
+native_logic = 13
+npc = {json_null = true}
+prerequisite_id = 2747
+auto_accept_next = 2749
+turn_in_on_interaction = true
+
+[missions.action]
+position = [77.0, 300.04, 61.0]
+radius = 0.65
+requires_interaction = true
+gestures = [5]
+
+[[missions]]
+mission_id = 2749
+scene_class = 93
+native_logic = 13
+npc = {json_null = true}
+prerequisite_id = 2748
+auto_accept_next = 2750
+turn_in_on_interaction = true
+
+[missions.action]
+position = [77.0, 300.04, 61.0]
+radius = 0.65
+requires_interaction = true
+gestures = [3]
+
+[[missions]]
+mission_id = 2750
+scene_class = 93
+native_logic = 13
+npc = {json_null = true}
+prerequisite_id = 2749
+auto_accept_next = 2751
+turn_in_on_interaction = true
+
+[missions.action]
+position = [77.0, 300.04, 61.0]
+radius = 0.65
+requires_interaction = true
+gestures = [1]
+
+[[missions]]
+mission_id = 2751
+scene_class = 93
+native_logic = 13
+npc = {json_null = true}
+prerequisite_id = 2750
+
+
+[missions.action]
+position = [77.0, 300.04, 61.0]
+radius = 0.65
+requires_interaction = true
+gestures = [15, 16, 18]
+
+[missions.turn_in_npc]
+data_id = 8020
+position = [78.0, 300.04, 61.0]
+radius = 0.65

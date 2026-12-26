@@ -46,9 +46,7 @@ def assignment(mission, trigger, *, final=False):
     }
 
 
-@pytest.mark.parametrize(
-    ("mission", "token"), tuple(zip(range(SAD, DANCE + 1), GESTURES, strict=True))
-)
+@pytest.mark.parametrize(("mission", "token"), tuple(zip(range(SAD, DANCE + 1), GESTURES, strict=True)))
 def test_gesture_requires_explicit_native_id(mission, token):
     """Each authored gesture is a distinct native solo action."""
     quest = parse_mission(assignment(mission, [token], final=mission == DANCE), None)
@@ -80,8 +78,10 @@ def test_native_gesture_requires_location_order_and_exact_arguments():
             "action": {"complete_on_accept": True},
             "auto_accept_next": SAD,
         },
-        *(assignment(mission, [token], final=mission == DANCE)
-          for mission, token in tuple(zip(range(SAD, DANCE + 1), GESTURES, strict=True))),
+        *(
+            assignment(mission, [token], final=mission == DANCE)
+            for mission, token in tuple(zip(range(SAD, DANCE + 1), GESTURES, strict=True))
+        ),
     ]
     case = trial_fixture.TimedEncounterConnectionTest()
     case.setUp()
@@ -90,6 +90,7 @@ def test_native_gesture_requires_location_order_and_exact_arguments():
             role = case.role(game, "Gestures")
             with case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
                 case.open(client, role, SOURCE, selecting=True)
+
                 def stage(mission):
                     return case.stage(game, role, mission)
 

@@ -342,6 +342,7 @@ class Reach(Area):
 
     requires_interaction: bool | None = None
     allow_npc_talk: bool | None = None
+    gestures: Annotated[list[Id], Field(min_length=1), AfterValidator(require_distinct_ids)] | None = None
 
 
 class MovementCheckpoint(Area):

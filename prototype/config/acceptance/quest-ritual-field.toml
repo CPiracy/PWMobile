@@ -1,0 +1,7 @@
+# Anchor the new public connection at the mounted transport site of scene 6.
+# The scene 346 end uses its checked Feitian marker.
+[[maps]]
+source = 6
+scene = 346
+entrance = [215.89, 300.19, 198.68]
+landing = [359.64, 291.69, 173.47]

@@ -1,0 +1,111 @@
+[[copies]]
+class_id = 416
+native_source = 346
+exit_to = 346
+exit_position = [151.13, 279.46, 165.06]
+spawn = [151.13, 279.46, 165.06]
+move_speed = 3.6
+personal_copy = true
+
+[[actors]]
+scene_class = 346
+server_id = 75106707
+data_id = 6707
+position = [151.13, 279.46, 165.06]
+level = 200
+force = 1
+
+[[actors]]
+scene_class = 416
+server_id = 75106708
+data_id = 6707
+position = [148.63, 280.26, 165.06]
+level = 200
+force = 1
+
+[[actors]]
+scene_class = 416
+server_id = 75106709
+data_id = 6708
+position = [153.63, 279.39, 165.06]
+level = 1
+force = 2
+
+[[actors]]
+scene_class = 416
+server_id = 75106710
+data_id = 6708
+position = [151.13, 279.27, 167.56]
+level = 1
+force = 2
+
+[[combat_targets]]
+scene_class = 416
+server_id = 75106709
+hp = 48
+experience = 0
+requires_mission = 2499
+
+[[combat_targets]]
+scene_class = 416
+server_id = 75106710
+hp = 48
+experience = 0
+requires_mission = 2499
+
+[[missions]]
+mission_id = 2499
+native_logic = 7
+scene_class = 346
+prerequisite_id = 2496
+npc = {data_id = 6707, position = [151.13, 279.46, 165.06], radius = 0.8}
+native_copy = [346, 6707, 416]
+native_limit = {PreMisIDOr = [2498]}
+fixed_only = true
+[[missions.pickup_chain]]
+pickup_mission_id = 2497
+scene_class = 346
+
+[[missions.pickup_chain.targets]]
+count = 6
+objects = [
+    {object_id = 74924970, position = [347.91, 293.31, 264.3], radius = 0.6, seconds = 2},
+    {object_id = 74924971, position = [350.41, 293.46, 264.3], radius = 0.6, seconds = 2},
+    {object_id = 74924972, position = [347.91, 293.3, 266.8], radius = 0.6, seconds = 2},
+    {object_id = 74924973, position = [345.41, 293.28, 264.3], radius = 0.6, seconds = 2},
+    {object_id = 74924974, position = [347.91, 293.33, 261.8], radius = 0.6, seconds = 2},
+    {object_id = 74924975, position = [351.41, 293.6, 264.3], radius = 0.6, seconds = 2},
+]
+
+[[missions.pickup_chain]]
+pickup_mission_id = 2498
+scene_class = 346
+
+[[missions.pickup_chain.targets]]
+count = 4
+objects = [
+    {object_id = 74924980, position = [146.04, 279.93, 154.42], radius = 0.6, seconds = 2},
+    {object_id = 74924981, position = [148.54, 280.01, 154.42], radius = 0.6, seconds = 2},
+    {object_id = 74924982, position = [146.04, 279.72, 156.92], radius = 0.6, seconds = 2},
+    {object_id = 74924983, position = [143.54, 279.91, 154.42], radius = 0.6, seconds = 2},
+]
+
+[missions.action.copy_scene]
+scene_class = 416
+min_level = 119
+professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+excluded_missions = []
+defeat_targets = [75106709, 75106710]
+return_position = [151.13, 279.46, 165.06]
+
+[missions.action.copy_scene.encounter]
+goal = "hold"
+seconds = 24
+pulse_seconds = 4
+damage = 3
+protected_actor = 75106708
+protected_hp = 14
+
+[[approaches]]
+class_id = 346
+areas = [[347.91, 293.31, 264.3, 0.6], [146.04, 279.93, 154.42, 0.6], [151.13, 279.46, 165.06, 0.8]]

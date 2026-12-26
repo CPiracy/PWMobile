@@ -6,6 +6,7 @@ from pwm.db import mentoring
 from pwm.db import missions as mission_store
 from pwm.db.accounts import character_owner
 from pwm.db.roles import owned_role
+from pwm.game import global_mentor_results
 from pwm.game.global_world_time import world_day
 from pwm.game.local_rules import require
 
@@ -105,6 +106,10 @@ def _enroll_task(database, game, policy, body, role, account_id):
         game.change_mission(account_id, role["id"], quest, commit=False, database=database),
         "mentor_task_cannot_be_accepted",
     )
+    require(
+        global_mentor_results.begin(database, quest, proposal, role["id"]),
+        "mentor_task_cannot_be_accepted",
+    )
 
 
 def _assignment_available(database, quest, apprentice_id, day):
@@ -178,9 +183,14 @@ def validate(policy, missions, scenes):
     Raises:
         ValueError: An offer lacks a supported personal objective or public hand-in.
     """
+    results = [mission for mission in missions.values() if mission.mentor_result is not None]
+    offers = set(policy.missions) if policy is not None else set()
+    if any(mission.mission_id not in offers for mission in results) or len(results) != len(
+        {mission.mentor_result.kind for mission in results}
+    ):
+        raise ValueError("Each game result requires one enrolled mentor objective")
     if policy is None:
         return
-    offers = set(policy.missions)
     implicit = {child for mission in missions.values() for child in (*(mission.choice or ()), mission.auto_accept_next)}
     for mission_id in offers:
         mission = missions.get(mission_id)
@@ -191,10 +201,11 @@ def validate(policy, missions, scenes):
             and mission.item_operation.kind in ("craft", "dig_treasure", "fish")
         )
         personal_battle = mission is not None and mission.loot is not None and mission.loot.personal_targets
+        result_assignment = mission is not None and mission.mentor_result is not None
         if (
-            not (skill_assignment or personal_battle)
+            not (skill_assignment or personal_battle or result_assignment)
             or mission.repeat_daily
-            and not skill_assignment
+            and not (skill_assignment or result_assignment)
             or mission_id in implicit
             or mission.npc is None
             or mission.turn_in_npc is None

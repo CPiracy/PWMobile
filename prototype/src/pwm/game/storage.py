@@ -25,6 +25,7 @@ from pwm.db import (
     homestead,
     inventory,
     limit_shop,
+    mentor_results,
     meridians,
     mount_spirit,
     party,
@@ -132,6 +133,10 @@ def _initialize_progress(server, database):
         initialize_missions(database)
     if server.guild_commissions is not None:
         ensure_tables(database, guild_commissions.Room, guild_commissions.Assignment, guild_commissions.BaseOrigin)
+    if server.guild_commissions is not None or server.mentor_result_quests:
+        ensure_tables(database, mentor_results.EarnedResult)
+    if server.mentor_result_quests:
+        ensure_tables(database, mentor_results.Attempt)
     if server.talismans:
         ensure_tables(database, talismans.Activation)
     initialize_artifacts(database, server.artifacts)

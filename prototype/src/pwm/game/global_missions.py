@@ -8,7 +8,7 @@ from time import time
 from pwm.config.mission_access import MissionAccess
 from pwm.config.mission_trade_cycle import TradePrerequisite
 from pwm.config.profile_fields import ItemAmount
-from pwm.config.quests import CaptureGroup, ChoiceBranches, CommissionEncounter, ItemOperationTarget
+from pwm.config.quests import CaptureGroup, ChoiceBranches, CommissionEncounter, ItemOperationTarget, MentorResult
 from pwm.db import airbus as airbus_store
 from pwm.db import mission_periods
 from pwm.db import missions as mission_store
@@ -781,6 +781,7 @@ class MissionProfile:
     airbus_prerequisite: int | None = None
     guild_commission: CommissionEncounter | None = None
     movement_checkpoint: MovementCheckpoint | None = None
+    mentor_result: MentorResult | None = None
 
     @property
     def arrival_contact(self):
@@ -2662,6 +2663,7 @@ def parse_mission(profile, previous_mission_id):
     requires_interaction = False
     copy_scene = None
     guild_commission = None
+    mentor_result = None
     complete_on_accept = False
     countdown_seconds = None
     wait_for_world_reset = False
@@ -2763,6 +2765,10 @@ def parse_mission(profile, previous_mission_id):
         if values.get("personal_targets") and (values["per_defeat"] != 1 or turn_in_on_defeat):
             raise ValueError("An open personal defeat requires one credit per target and ordinary turn-in")
         loot = MissionLoot(**values)
+    elif action.keys() == {"mentor_result"}:
+        mentor_result = MentorResult.model_validate(action["mentor_result"])
+        if not repeat_daily or prerequisites:
+            raise ValueError("A mentor result requires an independent daily assignment")
     elif action.keys() == {"guild_commission"}:
         guild_commission = CommissionEncounter.model_validate(action["guild_commission"])
         if not repeat_daily or prerequisites or scene_class == guild_commission.scene_class:
@@ -3458,6 +3464,7 @@ def parse_mission(profile, previous_mission_id):
         or not (
             loot is not None
             or guild_commission is not None
+            or mentor_result is not None
             or requires_interaction
             or copy_scene is not None
             and copy_scene.defeat_targets
@@ -3543,4 +3550,5 @@ def parse_mission(profile, previous_mission_id):
         personal_level_report=personal_level_report,
         guild_commission=guild_commission,
         movement_checkpoint=checkpoint,
+        mentor_result=mentor_result,
     )

@@ -84,6 +84,7 @@ from pwm.game import (
     global_jump,
     global_league_ranking,
     global_limit_shop,
+    global_mentor_results,
     global_meridians,
     global_party,
     global_party_matches,
@@ -16712,6 +16713,9 @@ class GlobalGameServer(ThreadingTCPServer):
         }:
             raise ValueError("A public cultivation trial requires its own empowered combat target")
         local_mentor.validate(self.mentor, self.missions, self.scenes)
+        self.mentor_result_quests = {
+            quest.mentor_result.kind: quest for quest in self.missions.values() if quest.mentor_result is not None
+        }
         self.treasure_maps = global_treasure.validate_maps(world.settings.game.treasure_maps, self.scenes, self.bag)
         self.treasure_hunts = global_treasure.validate_hunts(
             self.treasure_maps, self.missions, self.scenes, self.mentor
@@ -22063,6 +22067,14 @@ class GlobalGameServer(ThreadingTCPServer):
                 if not mentor_store.enrolled(
                     database, role_id, quest.mission_id
                 ) or not self.saved_mission_contact_reached(database, role, public, contact):
+                    return None
+                if (
+                    commit
+                    and quest.mentor_result is not None
+                    and not global_mentor_results.claimable(
+                        database, role_id, quest, global_world_time.world_day(self.world.clock())
+                    )
+                ):
                     return None
             if not self.temporary_contact_reached(database, role, quest, quest.turn_in_npc if commit else quest.npc):
                 return None

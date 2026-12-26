@@ -215,6 +215,19 @@ class GuildCommission(Model):
     guild_commission: CommissionEncounter
 
 
+class MentorResult(Model):
+    """Count individual outcomes of one authorized game activity."""
+
+    kind: Literal["guild_commission", "crazy_stone"]
+    count: Id
+
+
+class MentorResultAction(Model):
+    """A mentor offer whose objective is fulfilled by committed game results."""
+
+    mentor_result: MentorResult
+
+
 class Counter(Model):
     """Progress awarded for each matching NPC defeat."""
 
@@ -616,6 +629,7 @@ class Quest(Model):
     action: (
         Copy
         | GuildCommission
+        | MentorResultAction
         | Loot
         | Capture
         | Reach

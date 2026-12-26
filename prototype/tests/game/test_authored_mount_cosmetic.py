@@ -92,6 +92,7 @@ class AuthoredMountCosmeticTest(unittest.TestCase):
         handler.scene = game.scene
         handler.scene_player = None
         handler.supreme_calendar_config = None
+        handler.mission_list_sent = False
         handler.next_mission_deadline = None
         handler.story_deadline = None
         handler.next_practice_counter_buff_deadline = None

@@ -1,0 +1,80 @@
+minimum_level = 9
+experience = 206
+silver = 140
+left_deltas = [0, 0, 0, 3, 0, 0]
+right_deltas = [3, 0, 0, 0, 0, 0]
+preserve_legacy_heirs = true
+
+[career]
+scout = 2346
+pickup = 2347
+
+[[career.routes]]
+refinement = 1957
+delivery = 2016
+survey = 2017
+trial = 2018
+pilot_profession = 0
+
+[[career.routes]]
+refinement = 1958
+delivery = 2008
+survey = 2009
+trial = 2010
+pilot_profession = 2
+
+[[career.routes]]
+refinement = 1959
+delivery = 2000
+survey = 2001
+trial = 2002
+pilot_profession = 4
+
+[[choices]]
+mission = 144
+profession = 12
+refinement = 1959
+left = 145
+right = 146
+
+[[choices]]
+mission = 706
+profession = 7
+refinement = 1959
+left = 707
+right = 708
+
+[[choices]]
+mission = 714
+profession = 8
+refinement = 1958
+left = 715
+right = 716
+
+[[choices]]
+mission = 952
+profession = 1
+refinement = 1957
+left = 974
+right = 980
+
+[[choices]]
+mission = 954
+profession = 3
+refinement = 1958
+left = 976
+right = 982
+
+[[choices]]
+mission = 956
+profession = 5
+refinement = 1959
+left = 978
+right = 984
+
+[[choices]]
+mission = 993
+profession = 6
+refinement = 1957
+left = 994
+right = 995

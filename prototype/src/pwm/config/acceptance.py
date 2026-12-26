@@ -272,7 +272,7 @@ def acceptance_gaps(
         gaps.extend(report_scene_coverage(scene_root, registered, home, missions))
     automatic, transitions = progression_rules(options.get("progression"))
     gate = ManualLevelGate.parse(options.get("level_gate"), transitions, missions)
-    starts = starting_routes(scene, registered, missions)
+    starts = starting_routes(scene, registered, missions, home_scene=home)
     for profession, _ in models or ():
         starts.setdefault(profession, scene)
     professions = starts.keys()

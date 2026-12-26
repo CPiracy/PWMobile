@@ -7,6 +7,7 @@ from pydantic import Field, NonNegativeInt, PositiveInt, field_validator, model_
 from pwm.config import scenes, skills, trade
 from pwm.config.base import Model, Name, resolve_configured_path
 from pwm.config.combat import Combat
+from pwm.config.homestead import HomeWork
 from pwm.config.inventory import Bag
 from pwm.config.mission_trade_cycle import TradeCycle
 from pwm.config.practice import AirBus, Letter, Practice
@@ -107,6 +108,7 @@ class SceneProfile(Model):
     home_stats: scenes.HomeStats | NullMarker | None = None
     home_furniture_id: int | NullMarker | None = None
     home_workshop: bool | None = None
+    home_work: HomeWork | None = None
     home_grid_origin: Point | NullMarker | None = None
     ball_round_id: int | NullMarker | None = None
     shoot_at_opposing_goal: bool | None = None

@@ -9,6 +9,8 @@ from pwm.db.homestead import PERSONAL_HOME_SCHEMA as PERSONAL_HOME_SCHEMA
 from pwm.db.homestead import free_home_settlement as free_home_settlement
 from pwm.db.homestead import personal_home as personal_home
 from pwm.db.homestead import personal_home_owner as personal_home_owner
+from pwm.game import global_home_quests
+from pwm.game.global_home_quests import REDWOOD_COSTS as REDWOOD_COSTS
 from pwm.game.global_inventory import positive_item_integer
 from pwm.game.local_campaign import CONTENT, load
 from pwm.game.local_rules import RuleError
@@ -31,7 +33,6 @@ DECORATION_COUNT_LIMIT_FIELD = 1765
 WORKSHOP_BUILD = 12422
 WORKSHOP_OPEN_FIELD = 849
 REDWOOD_STOOL = 14
-REDWOOD_COSTS = (33, 16, 16)
 MAX_WORKSHOP_QUANTITY = 999
 FURNITURE_POSITION_TOLERANCE = 0.01
 OPERATE_SCENE_BUILDING = 12712
@@ -244,7 +245,16 @@ def requested_home(payload, *, decoded=None):
 
 
 def home_layout_message(
-    home_guid, owner_id, campaign, grid_origin, function_upgrade=None, home_stats=None, master_name=None
+    home_guid,
+    owner_id,
+    campaign,
+    grid_origin,
+    function_upgrade=None,
+    home_stats=None,
+    master_name=None,
+    *,
+    work=None,
+    now=0,
 ):
     """Encode the current placement and configured function for the home scene.
 
@@ -256,6 +266,8 @@ def home_layout_message(
         function_upgrade: Optional authored function and its available upgrade.
         home_stats: Optional client snapshot values for the native upgrade UI.
         master_name: Optional canonical name of the character who owns this home.
+        work: Optional production, construction and ritual configuration.
+        now: Current time for the facility snapshot.
 
     Returns:
         Native SceneHome payload carrying the replacement element list and,
@@ -276,6 +288,8 @@ def home_layout_message(
             guid, config_id = function_upgrade.old_guid, function_upgrade.old_config_id
         snapshot.f64.add(f1=guid, f2=config_id)
         snapshot.f66 = True
+    if work is not None:
+        global_home_quests.snapshot(snapshot, campaign, work, now)
     payload = snapshot.SerializeToString()
     if home_stats is not None:
         payload += home_stats.message()
@@ -295,10 +309,9 @@ def workshop_home_stats(campaign, starting):
     Returns:
         HomeData values with the remaining plant, tame, and mining resources.
     """
-    stools = campaign.data.get("home_workshop_stools", 0)
-    balances = (starting.plant, starting.tame, starting.mining)
-    remaining = (max(0, balance - stools * cost) for balance, cost in zip(balances, REDWOOD_COSTS, strict=True))
-    return HomeStats(starting.level, *remaining)
+    balances = global_home_quests.resources(campaign, (starting.plant, starting.tame, starting.mining))
+    level = campaign.data.get(global_home_quests.STATE_KEY, {}).get("level", starting.level)
+    return HomeStats(level, *balances)
 
 
 def apply_home_workshop(payload, home_guid, campaign, starting, *, decoded=None):

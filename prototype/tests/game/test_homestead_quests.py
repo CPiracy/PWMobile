@@ -21,6 +21,7 @@ VISITS = {
     "scene_class": CITY,
     "npc": CONTACT,
     "repeat_daily": True,
+    "offer_window": {"starts_at": 1797728400, "ends_at": 1799542800},
     "action": {"home_objective": {"operation": "visit_guest", "count": 3}},
 }
 
@@ -29,7 +30,7 @@ def test_home_visits_count_approved_distinct_hosts_after_acknowledgement(tmp_pat
     """Credit three distinct admitted homes and pay only at the public contact."""
     case = home_tests.AuthoredHomeTest()
     case.database = tmp_path / "home-visits.sqlite3"
-    moment = [1797987600.0]
+    moment = [1797728399.0]
 
     def factory(world, *args, **kwargs):
         """Use a controlled day boundary with one persistent TCP world."""
@@ -82,6 +83,8 @@ def test_home_visits_count_approved_distinct_hosts_after_acknowledgement(tmp_pat
 
         enter(*visit_hosts[0])
         assert state() == (None, None)
+        assert request_result(client, MISSION_ACCEPT, 7793, MISSION_ACCEPT_RESULT)[2] == 0
+        moment[0] += 1
         assert request_result(client, MISSION_ACCEPT, 7793, MISSION_ACCEPT_RESULT)[2] == 1
         enter(visitor, own_home)
         assert state() == (missions.ACCEPTED, 0)
@@ -101,3 +104,8 @@ def test_home_visits_count_approved_distinct_hosts_after_acknowledgement(tmp_pat
         assert request_result(client, MISSION_ACCEPT, 7793, MISSION_ACCEPT_RESULT)[2] == 1
         enter(*visit_hosts[0])
         assert state() == (missions.ACCEPTED, 1)
+        moment[0] = 1799542800.0
+        enter(*visit_hosts[1])
+        enter(*visit_hosts[2])
+        assert request_result(client, MISSION_COMMIT, 7793, MISSION_COMMIT_RESULT)[2] == 1
+        assert request_result(client, MISSION_ACCEPT, 7793, MISSION_ACCEPT_RESULT)[2] == 0

@@ -1,0 +1,117 @@
+# Global HomeScene[1] and SceneClass[87]. Preserve the native terrain and
+# world-space entrance. The local editor uses the established 4:1 grid.
+[home]
+scene = 87
+exit_scene = 6
+minimum_level = 79
+spawn = [60.0, 300.0, 56.0]
+grid_origin = [240.0, 300.0, 224.0]
+level = 1
+# Initial Depot balances allow one native 80-unit batch to meet Hue House's
+# requirements. Successful production and Workshop crafts change these stocks.
+resources = [100, 100, 100]
+# The existing 5578 yields one Cloud Knot in the authored pickup. Give two
+# more after the first actual home visit, including in an older save.
+legacy_cloud_knots = 2
+
+[butler]
+scene = 6
+data_id = 3545
+server_id = 73503545
+native_position = [181.46, 300.17, 208.44]
+
+# Keep Santa's identifier and checked actor position shared with E2.
+[holiday]
+scene = 6
+data_id = 20541
+server_id = 73520541
+native_position = [352.45, 299.97, 296.03]
+grounded_position = [352.45001220703125, 300.010009765625, 296.0299987792969]
+
+# Stock at the existing ordinary provisioner. Prices and the replenishment
+# source are local. The native introductory seed costs 1000 silver.
+[vendor]
+scene_class = 592
+npc_data_id = 22505
+
+[vendor.offers]
+60 = { id = 16100, price = 1000, currency = 0, quantity = 1 }
+61 = { id = 16150, price = 1000, currency = 0, quantity = 1 }
+62 = { id = 16200, price = 1000, currency = 0, quantity = 1 }
+63 = { id = 16021, price = 1000, currency = 0, quantity = 1 }
+64 = { id = 16020, price = 1000, currency = 0, quantity = 1 }
+65 = { id = 16413, price = 1000, currency = 0, quantity = 1 }
+
+# HomeZone[2–4], HomeSeedItem[16100,16150,16200], HomeBuildingLevelup[101,301]
+# and HomeBuildingInfo[601,602,701,702,751,801,851,14]. GUIDs are local per
+# layout. Stock and atmosphere caps, initial atmosphere, the two unmeasured
+# ritual costs and prayer attribute values are local. Prayer cost comes from
+# HomePray[1]. The sample fortune equipment and result IDs are native.
+[work]
+unlock_material = { item_id = 16021, quantity = 1 }
+resource_limit = 5000
+initial_atmosphere = 3000
+atmosphere_limit = 5000
+# HomeAtmosphereGeo[1] defines the base gain. Use a local 20-minute cadence.
+atmosphere_gain = 30
+atmosphere_interval = 1200
+donated_item = 16413
+donation_contribution = 8
+study_cost = 500
+fortune_cost = 500
+prayer_cost = 1000
+study_item = 101
+fortune_results = [1, 2, 3, 4]
+prayer_attribute = 1
+prayer_value = 1
+prayer_seconds = 86400
+
+[[work.production]]
+zone = 2
+guid = 24501
+facility_id = 851
+seed = 16200
+resource = 2
+duration = 14400
+expires_after = 259200
+output = 80
+guest_output = 3
+
+[[work.production]]
+zone = 3
+guid = 24502
+facility_id = 801
+seed = 16150
+resource = 1
+duration = 14400
+expires_after = 259200
+output = 80
+guest_output = 3
+
+[[work.production]]
+zone = 4
+guid = 24503
+facility_id = 751
+seed = 16100
+resource = 0
+duration = 14400
+expires_after = 259200
+output = 80
+guest_output = 3
+
+[[work.construction]]
+previous_guid = 24001
+previous_id = 601
+next_guid = 24002
+next_id = 602
+material = { item_id = 16020, quantity = 1 }
+required_resources = [180, 180, 180]
+raises_home_level = true
+
+[[work.construction]]
+previous_guid = 24101
+previous_id = 701
+next_guid = 24102
+next_id = 702
+material = { item_id = 16020, quantity = 1 }
+required_resources = [90, 90, 90]

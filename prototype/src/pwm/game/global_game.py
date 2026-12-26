@@ -24,6 +24,7 @@ from google.protobuf.wrappers_pb2 import UInt64Value
 
 from pwm.config.base import read_json_profile
 from pwm.config.craft import complete_craft
+from pwm.config.homestead import HomeWork
 from pwm.config.progress import ChatEnergy
 from pwm.config.recovery import valid_return
 from pwm.config.scenes import FeitianRoute as FeitianRouteProfile
@@ -1121,13 +1122,14 @@ def practice_group_route_issues(scenes, admissions, visit_maps):
     ]
 
 
-def starting_routes(primary, scenes, missions):
+def starting_routes(primary, scenes, missions, *, home_scene=None):
     """Resolve profession starts and verify automatic missions before accepting a profile.
 
     Args:
         primary: Fallback scene for professions with no explicit start.
         scenes: Registered scenes keyed by class ID.
         missions: Parsed mission profiles keyed by ID.
+        home_scene: Private template available only to Home objectives.
 
     Returns:
         Explicit starting scenes keyed by profession.
@@ -1144,7 +1146,10 @@ def starting_routes(primary, scenes, missions):
             starts[profession] = profile
     accepted = {}
     for quest in missions.values():
-        if quest.scene_class not in scenes:
+        in_home = home_scene is not None and quest.scene_class == home_scene.class_id
+        if quest.home_objective is not None and (home_scene is None or quest.npc is None and not in_home):
+            raise ValueError(f"Mission {quest.mission_id} requires a mounted personal home")
+        if quest.scene_class not in scenes and (quest.home_objective is None or not in_home):
             raise ValueError("Mission scene is missing from the game profiles")
         for profession in quest.start_professions:
             initial = starts.get(profession, primary)
@@ -1923,6 +1928,7 @@ class Scene:
     home_stats: HomeStats | dict[str, int] | None = None
     home_furniture_id: int | None = None
     home_workshop: bool = False
+    home_work: HomeWork | dict | None = field(default=None, kw_only=True)
     home_grid_origin: tuple[float, float, float] | None = None
     ball_round_id: int | None = None
     shoot_at_opposing_goal: bool = False
@@ -2298,6 +2304,10 @@ class Scene:
             raise ValueError("Home decoration requires a positive furniture ID")
         if self.home_stats is not None and not isinstance(self.home_stats, HomeStats):
             object.__setattr__(self, "home_stats", HomeStats.parse(self.home_stats))
+        if self.home_work is not None and not isinstance(self.home_work, HomeWork):
+            object.__setattr__(self, "home_work", HomeWork.model_validate(self.home_work))
+        if self.home_work is not None and (not self.home_workshop or self.home_function_upgrade is not None):
+            raise ValueError("Native home work requires Workshop stock and an independent construction list")
         if type(self.home_workshop) is not bool or (self.home_workshop and self.home_stats is None):
             raise ValueError("Home Workshop requires an explicit opt-in and home resource values")
         if self.safe_point_fallback is not None:
@@ -2722,6 +2732,12 @@ def validate_home(home_scene, home_min_level, scenes, bag):
     if home_scene is not None and (upgrade := home_scene.home_function_upgrade) is not None:
         if bag is None or upgrade.material_id not in bag.items:
             raise ValueError("A home function upgrade requires its material in the backpack profile")
+    if (
+        home_scene is not None
+        and (work := home_scene.home_work) is not None
+        and (bag is None or work.required_items - bag.items.keys())
+    ):
+        raise ValueError("Home work requires each configured material in the backpack profile")
 
 
 def load_scene(path, *, grids=None):
@@ -5587,6 +5603,19 @@ class GameHandler(BaseRequestHandler):
                     claimed = settle_home(database, self.role_id, payload, decoded=decoded)
                 if claimed:
                     self.reply(FREE_SETTLEMENT, command_type(FREE_SETTLEMENT)(f1=False))
+            return
+        if (
+            message in global_home_quests.COMMANDS
+            and self.server.home_scene is not None
+            and self.server.home_scene.home_work is not None
+        ):
+            if (
+                self.scene_acknowledged
+                and not self.role_selection_pending
+                and self.scene.class_id == self.server.home_scene.class_id
+                and self.server.active_handler(self.account, self.role_id) is self
+            ):
+                self.apply_home_work(message, payload, decoded=decoded)
             return
         if message in (OPEN_DECORATION, OPERATE_SCENE_BUILDING, UPGRADE_HOME_FUNCTION, WORKSHOP_BUILD):
             if (
@@ -14233,7 +14262,7 @@ class GameHandler(BaseRequestHandler):
         if begin:
             self.reply(DECORATION_OPENED, command_type(DECORATION_OPENED)(f1=guid, f2=1, f3=1))
 
-    def sync_home_layout(self, edit=None, *, craft=None, decoded=None, entering=False):
+    def sync_home_layout(self, edit=None, *, craft=None, decoded=None, entering=False, broadcast=False):
         """Publish a scene-home snapshot or its committed object update.
 
         A full snapshot includes configured functions and supplied furniture.
@@ -14244,19 +14273,24 @@ class GameHandler(BaseRequestHandler):
             craft: Optional Workshop request from the confirmed master.
             decoded: Optional request model from the dispatcher.
             entering: Whether the active character has just acknowledged this scene.
+            broadcast: Whether an already committed operation changed the home.
         """
         owner = self.scene.instance
         profile = self.server.home_scene
         changed = edit is not None or craft is not None
         visiting = entering and bool(self.server.home_quests)
         updates = []
+        rituals = ()
+        now = int(self.server.world.clock())
         try:
             with self.server.world.transaction(write=changed or visiting) as database:
                 guid = personal_home(database, owner)
                 if guid is None:
                     return
-                layout = local_campaign.load(database, owner, int(self.server.world.clock()))
+                layout = local_campaign.load(database, owner, now)
                 layout.require_plot_access(owner, self.role_id)
+                if entering and profile.home_work is not None and owner == self.role_id:
+                    rituals = tuple(global_home_quests.active_rituals(layout, profile.home_work, now))
                 if craft is not None and not apply_home_workshop(
                     craft, guid, layout, profile.home_stats, decoded=decoded
                 ):
@@ -14283,6 +14317,8 @@ class GameHandler(BaseRequestHandler):
                         profile.home_function_upgrade,
                         stats,
                         master_name=owner_name,
+                        work=profile.home_work,
+                        now=now,
                     )
                 else:
                     message = SCENE_BUILDING_UPDATE
@@ -14308,8 +14344,60 @@ class GameHandler(BaseRequestHandler):
             return
         self.reply(message, payload + ownership)
         self.publish_item_mission_progress(updates)
-        if changed:
+        for opcode, packet in rituals:
+            self.reply(opcode, packet)
+        if changed or broadcast:
             self.server.broadcast_home_update(self, owner, message, payload)
+
+    def apply_home_work(self, message, payload, *, decoded=None):
+        """Apply a native operation and credit its objective in the same transaction."""
+        owner = self.scene.instance
+        profile = self.server.home_scene
+        role_id = self.role_id
+        now = int(self.server.world.clock())
+        starting = profile.home_stats
+        try:
+            with self.server.world.transaction(write=True) as database:
+                role = owned_role(database, self.account.id, role_id)
+                if (
+                    role is None
+                    or not role["hp"]
+                    or role["scene_class"] != self.scene.class_id
+                    or role["scene_instance"] != owner
+                    or self.server.active_handler(self.account, role_id) is not self
+                ):
+                    return
+                result = global_home_quests.apply(
+                    database,
+                    profile.home_work,
+                    (starting.plant, starting.tame, starting.mining),
+                    owner,
+                    role_id,
+                    message,
+                    payload,
+                    now,
+                    decoded=decoded,
+                )
+                if result is None:
+                    return
+                if result.operation in ("unlock", "upgrade") and any(
+                    quest.home_objective.target == result.target
+                    and mission_stage(database, role_id, quest.mission_id) is None
+                    for quest in self.server.home_quests.get(result.operation, ())
+                ):
+                    database.rollback()
+                    return
+                updates = global_home_quests.credit(
+                    database, self.server.home_quests, role_id, result.operation, target=result.target
+                )
+        except storage_errors.Error as error:
+            record("game_home_work_unavailable", role_id=role_id, reason=type(error).__name__)
+            return
+        self.sync_home_layout(broadcast=True)
+        if result.response is not None:
+            self.reply(*result.response)
+        self.publish_bag_slots(result.bag_slots)
+        self.publish_item_mission_progress(updates)
 
     def upgrade_home_function(self, payload, *, decoded=None):
         """Commit the selected function upgrade and its configured material cost.
@@ -16804,8 +16892,6 @@ class GlobalGameServer(ThreadingTCPServer):
         self.home_quests = {}
         for quest_row in self.missions.values():
             if rule := quest_row.home_objective:
-                if home_scene is None or (quest_row.npc is None and quest_row.scene_class != home_scene.class_id):
-                    raise ValueError(f"Mission {quest_row.mission_id} requires a mounted personal home")
                 self.home_quests.setdefault(rule.operation, []).append(quest_row)
         self.home_min_level = home_min_level or (1 if home_scene is not None else OPEN_HOME_LEVEL)
         self.has_practice_flight = any(profile.practice_flight is not None for profile in profiles)
@@ -16928,8 +17014,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 or (self.wedding_route is not None and profile is self.wedding_route[1])
             ):
                 raise ValueError(f"Invalid starting scene {profile.class_id}")
-        mission_scenes = self.scenes if not self.home_quests else self.scenes | {home_scene.class_id: home_scene}
-        self.start_scenes = starting_routes(scene, mission_scenes, self.missions)
+        self.start_scenes = starting_routes(scene, self.scenes, self.missions, home_scene=home_scene)
         if scene.arrival_only or any(
             profile.arrival_only
             and (

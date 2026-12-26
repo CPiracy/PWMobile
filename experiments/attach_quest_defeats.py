@@ -575,6 +575,29 @@ def staged_toml(path, content):
         staging.unlink(missing_ok=True)
 
 
+def combat_output_owner(config, output, combat_output):
+    """Reserve distinct new paths next to the map and combat documents.
+
+    Args:
+        config: Launch layers with the editable map first.
+        output: Proposed world path.
+        combat_output: Proposed combat path.
+
+    Returns:
+        Existing combat owner, without writing either file.
+    """
+    owner = config[0]
+    combat_owner = ConfigFiles.load(config).owners[COMBAT_OWNER]
+    if output in config or combat_output in config or output == combat_output:
+        raise ValueError("Both output files must be distinct from the original profiles")
+    if (output.parent, combat_output.parent) != (owner.parent, combat_owner.parent) or combat_owner == owner:
+        raise ValueError("Output files must be beside their distinct map and combat owners")
+    for path in (output, combat_output):
+        if path.exists():
+            raise FileExistsError(path)
+    return combat_owner
+
+
 @cache_catalog_reads()
 def attach_defeats(config, policy, output, combat_output, trials=None, *, clears=None, refinements=None, balance=None):
     """Create a validated map and combat pair without modifying either base profile.
@@ -597,15 +620,7 @@ def attach_defeats(config, policy, output, combat_output, trials=None, *, clears
         FileExistsError: Either output would overwrite existing data.
     """
     owner = config[0]
-    combat_owner = ConfigFiles.load(config).owners[COMBAT_OWNER]
-    output_parent, combat_parent = output.parent, combat_output.parent
-    if output in config or combat_output in config or output == combat_output:
-        raise ValueError("Both output files must be distinct from the original profiles")
-    if (output_parent, combat_parent) != (owner.parent, combat_owner.parent) or combat_owner == owner:
-        raise ValueError("Output files must be beside their distinct map and combat owners")
-    for path in (output, combat_output):
-        if path.exists():
-            raise FileExistsError(path)
+    combat_owner = combat_output_owner(config, output, combat_output)
     settings, primary, options = load_profile(config)
     base = parse_missions(options["quest"])
     scenes = {scene.class_id: scene for scene in (primary, *options["extra_scenes"])}
@@ -635,7 +650,6 @@ def attach_defeats(config, policy, output, combat_output, trials=None, *, clears
         actors.update(trial_actors)
         targets.extend(trial_targets)
     world = tomlkit.parse(owner.read_text(encoding="utf-8-sig"))
-    combat = tomlkit.parse(combat_owner.read_text(encoding="utf-8-sig"))
     if clears is not None:
         if cultivation := clears.get("cultivation"):
             if options.get("cultivation") is not None:
@@ -645,6 +659,29 @@ def attach_defeats(config, policy, output, combat_output, trials=None, *, clears
         for scene in world["scenario"]["profiles"]["extra_scene"]:
             if isinstance(scene, dict) and scene["class_id"] in actors:
                 scene["personal_copy"] = True
+    report = publish_encounters(config, combat_owner, world, base, rows, actors, targets, output, combat_output)
+    return report, bindings
+
+
+def publish_encounters(config, combat_owner, world, base, rows, actors, targets, output, combat_output):
+    """Stage both profiles and preserve all previous missions when adding combat.
+
+    Args:
+        config: Launch layers with the original map first.
+        combat_owner: Combat layer returned by combat_output_owner.
+        world: Editable map document with any new scenes or routes.
+        base: Missions resolved before editing.
+        rows: Validated mission additions.
+        actors: New scene populations, consumed on success.
+        targets: Combat bindings for new actors.
+        output: New world file.
+        combat_output: New combat file.
+
+    Returns:
+        Reloaded quest and opponent counts.
+    """
+    owner = config[0]
+    combat = tomlkit.parse(combat_owner.read_text(encoding="utf-8-sig"))
     append_scene_actors(world, actors)
     combat["scenario"]["profiles"]["combat"]["targets"].extend(targets)
     with staged_toml(owner, world) as map_input, staged_toml(combat_owner, combat) as combat_input:
@@ -657,18 +694,18 @@ def attach_defeats(config, policy, output, combat_output, trials=None, *, clears
             edited = [mapped.get(path, path) for path in config]
             _, _, original = load_profile(edited)
             if parse_missions(original["quest"]) != base:
-                raise ValueError("Adding personal combat actors changed an existing quest rule")
+                raise ValueError("Adding combat actors changed an existing quest rule")
 
             def build(_):
                 """Use the authored rows already checked against the world terrain."""
                 return rows
 
-            report = attach_quests(edited, output, build, "Includes the authored personal combat pack.")
+            report = attach_quests(edited, output, build, "Includes the authored combat pack.")
         except BaseException:
             if not output.exists():
                 combat_output.unlink()
             raise
-    return report | {"opponents": len(targets)}, bindings
+    return report | {"opponents": len(targets)}
 
 
 def main():

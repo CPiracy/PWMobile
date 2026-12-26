@@ -15973,7 +15973,6 @@ class GlobalGameServer(ThreadingTCPServer):
                     or any(
                         not endpoint.require_ground_contact
                         or not endpoint.supports_public_return
-                        or endpoint.phoenix_readiness
                         or endpoint.class_id in self.restricted_recovery_maps
                         for endpoint in (profile, target)
                     )

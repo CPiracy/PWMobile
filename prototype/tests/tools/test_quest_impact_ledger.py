@@ -95,6 +95,21 @@ def test_current_ledger_counts_rotations_without_assuming_the_role_settled_them(
     assert report["missions"][1]["unverified_recurring_parents"] == []
 
 
+def test_daily_and_trade_objectives_have_separate_counters_without_permanent_access():
+    """Include each mounted ID once without assuming that daily tasks are already complete."""
+    catalog = {key: (False, {}, (3, 3)) for key in (1, 2, 3, 4)}
+    package = SimpleNamespace(pending={4: pending("speak", "pending_parent", parents=(2,), offer={})}, goals={})
+    inspection = {"missions": [{"mission_id": 4, "possible_mode": "manual"}]}
+    report = build_ledger(catalog, {2, 3}, (), inspection, package, recurring_ids={1}, daily_ids={2})
+    assert report["coverage"]["server_configured"] == 3
+    assert report["coverage"]["recurring_server_configured"] == 2
+    assert report["coverage"]["trade_server_configured"] == 1
+    assert report["coverage"]["daily_server_configured"] == 1
+    assert report["coverage"]["server_missing"] == 1
+    assert report["forecast"]["baseline"] == []
+    assert report["missions"][0]["unverified_recurring_parents"] == [2]
+
+
 def test_repair_forecast_reports_verified_source_level_separately():
     """Keep author forecasts intact while finding their known ordinary level gates."""
     catalog = {key: (False, {}, (3, 3)) for key in (1, 2, 3, 4, 100)}

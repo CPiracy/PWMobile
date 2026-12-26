@@ -164,6 +164,7 @@ def build_ledger(
     source_limits=None,
     cultivation_available=None,
     recurring_ids=(),
+    daily_ids=(),
     waves=(),
 ):
     """Join the effective launch snapshot and historical diagnostics by mission ID.
@@ -179,6 +180,7 @@ def build_ledger(
         source_limits: Optional source limit IDs and ordinary level floors per mission.
         cultivation_available: Whether the profile configures a cultivation trial, if checked.
         recurring_ids: Configured rotation steps, without presuming completion in any history.
+        daily_ids: Installed ordinary objectives with a daily reset.
         waves: Optional comma-separated objective families to project together.
 
     Returns:
@@ -189,14 +191,17 @@ def build_ledger(
             or a source level review lacks the profile cap.
     """
     configured, confirmed = set(configured), set(confirmed)
-    recurring = set(recurring_ids)
-    if configured & recurring:
+    trade, daily = set(recurring_ids), set(daily_ids)
+    if configured & trade:
         raise ValueError("An exchange must not share a payable ordinary mission")
+    if not daily <= configured:
+        raise ValueError("Daily objectives must be installed as ordinary missions")
+    recurring = trade | daily
     if source_limits is not None and level_cap is None:
         raise ValueError("Source level review requires the ordinary level cap")
     client = {mission_id for mission_id, (client_only, _, _) in catalog.items() if client_only}
     server = catalog.keys() - client
-    existing = server & configured
+    existing = (server & configured) - daily
     mounted = configured | recurring
     missing = server - mounted
     records = {row["mission_id"]: row for row in inspection["missions"]}
@@ -288,6 +293,8 @@ def build_ledger(
             "configured": len(mounted),
             "server_configured": len(server & mounted),
             "recurring_server_configured": len(server & recurring),
+            "trade_server_configured": len(server & trade),
+            "daily_server_configured": len(server & daily),
             "client_only_configured_ids": sorted(client & mounted),
             "outside_catalog_configured_ids": sorted(mounted - catalog.keys()),
             "server_missing": len(missing),
@@ -355,6 +362,7 @@ def main():
             source_limits=source_limits,
             cultivation_available=bool(options.get("cultivation")),
             recurring_ids=recurring_ids,
+            daily_ids={key for key, quest in missions.items() if quest.repeat_daily},
             waves=args.wave,
         )
         if receipts is not None:

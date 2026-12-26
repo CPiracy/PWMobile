@@ -15,11 +15,14 @@ from tempfile import NamedTemporaryFile
 import tomlkit
 from acceptance_navigation import cache_route_searches, dry_step, route_to
 from attach_quest_dialogues import attach_quests, contact_point, load_profile
+from compile_quest_balance import BalancePlan
+from pwm.config.base import read_profile_document
 from pwm.config.documents import ConfigFiles
-from pwm.config.mission_catalog import cache_catalog_reads
+from pwm.config.mission_catalog import cache_catalog_reads, progress_counts, read_mission_links
 from pwm.game.global_game import SceneNpc, parse_cultivation
 from pwm.game.global_missions import MissionArea, parse_mission, parse_missions
 from pwm.game.navigation import wire_height
+from quest_campaign import compile_campaign, mounted_opponents
 
 COMBAT_OWNER = ("scenario", "profiles", "combat", "targets")
 CONTACT_RADIUS = 0.8
@@ -383,9 +386,58 @@ def build_clear_trials(policy, scenes, prior_missions):
                     },
                     "experience": row["experience"],
                     "silver": row["silver"],
+                    **({"items": row["items"]} if "items" in row else {}),
                 }
             )
     return missions, actors, targets
+
+
+def build_campaign(policy, plan, graph, totals, scenes, previous, models):
+    """Resolve dependencies in both directions between reports and battles.
+
+    Args:
+        policy: Local campaign assignments.
+        plan: Validated goals and their authored prices.
+        graph: Mounted catalog transitions.
+        totals: Mounted combat counters.
+        scenes: Resolved map and actor profiles.
+        previous: Installed quest rules.
+        models: Actor identities read from the mission target slots.
+
+    Returns:
+        Native quests, personal actors and combat targets.
+
+    Raises:
+        ValueError: A catalog or gameplay constraint is unsatisfied.
+    """
+    public, trials = compile_campaign(policy, plan, graph, totals, scenes, previous, models, CONTACT_RADIUS)
+    reports = {row["mission_id"]: parse_mission(row, None) for row in public}
+    battles, actors, targets = build_clear_trials(trials, scenes, previous | reports)
+    for battle in battles:
+        battle["action"]["copy_scene"]["return_position"] = battle["turn_in_npc"]["position"]
+    return public + battles, actors, targets
+
+
+def mounted_campaign(root, policy, balance, scenes, previous):
+    """Build a mixed campaign from the same directory as the running server.
+
+    Args:
+        root: Mounted CDN directory.
+        policy: Local campaign rules.
+        balance: Validated reward and objective policy.
+        scenes: Mounted scenes by class.
+        previous: Installed missions including any staged predecessors.
+
+    Returns:
+        Native quests, personal actors and combat targets.
+
+    Raises:
+        ValueError: A contact, counter or graph reference is inconsistent.
+    """
+    models = mounted_opponents(root, policy["assignments"])
+    return build_campaign(
+        policy, balance, read_mission_links(root), progress_counts(root, set(models)), scenes, previous, models
+    )
 
 
 def append_scene_actors(doc, actors):
@@ -509,8 +561,26 @@ def staged_toml(path, content):
 
 
 @cache_catalog_reads()
-def attach_defeats(config, policy, output, combat_output, trials=None, *, clears=None, refinements=None):
-    """Create a validated map and combat pair without modifying either base profile."""
+def attach_defeats(config, policy, output, combat_output, trials=None, *, clears=None, refinements=None, balance=None):
+    """Create a validated map and combat pair without modifying either base profile.
+
+    Args:
+        config: Base profile paths starting with the map owner.
+        policy: Public field encounter settings.
+        output: New map profile beside the map owner.
+        combat_output: New combat profile beside the combat owner.
+        trials: Optional additional room trials.
+        clears: Standalone private trials or a mixed campaign.
+        refinements: Optional equipment lessons following combat.
+        balance: Shared price plan for a mixed campaign.
+
+    Returns:
+        Composition counts and any field bindings.
+
+    Raises:
+        ValueError: A new quest conflicts with the base profile or the catalog.
+        FileExistsError: Either output would overwrite existing data.
+    """
     owner = config[0]
     combat_owner = ConfigFiles.load(config).owners[COMBAT_OWNER]
     output_parent, combat_parent = output.parent, combat_output.parent
@@ -521,11 +591,17 @@ def attach_defeats(config, policy, output, combat_output, trials=None, *, clears
     for path in (output, combat_output):
         if path.exists():
             raise FileExistsError(path)
-    _, primary, options = load_profile(config)
+    settings, primary, options = load_profile(config)
     base = parse_missions(options["quest"])
     scenes = {scene.class_id: scene for scene in (primary, *options["extra_scenes"])}
     if clears is None:
         rows, actors, targets, bindings = build_encounters(policy, scenes, base)
+    elif "assignments" in clears:
+        root = Path(settings["game_profession_cdn_root"])
+        if balance is None:
+            raise ValueError("A mixed campaign requires its balance plan")
+        rows, actors, targets = mounted_campaign(root, clears, balance, scenes, base)
+        bindings = []
     else:
         rows, actors, targets = build_clear_trials(clears, scenes, base)
         bindings = []
@@ -611,10 +687,20 @@ def main():
         parser.error("--clears uses a self-contained trial and contact pack")
     with (args.pack or args.clears).open("rb") as stream:
         policy = tomllib.load(stream)
+    balance = None
+    if args.clears and "assignments" in policy:
+        balance = BalancePlan.model_validate(read_profile_document(args.clears.with_name("quest-balance.toml")))
     trials = tomllib.loads(args.trials.read_text(encoding="utf-8")) if args.trials else None
     refinements = tomllib.loads(args.refinements.read_text(encoding="utf-8")) if args.refinements else None
     report, bindings = attach_defeats(
-        config, policy, output, combat_output, trials, clears=policy if args.clears else None, refinements=refinements
+        config,
+        policy,
+        output,
+        combat_output,
+        trials,
+        clears=policy if args.clears else None,
+        refinements=refinements,
+        balance=balance,
     )
     if path is not None:
         with path.open("x", encoding="utf-8") as stream:

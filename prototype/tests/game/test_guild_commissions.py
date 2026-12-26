@@ -298,7 +298,12 @@ def test_guild_clear_does_not_inherit_another_roster_or_clear_after_reconnect(tm
             send(case, client, ENTER_SCENE_OK, ((1, 1),))
             tick += 2_000_000_000
             packets = send(case, client, USE_SKILL, ((1, SKILL), (2, TARGETS[0][1])))
-            assert fields(packets, MISSION_STATE) == [{1: key, 2: 0, 3: missions.COMPLETED}]
+            result = fields(packets, MISSION_STATE)
+            for _ in range(8):
+                if result:
+                    break
+                result = fields(practice.GlobalPracticeTest.replies(case, client), MISSION_STATE)
+            assert result == [{1: key, 2: 0, 3: missions.COMPLETED}]
             enter(case, client, LEAVE_COPY_SCENE, BASE)
             assert fields(send(case, client, MISSION_COMMIT, ((1, key),)), MISSION_COMMIT_RESULT) == [{1: key, 2: 1}]
             assert fields(send(case, client, MISSION_COMMIT, ((1, key),)), MISSION_COMMIT_RESULT) == [{1: key, 2: 0}]

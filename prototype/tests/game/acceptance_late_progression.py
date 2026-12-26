@@ -17,6 +17,8 @@ from acceptance_profile import load_profile, serve_profile
 from acceptance_starts import check_reach_after_walk
 from loopback_client import integer, position
 from protocol.fixture_fields import scalar_fields
+from test_read_message_quest import packets_through_heartbeat, request_result
+
 from pwm.config.mission_trade_cycle import entry_offer
 from pwm.db import mission_periods, missions, titles
 from pwm.db.wallet import wallet_balance
@@ -34,7 +36,6 @@ from pwm.game.global_missions import (
 )
 from pwm.game.global_shop import SILVER_COIN
 from pwm.protocol.global_wire import LOGIN_RESULT
-from test_read_message_quest import packets_through_heartbeat, request_result
 
 ACCOUNT, ROLE_ID = "role4x0", 9
 ACCOUNTS = {ACCOUNT: fixture.TEST_KEY}
@@ -64,6 +65,7 @@ class Career:
     game: object
     client: object
     clock: Clock
+    role_id: int = ROLE_ID
 
     def request(self, opcode, *values):
         """Send the regular protocol command and drain its synchronous replies."""
@@ -72,7 +74,7 @@ class Career:
 
     def role(self):
         """Read the baseline role's latest authoritative state."""
-        return self.game.role(ACCOUNT, ROLE_ID)
+        return self.game.role(ACCOUNT, self.role_id)
 
     def scene(self):
         """Get the active public or personal map of the saved role."""
@@ -81,7 +83,7 @@ class Career:
     def stage(self, mission):
         """Read a single mission stage after the server's transaction commits."""
         with self.game.world.transaction() as connection:
-            return missions.mission_stage(connection, ROLE_ID, mission)
+            return missions.mission_stage(connection, self.role_id, mission)
 
     def holdings(self):
         """Read cumulative earned XP, silver and spirit without issuing any grants."""
@@ -89,13 +91,13 @@ class Career:
         rules = self.game.automatic_progression.rules[role["profession"]]
         total = sum(rules[level][0] for level in range(1, role["level"])) + role["experience"]
         with self.game.world.transaction() as connection:
-            silver = wallet_balance(connection, ROLE_ID, SILVER_COIN, self.game.wallet_defaults[SILVER_COIN])
+            silver = wallet_balance(connection, self.role_id, SILVER_COIN, self.game.wallet_defaults[SILVER_COIN])
         return total, silver, role["skill_soul"] or 0
 
     def acknowledge(self, replies, target):
         """Confirm an actual entry packet before beginning any movement."""
         (assignment,) = fields(replies, 10954)
-        assert (assignment[1], assignment[5]) == (target, ROLE_ID)
+        assert (assignment[1], assignment[5]) == (target, self.role_id)
         self.request(ENTER_SCENE_OK, (1, 1))
         assert self.scene().class_id == target
 
@@ -196,7 +198,7 @@ class Career:
             self.acknowledge(packets, source.class_id)
         else:
             self.walk(quest.action, require_step=True)
-            check_reach_after_walk(self.client, quest, self.game.world, ROLE_ID)
+            check_reach_after_walk(self.client, quest, self.game.world, self.role_id)
 
     def finish(self, mission_id):
         """Accept, complete and collect one ordinary award through native commands."""
@@ -246,7 +248,7 @@ class Career:
         office = self.game.trade_office
         moment, day = office._calendar_time()
         cycle = office.cycle
-        chosen = entry_offer(cycle, ROLE_ID, cycle.activity.minimum_level, moment, None, day=day)
+        chosen = entry_offer(cycle, self.role_id, cycle.activity.minimum_level, moment, None, day=day)
         variant = next(variant for variant in cycle.variants if variant.root_mission_id == chosen.root_mission_id)
         giver = variant.steps[0].giver
         self.walk(MissionArea(tuple(giver.position), giver.radius))
@@ -264,7 +266,7 @@ class Career:
         delta = tuple(after - prior for prior, after in zip(before, self.holdings(), strict=True))
         assert delta == ((variant.total_experience, variant.total_silver, 0) if expected else (0, 0, 0))
         with self.game.world.transaction() as connection:
-            state = mission_periods.latest(connection, ROLE_ID, cycle.statistics_id)
+            state = mission_periods.latest(connection, self.role_id, cycle.statistics_id)
         assert (state is not None) == expected
         if state:
             assert state.root_mission_id == variant.root_mission_id and state.next_mission_id is None
@@ -274,13 +276,13 @@ class Career:
 
 
 @contextmanager
-def selected(game, clock):
-    """Log into the copied career by its ordinary account and role selection."""
+def selected(game, clock, role_id=ROLE_ID):
+    """Log into a mounted character through the ordinary selection screen."""
     with CASE.connect(game, CASE.ticket(game.world, ACCOUNTS[ACCOUNT])[1]) as client:
         client.socket.setsockopt(IPPROTO_TCP, TCP_NODELAY, 1)
         CASE.take(client, LOGIN_RESULT)
-        career = Career(game, client, clock)
-        career.acknowledge(career.request(11271, (1, ROLE_ID)), career.scene().class_id)
+        career = Career(game, client, clock, role_id)
+        career.acknowledge(career.request(11271, (1, role_id)), career.scene().class_id)
         yield career
 
 

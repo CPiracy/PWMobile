@@ -1,0 +1,341 @@
+# Authored local chapters. The mounted graph supplies edges, client flags and counters.
+# cdn reads ordered hostile target slots. Numeric alternatives select a typed kill model
+# or a local combat counterpart when no suitable mounted target is assigned.
+# Missing level rules inherit the previous report. For the test progression, the
+# source thresholds 19/40/70/120/200/300/460/550 map to local levels 2 through 9.
+# A pack has lower health per target than a single opponent. No extra payout per spawn.
+mission_count = 249
+actor_base = 55500000
+slots_per_trial = 64
+visitors = true
+arenas = [
+    { room = 188, contact = 2005657 },
+    { room = 187, contact = 2005669 },
+    { room = 394, contact = 2005662 },
+    { room = 613, contact = 2022509 },
+]
+assignments = [
+    # River crossing, city watch and personal expedition rooms
+    # Trace the disturbance on the high approach from the city guide.
+    { id = 5, city = 11, contact = 2005657, stops = ["watch_rise"] },
+    { id = 6, room = 188, opponents = "cdn", hp = 18 },
+    { id = 557, city = 11, contact = 2005841, destination = 443 },
+    # The current branch reaches the duel through the report at 657.
+    { id = 658, after = [657], room = 188, opponents = "cdn", hp = 24 },
+    { id = 663, after = [658, 662], room = 188, opponents = "cdn", hp = 24 },
+    { id = 677, room = 188, opponents = "cdn", hp = 24 },
+    { id = 684, via = [681], room = 188, opponents = "cdn", hp = 24 },
+    # Fight the hostile double of the fugitive rather than a neutral story actor.
+    { id = 685, room = 188, opponents = [6159], hp = 18 },
+    { id = 686, room = 188, opponents = "cdn", hp = 24 },
+    { id = 761, city = 11, contact = 2005841, destination = 445 },
+    { id = 774, room = 188, opponents = "cdn", hp = 24 },
+    # Return from the wraith gate to the ferryman after the travel transition.
+    { id = 781, after = [971], via = [780], city = 11, contact = 2006387, destination = 330 },
+    { id = 792, room = 188, opponents = "cdn", hp = 24 },
+    { id = 802, city = 11, contact = 2005657, stops = ["west_arch"] },
+    # Keep forty foot soldiers. Replace the unattackable last rider with a mounted underworld foe.
+    { id = 803, room = 188, opponents = [6588, 1008], hp = 9 },
+    { id = 807, city = 11, contact = 2005657, stops = ["high_road"] },
+    { id = 1868, via = [1867], room = 188, opponents = "cdn", hp = 18 },
+    { id = 1870, via = [1869], room = 188, opponents = "cdn", hp = 24 },
+    { id = 2071, min_level = 2, room = 188, opponents = "cdn", hp = 20 },
+    { id = 2074, min_level = 2, room = 188, opponents = "cdn", hp = 20 },
+    { id = 2107, min_level = 3, city = 11, contact = 2005657, stops = ["west_arch"] },
+    { id = 2121, min_level = 3, room = 188, opponents = "cdn", hp = 11 },
+    # Both manifestations use the same hostile apparition.
+    { id = 2281, min_level = 4, room = 188, opponents = [33530], hp = 30 },
+    { id = 2287, min_level = 4, room = 188, opponents = [33530], hp = 30 },
+    { id = 2331, city = 11, contact = 2006387, stops = ["workbench"] },
+    { id = 2332, room = 188, opponents = "cdn", hp = 24 },
+    # Use the available combat version of the named challenger.
+    { id = 2343, room = 188, opponents = [6342], hp = 24 },
+    # The illusion is a decoy, not a currency reward.
+    { id = 2395, min_level = 4, room = 188, opponents = [8079], hp = 30 },
+    { id = 2396, min_level = 4, room = 188, opponents = "cdn", hp = 30 },
+    { id = 2479, city = 11, contact = 2005657, stops = ["west_arch"] },
+    { id = 2489, min_level = 4, city = 11, contact = 2005657, stops = ["high_road"] },
+    { id = 2496, min_level = 4, city = 11, contact = 2005657, stops = ["ritual_circle"] },
+    { id = 2542, min_level = 9, room = 188, opponents = [9431], hp = 40 },
+    { id = 2544, via = [2553], min_level = 9, city = 11, contact = 2005841, destination = 443 },
+    { id = 2557, min_level = 9, city = 11, contact = 2006387, stops = ["shore"] },
+    { id = 2568, min_level = 9, city = 11, contact = 2005657, stops = ["ritual_circle"] },
+    { id = 2570, min_level = 9, room = 188, opponents = [9450], hp = 34 },
+    # Two timed perspectives follow the battle. Both waits are required.
+    { id = 2571, min_level = 9, city = 11, contact = 2005657, stops = ["stone_stage", "ritual_circle"] },
+    { id = 2578, via = [2577], min_level = 9, city = 11, contact = 2005841, destination = 443 },
+    { id = 2579, min_level = 9, room = 188, opponents = [9452], hp = 17 },
+    { id = 2588, min_level = 9, city = 11, contact = 2006387, stops = ["workbench"] },
+    # The crossing is defended against an underworld wave and then a water patrol.
+    { id = 2664, min_level = 9, room = 188, opponents = [9364], hp = 40 },
+    { id = 2672, min_level = 9, city = 11, contact = 2006387, recipient = 2005657 },
+    { id = 2674, min_level = 9, room = 188, opponents = [9370], hp = 17 },
+    { id = 2675, min_level = 9, city = 11, contact = 2006387, stops = ["ford_post"] },
+    { id = 2677, min_level = 9, room = 188, opponents = [9365], hp = 17 },
+    { id = 2738, city = 11, contact = 2005657, stops = ["high_road"] },
+    # One victory counter for the party leader. The two accompanying beasts are not extra quotas.
+    { id = 2763, room = 188, opponents = [8055], hp = 24 },
+    { id = 2816, via = [2814], room = 188, opponents = "cdn", hp = 24 },
+    # Drive away the sea predator, leaving the animal in distress unharmed.
+    { id = 2880, room = 188, opponents = [5403], hp = 24 },
+    { id = 3218, min_level = 4, room = 188, opponents = "cdn", hp = 12 },
+    # The named opponent and the subsequent frost guardian use local combat records.
+    { id = 3223, min_level = 4, room = 188, opponents = [6403], hp = 24 },
+    { id = 3252, min_level = 4, city = 11, contact = 2006387, stops = ["workbench", "river_steps"] },
+    { id = 3254, min_level = 4, city = 11, contact = 2005657, stops = ["ritual_circle"] },
+    { id = 3283, min_level = 4, room = 188, opponents = [6436], hp = 24 },
+    { id = 3288, min_level = 4, city = 11, contact = 2005841, destination = 444 },
+    { id = 3306, min_level = 5, room = 188, opponents = "cdn", hp = 13 },
+    { id = 3320, min_level = 5, city = 11, contact = 2005841, destination = 443 },
+    { id = 3324, min_level = 5, city = 11, contact = 2005841, destination = 444 },
+    # Both preceding reports lead to the same investigation.
+    { id = 3333, after = [3332, 3362], min_level = 5, city = 11, contact = 2005657, stops = ["outer_court"] },
+    { id = 3351, after = [3349, 3350], min_level = 5, city = 11, contact = 2006387, stops = ["ford_post"] },
+    { id = 3361, via = [3359], min_level = 5, room = 188, opponents = "cdn", hp = 32 },
+    { id = 3397, min_level = 6, city = 11, contact = 2005657, stops = ["ritual_circle"] },
+    { id = 3401, min_level = 6, city = 11, contact = 2005841, destination = 445 },
+    { id = 3402, min_level = 6, room = 188, opponents = "cdn", hp = 14 },
+    # A sparring partner, followed by a single hostile manifestation of the dilemma.
+    { id = 3443, min_level = 4, room = 188, opponents = [6641], hp = 30 },
+    { id = 3449, min_level = 6, room = 188, opponents = [6659], hp = 28 },
+    { id = 3456, min_level = 6, city = 11, contact = 2006387, destination = 330 },
+    { id = 3457, min_level = 6, room = 188, opponents = "cdn", hp = 28 },
+    # The same combat encounter follows either resolution of the dispute.
+    { id = 3477, after = [3475, 3476], min_level = 4, room = 188, opponents = [6681], hp = 30 },
+    { id = 3478, min_level = 4, room = 188, opponents = "cdn", hp = 12 },
+    { id = 3479, min_level = 4, room = 188, opponents = "cdn", hp = 24 },
+    { id = 3492, via = [3491], min_level = 4, room = 188, opponents = "cdn", hp = 30 },
+    { id = 4102, via = [4101], min_level = 6, city = 11, contact = 2005657, stops = ["stone_stage"] },
+    { id = 4106, min_level = 6, city = 11, contact = 2005657, stops = ["stone_stage"] },
+    { id = 4113, min_level = 6, room = 188, opponents = "cdn", hp = 28 },
+    { id = 4118, min_level = 6, city = 11, contact = 2006387, stops = ["workbench"] },
+    { id = 4119, min_level = 6, room = 188, opponents = "cdn", hp = 14 },
+    # Block the laboratory escape with its guard. The two speakers remain off the combat roster.
+    { id = 4121, via = [4120], min_level = 6, room = 188, opponents = [6760], hp = 28 },
+    { id = 4122, min_level = 6, city = 11, contact = 2005657, stops = ["west_arch", "watch_rise"] },
+    { id = 4126, min_level = 6, city = 11, contact = 2005657, stops = ["ritual_circle"] },
+    { id = 4136, min_level = 6, room = 188, opponents = "cdn", hp = 28 },
+    { id = 4150, via = [4148, 4149], min_level = 6, city = 11, contact = 2005657, stops = ["stone_stage", "ritual_circle"] },
+    { id = 4167, min_level = 6, room = 188, opponents = "cdn", hp = 28 },
+    { id = 4169, min_level = 6, city = 11, contact = 2005657, stops = ["outer_court"] },
+    { id = 4185, via = [4184], min_level = 6, city = 11, contact = 2005657, recipient = 2006387 },
+    { id = 4189, min_level = 4, room = 188, opponents = "cdn", hp = 30 },
+    { id = 4193, min_level = 4, city = 11, contact = 2006387, stops = ["workbench"] },
+    { id = 4196, min_level = 4, city = 11, contact = 2006387, stops = ["shore"] },
+    { id = 4197, min_level = 4, room = 188, opponents = "cdn", hp = 12 },
+    { id = 4199, min_level = 4, room = 188, opponents = "cdn", hp = 24 },
+    { id = 4206, min_level = 6, city = 11, contact = 2006387, stops = ["ford_post"] },
+    { id = 4257, via = [4256], min_level = 6, city = 11, contact = 2006387, stops = ["river_steps"] },
+    { id = 4283, via = [4282], min_level = 6, city = 11, contact = 2006387, recipient = 2005841 },
+    { id = 4284, min_level = 6, room = 188, opponents = [6874], hp = 14 },
+    { id = 4290, via = [4289, 4297], min_level = 6, city = 11, contact = 2005841, destination = 443 },
+    { id = 4291, min_level = 6, city = 11, contact = 2005841, recipient = 2005657 },
+    { id = 4292, min_level = 6, city = 11, contact = 2005657, stops = ["high_road"] },
+    { id = 4303, min_level = 7, city = 11, contact = 2005657, stops = ["west_arch"] },
+    { id = 4304, min_level = 7, room = 188, opponents = "cdn", hp = 15 },
+    { id = 4305, min_level = 7, city = 11, contact = 2005657, recipient = 2006387 },
+    { id = 4306, min_level = 7, room = 188, opponents = "cdn", hp = 19 },
+    { id = 4307, min_level = 7, city = 11, contact = 2005657, stops = ["outer_court"] },
+    { id = 4315, min_level = 7, city = 11, contact = 2006387, destination = 330 },
+    { id = 4316, min_level = 7, city = 11, contact = 2005657, stops = ["stone_stage"] },
+    { id = 4317, min_level = 7, room = 188, opponents = "cdn", hp = 15 },
+    { id = 4318, min_level = 7, city = 11, contact = 2006387, destination = 330 },
+    { id = 4326, via = [4325], min_level = 7, city = 11, contact = 2005657, stops = ["stone_stage"] },
+    { id = 4328, via = [4327], min_level = 7, city = 11, contact = 2005841, destination = 444 },
+    { id = 4337, min_level = 7, city = 11, contact = 2005657, stops = ["ritual_circle"] },
+    { id = 4338, min_level = 7, city = 11, contact = 2006387, stops = ["workbench", "river_steps"] },
+    { id = 4347, min_level = 6, room = 188, opponents = "cdn", hp = 28 },
+    # Represent the ambush and its remaining scout by hostile spirits.
+    { id = 4377, min_level = 6, room = 188, opponents = [6344], hp = 34 },
+    { id = 4379, via = [4378], min_level = 6, room = 188, opponents = [6344], hp = 28 },
+    # Relay the council petition to the guide, then carry the response to the caravan.
+    { id = 4382, min_level = 6, city = 11, contact = 2006387, recipient = 2005657 },
+    { id = 4383, min_level = 6, city = 11, contact = 2005657, recipient = 2005841 },
+    { id = 4392, min_level = 7, city = 11, contact = 2005841, recipient = 2005657 },
+    { id = 4396, min_level = 7, city = 11, contact = 2005657, stops = ["high_road"] },
+    # Use combat guards for both parts of the infiltration.
+    { id = 4405, min_level = 7, room = 188, opponents = [4201], hp = 30 },
+    { id = 4407, min_level = 7, city = 11, contact = 2006387, destination = 330 },
+    { id = 4408, min_level = 7, room = 188, opponents = [4201], hp = 19 },
+    # Replace passive story combatants with the corresponding fighter and seeker archetypes.
+    { id = 4415, min_level = 7, room = 188, opponents = [2677], hp = 36 },
+    { id = 4416, min_level = 7, room = 188, opponents = [2677], hp = 15 },
+    { id = 4417, min_level = 7, room = 188, opponents = [6836, 6847, 28418], hp = 15 },
+    # Use the elite vanguard for the demonic retinue, then regular pawns in the following wave.
+    { id = 4418, min_level = 7, room = 188, opponents = [8760], hp = 30 },
+    { id = 4423, min_level = 7, city = 11, contact = 2005657, stops = ["outer_court"] },
+    { id = 4431, after = [4429, 4430], min_level = 7, city = 11, contact = 2005657, stops = ["ritual_circle"] },
+    { id = 4434, min_level = 7, room = 188, opponents = [8760], hp = 15 },
+    { id = 4436, min_level = 7, city = 11, contact = 2005657, stops = ["stone_stage"] },
+    { id = 4441, min_level = 7, room = 188, opponents = [8760], hp = 36 },
+    { id = 4442, min_level = 7, room = 188, opponents = "cdn", hp = 15 },
+    { id = 4443, min_level = 7, room = 188, opponents = [8772], hp = 15 },
+    { id = 4444, min_level = 7, room = 188, opponents = [8774, 8833], hp = 19 },
+    # Scout the higher approach, then examine the listening post by the crossing.
+    { id = 4452, min_level = 7, city = 11, contact = 2005657, stops = ["watch_rise"] },
+    { id = 4454, min_level = 7, city = 11, contact = 2006387, stops = ["ford_post"] },
+    { id = 4455, min_level = 7, room = 188, opponents = [8788], hp = 15 },
+    { id = 4456, min_level = 7, room = 188, opponents = [8791], hp = 30 },
+    { id = 4466, min_level = 7, city = 11, contact = 2005657, stops = ["west_arch", "watch_rise"] },
+    { id = 4478, min_level = 7, city = 11, contact = 2005657, stops = ["watch_rise"] },
+    { id = 4485, min_level = 4, room = 188, opponents = [8825], hp = 24 },
+    { id = 4496, min_level = 7, room = 188, opponents = [8768], hp = 30 },
+    { id = 4514, min_level = 7, city = 11, contact = 2005657, stops = ["stone_stage"] },
+    { id = 4518, min_level = 7, city = 11, contact = 2006387, destination = 330 },
+    { id = 4519, min_level = 7, room = 188, opponents = "cdn", hp = 15 },
+    { id = 4524, min_level = 7, room = 188, opponents = "cdn", hp = 36 },
+    { id = 4544, min_level = 7, room = 188, opponents = "cdn", hp = 30 },
+    { id = 4553, min_level = 7, city = 11, contact = 2005657, stops = ["watch_rise"] },
+    { id = 4554, min_level = 7, room = 188, opponents = "cdn", hp = 15 },
+    { id = 4558, via = [4574], min_level = 7, city = 11, contact = 2005657, stops = ["west_arch"] },
+    # Preserve both waves. Use an underworld brute and guard in place of passive actors.
+    { id = 4581, min_level = 3, room = 188, opponents = [9364], hp = 11 },
+    { id = 4582, min_level = 3, room = 188, opponents = [8126], hp = 11 },
+    { id = 4604, min_level = 7, city = 11, contact = 2005657, stops = ["outer_court"] },
+    { id = 4606, min_level = 7, city = 11, contact = 2005657, stops = ["ritual_circle"] },
+    { id = 4607, min_level = 7, room = 188, opponents = [9715], hp = 15 },
+    { id = 4617, min_level = 7, room = 188, opponents = [9749], hp = 19 },
+    { id = 4618, min_level = 7, room = 188, opponents = [9759], hp = 30 },
+    { id = 4630, min_level = 7, city = 11, contact = 2005657, stops = ["stone_stage", "ritual_circle"] },
+    # Choose the combat version of each named challenger where one exists.
+    { id = 4715, via = [4714], min_level = 8, room = 188, opponents = [22527], hp = 32 },
+    # Two legs of the ascent, first through the arch and then uphill.
+    { id = 4718, min_level = 8, city = 11, contact = 2005657, stops = ["west_arch"] },
+    { id = 4719, min_level = 8, city = 11, contact = 2005657, stops = ["high_road"] },
+    { id = 4720, min_level = 8, room = 188, opponents = [9884], hp = 16 },
+    { id = 4721, min_level = 8, room = 188, opponents = [9894], hp = 32 },
+    { id = 4756, min_level = 8, room = 188, opponents = [8954], hp = 32 },
+    { id = 4758, via = [4757], min_level = 8, city = 11, contact = 2005657, stops = ["watch_rise"] },
+    { id = 4760, via = [4759], min_level = 8, room = 188, opponents = [9932], hp = 32 },
+    { id = 4774, min_level = 8, city = 11, contact = 2005657, stops = ["outer_court", "stone_stage"] },
+    { id = 4790, after = [4788, 4789], min_level = 2, room = 188, opponents = [9959], hp = 26 },
+    { id = 4831, min_level = 8, city = 11, contact = 2005657, stops = ["outer_court", "stone_stage"] },
+    # The underworld patrol ambush precedes the final pursuit.
+    { id = 4869, min_level = 8, room = 188, opponents = [8957], hp = 32 },
+    { id = 4870, min_level = 8, room = 188, opponents = [8949], hp = 16 },
+    { id = 4908, min_level = 8, city = 11, contact = 2005657, stops = ["outer_court"] },
+    # Use hostile doubles in the personal chamber; keep the city witnesses neutral.
+    { id = 4909, min_level = 8, room = 188, opponents = [8955], hp = 32 },
+    { id = 4910, min_level = 8, city = 11, contact = 2005657, recipient = 2006387 },
+    { id = 4913, via = [4912], min_level = 8, city = 11, contact = 2005657, stops = ["ritual_circle"] },
+    { id = 4921, min_level = 8, city = 11, contact = 2005657, stops = ["stone_stage"] },
+    { id = 4962, via = [4961], min_level = 9, room = 188, opponents = [9226], hp = 40 },
+    # Patrols on the outer road use hostile wraith soldiers.
+    { id = 5065, room = 188, opponents = [2677], hp = 24 },
+    { id = 5076, via = [5075], room = 188, opponents = "cdn", hp = 24 },
+    # Restore the wraith hunt without reusing a speaker as a combat target.
+    { id = 7349, via = [7347, 7348], room = 188, opponents = [2677], hp = 24 },
+    { id = 7508, via = [7507], room = 188, opponents = "cdn", hp = 24 },
+    { id = 7509, room = 188, opponents = "cdn", hp = 9 },
+    { id = 7526, via = [7525], room = 188, opponents = "cdn", hp = 24 },
+    { id = 7565, room = 188, opponents = "cdn", hp = 13 },
+    { id = 7568, room = 188, opponents = "cdn", hp = 24 },
+    { id = 7654, via = [7653], room = 188, opponents = "cdn", hp = 24 },
+    { id = 7677, via = [7676], room = 188, opponents = "cdn", hp = 24 },
+    { id = 7704, city = 11, contact = 2005657, stops = ["high_road"] },
+    { id = 8119, min_level = 5, room = 188, opponents = "cdn", hp = 32 },
+    # Both palace passages share the same local gate and exit.
+    { id = 8141, min_level = 6, city = 11, contact = 2005841, destination = 445 },
+    { id = 8147, min_level = 6, city = 11, contact = 2005841, destination = 445 },
+    { id = 8152, min_level = 5, room = 188, opponents = "cdn", hp = 13 },
+    # Valley patrol and the archive
+    { id = 648, via = [588], room = 187, opponents = "cdn", hp = 13 },
+    { id = 808, city = 38, contact = 2005669, stops = ["valley_rock"] },
+    { id = 809, room = 187, opponents = "cdn", hp = 18 },
+    { id = 810, room = 187, opponents = [6598], hp = 18 },
+    { id = 1815, via = [1814], room = 187, opponents = "cdn", hp = 9 },
+    # Only the hostile spirit counts.
+    { id = 2955, via = [2953, 2954], room = 187, opponents = [5932], hp = 24 },
+    { id = 3388, via = [3387], min_level = 6, room = 187, opponents = [6605], hp = 28 },
+    { id = 3424, min_level = 6, room = 187, opponents = "cdn", hp = 28 },
+    { id = 4470, min_level = 7, room = 187, opponents = [8803], hp = 15 },
+    { id = 4471, min_level = 7, room = 187, opponents = [8805], hp = 15 },
+    { id = 4472, min_level = 7, room = 187, opponents = [8813, 8814], hp = 19 },
+    { id = 4770, min_level = 8, room = 187, opponents = [9937], hp = 16 },
+    { id = 4771, min_level = 8, room = 187, opponents = [9940], hp = 32 },
+    { id = 4772, min_level = 8, city = 38, contact = 2005669, stops = ["valley_rock", "valley_track"] },
+    { id = 4862, min_level = 8, room = 187, opponents = [8945], hp = 20 },
+    { id = 4918, via = [4917], min_level = 8, city = 38, contact = 2005670, stops = ["valley_archive"] },
+    { id = 4923, min_level = 8, room = 187, opponents = [8126], hp = 20 },
+    { id = 4925, via = [4924], min_level = 8, city = 38, contact = 2005669, stops = ["valley_track", "valley_east"] },
+    { id = 4926, min_level = 8, room = 187, opponents = [8131], hp = 32 },
+    { id = 4947, min_level = 9, room = 187, opponents = [9212, 9211], hp = 17 },
+    { id = 4950, min_level = 9, city = 38, contact = 2005670, stops = ["valley_camp"] },
+    { id = 4951, min_level = 9, city = 38, contact = 2005670, stops = ["valley_pines", "valley_archive"] },
+    { id = 7519, via = [7518], room = 187, opponents = "cdn", hp = 9 },
+    { id = 7520, room = 187, opponents = "cdn", hp = 24 },
+    { id = 7560, via = [7559], room = 187, opponents = "cdn", hp = 24 },
+    { id = 8033, min_level = 5, room = 187, opponents = "cdn", hp = 26 },
+    # Blossom trail and local defence
+    # The scent trail turns four times. Each clue is a different grounded checkpoint.
+    { id = 2419, min_level = 2, city = 91, contact = 2005662, stops = ["blossom_foot"] },
+    { id = 2420, min_level = 2, city = 91, contact = 2005662, stops = ["blossom_bend"] },
+    { id = 2421, min_level = 2, city = 91, contact = 2005662, stops = ["blossom_pool"] },
+    { id = 2422, min_level = 2, city = 91, contact = 2005662, stops = ["blossom_crest"] },
+    # A training opponent stands in for the clan challenge.
+    { id = 2845, room = 394, opponents = [20302], hp = 24 },
+    { id = 4813, min_level = 8, room = 394, opponents = [8908], hp = 16 },
+    { id = 4815, via = [4814], min_level = 8, city = 91, contact = 2005662, recipient = 2005834 },
+    { id = 4975, min_level = 9, room = 394, opponents = [9242], hp = 34 },
+    { id = 4976, min_level = 9, city = 91, contact = 2005834, stops = ["blossom_seal"] },
+    { id = 7629, via = [7628], room = 394, opponents = "cdn", hp = 18 },
+    # Memories, camp witnesses and the pearl
+    { id = 2532, min_level = 9, city = 592, contact = 2022503, stops = ["chief_post"] },
+    # Use a raider from the faction that attacks this settlement, also in its second raid.
+    { id = 2537, min_level = 9, room = 613, opponents = [9431], hp = 40 },
+    # A hostile puppet stands in for the attack in the story scene.
+    { id = 2647, min_level = 9, room = 613, opponents = [9480], hp = 40 },
+    { id = 2648, min_level = 9, room = 613, opponents = "cdn", hp = 40 },
+    { id = 2681, via = [2680], min_level = 9, room = 613, opponents = [2430], hp = 40 },
+    { id = 2689, min_level = 9, city = 592, contact = 2022501, stops = ["memory_cairn", "memory_dais"] },
+    { id = 4111, min_level = 6, city = 592, contact = 2022503, stops = ["chief_fire"] },
+    { id = 4712, min_level = 8, city = 592, contact = 2022501, destination = 656 },
+    # The telepathic witness is the local resident at the memory trailhead.
+    { id = 4739, min_level = 8, city = 592, contact = 2022502, stops = ["memory_path", "memory_dais"] },
+    # The party consults the chief, visits the witness and investigates the pearl.
+    { id = 4803, min_level = 8, city = 592, contact = 2022501, recipient = 2022503 },
+    { id = 4804, min_level = 8, city = 592, contact = 2022503, recipient = 2022502 },
+    # Use the combat form of the character in the pearl episode.
+    { id = 4805, min_level = 8, room = 613, opponents = [8903], hp = 32 },
+    { id = 4809, min_level = 8, city = 592, contact = 2022503, stops = ["chief_camp"] },
+    { id = 4810, min_level = 8, city = 592, contact = 2022503, recipient = 2022501 },
+    { id = 4811, min_level = 8, city = 592, contact = 2022503, stops = ["chief_fire"] },
+    { id = 4906, min_level = 8, city = 592, contact = 2022503, stops = ["chief_post", "chief_camp"] },
+    { id = 4933, min_level = 8, city = 592, contact = 2022502, recipient = 2022503 },
+    { id = 4968, min_level = 9, room = 613, opponents = [9227], hp = 34 },
+    # The vision and the awakening visit the same two places in reverse order.
+    { id = 4969, min_level = 9, city = 592, contact = 2022502, stops = ["memory_cairn", "memory_dais"] },
+    { id = 4970, min_level = 9, city = 592, contact = 2022502, stops = ["memory_dais", "memory_path"] },
+    { id = 4972, via = [4971], min_level = 9, city = 592, contact = 2022502, stops = ["memory_cairn"] },
+    { id = 4973, min_level = 9, room = 613, opponents = [9242], hp = 17 },
+]
+
+# Positions belong to this launch profile. A named stop cannot be used from another city.
+[landmarks]
+watch_rise = { city = 11, position = [133.64, 301.17, 72.14] }
+west_arch = { city = 11, position = [107.64, 299.48, 72.14] }
+stone_stage = { city = 11, position = [112.86, 299.67, 79.92] }
+ritual_circle = { city = 11, position = [129.83, 299.77, 81.33] }
+shore = { city = 11, position = [116.75, 299.63, 43.75] }
+river_steps = { city = 11, position = [108.75, 299.29, 51.75] }
+ford_post = { city = 11, position = [103.09, 300.04, 49.41] }
+outer_court = { city = 11, position = [128.42, 299.63, 79.92] }
+high_road = { city = 11, position = [131.64, 301.08, 72.14] }
+workbench = { city = 11, position = [114.41, 299.2, 49.41] }
+valley_east = { city = 38, position = [294.77, 299.38, 120.74] }
+valley_track = { city = 38, position = [285.58, 299.19, 124.55] }
+valley_rock = { city = 38, position = [276.39, 299.38, 102.36] }
+valley_camp = { city = 38, position = [240.6, 299.43, 163.31] }
+valley_pines = { city = 38, position = [246.25, 299.46, 168.96] }
+valley_archive = { city = 38, position = [242.94, 299.6, 157.65] }
+blossom_foot = { city = 91, position = [105.09, 306.42, 359.41] }
+blossom_bend = { city = 91, position = [110.75, 306.88, 366.75] }
+blossom_pool = { city = 91, position = [119.94, 306.31, 362.94] }
+blossom_crest = { city = 91, position = [123.75, 305.96, 353.75] }
+blossom_seal = { city = 91, position = [135.87, 306.39, 327.02] }
+memory_path = { city = 592, position = [98.1, 299.34, 98.55] }
+memory_dais = { city = 592, position = [92.44, 299.41, 105.89] }
+memory_cairn = { city = 592, position = [99.5, 299.03, 92.83] }
+chief_camp = { city = 592, position = [136.36, 301.47, 137.69] }
+chief_post = { city = 592, position = [158.55, 301.58, 146.88] }
+chief_fire = { city = 592, position = [153.55, 301.03, 146.88] }

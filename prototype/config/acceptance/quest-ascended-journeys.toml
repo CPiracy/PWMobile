@@ -1,0 +1,24 @@
+menus = []
+
+[[journeys]]
+mission_id = 4828
+predecessor = 4826
+other_predecessors = [4827]
+source = 11
+native_source = 1333
+destination = 631
+minimum_level = 509
+followup = 4829
+experience = 0
+silver = 0
+
+[[journeys]]
+mission_id = 4323
+predecessor = 4322
+source = 91
+native_source = 6
+destination = 473
+minimum_level = 300
+followup = 4324
+experience = 0
+silver = 0

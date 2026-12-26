@@ -7,6 +7,7 @@ from pathlib import Path
 
 import tomlkit
 from acceptance_navigation import cache_route_searches, route_to
+from attach_quest_arrival_returns import Journey, add_journey_followups, build_journeys
 from attach_quest_defeats import append_scene_actors, staged_toml
 from attach_quest_dialogues import load_profile
 from audit_mission_limits import load_tables
@@ -32,7 +33,7 @@ def validate_sources(root, pack, *, apk=None, schema=None):
     Args:
         root: Local CDN directory used by the base profile.
         pack: Reviewed author placements and choice definitions.
-        apk: Optional local client package for native countdown definitions.
+        apk: Optional local client package for native countdowns and private arrivals.
         schema: Matching numeric table definitions for the package.
 
     Returns:
@@ -42,13 +43,13 @@ def validate_sources(root, pack, *, apk=None, schema=None):
         ValueError: A slot, effect or confirmed client link differs from the catalog.
     """
     graph = read_mission_links(root)
-    keys = {menu["id"] for menu in pack["menus"]}
+    keys = {menu["id"] for menu in pack.get("menus", [])}
     effects = localized_rows(root, "MisChoose", keys, (*ATTRIBUTES, *NOTICES), integers=True) if keys else {}
     entries = {entry["id"] for entry in pack.get("client_entries", [])}
-    independent = {menu["id"] for menu in pack["menus"] if "after" not in menu}
+    independent = {menu["id"] for menu in pack.get("menus", []) if "after" not in menu}
     roots = entries | independent
     incoming = predecessor_links(graph, roots) if roots else {}
-    for menu in pack["menus"]:
+    for menu in pack.get("menus", []):
         key, parent = menu["id"], menu.get("after")
         client, links, actions = graph[key]
         via = menu.get("via", [])
@@ -271,8 +272,8 @@ def author_choices(rows, pack):
         ValueError: An ID, existing route or contact cannot support a selected successor.
     """
     by_id = {row["mission_id"]: row for row in rows}
-    keys = [menu["id"] for menu in pack["menus"]]
-    heirs = [heir for menu in pack["menus"] for heir in {menu["left"], menu["right"]}]
+    keys = [menu["id"] for menu in pack.get("menus", [])]
+    heirs = [heir for menu in pack.get("menus", []) for heir in {menu["left"], menu["right"]}]
     if len(set(keys + heirs)) != len(keys + heirs) or set(keys) & by_id.keys():
         raise ValueError("A package requires distinct new menus and unduplicated heirs")
     menus, bridges, trials = {}, [], {}
@@ -334,7 +335,7 @@ def author_choices(rows, pack):
             bridge = author_area_report(entry, contact, int(anchor["scene_class"]))
             bridges.append(bridge)
             by_id[entry["id"]] = tomlkit.item(bridge)
-    for entry in pack["menus"]:
+    for entry in pack.get("menus", []):
         key, parent = entry["id"], entry.get("after")
         anchor = by_id[entry.get("contact_from", parent)]
         contact = (anchor.get("turn_in_npc") or anchor["npc"]).unwrap()
@@ -436,7 +437,7 @@ def compile_package(config, pack_path, battle_config, output, combat_output, *, 
         battle_config: Directory of the authored battle and balance rules.
         output: New sibling map file.
         combat_output: New sibling combat file.
-        apk: Optional local client package for native countdown definitions.
+        apk: Optional local client package for native countdowns and private arrivals.
         schema: Matching numeric table definitions for the package.
 
     Returns:
@@ -458,7 +459,7 @@ def compile_package(config, pack_path, battle_config, output, combat_output, *, 
     automatic = (options.get("progression") or {}).get("automatic") or {}
     cap = automatic.get("max_auto_level", 1)
     trial_policy = pack.get("trials", {})
-    gate_groups = [pack.get(group, []) for group in ("menus", "client_entries", "area_reports", "reports")]
+    gate_groups = [pack.get(group, []) for group in ("menus", "client_entries", "area_reports", "reports", "journeys")]
     gate_groups.extend(trial_policy.get(group, []) for group in ("starts", "outcomes"))
     if any(entry.get("minimum_level", 1) > cap for group in gate_groups for entry in group):
         raise ValueError(f"The available level cap {cap} cannot reach this package's admissions")
@@ -495,6 +496,13 @@ def compile_package(config, pack_path, battle_config, output, combat_output, *, 
                 npc = report["npc"]
                 route_to(scene, origin, MissionArea(tuple(npc["position"]), npc["radius"]), dry_only=True)
     added = [*starts, *menus.values(), *confirmations, *battles]
+    if pack.get("journeys"):
+        routes = [Journey.model_validate(row) for row in pack["journeys"]]
+        mounted = existing | {row["mission_id"]: parse_mission(row, None) for row in added}
+        arrivals, layouts = build_journeys(root, routes, scenes, mounted, apk=apk, schema=schema)
+        add_journey_followups(profiles["quest"], routes)
+        added.extend(arrivals)
+        profiles["extra_scene"].extend(map(tomlkit.item, layouts))
     profiles["quest"] = order_quests([*profiles["quest"], *map(tomlkit.item, added)])
     for scene, residents in early_actors.items():
         actors.setdefault(scene, []).extend(residents)
@@ -525,8 +533,8 @@ def main():
     parser.add_argument("--config", type=Path, action="append", required=True, help="World, combat, then support files")
     for option in ("pack", "battle-config", "output", "combat-output"):
         parser.add_argument(f"--{option}", type=Path, required=True)
-    parser.add_argument("--apk", type=Path, help="Local client package for countdown definitions")
-    parser.add_argument("--schema", type=Path, help="Matching numeric schema for countdown definitions")
+    parser.add_argument("--apk", type=Path, help="Local client package for countdowns and private arrivals")
+    parser.add_argument("--schema", type=Path, help="Matching numeric schema for countdowns and private arrivals")
     args = parser.parse_args()
     print(
         json.dumps(

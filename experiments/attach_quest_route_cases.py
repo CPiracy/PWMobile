@@ -8,6 +8,7 @@ from pathlib import Path
 
 import tomlkit
 from acceptance_navigation import route_to
+from attach_quest_attuned import add_scene_profiles
 from attach_quest_defeats import COMBAT_OWNER, staged_toml
 from attach_quest_dialogues import load_profile
 from attach_quest_movement_routes import SCENE_FIELDS, rebase_owner_paths
@@ -265,6 +266,13 @@ def prepare_scenes(root, profiles, scenes, pack):
         for row in (profiles["scene"], *profiles["extra_scene"])
         if isinstance(row, dict)
     }
+    altered = {row["scene_class"] for row in pack.get("actors", [])} | {
+        row["class_id"] for row in pack.get("scene_changes", [])
+    }
+    discovered = (altered & scenes.keys()) - layout_index.keys()
+    if discovered:
+        add_scene_profiles(profiles, scenes, root, dict.fromkeys(sorted(discovered), ()))
+        layout_index.update((row["class_id"], row) for row in profiles["extra_scene"] if isinstance(row, dict))
     selected = set()
     for row in pack.get("copies", []):
         key = row["class_id"]
@@ -326,6 +334,13 @@ def verify_geometry(routes, missions, added, options, scenes):
             validate_arrival_defeat(quest, scenes)
         if quest.copy_scene is not None:
             register_copy_route(quest, scenes, scripted, returns)
+            destination = scenes[quest.copy_scene.scene_class]
+            position = destination.spawn
+            for event in quest.copy_scene.events:
+                if event.interaction is not None:
+                    position = route_to(
+                        destination, position, event.interaction, dry_only=not destination.allow_pole_swim
+                    )[-1]
     for route in routes:
         scene = scenes[route["class_id"]]
         for area in route["areas"]:

@@ -201,7 +201,14 @@ def parse_recipe(config, bag):
     if not all(
         map(
             positive_item_integer,
-            (recipe.item_id, recipe.quantity, recipe.material_id, recipe.material_quantity, recipe.vigor, recipe.skill_level),
+            (
+                recipe.item_id,
+                recipe.quantity,
+                recipe.material_id,
+                recipe.material_quantity,
+                recipe.vigor,
+                recipe.skill_level,
+            ),
         )
     ):
         raise ValueError("Invalid recipe amounts or requirements")

@@ -7,6 +7,8 @@ from pathlib import Path
 import test_global_game as fixture
 import test_personal_open_defeats as personal
 from protocol.fixture_fields import integer
+from test_personal_open_defeats import ACTORS, COMBAT, OTHER, POINT, QUESTS, SCENE_PROFILE
+
 from pwm.config.models import Settings
 from pwm.db import missions as mission_store
 from pwm.db.wallet import wallet_balance
@@ -14,7 +16,6 @@ from pwm.game.global_craft import MAKE
 from pwm.game.global_inventory import BagItem, BagProfile, load_bag
 from pwm.game.global_missions import MISSION_COMMIT, parse_mission
 from pwm.game.global_shop import SILVER_COIN
-from test_personal_open_defeats import ACTORS, COMBAT, OTHER, POINT, QUESTS, SCENE_PROFILE
 
 ACCOUNTS = fixture.ACCOUNTS | {"third": "third-account-local-mentor-pilot-key"}
 
@@ -182,7 +183,12 @@ def test_mentor_crafting_credits_one_enrolled_recipe_per_operation(tmp_path):
         )
     ]
     food_recipe = {
-        "item_id": food, "quantity": 3, "material_id": vegetable, "material_quantity": 2, "vigor": 4, "skill_level": 1
+        "item_id": food,
+        "quantity": 3,
+        "material_id": vegetable,
+        "material_quantity": 2,
+        "vigor": 4,
+        "skill_level": 1,
     }
     craft = {
         "starting_vigor": 16,
@@ -192,8 +198,15 @@ def test_mentor_crafting_credits_one_enrolled_recipe_per_operation(tmp_path):
         "cooking_level": 1,
         "potion_level": 1,
         "source": {
-            "scene_class": SCENE_PROFILE.class_id, "pos_id": 7, "index": 0, "position": list(POINT),
-            "radius": 1, "item_id": vegetable, "quantity": 2, "vigor": 2, "skill_level": 1,
+            "scene_class": SCENE_PROFILE.class_id,
+            "pos_id": 7,
+            "index": 0,
+            "position": list(POINT),
+            "radius": 1,
+            "item_id": vegetable,
+            "quantity": 2,
+            "vigor": 2,
+            "skill_level": 1,
         },
         "recipe": food_recipe,
         "additional_recipes": [food_recipe | {"item_id": pill, "material_id": herb, "quantity": 2, "skill_type": 12}],
@@ -201,7 +214,13 @@ def test_mentor_crafting_credits_one_enrolled_recipe_per_operation(tmp_path):
     bag = BagProfile(8, {key: BagItem(99, key in (food, pill)) for key in (food, pill, vegetable, herb)})
     bag.items[ap_potion] = BagItem(99, True, restore_resource="vigor", restore_amount=20)
     serve = partial(
-        case.serve, SCENE_PROFILE, settings=settings, quest=missions, accounts=ACCOUNTS, craft=craft, bag=bag,
+        case.serve,
+        SCENE_PROFILE,
+        settings=settings,
+        quest=missions,
+        accounts=ACCOUNTS,
+        craft=craft,
+        bag=bag,
         starting_stats=fixture.LAB_STARTING_STATS,
     )
     with serve() as (world, game):
@@ -218,8 +237,9 @@ def test_mentor_crafting_credits_one_enrolled_recipe_per_operation(tmp_path):
         with case.connect(game, ticket) as client:
             case.select(client, apprentice)
             for key in (first, following, potion):
-                status, state = board(world, owner, mentor, "offer",
-                                      relationship_id=relationship, mission_id=key, request_key=str(key))
+                status, state = board(
+                    world, owner, mentor, "offer", relationship_id=relationship, mission_id=key, request_key=str(key)
+                )
                 assert status == 200
                 offer = next(row["id"] for row in state["offers"] if row["mission_id"] == key)
                 assert board(world, student, apprentice, "enroll", offer_id=offer)[0] == 200
@@ -250,27 +270,45 @@ def test_mentor_crafting_credits_one_enrolled_recipe_per_operation(tmp_path):
                     case.replies(client)
         with world.transaction() as connection:
             assert {s.item_id: s.quantity for s in load_bag(connection, apprentice).values()} == {food: 9, pill: 2}
-            assert wallet_balance(connection, apprentice, SILVER_COIN, 0) == game.wallet_defaults.get(SILVER_COIN, 0) + 21
-        assert board(
-            world, owner, mentor, "offer", relationship_id=relationship, mission_id=first, request_key="same-day"
-        )[0] == 409
+            assert (
+                wallet_balance(connection, apprentice, SILVER_COIN, 0) == game.wallet_defaults.get(SILVER_COIN, 0) + 21
+            )
+        assert (
+            board(
+                world, owner, mentor, "offer", relationship_id=relationship, mission_id=first, request_key="same-day"
+            )[0]
+            == 409
+        )
 
     with serve() as (world, game):
         world.clock = lambda: 186_400
         owner = open_session(world, "local")
         student, ticket = case.ticket(world, ACCOUNTS["second"])
-        status, state = board(world, owner, mentor, "offer",
-                              relationship_id=relationship, mission_id=first, request_key="next-day")
+        status, state = board(
+            world, owner, mentor, "offer", relationship_id=relationship, mission_id=first, request_key="next-day"
+        )
         assert status == 200
         offer = next(row["id"] for row in state["offers"] if row["mission_id"] == first)
         assert board(world, student, apprentice, "enroll", offer_id=offer)[0] == 200
         assert case.state(game, apprentice)[first] == (mission_store.ACCEPTED, 0)
-        assert board(world, owner, mentor, "offer",
-                     relationship_id=relationship, mission_id=following, request_key="one-shot")[0] == 409
+        assert (
+            board(
+                world,
+                owner,
+                mentor,
+                "offer",
+                relationship_id=relationship,
+                mission_id=following,
+                request_key="one-shot",
+            )[0]
+            == 409
+        )
         assert game.grant_item("second", apprentice, vegetable, 4)
         assert game.grant_item("second", apprentice, ap_potion, 1)
         with world.transaction() as connection:
-            ap_guid = next(stack.guid for stack in load_bag(connection, apprentice).values() if stack.item_id == ap_potion)
+            ap_guid = next(
+                stack.guid for stack in load_bag(connection, apprentice).values() if stack.item_id == ap_potion
+            )
         with case.connect(game, ticket) as client:
             case.select(client, apprentice)
             client.send(MAKE, integer(1, food) + integer(2, vegetable) + integer(3, 1))
@@ -285,7 +323,9 @@ def test_mentor_crafting_credits_one_enrolled_recipe_per_operation(tmp_path):
             client.send(MISSION_COMMIT, integer(1, first))
             assert case.take(client, 12550)[2] == 1
         with world.transaction() as connection:
-            assert wallet_balance(connection, apprentice, SILVER_COIN, 0) == game.wallet_defaults.get(SILVER_COIN, 0) + 28
+            assert (
+                wallet_balance(connection, apprentice, SILVER_COIN, 0) == game.wallet_defaults.get(SILVER_COIN, 0) + 28
+            )
 
 
 def test_authored_mentor_workshop_uses_separate_cooking_and_alchemy_recipes():
@@ -316,8 +356,12 @@ def test_authored_mentor_workshop_uses_separate_cooking_and_alchemy_recipes():
         assert lesson.npc == lesson.turn_in_npc == workshop.turn_in_npc
         actual[lesson.mission_id] = (objective.item_id, objective.source_id, objective.count)
     assert actual == {
-        5249: (6200, 7100, 10), 5250: (6200, 7100, 30), 5251: (6200, 7100, 50),
-        5252: (6000, 7000, 10), 5253: (6000, 7000, 30), 5254: (6000, 7000, 50),
+        5249: (6200, 7100, 10),
+        5250: (6200, 7100, 30),
+        5251: (6200, 7100, 50),
+        5252: (6000, 7000, 10),
+        5253: (6000, 7000, 30),
+        5254: (6000, 7000, 50),
     }
     world = tomlkit.parse("[scenario.profiles.scene]\n[economy.shop]\n[scenario.profiles.craft]\n")
     bag = tomlkit.parse("[items]\n")

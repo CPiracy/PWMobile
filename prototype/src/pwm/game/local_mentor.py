@@ -63,7 +63,9 @@ def _offer_task(database, game, policy, body, pair, role):
     require(
         mission_id in policy.missions
         and mission_id in game.missions
-        and _assignment_available(database, game.missions[mission_id], pair.apprentice_id, world_day(game.world.clock())),
+        and _assignment_available(
+            database, game.missions[mission_id], pair.apprentice_id, world_day(game.world.clock())
+        ),
         "mentor_task_unavailable",
     )
     require(mentoring.publish(database, pair, mission_id, body["request_key"]), "mentor_task_unavailable")
@@ -189,7 +191,8 @@ def validate(policy, missions, scenes):
         )
         if (
             not valid_objective
-            or mission.repeat_daily and (mission.item_operation is None or mission.item_operation.kind != "craft")
+            or mission.repeat_daily
+            and (mission.item_operation is None or mission.item_operation.kind != "craft")
             or mission_id in implicit
             or mission.npc is None
             or mission.turn_in_npc is None

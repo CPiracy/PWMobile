@@ -23262,7 +23262,10 @@ class GlobalGameServer(ThreadingTCPServer):
                 return role, slots, item, {currency: balance}
             if role["hp"] is None:
                 return None
-            if self.craft is not None and (cap := self.craft.ap_caps.get(role["level"], self.craft.vigor_cap)) is not None:
+            if (
+                self.craft is not None
+                and (cap := self.craft.ap_caps.get(role["level"], self.craft.vigor_cap)) is not None
+            ):
                 vigor, gathered, made = craft_state(database, role_id, self.craft.starting_vigor)
                 role = dict(role, vigor=vigor, max_vigor=cap)
             if item.restore_resource == "contribution" and self.starting_contribution is not None:

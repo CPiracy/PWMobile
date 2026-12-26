@@ -4,6 +4,7 @@ import sqlite3
 from dataclasses import replace
 
 import pytest
+
 from pwm.db.accounts import Accounts
 from pwm.db.transaction import transaction
 from pwm.game import global_common_limit_shop as common
@@ -68,7 +69,8 @@ def test_workshop_supply_remains_visible_and_purchasable_across_rotation(tmp_pat
     bag = BagProfile(3, {item: BagItem(10, False) for item in (7000, 7100, 705)})
     first = common.LimitOffer(1, 0, 7000, 7, 2, -1, 1)
     shop = common.CommonLimitShop(
-        50, {1: first, 2: replace(first, item_id=705, include_in_rotation=False), 3: replace(first, item_id=7100)},
+        50,
+        {1: first, 2: replace(first, item_id=705, include_in_rotation=False), 3: replace(first, item_id=7100)},
         rotation=common.ShopRotation(starts_at=100, page_size=1, period_seconds=10),
     )
     packet = command_type(common.SYNC_COMMON_LIMIT_SHOP)

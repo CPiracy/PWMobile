@@ -5,6 +5,7 @@ from typing import Annotated
 
 import typer
 
+from pwm.config.base import resolve_configured_path
 from pwm.config.documents import ConfigFiles
 from pwm.config.scenario import resolve_scenario
 from pwm.runtime import start_world
@@ -66,7 +67,7 @@ def serve(
         owner = files.owners["server", "cdn_root"]
         configured_root = owner.parent / server.cdn_root
         try:
-            cdn_root = configured_root.resolve()
+            cdn_root = resolve_configured_path(configured_root)
             is_directory = cdn_root.is_dir()
         except (OSError, ValueError) as error:
             raise typer.BadParameter(

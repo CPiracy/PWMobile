@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from pydantic import Field, NonNegativeInt, PositiveInt, field_validator, model_validator
 
 from pwm.config import scenes, skills, trade
-from pwm.config.base import Model, Name
+from pwm.config.base import Model, Name, resolve_configured_path
 from pwm.config.combat import Combat
 from pwm.config.inventory import Bag
 from pwm.config.mission_trade_cycle import TradeCycle
@@ -328,7 +328,7 @@ def _resolve_path(owner, source, value):
         ValueError: The path cannot be resolved.
     """
     try:
-        return (owner.parent / value).resolve()
+        return resolve_configured_path(owner.parent / value)
     except (OSError, ValueError) as error:
         raise ValueError(f"{owner}: {'.'.join(source)}: invalid path {value!r}: {error}") from error
 

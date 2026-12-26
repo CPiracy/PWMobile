@@ -55,6 +55,24 @@ def read_json_profile(path, *, encoding="utf-8"):
         raise ValueError(f"{path}: {error}") from error
 
 
+def resolve_configured_path(path):
+    """Resolve an authored filename without platform-dependent NUL truncation.
+
+    Args:
+        path: Filename relative to the owning document or an absolute path.
+
+    Returns:
+        Absolute path with filesystem links resolved where possible.
+
+    Raises:
+        ValueError: A filename contains a null character.
+        OSError: The filesystem could not resolve the path.
+    """
+    if "\x00" in str(path):
+        raise ValueError("Embedded null character in filename")
+    return path.resolve()
+
+
 def read_profile_document(path):
     """Read an authored TOML or legacy JSON document without duplicate fields.
 

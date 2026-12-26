@@ -12881,7 +12881,9 @@ class GameHandler(BaseRequestHandler):
             ):
                 self.area_attempt = None
                 return diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
-            if receipts.get(target_index) == definition:
+            if receipts.get(target_index) == definition or (
+                prerequisite.ordered and any(receipts.get(index) != definition for index in range(target_index))
+            ):
                 self.area_attempt = None
                 return diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
             if area.seconds:

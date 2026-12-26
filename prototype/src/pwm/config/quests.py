@@ -683,6 +683,7 @@ class AreaAdmission(Model):
 
     area_mission_id: MissionId
     scene_class: Id
+    ordered: bool | None = None
     areas: Annotated[list[AreaVisit], Field(min_length=1, max_length=3)]
 
 

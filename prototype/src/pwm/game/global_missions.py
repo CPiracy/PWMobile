@@ -475,6 +475,7 @@ class AreaPrerequisite:
     area_mission_id: int
     scene_class: int
     areas: tuple[AreaTarget, ...]
+    ordered: bool = False
 
     def definition(self, parent_id, owner_id):
         """Identify the current parent, owner, scene and complete ordered area set.
@@ -492,7 +493,8 @@ class AreaPrerequisite:
             (tuple(map(float, area.position)), float(area.radius)) + ((float(area.seconds),) if area.seconds else ())
             for area in self.areas
         )
-        return repr((parent_id, owner_id, self.scene_class, points))
+        identity = (parent_id, owner_id, self.scene_class, points)
+        return repr((*identity, "ordered") if self.ordered else identity)
 
 
 def parse_area_prerequisite(config):
@@ -507,18 +509,20 @@ def parse_area_prerequisite(config):
     Raises:
         ValueError: A local step or target is malformed or ambiguous.
     """
-    if not isinstance(config, dict) or config.keys() != {"area_mission_id", "scene_class", "areas"}:
+    if not isinstance(config, dict) or config.keys() - {"ordered"} != {"area_mission_id", "scene_class", "areas"}:
         raise ValueError("An area prerequisite requires a mission, scene and areas")
     mission_id, scene_class, areas = config["area_mission_id"], config["scene_class"], config["areas"]
+    ordered = config.get("ordered", False)
     if (
-        type(mission_id) is not int
+        type(ordered) is not bool
+        or type(mission_id) is not int
         or not 1 <= mission_id <= MAX_MISSION_ID
         or not positive_item_integer(scene_class)
         or not isinstance(areas, list)
         or not 1 <= len(areas) <= 3
     ):
         raise ValueError("Invalid area prerequisite mission, scene or target count")
-    return AreaPrerequisite(mission_id, scene_class, parse_area_targets(areas))
+    return AreaPrerequisite(mission_id, scene_class, parse_area_targets(areas), ordered)
 
 
 def parse_area_targets(areas):
@@ -2004,7 +2008,7 @@ def parse_missions(profile):
                     and not (mission.arrival_station_activity and parent.auto_accept_next == mission.mission_id)
                 )
                 or (parent.choice is not None and not selected_report)
-                or not parent_in_scene
+                or (not parent_in_scene and mission.copy_scene is None)
             ):
                 raise ValueError(
                     "A remote arrival area requires a unique local ID and its private walking predecessor"

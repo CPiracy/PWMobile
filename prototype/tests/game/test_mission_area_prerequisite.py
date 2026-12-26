@@ -87,6 +87,14 @@ def test_area_gates_a_manual_combat_copy():
     assert quest.copy_scene.scene_class == PRIVATE
     assert quest.area_prerequisite.area_mission_id == STEP
 
+def test_area_definition_tracks_whether_client_objectives_must_be_ordered():
+    """Preserve existing receipts and require new evidence after adopting native ordering."""
+    plan = profiles()
+    unordered = parse_missions(plan)[NEXT]
+    plan[-1]["area_prerequisite"]["ordered"] = True
+    ordered = parse_missions(plan)[NEXT]
+    assert ordered.area_prerequisite.ordered
+    assert ordered.area_definition() != unordered.area_definition()
 
 @pytest.mark.parametrize("seconds", [True, -1, None, "2", float("inf"), float("nan"), 2**31])
 def test_area_profile_rejects_invalid_duration(seconds):

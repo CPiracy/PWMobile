@@ -771,6 +771,7 @@ class MissionProfile:
     turn_in_on_move: bool = False
     accept_in_arrival: bool = False
     turn_in_on_public_move: bool = False
+    turn_in_on_survey: bool = False
     reach_level: int | None = None
     ready_for_ascension: int | None = None
     reach_cultivation: int | None = None
@@ -2032,6 +2033,7 @@ def parse_missions(profile):
                 or target.area_prerequisite is not None
                 or target.accept_in_arrival
                 or target.turn_in_on_public_move
+                or target.turn_in_on_survey
                 or (target.pickup_steps and not target.speak)
             ):
                 raise ValueError("An automatic follow-up must be a later mission requiring its predecessor")
@@ -2061,6 +2063,7 @@ def parse_missions(profile):
             and not mission.accept_in_arrival
             and not mission.deliver_on_arrival
             and mission.life_skill_rank is None
+            and not mission.turn_in_on_survey
         ):
             if not mission.prerequisites or any(
                 missions[prerequisite].auto_accept_next != mission.mission_id
@@ -2861,6 +2864,7 @@ def parse_mission(profile, previous_mission_id):
             raise ValueError(
                 "A personal level report requires one automatic predecessor, no contact or experience reward"
             )
+    survey = set(action) == {"survey"}
     copy_action = action.get("copy_scene")
     trial_action = copy_action.get("encounter") if isinstance(copy_action, dict) else None
     automatic_trial = isinstance(trial_action, dict) and trial_action.get("auto_report") is True
@@ -2871,6 +2875,7 @@ def parse_mission(profile, previous_mission_id):
         or personal_level_report
         or life_skill_rank is not None
         or automatic_trial
+        or survey
         or turn_in_on_move
         or public_move
         or turn_in_on_defeat
@@ -3001,6 +3006,23 @@ def parse_mission(profile, previous_mission_id):
         ):
             raise ValueError("Distinct defeat kinds require one target of each kind in a private objective")
         loot = MissionLoot(**(values | {"additional_npc_data_ids": tuple(kinds)}))
+    elif survey:
+        values = action["survey"]
+        if (
+            not isinstance(values, dict)
+            or values.keys() != {"position", "radius"}
+            or npc is not None
+            or turn_in_npc is not None
+            or repeat_daily
+            or start_professions
+            or can_abandon
+            or turn_in_on_move
+            or public_move
+            or turn_in_on_interaction
+            or "client_accept" in profile
+        ):
+            raise ValueError("A survey requires a one-time automatic area without contacts")
+        area = parse_area(values["position"], values["radius"])
     elif action.keys() == {"defeat_groups"}:
         groups = DefeatGroups.model_validate(action).defeat_groups
         if (
@@ -3858,6 +3880,7 @@ def parse_mission(profile, previous_mission_id):
         turn_in_on_move=turn_in_on_move,
         accept_in_arrival=accept_in_arrival,
         turn_in_on_public_move=public_move,
+        turn_in_on_survey=survey,
         public_walk_scene=walk_scene,
         turn_in_on_defeat=turn_in_on_defeat,
         trail=trail,

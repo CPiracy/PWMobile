@@ -466,6 +466,12 @@ class RefineGear(Model):
     refine_gear: RefinementTarget
 
 
+class Survey(Model):
+    """Inspect an authored public area by crossing into it on foot."""
+
+    survey: Area
+
+
 class ReachLevel(Model):
     """Objective completed at an ordinary character level."""
 
@@ -760,6 +766,7 @@ class Quest(Model):
         | DefeatGroups
         | Capture
         | Reach
+        | Survey
         | Wait
         | WaitForWorldReset
         | Speak

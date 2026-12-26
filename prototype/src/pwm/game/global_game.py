@@ -16843,13 +16843,19 @@ class GlobalGameServer(ThreadingTCPServer):
                 continue
             current = quest.copy_scene
             next_copy = self.missions[quest.auto_accept_next].copy_scene
-            if (
-                current is None
-                or current.encounter is None
-                or not current.encounter.auto_report
-                or next_copy.encounter is None
-                or current.scene_class != next_copy.scene_class
-            ):
+            same_trial = (
+                current is not None
+                and current.encounter is not None
+                and current.encounter.auto_report
+                and next_copy.encounter is not None
+                and current.scene_class == next_copy.scene_class
+            )
+            after_survey = (
+                quest.turn_in_on_survey
+                and not next_copy.enter_on_accept
+                and self.missions[quest.auto_accept_next].copy_source_scene_class == quest.scene_class
+            )
+            if not (same_trial or after_survey):
                 raise ValueError("A personal copy cannot be accepted by turning in another mission")
         self.mission_trials = {}
         self.mission_ward_actors = {}
@@ -16972,6 +16978,16 @@ class GlobalGameServer(ThreadingTCPServer):
                 ):
                     raise ValueError("A public walking mission cannot require separate scene admission")
                 self.public_walk_quests.setdefault(quest.public_walk_scene, []).append(quest)
+            if quest.turn_in_on_survey:
+                scene = self.scenes.get(quest.scene_class)
+                if (
+                    scene is None
+                    or not scene.supports_public_return
+                    or not scene.require_ground_contact
+                    or not scene.accepts_saved_position(quest.action.position, scene.ground_profile)
+                ):
+                    raise ValueError("A survey requires checked public ground at its objective")
+                self.public_walk_quests.setdefault(quest.scene_class, []).append(quest)
             if quest.arrival_report:
                 validate_arrival_walk(quest, self.scenes)
                 if quest.remote_arrival_report:
@@ -25020,6 +25036,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 and not quest.speak
                 and not quest.turn_in_on_move
                 and not quest.turn_in_on_public_move
+                and not quest.turn_in_on_survey
                 and not quest.arrival_report
                 and quest.scene_class == scene.class_id
                 and scene.reaches_objective(position, quest.action)
@@ -25047,7 +25064,7 @@ class GlobalGameServer(ThreadingTCPServer):
         maze_event = None
         turn_ins = []
         with self.world.transaction(write=True) as database:
-            walking_quests, report_quests = (), ()
+            walking_quests, report_quests, surveys = (), (), ()
             route_checkpoint = None
             if route_motion is not None and (route := self.movement_routes.get(scene.class_id)) is not None:
                 role = owned_role(database, account_id, role_id)
@@ -25125,13 +25142,26 @@ class GlobalGameServer(ThreadingTCPServer):
                     and math.dist(move_from, tuple(role[axis] for axis in "xyz")) < 0.001
                     and scene.accepts_move(move_from, position)
                 ):
-                    walking_quests = tuple(
+                    reached = tuple(
                         quest
                         for quest in self.public_walk_quests[scene.class_id]
                         if quest.trail is None
                         and mission_stage(database, role_id, quest.mission_id) == ACCEPTED
                         and quest.prerequisite_met(database, role_id)
                         and scene.reaches_objective(position, quest.action, inclusive=False)
+                    )
+                    stages = mission_store.access_stages(database, role_id, [quest.mission_id for quest in reached])
+                    walking_quests = tuple(
+                        quest
+                        for quest in reached
+                        if not quest.turn_in_on_survey and stages.get(quest.mission_id) == ACCEPTED
+                    )
+                    surveys = tuple(
+                        quest
+                        for quest in reached
+                        if quest.turn_in_on_survey
+                        and quest.mission_id not in stages
+                        and not scene.reaches_objective(move_from, quest.action, inclusive=False)
                     )
             if check_passage:
                 phase = current_copy_event(database, role_id, copy_quest.mission_id)
@@ -25168,6 +25198,16 @@ class GlobalGameServer(ThreadingTCPServer):
                 result = self.change_mission(
                     account_id, role_id, quest, commit=True, from_move=True, database=database, contact_scene=scene
                 )
+                if result is None:
+                    database.rollback()
+                    return None
+                turn_ins.append((quest, result))
+            for quest in surveys:
+                if not quest.accept(database, role_id, now=self.world.clock(), require_record=True):
+                    continue
+                if not quest.advance(database, role_id, ACCEPTED, COMPLETED):
+                    raise storage_errors.IntegrityError("Could not save an eligible survey")
+                result = self.change_mission(account_id, role_id, quest, commit=True, database=database)
                 if result is None:
                     database.rollback()
                     return None

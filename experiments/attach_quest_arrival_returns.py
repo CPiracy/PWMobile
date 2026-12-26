@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 import tomlkit
-from acceptance_navigation import cache_route_searches
+from acceptance_navigation import cache_route_searches, route_to
 from attach_quest_dialogues import contact_point, load_profile
 from audit_mission_limits import load_tables
 from prepare_mounted_copy_scene import copy_scene_profile
@@ -20,9 +20,9 @@ from pwm.config.mission_catalog import (
     read_mission_links,
     read_mission_server_rows,
 )
-from pwm.config.profile_fields import Balance, Id, Point
+from pwm.config.profile_fields import Area, Balance, Id, Point
 from pwm.game.global_game import parse_scene
-from pwm.game.global_missions import parse_missions, validate_arrival_scene
+from pwm.game.global_missions import MissionArea, parse_missions, validate_arrival_scene
 from pydantic import Field
 
 
@@ -40,6 +40,7 @@ class Journey(Model):
     contact: Id | None = None
     safe_point_at_arrival: bool = False
     safe_point: Point | None = None
+    return_area: Area | None = None
     experience: Balance
     silver: Balance
 
@@ -76,12 +77,27 @@ def validate_native_journeys(root, rules, apk, schema):
             or objective != 7
             or parents != native_parents
             or parents != required_parents
-            or limit.get("m_LowLevel") != rule.minimum_level
+            or max(1, limit.get("m_LowLevel", 1)) != rule.minimum_level
             or entry.get("m_SceneID") != rule.destination
             or entry.get("m_EnterSceneID") != rule.native_source
             or (rule.followup is not None and rule.followup not in paths.values())
         ):
             raise ValueError(f"Journey {key} does not match the mounted copy and transitions")
+
+
+def public_feitian_reaches(scenes, origin, destination):
+    """Find a public path to an explicit cross-map departure contact."""
+    pending = [origin]
+    visited = {origin}
+    for key in pending:
+        if key == destination:
+            return True
+        for route in scenes[key].feitian_routes:
+            neighbor = route.destination_scene
+            if neighbor not in visited and scenes[neighbor].supports_public_return:
+                pending.append(neighbor)
+                visited.add(neighbor)
+    return False
 
 
 def build_journeys(root, rules, scenes, previous, *, apk=None, schema=None):
@@ -118,9 +134,15 @@ def build_journeys(root, rules, scenes, previous, *, apk=None, schema=None):
             source_class = int(row["SourceSceneClass"])
             natural_source = rule.native_source or source.class_id
             parents = (rule.predecessor, *rule.other_predecessors)
+            local = contact is not None and contact.scene_class == source.class_id
+            accessible = local or (
+                contact is not None
+                and rule.contact is not None
+                and rule.return_area is not None
+                and public_feitian_reaches(scenes, contact.scene_class, source.class_id)
+            )
             if (
-                contact is None
-                or contact.scene_class != source.class_id
+                not accessible
                 or not source.supports_public_return
                 or source_class not in (source.class_id, -1)
                 or (source_class == -1 and int(row["Near_SceneID"]) != natural_source)
@@ -145,7 +167,7 @@ def build_journeys(root, rules, scenes, previous, *, apk=None, schema=None):
                 raise ValueError(f"Journey {rule.mission_id} has no unique grounded public contact")
             (actor,) = actors
             contact_point(source, source.spawn, actor, contact.area.radius)
-            if rule.contact is not None:
+            if rule.contact is not None and local:
                 contact_point(source, contact.area.position, actor, contact.area.radius)
             profile = copy_scene_profile(
                 root,
@@ -165,13 +187,23 @@ def build_journeys(root, rules, scenes, previous, *, apk=None, schema=None):
             destination = parse_scene(profile)
             if destination.ground.in_water(destination.spawn):
                 raise ValueError(f"Journey {rule.mission_id} needs a dry private arrival")
+            action = {"arrival_scene": destination.class_id}
+            if (area := rule.return_area) is not None:
+                route_to(
+                    destination,
+                    destination.spawn,
+                    MissionArea(tuple(area.position), area.radius),
+                    require_step=True,
+                    dry_only=True,
+                )
+                action["return_area"] = area.model_dump()
             npc = {"data_id": actor.data_id, "position": list(actor.position), "radius": contact.area.radius}
             mission = {
                 "mission_id": rule.mission_id,
                 "scene_class": source.class_id,
                 "npc": npc,
                 "turn_in_npc": npc,
-                "action": {"arrival_scene": destination.class_id},
+                "action": action,
                 "turn_in_on_return": True,
                 "experience": rule.experience,
                 "silver": rule.silver,

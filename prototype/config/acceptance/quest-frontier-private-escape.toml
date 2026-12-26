@@ -1,0 +1,23 @@
+[[area_reports]]
+id = 2306
+after = 2305
+source_after = 2305
+source_scene = 34
+minimum_level = 1
+areas = [{ position = [246.25, 299.46, 168.96], radius = 2.0, seconds = 6.0 }]
+experience = 0
+silver = 0
+
+[[journeys]]
+mission_id = 2307
+predecessor = 2306
+source = 34
+native_source = 34
+destination = 82
+safe_point = [124.93, 305.0, 92.94]
+contact = 46030060
+minimum_level = 1
+followup = 2308
+return_area = { position = [230.0, 314.1, 180.0], radius = 2.0 }
+experience = 8
+silver = 12

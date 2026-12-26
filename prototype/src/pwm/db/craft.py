@@ -42,6 +42,7 @@ class CraftRanks(Base):
     cooking: Mapped[int] = mapped_column(CheckConstraint("cooking BETWEEN 0 AND 999"))
     contribution: Mapped[int] = mapped_column(CheckConstraint("contribution >= 0"))
     product_drug: Mapped[int | None] = mapped_column(CheckConstraint("product_drug BETWEEN 0 AND 999"))
+    fishing: Mapped[int | None] = mapped_column(CheckConstraint("fishing BETWEEN 0 AND 999"))
 
 
 class Contribution(Base):
@@ -71,6 +72,8 @@ def initialize_craft_ranks(database):
     columns = table_columns(database, "global_craft_ranks")
     if "product_drug" not in columns:
         add_column(database, CraftRanks.product_drug)
+    if "fishing" not in columns:
+        add_column(database, CraftRanks.fishing)
     run_ddl(database, create_table(Contribution))
 
 
@@ -82,10 +85,13 @@ def contribution_balance(database, role_id, default):
     return execute(database, query).fetchone()[0]
 
 
-def load_ranks(database, role_id):
+def load_ranks(database, role_id, *, with_fishing=False):
     """Read persisted skill levels and Contribution, or None before the first rank change."""
     row = CraftRanks
-    query = select(row.gathering, row.cooking, row.product_drug, row.contribution).where(row.role_id == role_id)
+    fields = (row.gathering, row.cooking, row.product_drug, row.contribution)
+    if with_fishing:
+        fields += (row.fishing,)
+    query = select(*fields).where(row.role_id == role_id)
     return execute(database, query).fetchone()
 
 
@@ -101,9 +107,11 @@ def save_craft_contribution(database, role_id, contribution):
     change_one(database, statement, "Could not save Contribution balance")
 
 
-def save_ranks(database, role_id, gathering, cooking, potion, contribution):
+def save_ranks(database, role_id, gathering, cooking, potion, contribution, *, fishing=None):
     """Save all ranks before retiring a standalone Contribution deposit."""
     values = dict(gathering=gathering, cooking=cooking, product_drug=potion, contribution=contribution)
+    if fishing is not None:
+        values["fishing"] = fishing
     row = upsert(database, CraftRanks).values(role_id=role_id, **values)
     statement = row.on_conflict_do_update(index_elements=[CraftRanks.role_id], set_=values)
     change_one(database, statement, "Could not save craft ranks")

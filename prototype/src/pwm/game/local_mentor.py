@@ -188,7 +188,7 @@ def validate(policy, missions, scenes):
         skill_assignment = (
             mission is not None
             and mission.item_operation is not None
-            and mission.item_operation.kind in ("craft", "dig_treasure")
+            and mission.item_operation.kind in ("craft", "dig_treasure", "fish")
         )
         personal_battle = mission is not None and mission.loot is not None and mission.loot.personal_targets
         if (

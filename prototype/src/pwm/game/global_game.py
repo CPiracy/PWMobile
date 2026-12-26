@@ -196,6 +196,7 @@ from pwm.game.global_craft import (
     COOKING,
     CREATE_GATHER,
     DELETE_GATHER,
+    FISHING,
     GATHER,
     GATHER_COUNT,
     GATHER_LIMIT_FIELD,
@@ -7207,6 +7208,8 @@ class GameHandler(BaseRequestHandler):
                 self.reply(SYNC_ATTRIBUTES, encode_attributes(attributes))
             if ranks_available:
                 fields = {2: levels[HERB_GATHERING], 4: levels[COOKING], 8: gathered, 9: made}
+                if FISHING in levels:
+                    fields[1] = levels[FISHING]
                 if levels[PRODUCT_DRUG] or any(recipe.skill_type == PRODUCT_DRUG for recipe in profile.recipes):
                     fields[3] = levels[PRODUCT_DRUG]
                 self.reply(LIFE_SKILL_LEVELS, encode_attributes(fields, message=LIFE_SKILL_LEVELS))
@@ -7262,7 +7265,10 @@ class GameHandler(BaseRequestHandler):
         profile = self.server.craft
         if message == LIFE_SKILL_LEVEL_UP:
             arguments = catalog.unsigned_arguments(message, payload, 1, decoded=decoded)
-            if profile.rank_up is not None and arguments in ((HERB_GATHERING,), (COOKING,), (PRODUCT_DRUG,)):
+            if profile.rank_up is not None and (
+                arguments in ((HERB_GATHERING,), (COOKING,), (PRODUCT_DRUG,))
+                or arguments == (FISHING,) and profile.fishing_level is not None
+            ):
                 self.raise_life_skill(arguments[0])
             return
         gather = message == GATHER
@@ -7296,7 +7302,7 @@ class GameHandler(BaseRequestHandler):
                     return
                 levels, _ = craft_ranks(database, self.role_id, profile)
                 skill, requirement = (
-                    (HERB_GATHERING, source.skill_level) if gather else (recipe.skill_type, recipe.skill_level)
+                    (source.skill_type, source.skill_level) if gather else (recipe.skill_type, recipe.skill_level)
                 )
                 if vigor < cost or levels[skill] < requirement:
                     return
@@ -7324,7 +7330,7 @@ class GameHandler(BaseRequestHandler):
                         database,
                         self.server.missions,
                         role["id"],
-                        kind="gather",
+                        kind="fish" if skill == FISHING else "gather",
                         item_id=source.item_id,
                         count=source.quantity,
                         source_id=source.pos_id,
@@ -7350,6 +7356,7 @@ class GameHandler(BaseRequestHandler):
                 item_id=operation.item_id,
                 quantity=operation.quantity,
                 vigor=vigor - cost,
+                skill=skill,
             )
             if slots:
                 self.publish_bag_slots(slots)

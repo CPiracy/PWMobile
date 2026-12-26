@@ -369,7 +369,7 @@ class ItemOperationTarget(Model):
     """Match one server-confirmed item operation to an objective."""
 
     model_config = ConfigDict(frozen=True)
-    kind: Literal["deliver", "exchange", "pickup", "gather", "craft", "dig_treasure", "heal", "socket", "engrave"]
+    kind: Literal["deliver", "exchange", "pickup", "gather", "fish", "craft", "dig_treasure", "heal", "socket", "engrave"]
     item_id: Id | None = None
     count: Id
     source_id: Id | None = None
@@ -405,9 +405,9 @@ class ItemOperationTarget(Model):
             raise ValueError("An NPC exchange requires a distinct payment item")
         if self.entry_fee_silver is not None and self.payment is None:
             raise ValueError("An item operation entry fee requires an NPC exchange payment")
-        if self.kind == "engrave":
+        if self.kind in ("engrave", "fish"):
             if self.item_id is not None or self.source_id is not None:
-                raise ValueError("An engraving objective accepts any supported slot attribute")
+                raise ValueError("This objective accepts any supported source of the matching operation")
         elif not self.training_socket and (self.item_id is None or self.source_id is None):
             raise ValueError("An item operation requires its item and source")
         if self.min_rank is not None and (self.kind != "engrave" or self.count != 1):
@@ -420,7 +420,7 @@ class ItemOperationTarget(Model):
             raise ValueError("A recovery must identify its restorative item and scene")
         if self.kind == "socket" and (self.count != 1 or (not self.training_socket and self.item_id == self.source_id)):
             raise ValueError("A socket objective requires one gem and its compatible equipment")
-        action_kinds = ("craft", "dig_treasure", "engrave")
+        action_kinds = ("craft", "dig_treasure", "engrave", "fish")
         if self.count_by == "operations" and self.kind not in ("gather", *action_kinds):
             raise ValueError("This objective counts items")
         if self.kind in action_kinds and self.count_by != "operations":

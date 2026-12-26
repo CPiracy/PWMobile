@@ -23,6 +23,7 @@ LIFE_SKILL_LEVELS = 12331
 LIFE_SKILL_COUNT = 12062
 LIFE_SKILL_LEVEL_UP = 12358
 LIFE_SKILL_LEVEL_UP_RESULT = 10724
+FISHING = 1
 HERB_GATHERING = 2
 COOKING = 11
 PRODUCT_DRUG = 12
@@ -47,6 +48,7 @@ class GatherSource:
     skill_level: int
     rich: bool = False
     respawn_seconds: int | None = None
+    skill_type: int = HERB_GATHERING
 
     def spawn_packet(self):
         """Advertise this gather point in its configured group position.
@@ -125,6 +127,7 @@ class CraftProfile:
     additional_recipes: tuple[Recipe, ...] = ()
     vigor_cap: int | None = None
     additional_sources: tuple[GatherSource, ...] = ()
+    fishing_level: int | None = None
 
     @property
     def sources(self):
@@ -156,7 +159,7 @@ def parse_rank_up(config):
             raise ValueError("Invalid LifeSkillLevelUp row ID")
         row_id = int(key)
         skill, level = divmod(row_id, 1000)
-        if str(row_id) != key or skill not in (HERB_GATHERING, COOKING, PRODUCT_DRUG) or level == 0:
+        if str(row_id) != key or skill not in (FISHING, HERB_GATHERING, COOKING, PRODUCT_DRUG) or level == 0:
             raise ValueError("Invalid LifeSkillLevelUp row ID")
         try:
             cost = RankCost(**row)
@@ -260,6 +263,8 @@ def parse_source(config, bag):
         )
         or type(source.index) is not int
         or not 0 <= source.index < 4
+        or type(source.skill_type) is not int
+        or source.skill_type not in (FISHING, HERB_GATHERING)
         or type(source.rich) is not bool
         or not isinstance(source.position, (list, tuple))
         or len(source.position) != 3
@@ -325,6 +330,11 @@ def parse_craft(config, bag):
         raise ValueError("The default vigor cap must cover the starting vigor")
     if source.item_id != recipe.material_id:
         raise ValueError("The gathering source must provide material for the primary recipe")
+    if profile.fishing_level is None:
+        if any(node.skill_type == FISHING for node in (source, *additional_sources)):
+            raise ValueError("A fishing source requires an authored fishing level")
+    elif type(profile.fishing_level) is not int or not 0 <= profile.fishing_level < 1000:
+        raise ValueError("Invalid starting fishing level")
     return replace(
         profile,
         source=source,
@@ -348,21 +358,28 @@ def craft_ranks(database, role_id, profile):
         Skill levels and current Contribution.
     """
     levels = {HERB_GATHERING: profile.gather_level, COOKING: profile.cooking_level, PRODUCT_DRUG: profile.potion_level}
+    if profile.fishing_level is not None:
+        levels[FISHING] = profile.fishing_level
     if profile.rank_up is None:
         return levels, 0
-    state = craft.load_ranks(database, role_id)
+    state = craft.load_ranks(database, role_id, with_fishing=FISHING in levels)
     if state is None:
         return levels, contribution_balance(database, role_id, profile.rank_up.starting_contribution)
-    gathering, cooking, potion, contribution = state
+    gathering, cooking, potion, contribution, *fishing = state
     levels.update({HERB_GATHERING: gathering, COOKING: cooking})
     if potion is not None:
         levels[PRODUCT_DRUG] = potion
+    if fishing and fishing[0] is not None:
+        levels[FISHING] = fishing[0]
     return levels, contribution
 
 
 def save_craft_ranks(database, role_id, levels, contribution):
-    """Persist the three independent life skills and their shared Contribution balance."""
-    craft.save_ranks(database, role_id, levels[HERB_GATHERING], levels[COOKING], levels[PRODUCT_DRUG], contribution)
+    """Persist the independent life skills and their shared Contribution balance."""
+    craft.save_ranks(
+        database, role_id, levels[HERB_GATHERING], levels[COOKING], levels[PRODUCT_DRUG], contribution,
+        fishing=levels.get(FISHING),
+    )
 
 
 def advance_craft_rank(database, role, profile, skill, starting_silver):

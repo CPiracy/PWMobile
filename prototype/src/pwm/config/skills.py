@@ -113,6 +113,7 @@ class Source(Model):
     radius: Distance
     vigor: Id
     skill_level: Id
+    skill_type: Id | None = None
     rich: bool | None = None
     respawn_seconds: Id | NullMarker | None = None
 
@@ -172,6 +173,7 @@ class Craft(Model):
     min_role_level: Id
     gather_level: Count
     cooking_level: Count
+    fishing_level: Count | None = None
     potion_level: Count | None = None
     source: Source
     additional_sources: list[AdditionalSource] | None = None

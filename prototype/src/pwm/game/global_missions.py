@@ -20,6 +20,7 @@ from pwm.db.missions import initialize_missions as initialize_missions
 from pwm.db.missions import mission_stage as mission_stage
 from pwm.db.missions import mission_timers as mission_timers
 from pwm.db.roles import mission_access_role
+from pwm.game.global_craft import FISHING, HERB_GATHERING
 from pwm.game.global_equipment import EQUIPMENT_PACK
 from pwm.game.global_inventory import BACKPACK, load_bag, positive_item_integer
 from pwm.game.global_shop import MAX_BALANCE
@@ -1158,7 +1159,9 @@ def credit_item_operation(
         and (rule := quest.item_operation) is not None
         and kind == rule.kind
         and (
-            (item_id, source_id) == (rule.item_id, rule.source_id) or (rule.training_socket and mission_id is not None)
+            kind == "fish"
+            or (item_id, source_id) == (rule.item_id, rule.source_id)
+            or (rule.training_socket and mission_id is not None)
         )
         and (rule.scene_class is None or rule.scene_class == scene_class)
         and (rule.payment is None or mission_id is not None)
@@ -1171,7 +1174,7 @@ def credit_item_operation(
         if result := mission_store.credit_objective(database, role_id, key, award, target):
             progress, stage = result
             changed.append((key, progress, stage == COMPLETED))
-            if kind in ("craft", "dig_treasure", "engrave"):
+            if kind in ("craft", "dig_treasure", "engrave", "fish"):
                 break
         elif mission_store.mission_stage(database, role_id, key) == ACCEPTED:
             raise IntegrityError(f"Could not credit item operation for mission {key}")
@@ -1338,7 +1341,13 @@ def validate_item_operation_sources(
         elif operation.kind == "gather":
             valid = craft is not None and any(
                 (source.pos_id, source.item_id) == (operation.source_id, operation.item_id)
+                and source.skill_type == HERB_GATHERING
                 and operation.scene_class in (None, source.scene_class)
+                for source in craft.sources
+            )
+        elif operation.kind == "fish":
+            valid = craft is not None and any(
+                source.skill_type == FISHING and operation.scene_class in (None, source.scene_class)
                 for source in craft.sources
             )
         elif operation.kind == "craft":
@@ -3138,7 +3147,7 @@ def parse_mission(profile, previous_mission_id):
             and copy_scene.defeat_targets
             and not copy_scene.events
             or item_operation is not None
-            and item_operation.kind in ("craft", "dig_treasure")
+            and item_operation.kind in ("craft", "dig_treasure", "fish")
         )
     ):
         raise ValueError("A daily mission requires an independent objective with manual local acceptance and delivery")

@@ -285,7 +285,18 @@ def attach(configs, policy, apk, schema, output, combat_output):
             )
             rows.extend(added)
             targets.extend(foes)
-    profile["quest"].extend(tomlkit.item(row) for row in rows)
+    return publish_extension(
+        configs, output, combat_output, world, combat, expected, rows, targets, actors
+    )
+
+
+def publish_extension(
+    configs, output, combat_output, world, combat, expected, rows, targets, actors
+):
+    """Validate both mounted outputs before publishing either profile."""
+    owner = configs[0]
+    combat_owner = combat_output_owner(configs, output, combat_output)
+    world["scenario"]["profiles"]["quest"].extend(tomlkit.item(row) for row in rows)
     append_scene_actors(world, actors)
     combat_profile = combat["scenario"]["profiles"]["combat"]
     combat_profile["targets"] = [*combat_profile.get("targets", []), *targets]

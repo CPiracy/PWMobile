@@ -374,7 +374,7 @@ def acceptance_gaps(
             if mission.npc is not None:
                 centers.append(("acceptance", mission.npc.scene_class, mission.npc.area))
             if mission.action is not None:
-                objective_scene = mission.public_walk_scene or mission.scene_class
+                objective_scene = mission.private_walk_scene or mission.public_walk_scene or mission.scene_class
                 if mission.airborne_survey:
                     target_scene = registered.get(objective_scene)
                     if target_scene is not None and not target_scene.supports_air_objective(mission.action.position):

@@ -1,0 +1,15 @@
+# Optional entry with a city instructor after any completed native introduction.
+first = 2
+battle = 3
+scene = 46
+copy_id = 143
+source = 11
+contact = 5657
+contact_position = [120.64, 299.48, 72.14]
+predecessors = [101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115]
+start = [98.87718, 421.62, 40.02341]
+observation = [99.01507, 423.44, 60.8725]
+enemy_base = [99.83, 423.51, 65.32]
+enemy_health = 20
+actor_base = 74100000
+enemy_force = 2

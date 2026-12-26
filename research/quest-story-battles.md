@@ -63,3 +63,15 @@ MisKillMonster[27710] и [27711], MisLimit[2771], контакты и обе к�
     python experiments/attach_quest_automatic_battles.py         --config "$WORLD" --config "$COMBAT" --config "$MASK" --config "$VENDOR"         --config "$SHOPS" --config "$STONE_EXCHANGES"         --pack prototype/config/acceptance/quest-frozen-villagers.toml         --apk "$APK" --schema "$SCHEMA"         --output "$FROZEN_WORLD" --combat-output "$FROZEN_COMBAT"
 
     PWM_ACCEPTANCE_PROFILE="$FROZEN_WORLD:$FROZEN_COMBAT:$MASK:$VENDOR:$SHOPS:$STONE_EXCHANGES"         python -m pytest -q -s prototype/tests/game/acceptance_g1_frozen_villagers.py
+
+## Дополнительный учебный пролог
+
+Роль завершает свою обычную городскую вводную 101–115, затем может взять 2 у наставника 5657 в сцене 11. У исходной пары 2→3 не сохранилась отдельная точка входа. Пролог использует частный класс 46 с исходной верхней площадкой 421,62. Здесь нужно дойти до исходной точки осмотра. После движения 2 автоматически оплачивается, а 3 требует трёх отдельных противников модели 15310. Исходная таблица использует фракцию 10. Для этой частной схватки авторское правило назначает ей серверную вражескую фракцию 2.
+
+Ранний выход сохраняет принятую 2. Осмотр и три победы проверяются на своём экземпляре сцены. После победы выход возвращает к наставнику. Последующие 4–6 продолжают существовать в прежнем городском маршруте.
+
+    python experiments/attach_quest_opening_skirmish.py         --config "$WORLD" --config "$COMBAT" --config "$MASK" --config "$VENDOR"         --config "$SHOPS" --config "$STONE_EXCHANGES"         --pack prototype/config/acceptance/quest-opening-skirmish.toml         --apk "$APK" --schema "$SCHEMA"         --output "$OPENING_WORLD" --combat-output "$OPENING_COMBAT"
+
+    PWM_ACCEPTANCE_PROFILE="$OPENING_WORLD:$OPENING_COMBAT:$MASK:$VENDOR:$SHOPS:$STONE_EXCHANGES"         python -m pytest -q -s prototype/tests/game/acceptance_g1_opening_skirmish.py
+
+Сборка добавляет две серверные миссии. Проверка TCP начинает обе роли на обычном городском старте, отыгрывает 105 и ранний выход, переподключает первую роль к её 46, проводит осмотр, бой и возвращение, затем отклоняет вход второй роли.

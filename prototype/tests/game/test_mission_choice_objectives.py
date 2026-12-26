@@ -6,6 +6,11 @@ from functools import partial
 import pytest
 import test_global_game as fixture
 from loopback_client import integer, position
+from test_mission_choices import CHOICE, LEFT, PRIOR, RIGHT, profiles
+from test_mission_pickups import CITY, RECIPIENT, SPAWN, flat_scene
+from test_personal_copy_trials import COPY, ENTER_SCENE, SKILL, fields, trial_profiles
+from test_read_message_quest import packets_through_heartbeat, request_result
+
 from pwm.db import missions
 from pwm.db.wallet import wallet_balance
 from pwm.game.global_combat import TARGET_HP, USE_SKILL
@@ -20,10 +25,6 @@ from pwm.game.global_missions import (
 )
 from pwm.game.global_shop import SILVER_COIN
 from pwm.protocol.global_wire import LOGIN_RESULT
-from test_mission_choices import CHOICE, LEFT, PRIOR, RIGHT, profiles
-from test_mission_pickups import CITY, RECIPIENT, SPAWN, flat_scene
-from test_personal_copy_trials import COPY, ENTER_SCENE, SKILL, fields, trial_profiles
-from test_read_message_quest import packets_through_heartbeat, request_result
 
 
 def send(client, command, *args):

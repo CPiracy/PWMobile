@@ -1,0 +1,87 @@
+# Local staging for catalog encounters. Real thresholds, dependencies and payouts
+# come from the mounted tables and quest-balance.toml. HP is a test policy.
+actor_base = 70200000
+enemy_health = 36
+
+# Ivan sends the player to defeat the three required wind spirits. Only this
+# quest's opponents count. The other route to the summoning remains open.
+[[episodes]]
+id = 649
+scene = 6
+giver = 5522
+sites = [[152.24, 300.19, 199.44], [148.60, 300.19, 194.67], [151.99, 300.19, 193.45]]
+
+# Enter with Ivan, fight the summoner's minions, then report to Langley.
+# Neither friendly NPC is used as a combat target. Keep the older entrance to 591.
+[[episodes]]
+id = 556
+opponents = [6102, 6106, 6106]
+report = 6104
+report_site = [163.48, 300.01, 204.60]
+follow_up = 591
+
+# Local beginner trial. The enemy comes directly from the kill table.
+[[episodes]]
+id = 297
+scene = 6
+room = 16
+giver = 6318
+site = [149.66, 300.19, 203.47]
+
+# The original count is eight, but the table has a placeholder instead of
+# a combat model. Use the expedition's ancient wolf, wrestler and warlock.
+[[episodes]]
+id = 2378
+scene = 92
+room = 192
+giver = 6351
+site = [49.06, 299.54, 314.97]
+opponents = [6352, 6352, 6352, 6353, 6353, 6353, 6354, 6354]
+
+# The noncombat appearance has a separate combat variant.
+[[episodes]]
+id = 2428
+site = [129.14, 305.03, 87.35]
+opponents = [6362]
+
+# The client-only chest introduction leads to a hostile chest and a decoy.
+[[episodes]]
+id = 2913
+site = [160.26, 300.19, 199.10]
+opponents = [12102, 6085]
+
+# The original conversation still belongs to the bather at the lake. The
+# shrine guard witnesses the challenge at this separate, walkable meeting point.
+[[episodes]]
+id = 2961
+giver = 5934
+site = [61.69, 297.48, 312.15]
+opponents = [5939]
+
+# The abandoned sword at the camp starts the encounter after the conversation
+# at the mine. Do not duplicate the original merchant at the camp.
+[[episodes]]
+id = 2989
+giver = 8075
+site = [122.86, 305.04, 84.18]
+opponents = [8074]
+
+# The prairie is unavailable in this deployment. Move the herbalist and
+# the venom bee to an accessible public map and its own isolated room.
+[[episodes]]
+id = 3446
+scene = 11
+room = 14
+giver = 6644
+site = [117.22, 299.48, 72.64]
+opponents = [6645]
+
+# Use a second compatible mentor model at the new metal guardian arena.
+# The original mentor stays in place for earlier letters and conversations.
+[[episodes]]
+id = 7326
+scene = 6
+room = 17
+giver = 5878
+site = [162.74, 300.01, 208.16]
+opponents = [15215]

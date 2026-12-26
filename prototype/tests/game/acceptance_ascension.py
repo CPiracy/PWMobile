@@ -19,7 +19,7 @@ from attach_quest_ascension import AscensionPack
 from pwm.config.base import read_profile_document
 from pwm.db import missions
 from pwm.game.global_game import GET_EXPERIENCE, LEAVE_COPY_SCENE, MANUAL_LEVEL_UP
-from pwm.game.global_missions import MISSION_COMMIT_RESULT, MISSION_SPECIAL_OPERATE
+from pwm.game.global_missions import MISSION_SPECIAL_OPERATE
 
 POLICY = Path(__file__).resolve().parents[2] / "config/acceptance/quest-ascension-levels26.toml"
 
@@ -113,18 +113,23 @@ def finish_arrival(career, key):
     quest = career.game.missions[key]
     career.walk(quest.npc.area)
     career.accept(key)
+    opening = career.holdings()
     room = career.game.scenes[quest.arrival_scene]
     reply = career.request(MISSION_SPECIAL_OPERATE, (1, key))
     (assignment,) = fields(reply, 10954)
     assert assignment[2] == career.role_id
     career.acknowledge(reply, room.class_id)
-    remained = career.stage(key) != missions.TURNED_IN
-    reply = career.request(LEAVE_COPY_SCENE)
-    if remained:
-        assert {1: key, 2: 1} in fields(reply, MISSION_COMMIT_RESULT)
-    career.acknowledge(reply, room.exit_to)
+    assert career.stage(key) == missions.ACCEPTED
+    career.commit(key, False)
+    assert career.holdings() == opening
+    career.acknowledge(career.request(LEAVE_COPY_SCENE), room.exit_to)
     assert career.stage(key) == missions.TURNED_IN
     career.commit(key, False)
+    assert tuple(after - before for before, after in zip(opening, career.holdings(), strict=True)) == (
+        quest.experience,
+        quest.silver,
+        quest.skill_soul,
+    )
     print(json.dumps({"private_arrival": key, "room": room.class_id}), flush=True)
 
 

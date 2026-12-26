@@ -3383,6 +3383,7 @@ class GameHandler(BaseRequestHandler):
         self.world_chat_author = None
         self.guild_chat_membership_announced = False
         self.mission_list_sent = False
+        self.mission_list_day = None
         self.mission_function_ids = set()
         self.area_attempt = None
         self.pickup_attempt = None
@@ -3974,7 +3975,13 @@ class GameHandler(BaseRequestHandler):
                 if self.copy_victory_due(effect_time) and self.finish_copy_victory(effect_time):
                     self.reply(HEARTBEAT, UInt64Value(value=wall_time).SerializeToString())
                     return
-                if self.mission_timer_due(effect_time):
+                if (
+                    self.mission_list_sent
+                    and self.server.has_daily_missions
+                    and self.mission_list_day != global_world_time.world_day(effect_time)
+                ):
+                    self.sync_missions(send_list=True)
+                elif self.mission_timer_due(effect_time):
                     self.sync_missions()
                 if self.practice_counter_buff_due(effect_time):
                     self.sync_practice_counter_buff(int(effect_time * 1000))
@@ -11398,7 +11405,8 @@ class GameHandler(BaseRequestHandler):
             recoverable = ()
         restored = []
         can_update = bool(self.server.progression_missions or recoverable)
-        with self.server.world.transaction(write=self.server.has_mission_timers or can_update) as database:
+        daily_day = global_world_time.world_day(now) if send_list and self.server.has_daily_missions else None
+        with self.server.world.transaction(write=self.server.has_mission_timers or can_update or daily_day is not None) as database:
             needs_role = can_update or (send_list and office is not None)
             role = owned_role(database, self.account.id, self.role_id) if needs_role else None
             if role is not None and can_update:
@@ -11430,11 +11438,13 @@ class GameHandler(BaseRequestHandler):
                     self.role_id,
                     scene_class=self.scene.class_id,
                     extra_entries=extra_entries,
+                    daily_day=daily_day,
                 )
         self.next_mission_deadline = min((deadline for _, deadline in active), default=None)
         if send_list:
             self.reply(MISSION_LIST, snapshot)
             self.mission_list_sent = True
+            self.mission_list_day = daily_day
         else:
             for mission in restored:
                 self.publish_mission_acceptance(mission)
@@ -15193,6 +15203,11 @@ class GlobalGameServer(ThreadingTCPServer):
         self.starting_stats = parse_starting_stats(starting_stats)
         self.title_luck_bonuses = parse_title_luck_bonuses(title_luck_bonuses, MAX_STAT)
         self.missions = parse_missions(quest)
+        self.has_daily_missions = any(mission.repeat_daily for mission in self.missions.values())
+        self.daily_field_missions = {}
+        for mission in self.missions.values():
+            if mission.repeat_daily and mission.loot is not None and not mission.loot.personal_targets:
+                self.daily_field_missions.setdefault((mission.scene_class, mission.loot.npc_data_id), []).append(mission)
         self.training_socket_missions = tuple(
             sorted(
                 key
@@ -18895,9 +18910,10 @@ class GlobalGameServer(ThreadingTCPServer):
             for actor in defeated:
                 if (shared_target := shared.get(actor.server_id)) is not None:
                     owner, party_id = owners.get(actor.server_id, (role_id, None))
-                    if shared_target.min_solo_drop_level and role["level"] < shared_target.min_solo_drop_level:
-                        continue
-                    for reward in shared_target.draw_victory_drops():
+                    rewards = (
+                        shared_target.draw_victory_drops() if role["level"] >= shared_target.min_solo_drop_level else ()
+                    )
+                    for reward in rewards:
                         item = self.bag.items[reward.item_id]
                         drop = place_ground_drop(
                             database,
@@ -18916,11 +18932,13 @@ class GlobalGameServer(ThreadingTCPServer):
                             raise storage_errors.IntegrityError("Could not allocate a victory drop object ID")
                         if drop.party_id is None:
                             drops.append(drop)
-                    continue
-                if activity is not None:
-                    activeness = activity.award_defeat(database, role, activity_day, actor.data_id) or activeness
+                    defeat_quests = self.daily_field_missions.get((scene.class_id, actor.data_id), ())
+                else:
+                    defeat_quests = self.missions.values()
+                    if activity is not None:
+                        activeness = activity.award_defeat(database, role, activity_day, actor.data_id) or activeness
                 owner_quest = self.open_defeat_actors.get(scene.class_id, {}).get(actor.server_id)
-                for mission in self.missions.values():
+                for mission in defeat_quests:
                     if (
                         mission.loot is not None
                         and mission.scene_class == scene.class_id
@@ -18943,7 +18961,8 @@ class GlobalGameServer(ThreadingTCPServer):
                                 database.rollback()
                                 return None
                             turn_ins.append((mission, reward))
-                health[actor.server_id] = 0
+                if shared_target is None:
+                    health[actor.server_id] = 0
             if defeated:
                 defeated_ids = {actor.server_id for actor in defeated}
                 for actor in scene_npcs:
@@ -21661,6 +21680,11 @@ class GlobalGameServer(ThreadingTCPServer):
                 if slots:
                     database.rollback()
                 return None
+            if quest.repeat_daily and not mission_store.settle_daily_attempt(
+                database, role_id, quest.mission_id, global_world_time.world_day(self.world.clock())
+            ):
+                database.rollback()
+                return None
             previous_level = role["level"]
             for index, (item_id, quantity) in enumerate(items):
                 updated = grant(database, role_id, self.bag, item_id, quantity)
@@ -21775,7 +21799,7 @@ class GlobalGameServer(ThreadingTCPServer):
         )
 
     def reset_open_defeat_targets(self, database, role_id, quest):
-        """Restore only the targets of an open quest newly accepted by the role.
+        """Restore only the mission's personal targets after a new acceptance.
 
         Args:
             database: Write transaction accepting the new quest.
@@ -21790,6 +21814,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 quest.scene_class,
                 [actor_id for actor_id, mission_id in targets.items() if mission_id == quest.mission_id],
             )
+        elif quest.repeat_daily and (copy := quest.copy_scene) is not None:
+            combat_store.reset_personal_targets(database, role_id, copy.scene_class, copy.defeat_targets, instance=role_id)
 
     def automatic_level_rule(self, role):
         automatic = self.automatic_progression

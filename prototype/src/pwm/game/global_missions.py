@@ -23,7 +23,7 @@ from pwm.db.roles import mission_access_role
 from pwm.game.global_equipment import EQUIPMENT_PACK
 from pwm.game.global_inventory import BACKPACK, load_bag, positive_item_integer
 from pwm.game.global_shop import MAX_BALANCE
-from pwm.game.global_world_time import next_world_reset
+from pwm.game.global_world_time import next_world_reset, world_day
 from pwm.protocol.catalog import command_type
 from pwm.protocol.messages import message_type, varint_request
 
@@ -636,6 +636,7 @@ class MissionProfile:
     title_id: int | None = None
     client_accept: MissionClientAccept | None = None
     can_abandon: bool = False
+    repeat_daily: bool = False
     unlock_function: int | None = None
     unlock_function_min_level: int = 1
     turn_in_on_interaction: bool = False
@@ -889,6 +890,10 @@ class MissionProfile:
             or not self.area_met(database, role_id)
         ):
             return False
+        if self.repeat_daily:
+            day = world_day(time() if now is None else now)
+            if not mission_store.start_daily_attempt(database, role_id, self.mission_id, day):
+                return False
         stage = COMPLETED if self.complete_on_accept else ACCEPTED
         deadline = None
         if self.timed_objective:
@@ -897,7 +902,7 @@ class MissionProfile:
                 next_world_reset(accepted_at) if self.wait_for_world_reset else accepted_at + self.countdown_seconds
             )
         accepted = mission_store.accept(database, role_id, self.mission_id, stage, deadline)
-        if require_record and not accepted and mission_stage(database, role_id, self.mission_id) is None:
+        if not accepted and (self.repeat_daily or require_record and mission_stage(database, role_id, self.mission_id) is None):
             raise IntegrityError(f"Could not record acceptance for mission {self.mission_id}")
         return accepted
 
@@ -1126,7 +1131,7 @@ def credit_item_operation(
     return changed
 
 
-def mission_snapshot(database, missions, role_id, *, scene_class=None, extra_entries=()):
+def mission_snapshot(database, missions, role_id, *, scene_class=None, extra_entries=(), daily_day=None):
     """Collect active mission entries and completed flags for the character.
 
     Args:
@@ -1135,6 +1140,7 @@ def mission_snapshot(database, missions, role_id, *, scene_class=None, extra_ent
         role_id: ID of the affected character.
         scene_class: Current scene for resolving objective locations, when known.
         extra_entries: Active entries persisted outside ordinary mission rows.
+        daily_day: World-day key when publishing daily availability in a write transaction.
 
     Returns:
         Serialized mission state for entry or synchronization.
@@ -1147,6 +1153,12 @@ def mission_snapshot(database, missions, role_id, *, scene_class=None, extra_ent
         if mission is None:
             continue
         if stage == TURNED_IN:
+            if (
+                mission.repeat_daily
+                and daily_day is not None
+                and mission_store.can_start_daily(database, role_id, mission_id, daily_day, date_legacy=True)
+            ):
+                continue
             word, bit = divmod(mission_id, 32)
             done_flags[word] |= 1 << bit
         else:
@@ -1447,6 +1459,15 @@ def parse_missions(profile):
             )
         missions[mission.mission_id] = mission
         prerequisite_id = mission.mission_id
+    daily = {mission.mission_id for mission in missions.values() if mission.repeat_daily}
+    for mission in missions.values():
+        references = set(mission.prerequisites)
+        if access := mission.access:
+            references.update(access.mission_ids)
+        if daily.intersection(references):
+            raise ValueError(f"A daily mission cannot be a prerequisite for mission {mission.mission_id}")
+        if mission.auto_accept_next in daily or daily.intersection(mission.choice or ()):
+            raise ValueError("A daily mission requires explicit acceptance at its contact")
     unlocks = [mission.unlock_function for mission in missions.values() if mission.unlock_function is not None]
     if len(unlocks) != len(set(unlocks)):
         raise ValueError("An unlocked function must have one mission prerequisite")
@@ -1907,6 +1928,8 @@ def register_copy_route(quest, scenes, scripted_quests, leave_positions):
         raise ValueError("A solo challenge cannot start a scripted mission copy")
     if destination.extra_lines or destination.arrival_only:
         raise ValueError("A mission copy cannot have public lines or use a private arrival scene")
+    if quest.repeat_daily and not destination.personal_copy:
+        raise ValueError("A daily copy objective requires a personal instance")
     if destination.personal_copy and (copy.events or not copy.defeat_targets or quest.start_professions):
         raise ValueError("A personal copy requires a separately accepted battle without scripted events")
     if destination.practice_recovery:
@@ -2110,6 +2133,7 @@ def parse_mission(profile, previous_mission_id):
         "title_id",
         "client_accept",
         "can_abandon",
+        "repeat_daily",
         "skill_soul",
         "unlock_function",
         "unlock_function_min_level",
@@ -2158,6 +2182,9 @@ def parse_mission(profile, previous_mission_id):
     can_abandon = profile.get("can_abandon", False)
     if type(can_abandon) is not bool:
         raise ValueError("Mission can_abandon must be a boolean")
+    repeat_daily = profile.get("repeat_daily", False)
+    if type(repeat_daily) is not bool:
+        raise ValueError("Mission repeat_daily must be a boolean")
     unlock_function = profile.get("unlock_function")
     if unlock_function is not None and not positive_item_integer(unlock_function):
         raise ValueError("Invalid mission unlock function ID")
@@ -2957,6 +2984,26 @@ def parse_mission(profile, previous_mission_id):
         )
     ):
         raise ValueError("Mission profession items require canonical profession keys and positive item IDs")
+    if repeat_daily and (
+        npc is None
+        or npc.scene_class != scene_class
+        or turn_in_npc is None
+        or turn_in_npc.scene_class != scene_class
+        or start_professions
+        or auto_accept_next is not None
+        or choice_prerequisite is not None
+        or can_abandon
+        or unlock_function is not None
+        or "client_accept" in profile
+        or any((turn_in_on_defeat, turn_in_on_interaction, turn_in_on_move, turn_in_on_return, public_move))
+        or not (
+            loot is not None
+            or requires_interaction
+            or copy_scene is not None and copy_scene.defeat_targets and not copy_scene.events
+            or item_operation is not None and item_operation.kind == "craft"
+        )
+    ):
+        raise ValueError("A daily mission requires an independent objective with manual local acceptance and delivery")
     return MissionProfile(
         scene_class,
         mission_id,
@@ -3006,6 +3053,7 @@ def parse_mission(profile, previous_mission_id):
         title_id=title_id,
         client_accept=client_accept,
         can_abandon=can_abandon,
+        repeat_daily=repeat_daily,
         unlock_function=unlock_function,
         unlock_function_min_level=unlock_function_min_level,
         turn_in_on_interaction=turn_in_on_interaction,

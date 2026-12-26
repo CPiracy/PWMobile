@@ -2,7 +2,19 @@
 
 import json
 
-from sqlalchemy import REAL, CheckConstraint, ForeignKey, String, case, delete, func, select, update
+from sqlalchemy import (
+    REAL,
+    CheckConstraint,
+    ForeignKey,
+    String,
+    UniqueConstraint,
+    case,
+    delete,
+    func,
+    insert,
+    select,
+    update,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base, Character
@@ -76,10 +88,23 @@ class ItemOperationReceipt(Base):
     operation_id: Mapped[str] = mapped_column(String(128), primary_key=True)
 
 
+class DailyAttempt(Base):
+    """Keep admission and payout history independent of the current objective row."""
+
+    __tablename__ = "global_mission_daily_attempts"
+    __table_args__ = (UniqueConstraint("character_id", "mission_id", "paid_day"),)
+
+    character_id: Mapped[int] = mapped_column(ForeignKey(Role.character_id, ondelete="CASCADE"), primary_key=True)
+    mission_id: Mapped[int] = mapped_column(primary_key=True)
+    accepted_day: Mapped[int] = mapped_column(primary_key=True)
+    paid_day: Mapped[int | None]
+
+
 MISSION_SCHEMA = create_table(Progress)
 PICKUP_RECEIPT_SCHEMA = create_table(PickupReceipt)
 AREA_RECEIPT_SCHEMA = create_table(AreaReceipt)
 ITEM_OPERATION_SCHEMA = create_table(ItemOperationReceipt)
+DAILY_ATTEMPT_SCHEMA = create_table(DailyAttempt)
 
 
 def initialize_missions(database):
@@ -88,6 +113,7 @@ def initialize_missions(database):
     run_ddl(database, PICKUP_RECEIPT_SCHEMA)
     run_ddl(database, AREA_RECEIPT_SCHEMA)
     run_ddl(database, ITEM_OPERATION_SCHEMA)
+    run_ddl(database, DAILY_ATTEMPT_SCHEMA)
     columns = table_columns(database, Progress.__tablename__)
     if "loot_count" not in columns:
         add_column(database, Progress.loot_count)
@@ -169,6 +195,137 @@ def accept(database, role_id, mission_id, stage, deadline):
         character_id=role_id, mission_id=mission_id, stage=stage, timer_deadline=deadline
     )
     return execute(database, row.on_conflict_do_nothing(index_elements=["character_id", "mission_id"])).rowcount == 1
+
+
+def _last_daily_attempt(database, role_id, mission_id):
+    """Read the most recent attempt for one recurring objective.
+
+    Args:
+        database: Transaction containing current quest and reward history.
+        role_id: Owner of the attempts.
+        mission_id: Objective whose history is read.
+
+    Returns:
+        Its last accepted and paid day, or None without a recorded attempt.
+    """
+    attempt = DailyAttempt
+    statement = (
+        select(attempt.accepted_day, attempt.paid_day)
+        .where(attempt.character_id == role_id, attempt.mission_id == mission_id)
+        .order_by(attempt.accepted_day.desc())
+        .limit(1)
+    )
+    return execute(database, statement).fetchone()
+
+
+def _daily_reopens(stage, previous, day):
+    """Compare progress and payout history against the current calendar boundary.
+
+    Args:
+        stage: Existing ordinary quest stage.
+        previous: Last daily attempt and its optional payout.
+        day: Current world-day key.
+
+    Returns:
+        Whether another attempt can be accepted.
+    """
+    if stage is None:
+        return previous is None
+    return stage == TURNED_IN and previous is not None and previous.paid_day is not None and day > previous.paid_day
+
+
+def can_start_daily(database, role_id, mission_id, day, *, date_legacy=False):
+    """Read daily assignment availability without creating an attempt.
+
+    Args:
+        database: Transaction checking existing progress and payouts.
+        role_id: Character asking for a daily assignment.
+        mission_id: Assignment under consideration.
+        day: Current world-day key.
+        date_legacy: Date a legacy payout when publishing availability in a write transaction.
+
+    Returns:
+        Whether the current slot can accept a new attempt.
+    """
+    stage = mission_stage(database, role_id, mission_id)
+    previous = _last_daily_attempt(database, role_id, mission_id)
+    if stage == TURNED_IN and previous is None and date_legacy:
+        _record_legacy_daily_payout(database, role_id, mission_id, day)
+    return _daily_reopens(stage, previous, day)
+
+
+def _record_legacy_daily_payout(database, role_id, mission_id, day):
+    """Start cooldown on the first observation of an undated legacy payout."""
+    row = insert(DailyAttempt).values(character_id=role_id, mission_id=mission_id, accepted_day=day, paid_day=day)
+    change_one(database, row, "Could not date the previously settled daily quest")
+
+
+def start_daily_attempt(database, role_id, mission_id, day):
+    """Reserve a fresh daily attempt and replace only previously paid progress.
+
+    A legacy paid quest without a date starts its cooldown on first evaluation.
+    The caller stores its new ordinary progress in the same transaction.
+
+    Args:
+        database: Transaction recording ordinary quest acceptance.
+        role_id: Owner of the assignment.
+        mission_id: Opted-in daily objective.
+        day: Current world-day key.
+
+    Returns:
+        Whether a fresh attempt was reserved.
+
+    Raises:
+        IntegrityError: A required progress or attempt write failed.
+    """
+    stage = mission_stage(database, role_id, mission_id)
+    previous = _last_daily_attempt(database, role_id, mission_id)
+    row = insert(DailyAttempt).values(character_id=role_id, mission_id=mission_id, accepted_day=day)
+    if stage == TURNED_IN and previous is None:
+        _record_legacy_daily_payout(database, role_id, mission_id, day)
+        return False
+    if not _daily_reopens(stage, previous, day):
+        return False
+    if stage == TURNED_IN:
+        removal = delete(Progress.__table__).where(_key(role_id, mission_id), Progress.stage == TURNED_IN)
+        change_one(database, removal, "Could not reopen the settled daily quest")
+    change_one(database, row, "Could not open the daily quest attempt")
+    return True
+
+
+def settle_daily_attempt(database, role_id, mission_id, day):
+    """Record payout for the current attempt, protecting it from a clock rollback.
+
+    Args:
+        database: Transaction advancing the quest and awarding its payout.
+        role_id: Character completing the daily quest.
+        mission_id: Opted-in quest being settled.
+        day: Current world-day key.
+
+    Returns:
+        Whether the active attempt can pay on this day.
+
+    Raises:
+        IntegrityError: A payout receipt conflicts with stored history or could not be written.
+    """
+    previous = _last_daily_attempt(database, role_id, mission_id)
+    if previous is None:
+        row = insert(DailyAttempt).values(character_id=role_id, mission_id=mission_id, accepted_day=day, paid_day=day)
+    elif previous.paid_day is not None or previous.accepted_day > day:
+        return False
+    else:
+        row = (
+            update(DailyAttempt)
+            .where(
+                DailyAttempt.character_id == role_id,
+                DailyAttempt.mission_id == mission_id,
+                DailyAttempt.accepted_day == previous.accepted_day,
+                DailyAttempt.paid_day.is_(None),
+            )
+            .values(paid_day=day)
+        )
+    change_one(database, row, "Could not record the daily quest payout")
+    return True
 
 
 def abandon(database, account_id, role_id, mission_id, *, before_entry=False):

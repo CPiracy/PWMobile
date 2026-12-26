@@ -252,14 +252,15 @@ def load_target_health(database, role_id, scene, *, persistent_ids=()):
     return dict(execute(database, regular.union_all(persistent)).fetchall())
 
 
-def reset_personal_targets(database, role_id, scene_class, actor_ids):
-    """Reset only one newly accepted open quest's prior target health.
+def reset_personal_targets(database, role_id, scene_class, actor_ids, *, instance=0):
+    """Reset one newly accepted quest's prior private target health.
 
     Args:
         database: Write transaction accepting the quest.
         role_id: Character starting the objective.
-        scene_class: Open map containing the objective.
-        actor_ids: Distinct personal actor IDs of this specific quest.
+        scene_class: Scene containing the objective.
+        actor_ids: Private actor IDs of this specific quest.
+        instance: Role-owned copy instance, or zero for personal open targets.
 
     Raises:
         IntegrityError: A prior health record could not be removed.
@@ -268,7 +269,7 @@ def reset_personal_targets(database, role_id, scene_class, actor_ids):
     selected = (
         actor.character_id == role_id,
         actor.scene_class == scene_class,
-        actor.scene_instance == 0,
+        actor.scene_instance == instance,
         actor.server_id.in_(actor_ids),
     )
     execute(database, delete(actor.__table__).where(*selected))

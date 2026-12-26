@@ -1,5 +1,6 @@
 """Authored mission fixtures for tests that do not use the full client tables."""
 
+from math import dist
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, ConfigDict, Field, model_validator
@@ -193,6 +194,39 @@ class Loot(Model):
     """Collection of mission objectives from NPCs."""
 
     loot: Counter
+
+
+class CaptureActor(Model):
+    """A fixed scene actor identified independently of its appearance."""
+
+    server_id: Id
+    data_id: Id
+    position: Point
+
+
+class CaptureGroup(Model):
+    """Hold position beside a required number of distinct actors."""
+
+    count: Id
+    radius: Distance
+    seconds: Id
+    actors: list[CaptureActor]
+
+    @model_validator(mode="after")
+    def validate_targets(self):
+        """Require distinct identities and enough disjoint interaction areas."""
+        if self.count > len(self.actors) or len({actor.server_id for actor in self.actors}) != len(self.actors):
+            raise ValueError("A capture objective requires enough distinct actors")
+        for index, actor in enumerate(self.actors):
+            if any(dist(actor.position, other.position) <= self.radius * 2 for other in self.actors[:index]):
+                raise ValueError("Capture areas must not overlap")
+        return self
+
+
+class Capture(Model):
+    """Expose a timed capture without consuming an inventory item."""
+
+    capture: CaptureGroup
 
 
 class Reach(Area):
@@ -465,6 +499,7 @@ class Quest(Model):
     action: (
         Copy
         | Loot
+        | Capture
         | Reach
         | Wait
         | WaitForWorldReset

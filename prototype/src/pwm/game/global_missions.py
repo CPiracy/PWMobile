@@ -7,7 +7,7 @@ from time import time
 
 from pwm.config.mission_access import MissionAccess
 from pwm.config.mission_trade_cycle import TradePrerequisite
-from pwm.config.quests import ChoiceBranches, ItemOperationTarget
+from pwm.config.quests import CaptureGroup, ChoiceBranches, ItemOperationTarget
 from pwm.db import airbus as airbus_store
 from pwm.db import mission_periods
 from pwm.db import missions as mission_store
@@ -240,6 +240,7 @@ class PickupObject:
     area: MissionArea
     seconds: float
     local_action_id: int | None = None
+    actor_data_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -290,6 +291,8 @@ class PickupPrerequisite:
         )
         if obj.local_action_id is not None:
             identity += (obj.local_action_id,)
+        if obj.actor_data_id is not None:
+            identity += ("capture", obj.actor_data_id)
         return repr(identity)
 
     def collected(self, database, role_id):
@@ -825,6 +828,11 @@ class MissionProfile:
             elif selected != self.mission_id:
                 return False
         return not prerequisites or any(mission_is_turned_in(database, role_id, key) for key in prerequisites)
+
+    @property
+    def captures_actors(self):
+        """Check whether the timed action belongs to this mission itself."""
+        return self.pickup_prerequisite is not None and self.pickup_prerequisite.pickup_mission_id == self.mission_id
 
     def pickup_met(self, database, role_id):
         """Check the optional collection step before accepting or completing this mission.
@@ -1515,7 +1523,7 @@ def parse_missions(profile):
             local_ids.add(step_id)
         if mission.pickup_prerequisite is not None:
             pickup_id = mission.pickup_prerequisite.pickup_mission_id
-            if pickup_id in missions or pickup_id in local_ids:
+            if (pickup_id in missions and not mission.captures_actors) or pickup_id in local_ids:
                 raise ValueError("A pickup prerequisite must have a unique local mission ID")
             local_ids.add(pickup_id)
         if mission.area_prerequisite is not None:
@@ -1821,6 +1829,20 @@ def validate_pickup_scene(quest, scenes):
         scene.pickup_approach(obj.area) is None for target in pickup.targets for obj in target.objects
     ):
         raise ValueError("A pickup prerequisite requires reachable objects in a registered scene")
+    if quest.captures_actors:
+        actors = {npc.server_id: npc for npc in scene.npcs}
+        if (
+            not scene.supports_public_return
+            or not scene.require_ground_contact
+            or any(
+                (npc := actors.get(obj.object_id)) is None
+                or npc.data_id != obj.actor_data_id
+                or npc.position != obj.area.position
+                or not scene.reaches_pickup(npc.position, obj.area)
+                for obj in pickup.targets[0].objects
+            )
+        ):
+            raise ValueError("Capture targets require matching grounded public NPCs")
 
 
 def validate_area_scene(quest, scenes):
@@ -2345,6 +2367,7 @@ def parse_mission(profile, previous_mission_id):
     arrival_entry = None
     choice = None
     choice_deltas = ((), ())
+    pickup = None
     if arrival_objective:
         destination_on_arrival = action["arrival_scene"]
         if "entry_area" in action:
@@ -2536,6 +2559,27 @@ def parse_mission(profile, previous_mission_id):
             raise ValueError("A local branch choice requires configured successors and one manual NPC contact")
         choice = branches.successors
         choice_deltas = tuple(branches.left_deltas or ()), tuple(branches.right_deltas or ())
+    elif action.keys() == {"capture"}:
+        if (
+            not prerequisites
+            or can_abandon
+            or npc is None
+            or npc.scene_class != scene_class
+            or turn_in_npc != npc
+            or profile.keys() & {"client_accept", "pickup_prerequisite", "area_prerequisite"}
+        ):
+            raise ValueError("A capture requires a prior report and one manual contact in the same scene")
+        capture = CaptureGroup.model_validate(action["capture"])
+        objects = tuple(
+            PickupObject(
+                actor.server_id,
+                parse_area(list(actor.position), capture.radius),
+                capture.seconds,
+                actor_data_id=actor.data_id,
+            )
+            for actor in capture.actors
+        )
+        pickup = PickupPrerequisite(mission_id, scene_class, (PickupTarget(capture.count, objects),))
     elif action.keys() == {"refine_gear"}:
         values = action["refine_gear"]
         if (
@@ -2847,7 +2891,6 @@ def parse_mission(profile, previous_mission_id):
         or client_accept is not None
     ):
         raise ValueError("A profession transfer requires manual acceptance and a remote speech objective")
-    pickup = None
     if "pickup_prerequisite" in profile:
         if not prerequisites or start_professions or client_accept is not None or (npc is None and not speak):
             raise ValueError("A pickup prerequisite requires a prior mission and a manual or speaking objective")

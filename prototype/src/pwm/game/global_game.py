@@ -11809,6 +11809,7 @@ class GameHandler(BaseRequestHandler):
         scene = self.scene
         now = self.server.world.clock()
         recorded = False
+        completed = False
         with self.server.world.transaction(write=True) as database:
             role = owned_role(database, self.account.id, self.role_id)
             obj, reason = self.server.pickup_contact(database, role, quest, scene, self.position, target_index)
@@ -11840,17 +11841,28 @@ class GameHandler(BaseRequestHandler):
             recorded = mission_store.record_pickup_receipt(
                 database, self.role_id, pickup.pickup_mission_id, obj.object_id, pickup.definition(target_index, obj)
             )
+            if recorded and quest.captures_actors and pickup.met(database, self.role_id):
+                completed = quest.advance(database, self.role_id, ACCEPTED, COMPLETED)
+                if not completed:
+                    database.rollback()
+                    recorded = False
         self.pickup_attempt = None
         if recorded:
             record(
-                "game_mission_pickup_completed",
+                "game_mission_capture" if quest.captures_actors else "game_mission_pickup_completed",
                 role_id=self.role_id,
                 mission_id=pickup.pickup_mission_id,
                 target_index=target_index,
                 object_id=obj.object_id,
                 **({"local_action_id": obj.local_action_id} if obj.local_action_id is not None else {}),
             )
-            diagnose_request(self.server, MISSION_STATE_REQUEST, accepted_transition="pickup_completed")
+            if completed:
+                self.publish_completed_mission(quest.mission_id)
+            diagnose_request(
+                self.server,
+                MISSION_STATE_REQUEST,
+                accepted_transition="capture_recorded" if quest.captures_actors else "pickup_completed",
+            )
         else:
             diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
 
@@ -16135,6 +16147,14 @@ class GlobalGameServer(ThreadingTCPServer):
                 ):
                     raise ValueError(f"Invalid temporary report for mission {quest.mission_id}")
             self.relocated_contacts[key] = (quest, matches[0])
+        for quest in self.pickup_quests.values():
+            if quest.captures_actors and any(
+                (quest.scene_class, obj.object_id) in self.combat_targets
+                or (quest.scene_class, obj.actor_data_id) in self.relocated_contacts
+                or (quest.scene_class, obj.object_id) in tame_targets
+                for obj in quest.pickup_prerequisite.targets[0].objects
+            ):
+                raise ValueError("A capture target must be stationary and cannot grant combat or pet rewards")
         if any(
             bar.reset_item_id is not None and (self.bag is None or bar.reset_item_id not in self.bag.items)
             for bar in self.skill_bars.values()
@@ -20882,6 +20902,8 @@ class GlobalGameServer(ThreadingTCPServer):
         ):
             return None, "mission_not_available"
         stage = mission_stage(database, role["id"], quest.mission_id)
+        if quest.captures_actors and stage != ACCEPTED:
+            return None, "mission_not_available"
         if stage == TURNED_IN or (stage is None and quest.npc is None):
             return None, "mission_not_available"
         collected = pickup.collected(database, role["id"])
@@ -21313,7 +21335,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 or not self.personal_report_context_valid(database, role, quest, reading_handler)
             ):
                 return None
-            if not quest.pickup_met(database, role_id) or not quest.area_met(database, role_id):
+            if (commit or not quest.captures_actors) and not quest.pickup_met(database, role_id):
+                return None
+            if not quest.area_met(database, role_id):
                 return None
             if quest.remote_arrival_report:
                 if (

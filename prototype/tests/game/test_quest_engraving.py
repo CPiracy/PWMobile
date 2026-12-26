@@ -86,7 +86,7 @@ def test_native_engraving_loads_saved_slot_progress_and_completes_two_lessons(tm
             case.take(client, 10003)
             client.send(11271, integer(1, role))
             case.take(client, 12354)
-            case.read_scene(client, role, config={587: 0, OPEN_KITBAG: 1})
+            case.read_scene(client, role, config={587: 0, OPEN_KITBAG: 1, 514: 1, 515: 1, 516: 2, 723: 0, 2020: 1})
             client.send(ENTER_SCENE_OK, integer(1, 1))
             packets = practice.GlobalPracticeTest.replies(case, client)
             snapshot = [command_type(SNAPSHOT).FromString(body) for op, body in packets if op == SNAPSHOT]

@@ -14655,6 +14655,8 @@ class GameHandler(BaseRequestHandler):
                 options[OPEN_FASHION] = 1
             if self.server.dye_depot_enabled:
                 options[OPEN_DYE_DEPOT] = 1
+            if self.server.engraving:
+                options.update(global_engraving.game_config(self.server.engraving))
             if (artifacts := self.server.artifacts) is not None:
                 options[OPEN_GOD_WEAPON] = 1
                 if any(artifact.initial_sync_level is not None for artifact in artifacts.artifacts.values()):

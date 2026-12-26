@@ -12,6 +12,7 @@ from pwm.game.global_shop import SILVER_COIN
 from pwm.protocol.catalog import command_type, unsigned_arguments
 
 REQUEST, AUTO, RESULT, SNAPSHOT = 12547, 11593, 10339, 10121
+OPEN_ENGRAVING, OPEN_AUTO, MAX_RANK, OPEN_RESONANCE, OPEN_AUTO_RANK = 514, 515, 516, 723, 2020
 PHYSICAL_ATTACK = (8, 9)
 MAGIC_ATTACK = (11, 12)
 
@@ -37,6 +38,17 @@ def validate_rules(profile, bag):
             raise ValueError(f"Invalid engraving rule for slot {key[0]} attribute {key[1]}")
         rules[key] = rule
     return rules
+
+
+def game_config(rules):
+    """Advertise native engraving controls and the highest authored rank."""
+    return {
+        OPEN_ENGRAVING: True,
+        OPEN_AUTO: True,
+        MAX_RANK: max(len(rule.ranks) for rule in rules.values()),
+        OPEN_RESONANCE: False,
+        OPEN_AUTO_RANK: True,
+    }
 
 
 def order(message, payload, decoded):

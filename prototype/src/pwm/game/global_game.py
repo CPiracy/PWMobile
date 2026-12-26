@@ -13494,7 +13494,8 @@ class GameHandler(BaseRequestHandler):
 
         Keep unfinished copy missions waiting for reentry. Completed remote
         reports remain available for delivery outside the private scene. Use
-        the validated return position if one is configured for the Leave action.
+        the accepted assignment's exit in personal rooms and the scene exit
+        when there is no unique assignment.
         """
         if self.scene.exit_to is None or self.copy_victory is not None:
             return
@@ -13525,6 +13526,9 @@ class GameHandler(BaseRequestHandler):
                 )
         copy_quest = self.server.copy_event_quests.get(self.scene.class_id)
         entry_position = self.server.copy_leave_positions.get(self.scene.class_id, self.scene.exit_position)
+        if self.scene.personal_copy and len(waiting_missions) == 1:
+            trial = self.server.missions[waiting_missions[0]].copy_scene
+            entry_position = trial.return_position or entry_position
         if copy_quest is not None:
             entry_position = (
                 copy_quest.npc.area.position if copy_quest.npc is not None else copy_quest.copy_scene.return_position

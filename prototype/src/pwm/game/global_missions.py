@@ -1842,6 +1842,9 @@ def validate_transfer_scene(quest, scenes):
 def register_copy_route(quest, scenes, scripted_quests, leave_positions):
     """Validate a mission copy and register its scene-specific return and events.
 
+    A personal room is reused by different assignments. Each return belongs
+    to the accepted assignment and must not replace the room's default exit.
+
     Args:
         quest: Parsed mission profile.
         scenes: Registered scenes by class ID.
@@ -1923,6 +1926,8 @@ def register_copy_route(quest, scenes, scripted_quests, leave_positions):
             copy.return_position, source.ground_profile
         ):
             raise ValueError("Mission copy requires a checked return position in its exit scene")
+        if destination.personal_copy:
+            return
         position = leave_positions.get(copy.scene_class, copy.return_position)
         if position != copy.return_position:
             raise ValueError("A copy scene requires a single configured leave position")

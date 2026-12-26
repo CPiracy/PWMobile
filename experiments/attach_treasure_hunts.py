@@ -150,6 +150,7 @@ def add_hunt_scenes(document, root, scenes, policy, portals, opponents):
         room = {
             "class_id": copy,
             "spawn": list(source.spawn),
+            "safe_point_fallback": list(source.spawn),
             "require_ground_contact": True,
             "personal_copy": True,
             "exit_to": key,

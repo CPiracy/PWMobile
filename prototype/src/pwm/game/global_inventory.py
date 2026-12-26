@@ -977,10 +977,10 @@ def item_for_use(database, role, profile, guid, count, *, additional_item_ids=()
     return slot, stack, item
 
 
-def consume_item_stack(database, role_id, slot, stack, count):
+def consume_item_stack(database, role_id, slot, stack, count, *, kitbag=False):
     """Remove a validated amount from a backpack stack in the caller's write transaction."""
     remaining = stack.quantity - count
-    inventory.set_quantity(database, role_id, stack.guid, remaining)
+    inventory.set_quantity(database, role_id, stack.guid, remaining, kitbag=kitbag)
     return {slot: Stack(stack.item_id, stack.guid, stack.bound, remaining) if remaining else None}
 
 
@@ -1003,7 +1003,7 @@ def redeem_reward_box(database, role_id, profile, slot, stack, choice):
     return None if rewards is None else consumed | rewards
 
 
-def spend_material(database, role_id, item_id, cost, *, selected=None):
+def spend_material(database, role_id, item_id, cost, *, selected=None, kitbag=False):
     """Spend the profile's material without committing the caller's transaction.
 
     Args:
@@ -1012,6 +1012,7 @@ def spend_material(database, role_id, item_id, cost, *, selected=None):
         item_id: Configured material identifier.
         cost: Required positive quantity.
         selected: Optional exact backpack GUID and amount pairs to charge.
+        kitbag: Whether unselected stacks come from the materials bag.
 
     Returns:
         Updated backpack slots, or None if the balance is insufficient.
@@ -1022,7 +1023,8 @@ def spend_material(database, role_id, item_id, cost, *, selected=None):
     if selected is not None:
         ordered = dict(selected)
         if (
-            len(ordered) != len(selected)
+            kitbag
+            or len(ordered) != len(selected)
             or sum(ordered.values()) != cost
             or not all(map(positive_item_integer, ordered.values()))
         ):
@@ -1037,13 +1039,15 @@ def spend_material(database, role_id, item_id, cost, *, selected=None):
         for slot, stack, quantity in sources:
             changed.update(consume_item_stack(database, role_id, slot, stack, quantity))
         return changed
-    stacks = [(slot, stack) for slot, stack in load_bag(database, role_id).items() if stack.item_id == item_id]
+    stacks = [
+        (slot, stack) for slot, stack in load_bag(database, role_id, kitbag=kitbag).items() if stack.item_id == item_id
+    ]
     if sum(stack.quantity for _, stack in stacks) < cost:
         return None
     changed = {}
     for slot, stack in stacks:
         quantity = min(cost, stack.quantity)
-        changed.update(consume_item_stack(database, role_id, slot, stack, quantity))
+        changed.update(consume_item_stack(database, role_id, slot, stack, quantity, kitbag=kitbag))
         cost -= quantity
         if not cost:
             break

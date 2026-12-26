@@ -18,7 +18,7 @@ from pydantic import (
 )
 
 from pwm.config.base import Model, Name
-from pwm.config.profile_fields import Balance, Distance, Id, IdKey, Point
+from pwm.config.profile_fields import Balance, Count, Distance, Id, IdKey, Point
 from pwm.config.scenario import Scenario
 from pwm.config.trade import stall_percent
 
@@ -159,6 +159,34 @@ class TreasureMap(Model):
     hunts: dict[IdKey, Id] = Field(default_factory=dict)
 
 
+class EngravingRank(Model):
+    """Cost, advancement and combat value for one engraving rank."""
+
+    material_id: Id
+    material_count: Id
+    silver: Balance
+    experience: Id
+    gain: Id
+    value: Count
+
+
+class EngravingRule(Model):
+    """Attach an available engraving attribute to an equipped slot."""
+
+    equipment_slot: Count
+    attribute_id: Literal[8, 9, 11, 12]
+    professions: Annotated[list[Count], Field(min_length=1)]
+    ranks: Annotated[list[EngravingRank], Field(min_length=1, max_length=9)]
+
+
+class Engraving(Model):
+    """Enable the role's equipment-slot advancement."""
+
+    min_level: Id
+    min_cultivation: Count = 0
+    rules: Annotated[list[EngravingRule], Field(min_length=1)]
+
+
 class Game(Model):
     """World rules independent of content records."""
 
@@ -173,6 +201,7 @@ class Game(Model):
     pickup_protection_seconds: Annotated[NonNegativeInt, Field(le=2**31 - 1)] | None = None
     mentor: MentorPilot | None = None
     treasure_maps: list[TreasureMap] = Field(default_factory=list)
+    engraving: Engraving | None = None
 
 
 class Item(Model):

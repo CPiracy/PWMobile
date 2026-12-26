@@ -72,6 +72,7 @@ from pwm.game import (
     global_decompose,
     global_duels,
     global_eidolons,
+    global_engraving,
     global_experience,
     global_fate_charms,
     global_fate_presets,
@@ -3433,6 +3434,7 @@ class GameHandler(BaseRequestHandler):
         self.store_trade_sequence = None
         self.craft_sequence = None
         self.treasure_sequence = None
+        self.engraving_sequence = None
         self.visible_gather_groups = set()
         self.item_combine_sequence = None
         self.decompose_sequence = None
@@ -5223,6 +5225,10 @@ class GameHandler(BaseRequestHandler):
             if self.server.treasure_maps and self.scene_acknowledged and not self.role_selection_pending:
                 self.dig_treasure(payload, sequence, decoded=decoded)
             return
+        if message in (global_engraving.REQUEST, global_engraving.AUTO):
+            if self.server.engraving and self.scene_acknowledged and not self.role_selection_pending:
+                self.engrave_slot(message, payload, sequence, decoded)
+            return
         if message in (GATHER, MAKE, LIFE_SKILL_LEVEL_UP) and self.server.craft is not None and self.scene_acknowledged:
             self.use_life_skill(message, payload, sequence, decoded=decoded)
             return
@@ -5651,6 +5657,10 @@ class GameHandler(BaseRequestHandler):
                         self.reply(global_meridians.SYNC, snapshot)
                     if self.server.craft is not None and role is not None:
                         self.sync_life_skills(role)
+                    if self.server.engraving and role is not None:
+                        with self.server.world.transaction() as database:
+                            engraving = global_engraving.snapshot(database, self.role_id)
+                        self.reply(global_engraving.SNAPSHOT, engraving)
                     if self.server.wallet_defaults:
                         with self.send_lock:
                             with self.server.world.transaction() as database:
@@ -7072,6 +7082,58 @@ class GameHandler(BaseRequestHandler):
             self.publish_mission_acceptance(hunt, include_state=True)
             record("game_mission_accepted", role_id=self.role_id, mission_id=hunt.mission_id)
         record("game_treasure_dug", role_id=self.role_id, scene=scene.class_id, map_guid=order[0])
+
+    def engrave_slot(self, message, payload, sequence, decoded):
+        """Publish the price, saved engraving and quest credit after one successful write."""
+        if (
+            sequence is None
+            or self.engraving_sequence is not None
+            and not 0 < (sequence - self.engraving_sequence) % (2**32) < 2**31
+        ):
+            return
+        self.engraving_sequence = sequence
+        order = global_engraving.order(message, payload, decoded)
+        if order is None:
+            return
+        slot, attribute, levels = order
+        result = None
+        rule = self.server.engraving.get((slot, attribute))
+        profile = self.server.world.settings.game.engraving
+        try:
+            with self.server.world.transaction(write=True) as database:
+                role = owned_role(database, self.account.id, self.role_id)
+                if (
+                    rule is not None and role is not None and role["hp"] != 0 and role["level"] >= profile.min_level
+                    and self.account.game_socket is self.request
+                    and self.server.permits_room_action(database, role, self.scene)
+                    and self.server.cultivation_level(self.role_id, database=database) >= profile.min_cultivation
+                ):
+                    result = global_engraving.apply(
+                        database, role, rule, levels, self.server.wallet_defaults[SILVER_COIN],
+                        kitbag=self.server.kitbag_items is not None,
+                    )
+                if result is not None:
+                    updates = credit_item_operation(
+                        database, self.server.missions, self.role_id, kind="engrave", item_id=None, source_id=None,
+                        count=1, operation_id=uuid4().hex, scene_class=self.scene.class_id,
+                    )
+        except storage_errors.Error:
+            result = None
+            record("game_engraving_write_rejected", role_id=self.role_id)
+        if result is None:
+            self.reply(global_engraving.RESULT, global_engraving.result_message(slot, attribute, 0, 0, accepted=False))
+            return
+        rank, experience, slots, material_slots, balance = result
+        self.reply(
+            global_engraving.RESULT, global_engraving.result_message(slot, attribute, rank, experience, accepted=True)
+        )
+        self.publish_bag_slots(slots)
+        if material_slots:
+            self.publish_bag_slots(material_slots, kitbag=True)
+        self.publish_wallet({SILVER_COIN: balance})
+        self.sync_attributes(role)
+        self.publish_item_mission_progress(updates)
+        record("game_engraved_slot", role_id=self.role_id, slot=slot, attribute=attribute, rank=rank)
 
     def trade_at_store(self, message, payload, sequence, *, decoded=None):
         """Apply one ordered NPC shop transaction and publish its result.
@@ -15408,6 +15470,7 @@ class GlobalGameServer(ThreadingTCPServer):
         ):
             raise ValueError("BigWorld chat and progression must use the same server level")
         self.bag = parse_bag(bag)
+        self.engraving = global_engraving.validate_rules(world.settings.game.engraving, self.bag)
         self.refinement_missions = tuple(
             mission for mission in self.missions.values() if mission.refine_gear is not None
         )
@@ -15669,6 +15732,7 @@ class GlobalGameServer(ThreadingTCPServer):
             or self.new_server_gift
             or self.talismans
             or world.settings.game.treasure_maps
+            or self.engraving
             or any(
                 quest.silver
                 or quest.pay_silver
@@ -16238,6 +16302,7 @@ class GlobalGameServer(ThreadingTCPServer):
             self.combat_targets,
             bag=self.bag,
             treasure_maps=self.treasure_maps,
+            engraving=self.engraving,
         )
         self.relocated_contacts = {}
         for quest in self.missions.values():
@@ -18857,6 +18922,13 @@ class GlobalGameServer(ThreadingTCPServer):
                     return None
                 if ranks.get(canonical_id) == 2:
                     effect = bar.practice_upgrades[canonical_id].effect
+            if self.engraving:
+                bonuses = global_engraving.attack_bonus(
+                    database, role_id, role["profession"], self.engraving, load_equipment(database, role_id),
+                    global_engraving.PHYSICAL_ATTACK + global_engraving.MAGIC_ATTACK,
+                )
+                if any(bonuses):
+                    effect = replace(effect, damage=min(MAX_ITEM_INTEGER, effect.damage + sum(bonuses) // 2))
             position = tuple(role[axis] for axis in "xyz")
             health = self.target_health(database, role_id, scene)
             if (match := self.practice_battles.get(scene.class_id)) is not None:
@@ -19983,7 +20055,7 @@ class GlobalGameServer(ThreadingTCPServer):
     def physical_attack_report(self, role_id):
         """Compute the authored attack range from the committed weapon slot.
 
-        Include the configured refinement, installed gem and learned Practice ranks.
+        Include refinement, socketing, engraving and learned Practice ranks.
         Use the same calculation for Stats, HTTP diagnostics, and the live scalar.
 
         Args:
@@ -20000,7 +20072,8 @@ class GlobalGameServer(ThreadingTCPServer):
             return None
         effective, weapon_guid = base, None
         with self.world.transaction() as database:
-            weapon = load_equipment(database, role_id).get(WEAPON_SLOT)
+            equipped = load_equipment(database, role_id)
+            weapon = equipped.get(WEAPON_SLOT)
             rule = self.bag.equipment.get(weapon.item_id) if weapon is not None else None
             if rule is not None and rule.slot == WEAPON_SLOT:
                 flat_bonus = 0
@@ -20043,6 +20116,12 @@ class GlobalGameServer(ThreadingTCPServer):
             if self.artifacts is not None and any(a.sync_physical_attack for a in self.artifacts.artifacts.values()):
                 bonus = self.artifacts.archive_bonus(database, role_id, "sync_physical_attack")
                 effective = tuple(min(MAX_STAT, value + bonus) for value in effective)
+            if self.engraving and (role := role_store.mission_access_role(database, role_id)) is not None:
+                minimum, maximum = global_engraving.attack_bonus(
+                    database, role_id, role["profession"], self.engraving, equipped, global_engraving.PHYSICAL_ATTACK
+                )
+                low = min(MAX_STAT, effective[0] + minimum)
+                effective = low, min(MAX_STAT, max(low, effective[1] + maximum))
         return {"base": base, "effective": effective, "weapon_guid": weapon_guid}
 
     def cultivation_level(self, role_id, *, database=None):

@@ -1144,7 +1144,7 @@ def credit_item_operation(
         if result := mission_store.credit_objective(database, role_id, key, award, target):
             progress, stage = result
             changed.append((key, progress, stage == COMPLETED))
-            if kind in ("craft", "dig_treasure"):
+            if kind in ("craft", "dig_treasure", "engrave"):
                 break
         elif mission_store.mission_stage(database, role_id, key) == ACCEPTED:
             raise IntegrityError(f"Could not credit item operation for mission {key}")
@@ -1206,7 +1206,7 @@ def validate_mission_rewards(missions, bag, *, delivery="bag"):
     for mission in missions.values():
         fixed = mission.items
         operation = mission.item_operation
-        if operation is not None and not operation.training_socket:
+        if operation is not None and operation.item_id is not None:
             item = bag.items.get(operation.item_id) if bag is not None else None
             if item is None:
                 raise ValueError(f"Mission {mission.mission_id}: objective item {operation.item_id} is missing")
@@ -1242,7 +1242,9 @@ def validate_mission_rewards(missions, bag, *, delivery="bag"):
                     )
 
 
-def validate_item_operation_sources(missions, scenes, craft, exchange, combat_targets, *, bag=None, treasure_maps=None):
+def validate_item_operation_sources(
+    missions, scenes, craft, exchange, combat_targets, *, bag=None, treasure_maps=None, engraving=None
+):
     """Require each item objective to have a matching live source.
 
     Args:
@@ -1253,6 +1255,7 @@ def validate_item_operation_sources(missions, scenes, craft, exchange, combat_ta
         combat_targets: Verified combat targets keyed by scene and actor.
         bag: Backpack catalog with restorative and socket definitions.
         treasure_maps: Verified digging sites keyed by map item ID.
+        engraving: Verified equipment-slot engraving rules.
 
     Raises:
         ValueError: A configured item cannot come from its specified operation source.
@@ -1272,6 +1275,8 @@ def validate_item_operation_sources(missions, scenes, craft, exchange, combat_ta
         if operation.kind == "heal":
             item = bag.items.get(operation.item_id) if bag is not None else None
             valid = item is not None and item.restore_resource == "hp" and operation.scene_class in scenes
+        elif operation.kind == "engrave":
+            valid = bool(engraving) and (operation.scene_class is None or operation.scene_class in scenes)
         elif operation.training_socket:
             valid = (
                 bag is not None

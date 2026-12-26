@@ -12,6 +12,7 @@ from pwm.db import (
     costumes,
     depot,
     eidolons,
+    engraving,
     equipment,
     fate,
     flight,
@@ -183,6 +184,8 @@ def _initialize_backpack(server, database):
     if server.bag is None:
         return
     ensure_tables(database, inventory.BagStack)
+    if server.engraving:
+        ensure_tables(database, engraving.EngravingSlot)
     if server.festivals:
         ensure_tables(database, inventory.FestivalExchange)
     ensure_tables(database, auto_sell.Preference, books.StudyMaterial)

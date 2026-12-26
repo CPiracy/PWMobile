@@ -1,0 +1,39 @@
+# Deliver at the next chapter's public map unless the dictionary names the
+# recipient. Keep any earlier paid story entrance to that chapter.
+# Each delivery requires the catalog level and a separate read receipt.
+
+# Merchant's correspondence. Require the proven meeting before the local
+# tutorials. The tutorials themselves never receive a completion or reward.
+[[letters]]
+id = 1909
+after = 2155
+tutorials = [2156, 2157, 2158, 2159]
+
+[[letters]]
+id = 2160
+after = 2155
+tutorials = [2156, 2157, 2158, 2159]
+
+# Carry the discovered message to the named investigator in the outskirts.
+[[letters]]
+id = 2431
+recipient = true
+
+# Replies to the survey and the conversation with Aya.
+[[letters]]
+id = 2645
+
+[[letters]]
+id = 4940
+
+# Invitations to the port and to the lake.
+[[letters]]
+id = 4481
+
+[[letters]]
+id = 5701
+
+# A bound gift before the arena tutorial. The client tutorial has no payout.
+[[letters]]
+id = 8191
+before_chapter = [8030]

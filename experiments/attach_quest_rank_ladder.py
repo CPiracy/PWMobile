@@ -18,6 +18,7 @@ from pwm.config.documents import ConfigFiles
 from pwm.config.mission_catalog import cache_catalog_reads, read_mission_links
 from pwm.config.mission_cultivation import resolve_cultivation
 from pwm.config.profile_fields import Id
+from pwm.config.scenario import decode_nulls
 from pwm.game.global_game import parse_cultivation
 from pwm.game.global_missions import parse_mission, parse_missions
 from pydantic import Field
@@ -229,7 +230,7 @@ def publish_ladder(configs, document, previous, updates, added, output):
     owner = configs[0]
     profiles = document["scenario"]["profiles"]
     rows = {row["mission_id"]: row for row in profiles["quest"]}
-    expected = previous | updates | {key: parse_mission(rows[key].unwrap(), None) for key in added}
+    expected = previous | updates | {key: parse_mission(decode_nulls(rows[key].unwrap()), None) for key in added}
     definitions = {key: expected[key] for key in rows}
     for key, row in rows.items():
         if not {"prerequisite_id", "prerequisite_any_of"} & row.keys():

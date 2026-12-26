@@ -1,0 +1,10 @@
+survey = 2780
+encounter = 2773
+scene = 34
+room = 245
+actor_base = 73902773
+enemy_hp = 48
+aircraft = 100
+observation = [332.0, 300.54, 72.0]
+entrance = [329.0, 299.20, 68.0]
+arena = [332.0, 299.29, 72.0]

@@ -9,6 +9,8 @@ import pytest
 import test_global_game as fixture
 import test_global_practice as practice
 from protocol.fixture_fields import integer
+from test_personal_copy_trials import CONTACT, COPY, ENTER_SCENE, PUBLIC, SKILL, START, TARGETS, fields, trial_profiles
+
 from pwm.db import missions
 from pwm.db.wallet import wallet_balance
 from pwm.game.global_combat import USE_SKILL
@@ -26,7 +28,6 @@ from pwm.game.global_missions import (
 )
 from pwm.game.global_shop import SILVER_COIN
 from pwm.game.global_world_time import DAY_SECONDS
-from test_personal_copy_trials import CONTACT, COPY, ENTER_SCENE, PUBLIC, SKILL, START, TARGETS, fields, trial_profiles
 
 INSPECT = 12040
 FIELD_ACTORS = (7501, 7502)
@@ -97,7 +98,12 @@ def test_daily_attempt_carries_over_and_requires_fresh_objective_after_payout(tm
     scene, extras, quest, combat = lesson_profiles(objective)
     key = quest["mission_id"]
     serve = partial(
-        case.serve, scene, extra_scenes=extras, quest=quest, combat=combat, starting_stats=fixture.LAB_STARTING_STATS,
+        case.serve,
+        scene,
+        extra_scenes=extras,
+        quest=quest,
+        combat=combat,
+        starting_stats=fixture.LAB_STARTING_STATS,
         game_factory=partial(GlobalGameServer, scene_players=True),
     )
     combat_clock = Mock(return_value=1_000_000_000)
@@ -175,6 +181,10 @@ def test_daily_attempt_carries_over_and_requires_fresh_objective_after_payout(tm
 def test_daily_attempt_cannot_be_a_one_time_quest_prerequisite():
     """Reject profiles that would reset a one-time quest's admission evidence."""
     _, _, daily, _ = lesson_profiles("inspect")
-    one_time = daily | {"mission_id": daily["mission_id"] + 1, "repeat_daily": False, "prerequisite_id": daily["mission_id"]}
+    one_time = daily | {
+        "mission_id": daily["mission_id"] + 1,
+        "repeat_daily": False,
+        "prerequisite_id": daily["mission_id"],
+    }
     with pytest.raises(ValueError, match="daily.*prerequisite"):
         parse_missions([daily, one_time])

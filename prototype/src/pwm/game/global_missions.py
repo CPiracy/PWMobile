@@ -902,7 +902,9 @@ class MissionProfile:
                 next_world_reset(accepted_at) if self.wait_for_world_reset else accepted_at + self.countdown_seconds
             )
         accepted = mission_store.accept(database, role_id, self.mission_id, stage, deadline)
-        if not accepted and (self.repeat_daily or require_record and mission_stage(database, role_id, self.mission_id) is None):
+        if not accepted and (
+            self.repeat_daily or require_record and mission_stage(database, role_id, self.mission_id) is None
+        ):
             raise IntegrityError(f"Could not record acceptance for mission {self.mission_id}")
         return accepted
 
@@ -3002,8 +3004,11 @@ def parse_mission(profile, previous_mission_id):
         or not (
             loot is not None
             or requires_interaction
-            or copy_scene is not None and copy_scene.defeat_targets and not copy_scene.events
-            or item_operation is not None and item_operation.kind == "craft"
+            or copy_scene is not None
+            and copy_scene.defeat_targets
+            and not copy_scene.events
+            or item_operation is not None
+            and item_operation.kind == "craft"
         )
     ):
         raise ValueError("A daily mission requires an independent objective with manual local acceptance and delivery")

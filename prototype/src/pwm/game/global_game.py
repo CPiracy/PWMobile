@@ -11406,7 +11406,9 @@ class GameHandler(BaseRequestHandler):
         restored = []
         can_update = bool(self.server.progression_missions or recoverable)
         daily_day = global_world_time.world_day(now) if send_list and self.server.has_daily_missions else None
-        with self.server.world.transaction(write=self.server.has_mission_timers or can_update or daily_day is not None) as database:
+        with self.server.world.transaction(
+            write=self.server.has_mission_timers or can_update or daily_day is not None
+        ) as database:
             needs_role = can_update or (send_list and office is not None)
             role = owned_role(database, self.account.id, self.role_id) if needs_role else None
             if role is not None and can_update:
@@ -15207,7 +15209,9 @@ class GlobalGameServer(ThreadingTCPServer):
         self.daily_field_missions = {}
         for mission in self.missions.values():
             if mission.repeat_daily and mission.loot is not None and not mission.loot.personal_targets:
-                self.daily_field_missions.setdefault((mission.scene_class, mission.loot.npc_data_id), []).append(mission)
+                self.daily_field_missions.setdefault((mission.scene_class, mission.loot.npc_data_id), []).append(
+                    mission
+                )
         self.training_socket_missions = tuple(
             sorted(
                 key
@@ -21815,7 +21819,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 [actor_id for actor_id, mission_id in targets.items() if mission_id == quest.mission_id],
             )
         elif quest.repeat_daily and (copy := quest.copy_scene) is not None:
-            combat_store.reset_personal_targets(database, role_id, copy.scene_class, copy.defeat_targets, instance=role_id)
+            combat_store.reset_personal_targets(
+                database, role_id, copy.scene_class, copy.defeat_targets, instance=role_id
+            )
 
     def automatic_level_rule(self, role):
         automatic = self.automatic_progression

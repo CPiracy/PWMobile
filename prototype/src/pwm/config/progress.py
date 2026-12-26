@@ -113,6 +113,13 @@ class PublicCultivationTrial(Model):
     professions: Annotated[list[Count], Field(min_length=1)]
 
 
+class LegacyCultivationAdmission(Model):
+    """Existing private battle route accepted independently of cultivation progress."""
+
+    prerequisite_id: Id
+    professions: Annotated[list[Count], Field(min_length=1)]
+
+
 class CultivationRank(Model):
     """One cultivation rank and the missions that can prove the transition."""
 
@@ -122,6 +129,8 @@ class CultivationRank(Model):
     previous_rank: Id | None = None
     trial_missions: Annotated[list[Id], Field(min_length=1)]
     public_trials: Annotated[list[PublicCultivationTrial], Field(min_length=1)] | None = None
+    min_role_level: Id | None = None
+    legacy_admission: LegacyCultivationAdmission | None = None
 
 
 class CultivationProgression(Model):

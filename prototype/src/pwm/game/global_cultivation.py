@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from pwm.config.progress import PublicCultivationTrial
+from pwm.config.progress import LegacyCultivationAdmission, PublicCultivationTrial
 from pwm.db import missions as mission_store
 from pwm.db import roles as role_store
 
@@ -17,6 +17,9 @@ class RankTransition:
     previous_rank: int
     trial_missions: tuple[int, ...]
     public_trials: tuple[PublicCultivationTrial, ...] = ()
+    min_role_level: int | None = None
+    legacy_admission: LegacyCultivationAdmission | None = None
+    rank_prerequisite: int | None = None
 
 
 class CultivationRanks:
@@ -68,10 +71,12 @@ class CultivationRanks:
             ValueError: Fields, order, camp or proof type are invalid.
         """
         required = {"rank_id", "level", "camp", "trial_missions"}
-        if not isinstance(value, dict) or not required <= value.keys() <= required | {"previous_rank", "public_trials"}:
+        optional = {"previous_rank", "public_trials", "min_role_level", "legacy_admission"}
+        if not isinstance(value, dict) or not required <= value.keys() <= required | optional:
             raise ValueError("Invalid cultivation rank fields")
         rank_id, level, camp, trial_ids = (value[name] for name in ("rank_id", "level", "camp", "trial_missions"))
         previous_id = value.get("previous_rank", 0)
+        floor = value.get("min_role_level")
         if (
             type(rank_id) is not int
             or rank_id < 1
@@ -81,6 +86,8 @@ class CultivationRanks:
             or type(camp) is not int
             or camp not in (-1, 0, 1)
             or type(previous_id) is not int
+            or floor is not None
+            and (type(floor) is not int or floor < 1)
             or (self.ranks and previous_id not in self.ranks)
             or (not self.ranks and (previous_id != 0 or camp != -1))
             or not isinstance(trial_ids, list)
@@ -100,10 +107,34 @@ class CultivationRanks:
             if key not in public
         ):
             raise ValueError("Cultivation rank requires a checked trial with combat or an interaction")
-        return RankTransition(rank_id, level, camp, previous_id, tuple(trial_ids), tuple(public.values()))
+        legacy = rank_prerequisite = None
+        if "legacy_admission" in value:
+            legacy = LegacyCultivationAdmission.model_validate(value["legacy_admission"])
+            alternatives = missions[trial_ids[0]].prerequisite_any_of
+            if (
+                floor is None
+                or public
+                or len(trial_ids) != 1
+                or len(alternatives) != 2
+                or legacy.prerequisite_id not in alternatives
+                or len(legacy.professions) != len(set(legacy.professions))
+            ):
+                raise ValueError("Legacy cultivation admission requires an existing alternative and a rank floor")
+            (rank_prerequisite,) = set(alternatives) - {legacy.prerequisite_id}
+        return RankTransition(
+            rank_id,
+            level,
+            camp,
+            previous_id,
+            tuple(trial_ids),
+            tuple(public.values()),
+            floor,
+            legacy,
+            rank_prerequisite,
+        )
 
     def trial_stages(self, database, role_id):
-        """Read private results and public battles reported at an eligible current level.
+        """Read completed proofs at an eligible level and keep active assignments.
 
         Args:
             database: Open game database connection.
@@ -113,15 +144,21 @@ class CultivationRanks:
             Persisted stages, with ineligible public proofs omitted.
         """
         stages = mission_store.access_stages(database, role_id, self.trials)
-        if self.public_trials:
+        if self.public_trials or any(rank.min_role_level is not None for rank in self.ranks.values()):
             role = role_store.mission_access_role(database, role_id)
-            for trial_id, proof in self.public_trials.items():
-                if (
-                    stages.get(trial_id) != mission_store.TURNED_IN
+            for trial_id, stage in tuple(stages.items()):
+                proof = self.public_trials.get(trial_id)
+                floor = self.trials[trial_id].min_role_level
+                invalid_public = proof is not None and (
+                    stage != mission_store.TURNED_IN
                     or role is None
                     or role["level"] < proof.min_role_level
                     or role["profession"] not in proof.professions
-                ):
+                )
+                below_floor = (
+                    floor is not None and stage != mission_store.ACCEPTED and (role is None or role["level"] < floor)
+                )
+                if invalid_public or below_floor:
                     stages.pop(trial_id, None)
         return stages
 
@@ -179,10 +216,28 @@ class CultivationRanks:
         trial = self.trials.get(mission_id)
         if trial is None or trial.previous_rank == 0 and mission_id in self.public_trials:
             return True
+        legacy_allowed = False
+        if trial.min_role_level is not None:
+            role = role_store.mission_access_role(database, role_id)
+            if role is None:
+                return False
+            legacy = trial.legacy_admission
+            legacy_allowed = (
+                legacy is not None
+                and role["profession"] in legacy.professions
+                and mission_store.mission_stage(database, role_id, legacy.prerequisite_id) == mission_store.TURNED_IN
+            )
+            rank_prerequisite = trial.rank_prerequisite
+            if not legacy_allowed and (
+                role["level"] < trial.min_role_level
+                or rank_prerequisite is not None
+                and mission_store.mission_stage(database, role_id, rank_prerequisite) != mission_store.TURNED_IN
+            ):
+                return False
         stages = self.trial_stages(database, role_id)
         path = self.path(stages)
         current = path[-1].rank_id if path else 0
-        return trial.previous_rank == current and not any(
+        return (legacy_allowed or trial.previous_rank == current) and not any(
             stage == mission_store.ACCEPTED and (key != mission_id or not entering) for key, stage in stages.items()
         )
 

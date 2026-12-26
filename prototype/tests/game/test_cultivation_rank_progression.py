@@ -3,15 +3,19 @@
 from dataclasses import replace
 from functools import partial
 
+import pytest
 import test_global_game as fixture
-from test_compiled_cultivation_reports import NPC, PARENTS, REPORTS, TRIAL, game_profiles
-
 from pwm.config.acceptance import acceptance_gaps
-from pwm.db.missions import TURNED_IN, mission_stage
+from pwm.db import missions as mission_store
+from pwm.db import roles as role_store
+from pwm.db.missions import ACCEPTED, COMPLETED, TURNED_IN, mission_stage
 from pwm.db.wallet import wallet_balance
+from pwm.game.global_cultivation import CultivationRanks
 from pwm.game.global_game import CULTIVATION_TRIAL_ENTER, GlobalGameServer
+from pwm.game.global_missions import parse_missions
 from pwm.game.global_shop import SILVER_COIN
 from pwm.protocol.catalog import command_type
+from test_compiled_cultivation_reports import NPC, PARENTS, REPORTS, TRIAL, game_profiles
 
 
 def test_earned_rank_transitions_keep_the_previous_rank_and_survive_restart(tmp_path):
@@ -134,3 +138,70 @@ def test_earned_rank_transitions_keep_the_previous_rank_and_survive_restart(tmp_
             assert (rank.rank_id, rank.camp) == (2, 0)
             assert mission_stage(database, role, REPORTS[0]) == TURNED_IN
             assert wallet_balance(database, role, SILVER_COIN, 0) == 17
+
+
+@pytest.mark.parametrize(
+    "profession,level,legacy,native,previous,allowed",
+    [
+        (4, 28, True, False, False, True),
+        (4, 28, False, True, True, False),
+        (8, 28, True, True, True, False),
+        (8, 29, False, True, True, True),
+        (8, 29, True, False, True, False),
+        (8, 29, False, True, False, False),
+    ],
+)
+def test_legacy_clear_keeps_its_admission_and_waits_for_the_rank_floor(
+    monkeypatch, profession, level, legacy, native, previous, allowed
+):
+    """Keep the original battle route while enforcing a level for rank state and new entry."""
+    _, room, quests = game_profiles()
+    trial = quests[0]
+    trial["action"]["copy_scene"]["enter_on_accept"] = False
+    trial["action"]["copy_scene"]["events"] = [{"interaction": {"position": list(room.spawn), "radius": 0.2}}]
+    later_trial = 103
+    gate = dict(trial, mission_id=later_trial, prerequisite_any_of=list(PARENTS))
+    del gate["prerequisite_id"]
+    report = dict(quests[1], mission_id=REPORTS[0], action={"reach_cultivation": 11, "cultivation_trial_id": TRIAL})
+    rules = parse_missions([*quests, gate, report])
+    ranks = CultivationRanks(
+        [
+            {"rank_id": 1, "level": 11, "camp": -1, "trial_missions": [TRIAL]},
+            {
+                "rank_id": 2,
+                "level": 21,
+                "camp": -1,
+                "previous_rank": 1,
+                "trial_missions": [later_trial],
+                "min_role_level": 29,
+                "legacy_admission": {"prerequisite_id": PARENTS[0], "professions": [4]},
+            },
+        ],
+        rules,
+    )
+    saved = {}
+    if native:
+        saved[PARENTS[1]] = TURNED_IN
+    if legacy:
+        saved[PARENTS[0]] = TURNED_IN
+    if previous:
+        saved[TRIAL] = TURNED_IN
+    role = {"level": level, "profession": profession}
+    monkeypatch.setattr(
+        mission_store, "access_stages", lambda _db, _id, keys: {key: saved[key] for key in keys if key in saved}
+    )
+    monkeypatch.setattr(mission_store, "mission_stage", lambda _db, _id, key: saved.get(key))
+    monkeypatch.setattr(role_store, "mission_access_role", lambda _db, _id: role)
+
+    assert ranks.allows_trial(None, 1, later_trial) == allowed
+    saved[later_trial] = ACCEPTED
+    assert not ranks.allows_trial(None, 1, later_trial)
+    assert ranks.allows_trial(None, 1, later_trial, entering=True) == allowed
+
+    saved.update({TRIAL: TURNED_IN, later_trial: COMPLETED})
+    assert ranks.earned(None, 1).level == (11 if level < 29 else 21)
+    saved[later_trial] = TURNED_IN
+    assert ranks.earned(None, 1).level == (11 if level < 29 else 21)
+    role["level"] = 29
+    assert ranks.earned(None, 1).level == 21
+    assert ranks.report_level_from_stages(ranks.trial_stages(None, 1), rules[REPORTS[0]]) == 11

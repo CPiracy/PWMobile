@@ -43,7 +43,7 @@ uv run --project prototype --locked python experiments/attach_quest_progression_
   --world-output "$world_levels" --combat-output "$combat_levels"
 ```
 
-Для запуска замените только первые два входа. Примените [надстройку Paperclip](quest-paperclip-live.md#составной-профиль-v7) к новой карте с тем же новым боевым профилем.
+Для запуска замените только первые два входа. [Надстройку Paperclip](quest-paperclip-live.md#составной-профиль-v7) можно применить после всех изменений обычных заданий, передав последнюю пару карты и боевого профиля.
 
 ## Ранг на 19-м уровне
 
@@ -65,13 +65,29 @@ uv run --project prototype --locked python experiments/attach_quest_progression_
 
 К карте 34 добавлена двусторонняя связь с картой 6. Карта 6 остаётся публичным холлом Phoenix Vale. Feitian не допускает маршруты к групповому инстансу 43 и из него. Переход на карту 6 не создаёт комнату и не даёт согласие на групповой вход.
 
-После сборки тренировок и торговой ротации добавьте [пакет целей](../prototype/config/acceptance/quest-attuned-levels26.toml) поверх полученной карты. Сопроводительные входы и локальные источники те же.
+После сборки тренировок добавьте [пакет целей](../prototype/config/acceptance/quest-attuned-levels26.toml) поверх полученной карты. Сопроводительные входы и локальные источники те же.
 
 ```sh
 uv run --project prototype --locked python experiments/attach_quest_attuned.py \
-  --config "$world_paperclip" --config "$combat_levels" --config "$mask" \
+  --config "$world_levels" --config "$combat_levels" --config "$mask" \
   --config "$vendor" --config "$extra_shops" --config "$stone_exchanges" --config "$mentor" \
   --apk "$local_apk" --schema "$local_schema" \
   --pack prototype/config/acceptance/quest-attuned-levels26.toml \
   --world-output "$world_attuned" --combat-output "$combat_attuned"
 ```
+
+## Проверка по TCP
+
+[Проверка](../prototype/tests/game/acceptance_late_progression.py) копирует сохранение героя, заработавшего уровень 4 и 272 остаточных XP. Она ведёт этого героя по обычным командам игры из начального города через задания, тренировки, ранг и торговлю. За 84 победы на тренировочных участках герой достигает уровня 45. Сервер отклоняет попытки начать 2058 ниже 19, принять 2059 до 2058, начать Paperclip на уровне 24 и получить выплаты за ранние доклады 581, 692 и 1952. Рейсы и походы проходят с проверкой POLE, а у отдельных контактов обмен происходит после подхода на допустимое расстояние.
+
+На уровне 19 сданы 2058, 2059 и 2245. На уровне 25 выполнено десять обменов Paperclip и сдана ротация 7301. На уровнях 35, 40 и 45 сданы 581, 692 и 1952. После перезапуска проверка сверяет уровень, набранный XP, валюту, ранг 21, сданные задания, титулы 104 и 151 и запись завершённой торговой ротации.
+
+```sh
+export PWM_ACCEPTANCE_PROFILE="$world_final:$combat_final:$mask:$vendor:$extra_shops:$stone_exchanges:$mentor"
+export PWM_LEVEL_NINE_START_DB="$earned_role_four_database"
+PYTHONPATH="experiments:prototype/src:prototype/tests:prototype/tests/game" \
+  uv run --project prototype --locked python -m pytest -q -s \
+  prototype/tests/game/acceptance_late_progression.py
+```
+
+В Windows в списке профилей используйте разделитель `;`. Исходное сохранение должно содержать героя профессии 4 с идентификатором 9, сданным 1959 и игровым логином `role4x0`.

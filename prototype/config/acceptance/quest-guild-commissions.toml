@@ -1,0 +1,120 @@
+# Local guild commission policy for Global 1.799.0. Use the activity level gate,
+# three daily ordinary jobs per role and an independent daily clear. Each job
+# pays its own quest-balance tier at the guild manager and records one receipt.
+# Difficulty and the 30-minute room lifetime are local playtest values.
+base_scene = 1000
+base_spawn = [127.0, 99.37, 57.0] # Mounted Safe floor; the manager is a checked walk away.
+base_fallback_exit = 6
+activity_level = 17
+actor_base = 300000000
+fight_hp = 60
+rescue_hp = 120
+clear_hp = 120
+support_hp = 40
+daily_quota = 3
+duration_seconds = 1800
+contact_radius = 0.8
+rescue_radius = 0.8
+
+[[families]]
+source = 592
+scene = 614
+fights = [3701, 3706, 3707]
+rescues = [3708, 3709, 3710]
+
+[[families]]
+source = 1000
+scene = 126
+fights = [4037, 4042, 4043]
+rescues = [4044, 4045, 4046]
+
+[[families]]
+source = 38
+scene = 271
+fights = [4052, 4057, 4058]
+rescues = [4059, 4060, 4061]
+
+[[families]]
+source = 91
+scene = 272
+fights = [4067, 4072, 4073]
+rescues = [4074, 4075, 4076]
+
+[[families]]
+source = 11
+scene = 273
+fights = [4082, 4087, 4088]
+rescues = [4089, 4090, 4091]
+
+[clear]
+# Type 7/10 uses its own logic reference. Keep the mounted room and chief;
+# the manager's local entry and two additional guards are authored.
+id = 4004
+logic = 1
+scene = 86
+supports = [20304, 20304]
+
+[placements.4037]
+# The marker lies between stacked floors. Use a west courtyard point on the checked walking route.
+entry = [70.0, 93.27, 93.0]
+target = [70.0, 93.27, 93.0]
+
+[placements.4042]
+# Only a far-below layer exists under the marker. Stage near the western terrace instead.
+entry = [54.0, 91.89, 92.0]
+target = [54.0, 91.89, 92.0]
+
+[placements.4045]
+# The entrance and target each need the reachable upper surface of the same horizontal cell.
+entry = [138.94, 103.22, 147.27]
+target = [138.94, 103.22, 147.27]
+
+[placements.4046]
+entry = [118.88, 106.51, 182.56]
+target = [118.88, 106.51, 182.56]
+
+[placements.4052]
+# Keep original horizontal coordinates where the single supported layer is outside marker tolerance.
+entry = [182.0, 305.82, 338.0]
+target = [182.0, 305.82, 338.0]
+
+[placements.4058]
+# The isolated entrance plateau has no verified approach. Retain the encounter's supported target.
+entry = [110.0, 305.0, 220.0]
+
+[placements.4059]
+# Choose the lower continuous route; a separate floor is more than 80 units above.
+entry = [186.0, 305.70, 288.0]
+target = [186.0, 305.70, 288.0]
+
+[placements.4061]
+entry = [363.0, 301.89, 225.0]
+target = [363.0, 301.89, 225.0]
+
+[placements.4067]
+# Stage the gate on the reachable valley track; the copy still uses the source target's horizontal anchor.
+entry = [244.0, 301.47, 133.0]
+target = [142.0, 307.64, 126.0]
+
+[placements.4072]
+# The original ledge has a floor but no checked approach from the public map's Safe.
+entry = [241.0, 302.15, 135.0]
+
+[placements.4073]
+entry = [141.0, 305.49, 335.0]
+
+[placements.4082]
+# The north plateau has supported local combat terrain but no verified public walking route.
+entry = [77.0, 325.51, 176.0]
+
+[placements.4088]
+entry = [152.0, 299.57, 59.0]
+target = [152.0, 299.57, 59.0]
+
+[placements.4090]
+entry = [328.0, 299.96, 93.0]
+target = [328.0, 299.96, 93.0]
+
+[placements.4091]
+entry = [308.0, 300.53, 178.0]
+target = [308.0, 300.53, 178.0]

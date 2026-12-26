@@ -126,18 +126,20 @@ def rebase_scene(scene, resolved, destination):
             ]
 
 
-def relocate_document(source, destination):
+def relocate_document(source, destination, *, arguments=None):
     """Move the document's path references without rebuilding its TOML structure.
 
     Args:
         source: Source map or mission document.
         destination: Directory owning the generated document.
+        arguments: Resolved scenario across all layers when a source is partial.
 
     Returns:
         Editable TOML with references resolved against their original owner.
     """
     document = tomlkit.parse(source.read_text(encoding="utf-8"))
-    arguments = resolve_scenario(ConfigFiles.load([source]))
+    if arguments is None:
+        arguments = resolve_scenario(ConfigFiles.load([source]))
     scenario = document.get("scenario", {})
     for key, value in scenario.get("inputs", {}).items():
         resolved = arguments[argument_name(key)]

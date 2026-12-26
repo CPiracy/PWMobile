@@ -6,6 +6,7 @@ import pytest
 import test_global_game as fixture
 import test_mission_refinement as refinement
 from protocol.fixture_fields import integer, scalar_fields
+
 from pwm.game.global_game import Scene, SceneNpc
 from pwm.game.global_inventory import EquipmentRule, parse_bag
 from pwm.game.global_item_data import backpack_from_tables

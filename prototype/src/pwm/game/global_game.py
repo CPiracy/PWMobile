@@ -1247,6 +1247,7 @@ class AutomaticProgression:
     show_achievement_level: bool = False
     achievement_level_records: tuple[global_achievements.LevelRecord, ...] = ()
     achievement_point_rewards: dict[int, global_achievements.PointReward] = field(default_factory=dict)
+    ascension_gates: dict[int, int] = field(default_factory=dict)
 
     @classmethod
     def parse(cls, config):
@@ -1268,6 +1269,7 @@ class AutomaticProgression:
             "show_achievement_level",
             "achievement_level_records",
             "achievement_point_rewards",
+            "ascension_gates",
         } != {"max_auto_level", "server_level", "levels"}:
             raise ValueError("Automatic progression requires two level limits and level rules")
         show_achievement_level = config.get("show_achievement_level", False)
@@ -1308,7 +1310,22 @@ class AutomaticProgression:
         rules = {profession: parse_progression(rows) for profession, rows in by_profession.items()}
         if any(max(rows) >= auto for rows in rules.values()):
             raise ValueError("An automatic transition must start below max_auto_level")
-        return cls(auto, server, rules, show_achievement_level or bool(records), records, point_rewards)
+        raw_gates = config.get("ascension_gates", {})
+        if not isinstance(raw_gates, dict) or any(
+            not isinstance(level, str)
+            or not level.isascii()
+            or not level.isdecimal()
+            or len(level) > 10
+            or str(int(level)) != level
+            or not 1 < int(level) < auto
+            or not positive_item_integer(mission)
+            for level, mission in raw_gates.items()
+        ):
+            raise ValueError("Ascension gates require positive mission IDs and transition levels below the final cap")
+        gates = {int(level): mission for level, mission in raw_gates.items()}
+        if len(set(gates.values())) != len(gates) or any(gates.keys() - rows.keys() for rows in rules.values()):
+            raise ValueError("Every ascension requires a distinct mission and one rule for each profession")
+        return cls(auto, server, rules, show_achievement_level or bool(records), records, point_rewards, gates)
 
 
 def valid_position(position):
@@ -5823,7 +5840,7 @@ class GameHandler(BaseRequestHandler):
                 self.sync_fate_level(role)
                 self.sync_attributes(role)
                 self.sync_mission_function_unlocks(role)
-                if self.server.level_gate is not None:
+                if self.server.level_gate is not None or self.server.ascension_gates:
                     self.send_role_view(role)
         elif message == MOVE and self.role_id is not None and (self.scene_acknowledged or len(self.server.scenes) == 1):
             self.move(payload, decoded=decoded)
@@ -11244,6 +11261,8 @@ class GameHandler(BaseRequestHandler):
             self.refresh_recipient(quest)
         if advanced or quest.unlock_function is not None:
             self.sync_mission_function_unlocks(role)
+        if self.server.ascension_gates.get(role["level"]) == mission_id:
+            self.send_role_view(role)
 
     def sync_mission_function_unlocks(self, role, *, snapshot=False):
         """Publish the functions earned by the role's quests and current level.
@@ -15368,6 +15387,13 @@ class GlobalGameServer(ThreadingTCPServer):
         )
         self.has_title_rewards = any(mission.title_id is not None for mission in self.missions.values())
         self.level_gate = ManualLevelGate.parse(level_gate, self.progression, self.missions)
+        self.ascension_gates = self.automatic_progression.ascension_gates if self.automatic_progression else {}
+        if self.ascension_gates and (
+            self.level_gate is not None
+            or self.ascension_gates.keys() & self.progression.keys()
+            or set(self.ascension_gates.values()) - self.missions.keys()
+        ):
+            raise ValueError("Ascension gates require installed quests and cannot overlap a manual level gate")
         self.level_limits = self.level_gate or self.automatic_progression
         self.bigworld_chat = global_bigworld_chat.BigWorldChat.parse(bigworld_chat, world_id=world_id)
         if self.bigworld_chat and self.bigworld_chat.relay_directory and not scene_players:
@@ -20132,7 +20158,9 @@ class GlobalGameServer(ThreadingTCPServer):
         Returns:
             The live attributes, or None if the role has none to send.
         """
-        attributes = live_attributes(self.role_with_effective_luck(role), self.level_limits)
+        attributes = live_attributes(
+            self.role_with_effective_luck(role), self.role_level_gate(role) or self.level_limits
+        )
         if (rating := self.artifact_rating(role["id"])) is not None:
             attributes = (attributes or {1: role["id"]}) | {LIVE_RATING_FIELD: rating}
         if self.bigworld_chat is not None and self.level_limits is None:
@@ -20181,12 +20209,21 @@ class GlobalGameServer(ThreadingTCPServer):
                 attributes[field] = min(MAX_STAT, attributes.get(field, 0) + bonus)
         if (attack := attack or self.physical_attack_report(role["id"])) is not None:
             attributes.update(zip(dict(ROLE_VIEW_ATTACK_ATTRIBUTES), attack["effective"]))
-        if (gate := self.level_gate) is not None:
+        if (gate := self.role_level_gate(role)) is not None:
             with self.world.transaction() as database:
                 attributes.update(gate.view_fields(database, role["id"]))
         elif (limits := self.level_limits) is not None:
             attributes.update({35: limits.server_level, 37: limits.server_level, 112: limits.max_auto_level})
         return attributes
+
+    def role_level_gate(self, role):
+        """Return the next manual boundary advertised for this saved character."""
+        if self.level_gate is not None:
+            return self.level_gate
+        for boundary, mission in sorted(self.ascension_gates.items()):
+            if role["level"] <= boundary:
+                return ManualLevelGate(boundary, self.level_limits.server_level, boundary + 1, 0, mission)
+        return None
 
     def starplate_element_attack(self, role):
         """Project the owned Constellation's Earth or Metal ATK and its exact conversion at level 20."""
@@ -21967,7 +22004,11 @@ class GlobalGameServer(ThreadingTCPServer):
 
     def automatic_level_rule(self, role):
         automatic = self.automatic_progression
-        if automatic is None or role["level"] >= self.level_limits.max_auto_level:
+        if (
+            automatic is None
+            or role["level"] >= self.level_limits.max_auto_level
+            or role["level"] in self.ascension_gates
+        ):
             return None
         return automatic.rules.get(role["profession"], {}).get(role["level"])
 
@@ -22397,21 +22438,31 @@ class GlobalGameServer(ThreadingTCPServer):
         Returns:
             The updated character, or None if an advancement is unavailable.
         """
-        if not self.progression:
+        if not self.progression and not self.ascension_gates:
             return None
         with self.world.transaction(write=True) as database:
             role = owned_role(database, account_id, role_id)
-            if role is None or role["experience"] is None or role["level"] not in self.progression:
+            if role is None or role["experience"] is None:
                 return None
-            if (gate := self.level_gate) is not None and (
-                role["level"] != gate.max_auto_level
-                or int(self.world.clock()) < gate.unlock_time
-                or not gate.is_mission_complete(database, role_id)
+            gate = self.level_gate
+            level = role["level"]
+            rule = self.progression.get(level)
+            if level in self.ascension_gates:
+                gate = self.role_level_gate(role)
+                rule = self.automatic_progression.rules.get(role["profession"], {}).get(level)
+            if (
+                rule is None
+                or gate is not None
+                and (
+                    role["level"] != gate.max_auto_level
+                    or int(self.world.clock()) < gate.unlock_time
+                    or not gate.is_mission_complete(database, role_id)
+                )
             ):
                 return None
             if self.automatic_level_rule(role) is not None:
                 return None
-            updated = grow_role(role, self.progression[role["level"]])
+            updated = grow_role(role, rule)
             if updated is not None:
                 role_store.save_role_progression(database, updated)
             return updated

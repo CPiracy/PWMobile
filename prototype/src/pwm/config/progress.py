@@ -73,6 +73,7 @@ class Automatic(Model):
     max_auto_level: Id
     server_level: Id
     levels: dict[IdKey, AutomaticLevel]
+    ascension_gates: dict[IdKey, Id] | None = None
     show_achievement_level: bool | None = None
     achievement_level_records: dict[IndexKey, Id | Achievement | SilverAchievement | ItemAchievement] | None = None
     achievement_point_rewards: dict[IndexKey, PointItem | PointBundle] | None = None

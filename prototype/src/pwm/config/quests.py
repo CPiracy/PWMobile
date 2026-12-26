@@ -372,7 +372,17 @@ class ItemOperationTarget(Model):
 
     model_config = ConfigDict(frozen=True)
     kind: Literal[
-        "deliver", "exchange", "pickup", "gather", "fish", "craft", "dig_treasure", "heal", "socket", "engrave", "recast"
+        "deliver",
+        "exchange",
+        "pickup",
+        "gather",
+        "fish",
+        "craft",
+        "dig_treasure",
+        "heal",
+        "socket",
+        "engrave",
+        "recast",
     ]
     item_id: Id | None = None
     count: Id

@@ -7202,7 +7202,11 @@ class GameHandler(BaseRequestHandler):
                     return
                 if message == global_recast.ROLL:
                     preview = global_recast.roll(
-                        database, self.role_id, guid, rule, self.server.wallet_defaults[SILVER_COIN],
+                        database,
+                        self.role_id,
+                        guid,
+                        rule,
+                        self.server.wallet_defaults[SILVER_COIN],
                         kitbag=self.server.kitbag_items is not None,
                     )
                 else:
@@ -7211,8 +7215,14 @@ class GameHandler(BaseRequestHandler):
                         return
                     recast_store.apply_preview(database, self.role_id, candidate)
                     updates = credit_item_operation(
-                        database, self.server.missions, self.role_id, kind="recast",
-                        item_id=None, source_id=None, count=1, operation_id=uuid4().hex,
+                        database,
+                        self.server.missions,
+                        self.role_id,
+                        kind="recast",
+                        item_id=None,
+                        source_id=None,
+                        count=1,
+                        operation_id=uuid4().hex,
                         scene_class=self.scene.class_id,
                     )
                     ranks = self.refinement_levels((stack,), database=database)
@@ -8803,7 +8813,10 @@ class GameHandler(BaseRequestHandler):
                 if stack is not None and stack.guid in fate_items:
                     positions, level = fate_items[stack.guid]
                 body = item_message(
-                    offset + slot, stack, refinement_level=level, fate_positions=positions,
+                    offset + slot,
+                    stack,
+                    refinement_level=level,
+                    fate_positions=positions,
                     recast_attribute=recast_attributes.get(stack.guid) if stack else None,
                 )
                 if recipient_id is None:

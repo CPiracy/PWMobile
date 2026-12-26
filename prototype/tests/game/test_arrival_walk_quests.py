@@ -108,6 +108,29 @@ def test_escape_area_is_not_a_public_walk_objective(arrival_scenes):
     assert quest.arrival_return_area.position == tuple(REPORT_POINT)
 
 
+@pytest.mark.parametrize("point", [REPORT_POINT, ENTRY, [100, 2.5, 0.25]])
+def test_first_private_walk_requires_a_reachable_point_after_entry(point, arrival_scenes):
+    """Admit at a public contact, but turn in only after walking inside the owned room."""
+    source, private = arrival_scenes
+    row = {
+        "scene_class": SOURCE,
+        "mission_id": ARRIVAL,
+        "npc": NPC,
+        "action": {"arrival_scene": PRIVATE, "walk_area": {"position": point, "radius": 0.2}},
+        "turn_in_on_move": True,
+    }
+    scenes = {SOURCE: source, PRIVATE: private}
+    if point != REPORT_POINT:
+        with pytest.raises(ValueError):
+            validate_arrival_scene(parse_mission(row, PRIOR), scenes)
+        return
+    quest = parse_mission(row, PRIOR)
+    validate_arrival_scene(quest, scenes)
+    assert quest.arrival_scene == PRIVATE
+    assert not quest.arrival_continuation
+    assert quest.action.position == tuple(REPORT_POINT)
+
+
 @pytest.mark.parametrize(("return_turn_in", "escape"), [(False, False), (True, False), (True, True)])
 def test_arrival_reward_respects_the_configured_return(tmp_path, return_turn_in, escape, arrival_scenes):
     """Wait for a native leave and acknowledged public return when requested."""

@@ -12324,7 +12324,7 @@ class GameHandler(BaseRequestHandler):
     def complete_arrival_missions(self):
         """Acknowledge accepted journeys and settle those that end on arrival."""
         for quest in self.server.arrival_quests.get(self.scene.class_id, ()):
-            if quest.movement_checkpoint is not None or quest.trail is not None:
+            if quest.movement_checkpoint is not None or quest.trail is not None or quest.turn_in_on_move:
                 continue
             try:
                 result = self.server.change_mission(
@@ -17178,9 +17178,10 @@ class GlobalGameServer(ThreadingTCPServer):
                     raise ValueError(f"Trial {quest.mission_id} needs a tracked scene and an unused guide ID")
                 check_trail_scene(quest, trail_scene)
                 self.trail_quests.setdefault(trail_scene.class_id, []).append(quest)
-            if quest.turn_in_on_move:
-                validate_arrival_walk(quest, self.scenes)
-                self.arrival_walk_quests.setdefault(quest.scene_class, []).append(quest)
+            if (walk_scene := quest.private_walk_scene) is not None:
+                if quest.arrival_scene is None:
+                    validate_arrival_walk(quest, self.scenes)
+                self.arrival_walk_quests.setdefault(walk_scene, []).append(quest)
             if quest.turn_in_on_public_move:
                 validate_public_walk(quest, self.scenes)
                 if any(
@@ -23039,17 +23040,19 @@ class GlobalGameServer(ThreadingTCPServer):
                 ):
                     return None
             elif from_move and quest.trail is None:
+                walk_scene = self.scenes.get(quest.private_walk_scene)
                 if (
                     not commit
                     or not quest.turn_in_on_move
                     or from_arrival
                     or from_interaction
-                    or role["scene_class"] != quest.scene_class
+                    or walk_scene is None
+                    or role["scene_class"] != walk_scene.class_id
                     or role["scene_instance"] != role_id
                     or role["hp"] == 0
                     or not quest.prerequisite_met(database, role_id)
-                    or not self.can_restore_arrival(database, role, self.scenes[quest.scene_class])
-                    or not self.scenes[quest.scene_class].reaches_objective(
+                    or not self.can_restore_arrival(database, role, walk_scene)
+                    or not walk_scene.reaches_objective(
                         tuple(role[axis] for axis in "xyz"), quest.action, inclusive=False
                     )
                 ):
@@ -23057,7 +23060,7 @@ class GlobalGameServer(ThreadingTCPServer):
             elif commit and not from_move and (quest.turn_in_on_move or quest.turn_in_on_public_move):
                 return None
             if from_arrival:
-                if not commit or quest.arrival_scene is None or from_interaction:
+                if not commit or quest.arrival_scene is None or from_interaction or quest.turn_in_on_move:
                     return None
                 if (
                     role["scene_class"] != quest.arrival_scene
@@ -23079,6 +23082,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 and quest.arrival_scene is not None
                 and quest.movement_checkpoint is None
                 and quest.trail is None
+                and not (quest.turn_in_on_move and from_move)
                 and return_handler is None
             ):
                 return None

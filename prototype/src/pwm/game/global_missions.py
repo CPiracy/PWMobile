@@ -854,7 +854,12 @@ class MissionProfile:
     @property
     def arrival_continuation(self):
         """Return whether this objective resumes in its private arrival scene."""
-        return self.turn_in_on_move or self.turn_in_on_defeat or self.arrival_report
+        return self.arrival_scene is None and (self.turn_in_on_move or self.turn_in_on_defeat or self.arrival_report)
+
+    @property
+    def private_walk_scene(self):
+        """Return the private scene where checked walking pays this objective."""
+        return (self.arrival_scene or self.scene_class) if self.turn_in_on_move else None
 
     @property
     def remote_arrival_report(self):
@@ -2127,6 +2132,8 @@ def validate_arrival_scene(quest, scenes):
         or not destination.accepts_entry_position(destination.spawn, destination.ground_profile)
     ):
         raise ValueError("Mission arrival requires a checked private destination and public exit")
+    if quest.turn_in_on_move:
+        validate_arrival_walk(quest, scenes)
     area = quest.arrival_return_area
     if area is not None and (
         not destination.accepts_entry_position(area.position, destination.ground_profile)
@@ -2163,8 +2170,14 @@ def validate_arrival_walk(quest, scenes):
     Raises:
         ValueError: The objective cannot be reached in its approved scene.
     """
-    scene = scenes.get(quest.scene_class)
-    if scene is None or not scene.arrival_only or not scene.reaches_objective(quest.action.position, quest.action):
+    scene = scenes.get(quest.private_walk_scene or quest.scene_class)
+    if (
+        scene is None
+        or not scene.arrival_only
+        or not scene.reaches_objective(quest.action.position, quest.action)
+        or quest.arrival_scene is not None
+        and scene.reaches_objective(scene.spawn, quest.action)
+    ):
         raise ValueError("A private walking mission requires an arrival-only scene with checked ground")
     if quest.remote_arrival_report:
         contact = quest.turn_in_npc
@@ -2774,7 +2787,9 @@ def parse_mission(profile, previous_mission_id):
         if isinstance(action, dict) and action.keys() == {"home_objective"}
         else None
     )
-    arrival_objective = isinstance(action, dict) and action.keys() - {"entry_area", "return_area"} == {"arrival_scene"}
+    arrival_objective = isinstance(action, dict) and action.keys() - {"entry_area", "return_area", "walk_area"} == {
+        "arrival_scene"
+    }
     read_message = (
         isinstance(action, dict)
         and action.keys() - {"recover_reading_after_turn_in", "deliver_on_arrival"} == {"read_message"}
@@ -2950,6 +2965,17 @@ def parse_mission(profile, previous_mission_id):
     choice_notices = (0, 0)
     if arrival_objective:
         destination_on_arrival = action["arrival_scene"]
+        if "walk_area" in action:
+            stop = action["walk_area"]
+            if (
+                not turn_in_on_move
+                or turn_in_on_return
+                or checkpoint is not None
+                or not isinstance(stop, dict)
+                or stop.keys() != {"position", "radius"}
+            ):
+                raise ValueError("Mission walk_area requires a private movement objective")
+            area = parse_area(stop["position"], stop["radius"])
         if "return_area" in action:
             departure = action["return_area"]
             if not turn_in_on_return or not isinstance(departure, dict) or departure.keys() != {"position", "radius"}:
@@ -3470,7 +3496,7 @@ def parse_mission(profile, previous_mission_id):
         area is None
         or requires_interaction
         or turn_in_on_interaction
-        or npc is not None
+        or (npc is not None and not arrival_objective)
         or (turn_in_npc is not None and turn_in_npc.scene_class != scene_class)
         or not prerequisites
         or (can_abandon and not accept_in_arrival)

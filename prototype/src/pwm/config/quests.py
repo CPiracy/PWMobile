@@ -366,6 +366,7 @@ class Arrival(Model):
     departure_radius: Distance | None = None
     entry_area: Area | None = None
     return_area: Area | None = None
+    walk_area: Area | None = None
     movement_checkpoint: MovementCheckpoint | None = None
 
 

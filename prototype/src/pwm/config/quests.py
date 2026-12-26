@@ -170,6 +170,7 @@ class Instance(ProfessionAdmission):
     excluded_missions: DistinctMissionIds
     entry_area: Area | None = None
     defeat_targets: DistinctIds | None = None
+    target_groups: list[list[Id]] | None = None
     events: Annotated[list[Story | Cutscene | Trigger | Interaction], Field(min_length=1)] | None = None
     return_position: Point | None = None
     transient_mount: Mount | None = None

@@ -17400,6 +17400,8 @@ class GlobalGameServer(ThreadingTCPServer):
             self.copy_battle_missions.setdefault(copy.scene_class, set()).add(quest.mission_id)
             if copy.encounter is not None:
                 self.register_mission_trial(quest, copy)
+            if copy.target_groups:
+                self.defeat_group_actors[quest.mission_id] = copy.target_groups
             if gaps := copy_victory_gaps(
                 quest,
                 self.scenes[copy.scene_class],
@@ -19749,7 +19751,8 @@ class GlobalGameServer(ThreadingTCPServer):
 
     def grouped_defeat_counts(self, database, role_id, quest):
         """Read each group's saved defeats across public lines for quest log restoration."""
-        health = self.target_health(database, role_id, self.scenes[quest.scene_class])
+        scene_class = quest.copy_scene.scene_class if quest.copy_scene is not None else quest.scene_class
+        health = self.target_health(database, role_id, self.scenes[scene_class])
         return tuple(
             sum(health.get(actor) == 0 for actor in group) for group in self.defeat_group_actors[quest.mission_id]
         )
@@ -20125,18 +20128,23 @@ class GlobalGameServer(ThreadingTCPServer):
                 if shared_target is None:
                     health[actor.server_id] = 0
                 owner_quest = self.open_defeat_actors.get(scene.class_id, {}).get(actor.server_id)
-                if groups := self.defeat_group_actors.get(owner_quest):
-                    quest = self.missions[owner_quest]
-                    slot, roster = next(
-                        (index, group) for index, group in enumerate(groups) if actor.server_id in group
-                    )
+                bound = self.combat_targets[(scene.class_id, actor.server_id)].requires_mission
+                groups = self.defeat_group_actors.get(bound, ())
+                facet = next(((index, group) for index, group in enumerate(groups) if actor.server_id in group), None)
+                if facet is not None:
+                    quest = self.missions[bound]
+                    slot, roster = facet
                     count = sum(health.get(member) == 0 for member in roster)
-                    total = sum(group.count for group in quest.defeat_groups)
-                    result = mission_store.credit_defeat(database, role_id, quest.mission_id, 1, total)
-                    if result is None:
-                        raise storage_errors.IntegrityError("Could not save an accepted grouped defeat")
-                    progress.append((quest.mission_id, count, result[1], (slot, count == len(roster))))
-                    continue
+                    stage = ACCEPTED
+                    if quest.copy_scene is None:
+                        total = sum(quest.defeat_group_sizes)
+                        result = mission_store.credit_defeat(database, role_id, bound, 1, total)
+                        if result is None:
+                            raise storage_errors.IntegrityError("Could not save an accepted grouped defeat")
+                        stage = result[1]
+                    progress.append((bound, count, stage, (slot, count == len(roster))))
+                    if owner_quest is not None:
+                        continue
                 for mission in defeat_quests:
                     if (
                         mission.loot is not None
@@ -20201,7 +20209,12 @@ class GlobalGameServer(ThreadingTCPServer):
                         if not quest.advance(database, role_id, ACCEPTED, COMPLETED):
                             database.rollback()
                             return None
-                        progress.append((quest.mission_id, None, COMPLETED, (0, False)))
+                        if copy.target_groups:
+                            index = max(index for index, event in enumerate(progress) if event[0] == quest.mission_id)
+                            key, count, _, slot = progress[index]
+                            progress[index] = (key, count, COMPLETED, slot)
+                        else:
+                            progress.append((quest.mission_id, None, COMPLETED, (0, False)))
                         if scene.requires_solo_admission or group_room:
                             continue
                         return_scene = self.scenes[scene.exit_to]

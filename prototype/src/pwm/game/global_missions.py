@@ -575,6 +575,7 @@ class MissionCopyScene:
     enter_on_accept: bool = True
     entry_area: MissionArea | None = None
     professions: tuple[int, ...] = ()
+    target_groups: tuple[tuple[int, ...], ...] = ()
 
     @property
     def production(self):
@@ -617,6 +618,7 @@ class MissionClientAccept:
     min_level: int
     profession: int | None
     professions: tuple[int, ...] = ()
+    target_groups: tuple[tuple[int, ...], ...] = ()
 
     @property
     def allowed_professions(self):
@@ -875,6 +877,13 @@ class MissionProfile:
         """Return whether the mission alone owns its open battle targets."""
         return bool(self.defeat_groups or (self.loot and self.loot.personal_targets))
 
+    @property
+    def defeat_group_sizes(self):
+        """Return the ordered quotas of a personal field or copy battle."""
+        if self.copy_scene is not None:
+            return tuple(map(len, self.copy_scene.target_groups))
+        return tuple(group.count for group in self.defeat_groups)
+
     def entry(self, state, loot_count=0, *, scene_class=None, group_counts=None):
         """Encode a mission's stage for the character's current scene.
 
@@ -898,12 +907,13 @@ class MissionProfile:
             and destination != scene_class
         ):
             state = WAIT_ENTER_COPY_SCENE
-        if not self.defeat_groups:
+        sizes = self.defeat_group_sizes
+        if not sizes:
             return mission_entry(self.mission_id, state, loot_count)
-        counts = group_counts if group_counts is not None else (0,) * len(self.defeat_groups)
-        entry = Mission(mission_id=self.mission_id, target_count=len(self.defeat_groups))
-        for group, count in zip(self.defeat_groups, counts, strict=True):
-            target_state = COMPLETED if count == group.count else state
+        counts = group_counts if group_counts is not None else (0,) * len(sizes)
+        entry = Mission(mission_id=self.mission_id, target_count=len(sizes))
+        for quota, count in zip(sizes, counts, strict=True):
+            target_state = COMPLETED if count == quota else state
             entry.targets.add(state=target_state, parameters=[count, 0, 0, 0, 0])
         for _ in range(3 - len(counts)):
             entry.targets.add(state=0, parameters=[0] * 5)
@@ -1430,7 +1440,7 @@ def mission_snapshot(
             word, bit = divmod(mission_id, 32)
             done_flags[word] |= 1 << bit
         else:
-            counts = defeat_counts(database, role_id, mission) if mission.defeat_groups and defeat_counts else None
+            counts = defeat_counts(database, role_id, mission) if mission.defeat_group_sizes and defeat_counts else None
             active.append(mission.entry(stage, loot_count, scene_class=scene_class, group_counts=counts))
     active.extend(extra_entries)
     return MissionSyncList(missions=active, done_flag=done_flags).SerializeToString()
@@ -2387,6 +2397,8 @@ def register_copy_route(quest, scenes, scripted_quests, leave_positions):
         or quest.start_professions
     ):
         raise ValueError("A personal copy requires a separately accepted battle or checked event")
+    if copy.target_groups and not destination.personal_copy:
+        raise ValueError("Copy target groups require a personal mission copy")
     if copy.encounter is not None and not destination.personal_copy:
         raise ValueError("A timed encounter requires a personal mission copy")
     if destination.practice_recovery:
@@ -3063,6 +3075,7 @@ def parse_mission(profile, previous_mission_id):
         values = action["copy_scene"]
         optional_copy_fields = {
             "defeat_targets",
+            "target_groups",
             "events",
             "return_position",
             "transient_mount",
@@ -3098,6 +3111,19 @@ def parse_mission(profile, previous_mission_id):
             or len(defeat_targets) != len(set(defeat_targets))
         ):
             raise ValueError("Invalid mission copy scene defeat targets")
+        target_groups = values.get("target_groups")
+        if "target_groups" in values and (
+            not isinstance(target_groups, list)
+            or not 2 <= len(target_groups) <= 3
+            or any(
+                not isinstance(group, list) or not group or not all(map(positive_item_integer, group))
+                for group in target_groups
+            )
+            or Counter(actor for group in target_groups for actor in group) != Counter(defeat_targets)
+            or "encounter" in values
+            or "events" in values
+        ):
+            raise ValueError("Copy target groups require an exact partition of the defeat roster")
         events = parse_copy_events(values["events"], mission_id) if "events" in values else ()
         if events and events[0].recipe is not None and defeat_targets:
             raise ValueError("A production copy completes on the recipe instead of a battle")
@@ -3151,10 +3177,11 @@ def parse_mission(profile, previous_mission_id):
             level,
             profession,
             tuple(excluded),
-            tuple(defeat_targets),
-            events,
-            return_position,
-            transient_mount,
+            defeat_targets=tuple(defeat_targets),
+            target_groups=tuple(tuple(group) for group in target_groups or ()),
+            events=events,
+            return_position=return_position,
+            transient_mount=transient_mount,
             announce_first_event_on_assignment=announce_first,
             block_while_counter_buff_active=block_while_counter_buff_active,
             victory_exit_seconds=victory_exit,

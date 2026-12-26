@@ -1,0 +1,55 @@
+source_scene = 6
+field_scene = 34
+source_prerequisite = 581
+min_level = 35
+radius = 1.3
+
+[outskirts]
+position = [92.95, 300.35, 11.92]
+experience = 3
+silver = 5
+
+[guard]
+server_id = 64706120
+data_id = 6120
+position = [94.01, 300.09, 16.21]
+
+[rescue]
+experience = 45
+silver = 90
+opponent_hp = 48
+
+[rescue.room]
+class_id = 122
+source_scene = 34
+move_speed = 3.6
+story_entry = [94.01, 300.13, 16.21]
+actors = [{ server_id = 64706124, target_mission_id = 653 }]
+
+[camp]
+position = [93.43, 297.66, 38.16]
+guide_server_id = 64706125
+guide_data_id = 6125
+experience = 25
+silver = 50
+
+[wolves]
+data_id = 6005
+first_server_id = 64706005
+position = [103.66, 296.56, 54.78]
+offsets = [[0, 0], [1.5, 0], [-1.5, 0], [0, 1.5], [0, -1.5]]
+hp = 32
+experience = 60
+silver = 120
+
+[report]
+server_id = 64706129
+data_id = 6129
+position = [104.46, 301.06, 106.62]
+
+[captain]
+data_id = 6130
+position = [140.83, 305.11, 103.48]
+search_point = [127.45, 304.97, 96.44]
+experience = 35
+silver = 70

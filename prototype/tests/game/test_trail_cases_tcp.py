@@ -54,29 +54,52 @@ def confirm_gate(case, client, world, role, gate, moment):
         assert 0 in mission_store.area_receipts(db, role, gate.area_mission_id)
 
 
-def commit(case, client, mission_id):
+def commit(case, client, mission_id, *, result=1):
     """Turn in an earned interactive report using the ordinary native request."""
     client.send(12895, integer(1, mission_id))
-    assert case.reply(client, 12550) == {1: mission_id, 2: 1}
+    assert case.reply(client, 12550) == {1: mission_id, 2: result}
 
 
 def run_trail(case, client, scene, quest, current, moment):
     """Reach the first checkpoint and finish every ordered leg."""
     start = MissionArea(quest.trail.positions[0], quest.trail.radius)
-    near(case, client, scene, current, start)
+    if current != start.position:
+        near(case, client, scene, current, start)
     traverse_trial(case, client, scene, quest.trail, moment)
     return quest.trail.positions[-1]
 
 
-def later_stages(case, client, world, game, role, key, scene, source, current, moment):
+def later_stages(case, client, world, game, role, key, scene, source, current, moment, report_approach):
     """Settle the authored successor modes after an actual root trail."""
     if key == 4776:
         report, follow = game.missions[4777], game.missions[4778]
-        assert mission_stage(world, role, report.mission_id) == ACCEPTED
-        offset = (current[0] + 0.18, current[1], current[2])
-        walk(case, client, (offset,))
+        assert mission_stage(world, role, report.mission_id) == COMPLETED
+        if report_approach == "persisted":
+            with world.transaction(write=True) as db:
+                assert mission_store.advance(db, role, report.mission_id, COMPLETED, ACCEPTED)
+        if report_approach in ("outside", "persisted"):
+            client.send(LEAVE_COPY_SCENE)
+            assign(case, client, role, source.class_id)
+            commit(case, client, report.mission_id, result=0)
+            expected = ACCEPTED if report_approach == "persisted" else COMPLETED
+            assert mission_stage(world, role, report.mission_id) == expected
+            client.send(11385, integer(1, key))
+            assign(case, client, role, scene.class_id, instance=role)
+            current = scene.spawn
+            assert mission_stage(world, role, report.mission_id) == COMPLETED
+        if report_approach != "stationary":
+            if report_approach == "far":
+                current = (current[0] + 1.5, current[1], current[2])
+                walk(case, client, (current,))
+            assert not scene.reaches_objective(current, report.turn_in_npc.area)
+            commit(case, client, report.mission_id, result=0)
+            assert mission_stage(world, role, follow.mission_id) is None
+            current = near(case, client, scene, current, report.turn_in_npc.area)
         commit(case, client, report.mission_id)
-        run_trail(case, client, scene, follow, offset, moment)
+        commit(case, client, report.mission_id, result=0)
+        assert mission_stage(world, role, report.mission_id) == TURNED_IN
+        assert mission_stage(world, role, follow.mission_id) == ACCEPTED
+        run_trail(case, client, scene, follow, current, moment)
         assert mission_stage(world, role, follow.mission_id) == TURNED_IN
     elif key == 2470:
         client.send(LEAVE_COPY_SCENE)
@@ -113,8 +136,11 @@ def later_stages(case, client, world, game, role, key, scene, source, current, m
         assert mission_stage(world, role, quest.mission_id) == TURNED_IN
 
 
-@pytest.mark.parametrize("key", ROOTS)
-def test_mounted_trail_and_related_actions(tmp_path, composed_trails, key):
+@pytest.mark.parametrize(
+    ("key", "report_approach"),
+    [*((key, "stationary") for key in ROOTS), (4776, "far"), (4776, "outside"), (4776, "persisted")],
+)
+def test_mounted_trail_and_related_actions(tmp_path, composed_trails, key, report_approach):
     """Prove the movement, real client actions, admission ownership and ordinary rewards."""
     case = walk_fixture.ArrivalWalkTest()
     moment = [1000.0]
@@ -160,7 +186,7 @@ def test_mounted_trail_and_related_actions(tmp_path, composed_trails, key):
             assert mission_stage(world, role, key) == ACCEPTED
             current = run_trail(case, client, scene, quest, current, moment)
             assert mission_stage(world, role, key) == TURNED_IN
-            later_stages(case, client, world, game, role, key, scene, source, current, moment)
+            later_stages(case, client, world, game, role, key, scene, source, current, moment, report_approach)
 
 
 def test_mounted_left_choice_keeps_existing_report_and_blocks_escape(tmp_path, composed_trails):

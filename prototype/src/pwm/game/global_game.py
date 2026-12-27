@@ -530,6 +530,7 @@ from pwm.game.global_missions import (
     validate_item_operation_sources,
     validate_mission_rewards,
     validate_pickup_scene,
+    validate_private_contact,
     validate_public_walk,
     validate_transfer_scene,
 )
@@ -6064,11 +6065,12 @@ class GameHandler(BaseRequestHandler):
                             or self.server.progression_missions
                             or self.server.life_skill_missions
                             or self.scene.class_id in self.server.reading_recoveries
+                            or self.scene.class_id in self.server.arrival_accept_reports
                         )
                     )
                 )
             ):
-                self.sync_missions(send_list=not self.mission_list_sent, restore_readings=first_ack)
+                self.sync_missions(send_list=not self.mission_list_sent, restore_scene_missions=first_ack)
             if first_ack and role is not None:
                 if self.server.mission_function_unlocks or self.server.heavenfall_tower:
                     self.sync_mission_function_unlocks(role, snapshot=True)
@@ -12443,22 +12445,25 @@ class GameHandler(BaseRequestHandler):
                 ),
             )
 
-    def sync_missions(self, *, send_list=False, restore_readings=False):
+    def sync_missions(self, *, send_list=False, restore_scene_missions=False):
         """Reconcile mission progress and optionally refresh the full quest log.
 
         Args:
             send_list: Include the complete snapshot before updating timer parameters.
-            restore_readings: Recover newly configured notes after public scene acknowledgement.
+            restore_scene_missions: Recover locally eligible records after the scene is acknowledged.
         """
         now = self.server.world.clock()
         completed, active = (), ()
-        levels = rank_completed = ()
+        levels = rank_completed = ready_reports = ()
         office = self.server.trade_office
-        recoverable = self.server.reading_recoveries.get(self.scene.class_id, ()) if restore_readings else ()
-        if recoverable and self.server.active_handler(self.account, self.role_id) is not self:
-            recoverable = ()
+        recoverable = reports = ()
+        if restore_scene_missions:
+            recoverable = self.server.reading_recoveries.get(self.scene.class_id, ())
+            reports = self.server.arrival_accept_reports.get(self.scene.class_id, ())
+        if (recoverable or reports) and self.server.active_handler(self.account, self.role_id) is not self:
+            recoverable = reports = ()
         restored = []
-        can_update = bool(self.server.progression_missions or self.server.life_skill_missions or recoverable)
+        can_update = bool(self.server.progression_missions or self.server.life_skill_missions or recoverable or reports)
         daily_day = global_world_time.world_day(now) if send_list and self.server.has_daily_missions else None
         with self.server.world.transaction(
             write=self.server.has_mission_timers or can_update or daily_day is not None
@@ -12476,6 +12481,13 @@ class GameHandler(BaseRequestHandler):
                     database, role, self.server.life_skill_missions, self.server.craft, now
                 )
                 restored.extend(rank_accepted)
+                ready_reports = tuple(
+                    quest.mission_id
+                    for quest in reports
+                    if mission_stage(database, self.role_id, quest.mission_id) == ACCEPTED
+                    and self.server.private_arrival_role(database, role, quest, self.scene)
+                    and quest.advance(database, self.role_id, ACCEPTED, COMPLETED)
+                )
                 for mission in recoverable:
                     if (
                         mission_stage(database, self.role_id, mission.mission_id) is None
@@ -12514,7 +12526,7 @@ class GameHandler(BaseRequestHandler):
         else:
             for mission in restored:
                 self.publish_mission_acceptance(mission)
-        for mission_id in (*levels, *rank_completed):
+        for mission_id in (*levels, *rank_completed, *ready_reports):
             self.publish_completed_mission(mission_id)
         for mission_id in completed:
             self.reply(MISSION_PARAM, mission_parameter(mission_id, 0))
@@ -17745,6 +17757,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.air_survey_quests = {}
         self.arrival_defeat_quests = {}
         self.arrival_report_quests = {}
+        self.arrival_accept_reports = {}
         self.copy_event_quests = {}
         self.copy_battle_missions = {}
         personal_copy_missions = {
@@ -17946,6 +17959,9 @@ class GlobalGameServer(ThreadingTCPServer):
                     ):
                         raise ValueError("A remote arrival report requires an ordinary public recipient")
                 self.arrival_report_quests.setdefault(quest.scene_class, []).append(quest)
+            if quest.complete_on_accept and quest.arrival_route is not None and quest.turn_in_npc is not None:
+                validate_private_contact(quest, self.scenes[quest.scene_class])
+                self.arrival_accept_reports.setdefault(quest.scene_class, []).append(quest)
             if quest.private_hunt:
                 validate_arrival_defeat(quest, self.scenes)
                 self.arrival_defeat_quests.setdefault(quest.scene_class, []).append(quest)

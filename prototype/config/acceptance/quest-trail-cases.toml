@@ -171,6 +171,7 @@ prerequisite_id = 4775
 npc = {data_id = 9931, position = [128.98, 301.02, 235.37], radius = 0.8}
 action = {arrival_scene = 622}
 trail = {mode = "escort", positions = [[128.98, 301.02, 235.37], [130.98, 301.02, 235.37], [132.98, 301.02, 235.37], [134.98, 301.02, 235.37]], radius = 0.42, seconds = 1.2, actor_data_id = 9931, leash = 2.8}
+revisit_arrival = true
 native_copy = [592, 9931, 622]
 auto_accept_next = 4777
 access = {min_level = 489}
@@ -181,8 +182,8 @@ native_logic = 12
 scene_class = 622
 prerequisite_id = 4776
 npc = {json_null = true}
-action = {position = [134.98, 301.02, 235.37], radius = 0.65}
-arrival_report = true
+action = {complete_on_accept = true}
+arrival_route = 4776
 turn_in_npc = {data_id = 9931, position = [134.98, 301.02, 235.37], radius = 0.8}
 native_limit = {LowLevel = 489}
 auto_accept_next = 4778

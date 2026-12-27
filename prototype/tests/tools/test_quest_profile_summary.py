@@ -11,7 +11,10 @@ def test_audit_summary_groups_models_and_keeps_external_evidence():
     ]
     open_route = {
         "turn_ins": [5249],
-        "scene_route": {"steps": [{"admission": {"kind": "contact"}, "requirements": requirements}], "first_unverified": None},
+        "scene_route": {
+            "steps": [{"admission": {"kind": "contact"}, "requirements": requirements}],
+            "first_unverified": None,
+        },
         "resource_estimate": {"first_unfunded_operation": None},
     }
     models = {
@@ -39,7 +42,9 @@ def test_audit_summary_groups_models_and_keeps_external_evidence():
     assert profession["runtime_requirements"] == {"other_active_role": 1}
     assert report["current"]["by_profession"]["4"]["statuses"] == {"admission_witness": 1, "search_limit": 1}
     assert report["comparison"] == {
-        "direct_changes": 2, "dependent_missions": 1, "lost_witnesses": {"0:1": [5249]},
+        "direct_changes": 2,
+        "dependent_missions": 1,
+        "lost_witnesses": {"0:1": [5249]},
     }
 
 

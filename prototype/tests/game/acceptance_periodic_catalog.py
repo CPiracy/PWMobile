@@ -12,6 +12,8 @@ import pytest
 from acceptance_late_progression import ACCOUNT, ACCOUNTS, Clock, selected
 from acceptance_navigation import cache_route_searches
 from acceptance_profile import load_profile, serve_profile
+from sqlalchemy import select
+
 from pwm.config.mission_trade_cycle import entry_offer
 from pwm.db import mission_periods, missions, roles
 from pwm.db.query import execute
@@ -20,7 +22,6 @@ from pwm.game import global_treasure
 from pwm.game.global_missions import MissionArea
 from pwm.game.global_shop import SILVER_COIN
 from pwm.game.global_world_time import DAY_SECONDS, calendar, day_offset, next_world_reset, world_day
-from sqlalchemy import select
 
 TIMER_IDS = {
     2921,

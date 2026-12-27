@@ -174,7 +174,13 @@ def test_external_readiness_and_character_operation_have_independent_evidence():
     readiness = MissionProfile(11, 915, None, None, None, 0, None, ready_for_ascension=59)
     transfer = MissionProfile(11, 916, None, None, None, 0, None, arrival_scene=38)
     stone = MissionProfile(
-        11, 917, None, None, None, 0, None,
+        11,
+        917,
+        None,
+        None,
+        None,
+        0,
+        None,
         character_objective=CharacterObjective(kind="ascension", target=59, item_id=10001),
     )
     assert requirements(readiness, ACCEPTED) == [{"kind": "ascension_readiness", "level": 59}]

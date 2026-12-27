@@ -1,0 +1,70 @@
+# Единая база для приёмки v0.1
+
+27 декабря 2026 года. [Подготовка](../prototype/tests/game/acceptance_roster.py) создаёт 15 персонажей на шести локальных аккаунтах. При перезапуске меняются временные ключи, каждый персонаж входит по новому билету. Проверяются команды игры, наличие предметов и записи в SQLite. Экранные проверки выполняют отдельно. Исходная база игроков и платёжные сервисы не используются.
+
+## Кого выбрать
+
+| Тикет | Аккаунт и роль | Первый шаг и контроль |
+|---|---|---|
+| [#53](https://github.com/CPiracy/PWMobile/issues/53) | `fifth` → AscendStart, `local` → AscendReady | Обе роли 27 уровня у NPC 5522 на карте 6. У первой начать диалог 299 и прервать связь до подтверждения. У второй задание уже принято, в списке стоит ожидание входа, все 10 попыток сохранены. |
+| [#86](https://github.com/CPiracy/PWMobile/issues/86) | `local` → PracticeReady | На уровне 9 у Guide в Etherblade пройдены 2273 и 2274. В кошельке 5 000 серебра. Повысить узлы 5020, 5021 и 5022. Проверить +15 к HP и изменение физической атаки с 23–23 до 38–38. Ожидается 500 серебра. |
+| #86 | `second` → ChargeReady | Уровень 179, 79 узлов, 261 купленный ранг, сдано 4212. Осталось 242 серебра и пять пилюль 2075. Открыть ступень 17, проверить расход одной пилюли и 50% заряда. Проверить снова после входа. |
+| [#89](https://github.com/CPiracy/PWMobile/issues/89) | `local` → FateReady | На уровне 259 открыть Fate Pack. Чарм 150000 и шесть единиц 150220 получены за 7115. Активен спутник 9201 в первой позиции, пресет 0 пуст. Проверить зависимый слот, усиление и другой пресет. Для одноцветной пары есть [отдельный контроль](fate-chart-preflight-20261227.md#проверка-в-apk). |
+| [#18](https://github.com/CPiracy/PWMobile/issues/18) | `second` → Seller, `third` → Member, `fourth` → Visitor | Все трое на карте 1333, уровень 199. У продавца две единицы 2245 и две 2301, квота лавки 60. Два других экземпляра 2245 уже зарезервированы по одному в World и Guild League. У каждого 100 учебных кредитов. |
+| [#286](https://github.com/CPiracy/PWMobile/issues/286) | `local`, `second`, `third` → Phoenix1–3. `fourth`, `fifth`, `sixth` → Phoenix4–6 | Собрать две тройки. У каждого уровень 15 и своя точка на 6/1. Начать Phoenix Vale. Назначения, второй этаж и возврат описаны в [сценарии двух прохождений](phoenix-visit-acceptance.md#оставшиеся-проверки-в-клиенте). |
+| [#111](https://github.com/CPiracy/PWMobile/issues/111) | `sixth` → DiscardReady | Открыть сумку Blade Soul. Запасные привязанные стаки 85 ×1, 1021 ×2, 1105 ×1 и 6000 ×2. [Сравнить видимость действия и результат](discard-preflight-20261227.md#профиль-2815). Непривязанный предмет на исходном сервере остаётся отдельной проверкой. |
+
+Для [#11](entry-acceptance-20261227.md) нужен отдельный пустой аккаунт. Лабораторный билет предсозданной роли пропускает регистрацию и выбор модели. Чистый путь на физическом Android зависит от готовности патча Morphe. Чтобы сохранить исходную точку для проверки после обновления, записывайте аккаунт, имя персонажа, класс сцены, экземпляр и положение до выхода.
+
+## Как повторить
+
+Используйте корень клона, PowerShell 7 и окружение `prototype` с зависимостями разработки. Задайте `$profilePaths` как путь к [манифесту 2815](quest-world-replay-v7.md#выходы) с четырьмя исходными слоями поддержки и `$results` как новый каталог за пределами CDN и Git. В `$practiceWorld` укажите карту с [восстановленными 85 узлами](quest-level-nine-pilot.md#сохранение-старших-узлов-практики). Ресурсы, ключи и данные персонажей остаются локальными.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+if (Test-Path -LiteralPath $results) { throw 'Choose a new results directory' }
+$run = (New-Item -ItemType Directory -Path $results).FullName
+$base = Get-Content -Raw -Encoding utf8 -LiteralPath $profilePaths | ConvertFrom-Json
+$env:PYTHONPATH = (@('prototype/src', 'experiments', 'prototype/tests/game', 'prototype/tests') |
+    ForEach-Object { (Resolve-Path -LiteralPath $_).Path }) -join [IO.Path]::PathSeparator
+$extra = @('integration-auction-bids.toml', 'fate-pack.toml') |
+    ForEach-Object { (Resolve-Path "prototype/config/acceptance/$_").Path }
+$support = (@($base.support) + @($extra)) | ForEach-Object { '--support'; $_ }
+$maps = Join-Path $run 'maps'
+$raw = python experiments/prepare_group_visit_acceptance.py --world $practiceWorld --combat $base.combat --output-dir $maps --deadline-seconds 21600 @support
+if ($LASTEXITCODE) { throw 'Profile assembly failed' }
+$raw | Set-Content -Encoding utf8NoBOM -LiteralPath "$run/profile.json"
+$profile = $raw | ConvertFrom-Json
+$layers = @($profile.world, $profile.combat) + @($profile.support)
+$options = $layers | ForEach-Object { '--config'; $_ }
+$env:PWM_ACCEPTANCE_PROFILE = $layers -join [IO.Path]::PathSeparator
+pwm @options --database "$run/check.sqlite3" --api-port 0 --game-port 0 --check-acceptance-profile
+if ($LASTEXITCODE) { throw 'Profile check failed' }
+python -m pytest -q -s --basetemp "$run/roles" prototype/tests/game/acceptance_roster.py
+if ($LASTEXITCODE) { throw 'Roster setup failed' }
+$db = @(Get-ChildItem -LiteralPath "$run/roles" -Recurse -File -Filter 'v01-playable.sqlite3')
+if ($db.Count -ne 1) { throw 'Expected one verified database' }
+Copy-Item -LiteralPath $db[0].FullName -Destination "$run/ready.sqlite3"
+[DateTimeOffset]::FromUnixTimeSeconds($profile.deadline)
+```
+
+У `pytest` каталог `--basetemp` очищается перед запуском. Каждый прогон выше использует новую папку. После успешного завершения сохраните `ready.sqlite3` без изменений. Для проверки берите рабочую копию. При перезапуске после действия игрока указывайте ту же рабочую копию.
+
+Задайте `$accounts` как путь к закрытому JSON за пределами CDN с шестью именами из таблицы. Каждому нужен свой новый локальный ключ длиной 32–128 символов из букв ASCII, цифр, `-` и `_`. В SQLite тестовые ключи не сохраняются. Можно добавить седьмой аккаунт `newcomer` с пустым списком. Для локальной проверки слушателей без Android выполните следующие команды.
+
+```powershell
+$play = Join-Path $run 'play.sqlite3'
+if (Test-Path -LiteralPath $play) { throw 'Reuse the current play database to resume' }
+Copy-Item -LiteralPath "$run/ready.sqlite3" -Destination $play
+pwm @options --database $play --api-port 0 --game-port 0 --no-allow-registration -- --accounts-file $accounts
+```
+
+Для APK используйте [проверенный запуск стенда](self-hosted-acceptance.md) со своими портами, сертификатами, списком миров и ресурсами. Сохраните порядок восьми слоёв, путь к рабочей базе и соответствие имён аккаунтов. Каждому новому входу нужен свежий билет. Время истечения двух учебных лотов и комнат задаётся абсолютным `deadline` при сборке профиля. Здесь окно шесть часов. После истечения соберите новый набор перед следующим сеансом. Проверку самого истечения выполните [на управляемых часах](../prototype/tests/game/acceptance_phoenix_visits.py).
+
+## Условия и границы
+
+В `UnlockNewFunction_JD` шести языков ASTC 3715 совпали уровни для аукциона (24 → 1), гильдии (5 → 17), лиги (45 → 55), Riverside (193 → 199), Phoenix Vale (17 → 15) и прорыва (130 → 179 с заданием 4212). В `ActivityInfo_JD` соответствуют строки 15, 161, 2015, 2056, 2076 и 2078. Поэтому приёмка торгов использует уровень 199, хотя для проверки прямой ставки по TCP хватало первого. Тестовые уровни, входные координаты, зачёт предшественников практики (338, 1959, 2002), срок членства в гильдии, запасы и цены относятся к стенду. Участники вступили больше суток назад по тестовым часам, лоты прошли минуту показа и не имеют ставок.
+
+Для [торгов](world-auction.md#ставки-после-выбора-героя-в-игре) проверьте видимость публичного лота, закрытый список для Visitor, ставку Member и перебитую цену. Фиксированный выкуп, отмену и возврат проверяйте на свободном товаре Seller. Для [башни](quest-runtime.md#возврат-на-первый-этаж-по-обе-стороны-сброса) вход на первом этаже должен оставить девять попыток и пять очков. Переподключение к тому же бою сохраняет HP цели, оплаченная новая попытка восстанавливает полный запас. Повторная сдача 299 не выдаёт второй награды. После неё доступен учебный таймер 582.
+
+В архиве исходной игры и в базе стенда проверяются разные вещи. Успешный запуск с настроенным составом подтверждает доступность на нашем сервере. Для статуса паритета требуются отдельно сопоставимые наблюдения в Global. Для скрытых витрин и маршрутов, требующих другой конфигурации, используйте отдельную копию базы.

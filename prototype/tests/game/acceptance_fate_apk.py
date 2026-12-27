@@ -9,16 +9,18 @@ from test_local_world import TEST_KEY, request
 from pwm.db import roles
 
 
-def test_prepare_fate_apk_role(tmp_path):
-    """Leave a level 259 role with earned items and a deployed companion.
+def prepare_fate_account(profile, database, accounts):
+    """Create and verify an unspent Fate role under the synthetic local account.
 
     Args:
-        tmp_path: Disposable directory for the standalone acceptance world.
+        profile: Composed launch profile with the dedicated Fate pack.
+        database: Disposable database shared by the two server launches.
+        accounts: Temporary account keys including the local account.
+
+    Returns:
+        Character ID of the restored role with its companion deployed.
     """
-    profile = load_profile()
     assert profile[0].model.game.fate_pack, "Mount prototype/config/acceptance/fate-pack.toml"
-    database = tmp_path / "fate-apk.sqlite3"
-    accounts = {"local": TEST_KEY}
     case = fixture.FateQuestRewardTest()
 
     def select(client):
@@ -43,7 +45,7 @@ def test_prepare_fate_apk_role(tmp_path):
         with web.transaction(write=True) as db:
             roles.save_stats(db, role, level=259)
             assert roles.update_role_position(db, "local", role, contact.area.position, scene, scene.ground_profile)
-        token, ticket = case.ticket(web, TEST_KEY)
+        token, ticket = case.ticket(web, accounts["local"])
         with case.connect(game, ticket) as client:
             select(client)
             objective = integer(1, 7115)
@@ -57,7 +59,7 @@ def test_prepare_fate_apk_role(tmp_path):
             assert state["preset"] == 0 and not state["slots"] and not state["upgraded"]
 
     with serve_profile(profile, database, accounts) as (web, game):
-        _, ticket = case.ticket(web, TEST_KEY)
+        _, ticket = case.ticket(web, accounts["local"])
         with case.connect(game, ticket) as client:
             packets = select(client)
             (preset,) = rows(packets, 10525)
@@ -75,3 +77,13 @@ def test_prepare_fate_apk_role(tmp_path):
             (stats,) = rows(exchange(client, 12356), 10333)
             strength = dict(scalar_fields(stats[1]))[13]
     print(f"FateReady account=local role={role} level=259 base_strength={strength} database={database}")
+    return role
+
+
+def test_prepare_fate_apk_role(tmp_path):
+    """Leave a level 259 role with earned items and a deployed companion.
+
+    Args:
+        tmp_path: Disposable directory for the standalone acceptance world.
+    """
+    prepare_fate_account(load_profile(), tmp_path / "fate-apk.sqlite3", {"local": TEST_KEY})

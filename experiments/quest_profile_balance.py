@@ -418,7 +418,26 @@ def target_histories(
     missions, models, targets, bag=None, *, saved_states=None, mounted=None,
     state_limit=4096, terrain_limit=0, trade_cycle=None, include_ledger=False,
 ):
-    """Trace serial admission witnesses at the modeled level and flag external actions."""
+    """Trace serial admission witnesses at the modeled level and flag external actions.
+
+    A scheduled delivery is not an ordinary receipt. Keep its quota and path visible
+    until a matching role and family payment has actually been supplied.
+
+    Args:
+        missions: Resolved ordinary quests.
+        models: Creation models with progression thresholds and experience bounds.
+        targets: IDs to trace independently for each model.
+        bag: Optional inventory template for slot and spending checks.
+        saved_states: Model-specific stages, balances, choices and period receipts.
+        mounted: Optional scene and settings for tracing the actual world.
+        state_limit: Maximum admission search states per target.
+        terrain_limit: Maximum positions per approach, or zero to skip walking.
+        trade_cycle: Resolved recurring delivery policy, if configured.
+        include_ledger: Include exact debits and credits in the detailed report.
+
+    Returns:
+        One witness or obstruction for each target, grouped by model.
+    """
     histories = {}
     saved_states = saved_states or {}
     projection = None
@@ -426,6 +445,12 @@ def target_histories(
     defaults = None if mounted is None else {"silver": starting_silver(mounted[1]), "items": {}}
     reward_kinds = nominal_reward_matches(missions) if mounted is not None else set()
     recurring = recurring_paths(trade_cycle)
+    scheduled_parents = {
+        trade.mission_id: recurring[trade.mission_id]
+        for quest in missions.values()
+        if (trade := quest.trade_prerequisite) is not None
+        and recurring.get(trade.mission_id, {}).get("family_id") == trade.family_id
+    }
     routes, witnesses, repeated = {}, {}, {}
     for model, state in models.items():
         profession = int(model.split(":")[0])
@@ -508,8 +533,13 @@ def target_histories(
                     ]
                 if unavailable := {parent: refused[parent] for parent in path.missing if parent in refused}:
                     rows[key]["unavailable_predecessors"] = unavailable
-                if trade_paths := {parent: recurring[parent] for parent in path.missing if parent in recurring}:
+                if trade_paths := {parent: scheduled_parents[parent] for parent in path.missing if parent in scheduled_parents}:
                     rows[key]["recurring_predecessors"] = trade_paths
+                    if path.reason == "unresolved_parent":
+                        unknown = [parent for parent in path.missing if parent not in trade_paths]
+                        rows[key]["unresolved_parents"] = unknown
+                        if not unknown:
+                            rows[key]["reason"] = "recurring_receipt_required"
                 continue
             chosen = path.steps
             thresholds = state["experience_thresholds"]

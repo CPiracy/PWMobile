@@ -77,6 +77,33 @@ def test_recurring_budget_separates_rotations_from_one_time_experience(cycle, mi
     assert xp_profile_id(primary, settings) != xp_profile_id(primary, recurring)
 
 
+def test_calendar_receipt_is_not_an_absent_mission_or_free_gate(cycle):
+    """Distinguish a known terminal trade payment from ordinary and unrelated parents."""
+    variant = cycle.variants[0]
+    terminal = variant.steps[-1].mission_id
+    gate = TradePrerequisite(family_id=cycle.statistics_id, mission_id=terminal)
+    missions = {
+        801: MissionProfile(6, 801, None, None, None, 2, None, trade_prerequisite=gate),
+        802: MissionProfile(6, 802, None, None, None, 3, 801),
+        803: MissionProfile(6, 803, None, None, None, 5, 879),
+    }
+    models = {"1:0": {"quest_xp_bound": {"level": 1}, "experience_thresholds": {1: 0}}}
+    audit = target_histories(missions, models, missions, trade_cycle=cycle)["models"]["1:0"]
+    for key in (801, 802):
+        row = audit[key]
+        assert row["reason"] == "recurring_receipt_required"
+        assert not row.get("unresolved_parents")
+        evidence = row["recurring_predecessors"][terminal]
+        assert evidence["family_id"] == cycle.statistics_id
+        assert evidence["turn_ins"] == [step.mission_id for step in variant.steps]
+        assert "turn_ins" not in row
+    assert audit[803] == {"reason": "unresolved_parent", "unresolved_parents": [879]}
+    saved = {"1:0": {"stages": {}, "paid_trade_steps": [[cycle.statistics_id, terminal]]}}
+    unlocked = target_histories(missions, models, (802,), trade_cycle=cycle, saved_states=saved)["models"]["1:0"][802]
+    assert unlocked["turn_ins"] == [801, 802]
+    assert unlocked["resource_estimate"]["experience"] == 5
+
+
 @contextmanager
 def serve(path, cycle, day=0, *, slots=1, clock=None, settings=None, quest=None):
     """Open or restart an isolated world on the selected UTC day."""

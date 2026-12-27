@@ -26,6 +26,8 @@ BUY_COMMON_LIMIT_SHOP = 11120
 PAVILION_SHOP_TYPE = 2
 OPEN_PAVILION_FIELD = 1301
 NO_EXPIRY = -1
+WEEKLY_LIMIT = 0
+LIFETIME_LIMIT = 3
 PURCHASE_SCHEMA = limit_shop.COMMON_PURCHASE_SCHEMA
 WEEKLY_PURCHASE_SCHEMA = limit_shop.WEEKLY_PURCHASE_SCHEMA
 
@@ -146,6 +148,7 @@ class CommonLimitShop:
 
         week_start = monday_utc_start(now) if self.weekly_quota else None
         counts = limit_shop.common_counts(database, role["id"], available, week_start)
+        limit_type = WEEKLY_LIMIT if week_start is not None else LIFETIME_LIMIT
         for index, offer in available.items():
             remaining = NO_EXPIRY if offer.expires_at == NO_EXPIRY else ceil(offer.expires_at - now)
             snapshot = row_type()
@@ -158,7 +161,7 @@ class CommonLimitShop:
             snapshot.f7.append(index)
             snapshot.f8.append(index)
             snapshot.f9.append(remaining)
-            snapshot.f10.append(0)
+            snapshot.f10.append(limit_type)
             rows.append(snapshot.SerializeToString())
         rows.append(row_type(f11=bought).SerializeToString())
         return b"".join(rows)

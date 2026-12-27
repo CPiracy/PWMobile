@@ -8930,7 +8930,7 @@ class GlobalGameTest(LoopbackCase):
             assert_game_config(self, client, {587: 0, 690: 0})
 
     def test_common_limit_shop_publishes_offers_and_spends_one_role_quota(self):
-        """Check dynamic stock, quoted price, rollback, replay, and expiration."""
+        """Check the cumulative quota and its lifetime label across roles and restarts."""
         bag = {"slots": 2, "items": {"73190": {"max_stack": 10, "bound": True}}}
         offer = {
             "shop_type": 1,
@@ -8965,7 +8965,7 @@ class GlobalGameTest(LoopbackCase):
                     (7, 71),
                     (8, 71),
                     (9, 200 - now),
-                    (10, 0),
+                    (10, 3),
                     (11, bought),
                 ],
             )
@@ -9008,8 +9008,20 @@ class GlobalGameTest(LoopbackCase):
                 client.sequence = sequence
                 client.send(11120, purchase)
                 self.flush_commands(client)
+            second = game.create_role("local", "SecondShelf", {2: 0, 3: 4, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
 
         with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, second))
+                self.take(client, 12354)
+                self.read_scene(client, second)
+                client.send(10276, integer(1, 1))
+                self.take(client, 11606)
+                self.assertEqual(self.take(client, 12432), {1: second, 10: 50})
+                client.send(12846, integer(1, 1))
+                confirm_shop(client, 2)
             _, ticket = self.ticket(web, TEST_KEY)
             with self.connect(game, ticket) as client:
                 self.take(client, 10003)

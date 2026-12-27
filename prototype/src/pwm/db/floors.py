@@ -4,7 +4,7 @@ from sqlalchemy import CheckConstraint, ForeignKey, delete, select, update
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
-from pwm.db.query import change_one, create_table, execute, upsert
+from pwm.db.query import change_one, create_table, execute, run_ddl, upsert
 from pwm.db.roles import Role
 
 
@@ -47,6 +47,15 @@ ABYSSAL_SCHEMA = create_table(AbyssalFloor)
 HEAVENFALL_SCHEMA = create_table(HeavenfallAdmission)
 HEAVENFALL_STAGE_SCHEMA = create_table(HeavenfallStage)
 MAZE_PHASE_SCHEMA = create_table(MazePhase)
+
+
+def initialize_heavenfall_stages(database):
+    """Prepare saved floor progress for worlds with a multi-stage tower.
+
+    Args:
+        database: World startup transaction.
+    """
+    run_ddl(database, HEAVENFALL_STAGE_SCHEMA)
 
 
 def explored(database, role_id, mode, instance, event):

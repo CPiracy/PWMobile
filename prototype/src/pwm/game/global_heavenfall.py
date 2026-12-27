@@ -1,7 +1,6 @@
 """Announce the Normal Tower window and track independent runs."""
 
 from pwm.db import floors
-from pwm.db.query import run_ddl
 from pwm.game.global_world_time import world_day
 from pwm.protocol.catalog import command_type
 
@@ -18,11 +17,7 @@ FIRST_FLOOR = 1
 DAILY_ATTEMPTS = 10
 
 SCHEMA = floors.HEAVENFALL_SCHEMA
-
-
-def ensure_stages(database):
-    """Prepare saved progression for profiles with multiple tower floors."""
-    run_ddl(database, floors.HEAVENFALL_STAGE_SCHEMA)
+ensure_stages = floors.initialize_heavenfall_stages
 
 
 def selected_floor(database, role_id):

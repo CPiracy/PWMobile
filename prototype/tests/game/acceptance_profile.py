@@ -5,7 +5,6 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 import test_global_game as fixture
-
 from pwm.api.local_world import LocalWorldServer
 from pwm.config.documents import ConfigFiles
 from pwm.config.scenario import resolve_scenario
@@ -14,8 +13,11 @@ from pwm.game.global_game import GlobalGameServer
 from pwm.runtime import _reserve_worker
 
 
-def load_profile():
+def load_profile(*, argv=()):
     """Load the operator's selected files without inheriting accounts or TLS settings.
+
+    Args:
+        argv: Explicit game options for the isolated launch.
 
     Returns:
         Configuration documents, isolated world arguments, primary scene and
@@ -29,7 +31,7 @@ def load_profile():
     paths = os.environ["PWM_ACCEPTANCE_PROFILE"].split(os.pathsep)
     files = ConfigFiles.load([Path(path).resolve() for path in paths])
     _, args = parse_options(
-        [],
+        argv,
         database=":memory:",
         api_port=0,
         game_port=0,

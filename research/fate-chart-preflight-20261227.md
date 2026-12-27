@@ -84,10 +84,11 @@ uv run --locked python -m pytest -q -s tests/game/acceptance_fate_resonance.py -
 сервера используйте привычную локальную конфигурацию авторизации с
 изолированным аккаунтом `local` и передайте выведенный путь в
 `--database`. Сохраните чистую копию перед проверкой APK. Для `FateReady`
-оставьте тот же профиль с `fate-pack.toml`. Для `ResonanceReady` передайте
-дополнительно `--game-bag <выведенный путь к fate-resonance-bag.json>` и
-`--game-fate-charms config/acceptance/fate-resonance.toml`. Последние два
-параметра предназначены для отдельной базы `fate-resonance.sqlite3`.
+оставьте тот же профиль с `fate-pack.toml`. Для `ResonanceReady` добавьте
+в конец команды `-- --game-bag <выведенный путь к fate-resonance-bag.json> --game-fate-charms config/acceptance/fate-resonance.toml`.
+Эти два параметра предназначены для отдельной базы `fate-resonance.sqlite3`.
+Команда с ними прошла `--check-acceptance-profile` на составном снимке
+с 2775 загруженными миссиями и выключенной кассой.
 
 Обе роли начинают в Etherblade рядом с Guide. `FateReady` имеет уровень
 259 и пустую первую схему. Тест в TCP принимает и сдаёт авторское задание

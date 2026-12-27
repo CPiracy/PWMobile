@@ -13759,21 +13759,27 @@ class GameHandler(BaseRequestHandler):
             )
 
     def confirm_local_action(self, quest, target_index, state):
-        """Check an uninterrupted local action or the exact selected quiz answer."""
+        """Check an uninterrupted local action or the exact selected quiz answer.
+
+        Args:
+            quest: Server objective selected by the mission-state request.
+            target_index: Zero for a timed action or an option for a quiz.
+            state: Requested start or completion of the objective.
+        """
         if (
             not self.local_action_ready()
             or quest.scene_class != self.scene.class_id
             or not self.scene.reaches_objective(self.position, quest.action, inclusive=False)
         ):
             self.area_attempt = None
-            return
+            return diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
         if quest.quiz_answer is not None:
             if state == COMPLETED and target_index == quest.quiz_answer:
                 self.finish_mission_interaction(quest, MISSION_STATE_REQUEST)
             return
         if target_index != 0:
             self.area_attempt = None
-            return
+            return diagnose_request(self.server, MISSION_STATE_REQUEST, "wrong_target")
         now = self.server.world.clock()
         attempt = AreaAttempt(self.role_id, quest.mission_id, 0, self.scene.instance, self.position, "timed", now)
         previous = self.area_attempt
@@ -13783,20 +13789,23 @@ class GameHandler(BaseRequestHandler):
                 with self.server.world.transaction() as database:
                     role = owned_role(database, self.account.id, self.role_id)
                     if (
-                        role is not None
-                        and self.server.public_walk_contact(
+                        role is None
+                        or not self.server.public_walk_contact(
                             database, role, quest, self.scene, quest.action, inclusive=False
                         )
-                        and mission_stage(database, self.role_id, quest.mission_id) == ACCEPTED
+                        or mission_stage(database, self.role_id, quest.mission_id) != ACCEPTED
                     ):
-                        self.area_attempt = attempt
-            return
+                        return diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
+                    self.area_attempt = attempt
+            return diagnose_request(self.server, MISSION_STATE_REQUEST, accepted_transition="action_started")
         if not matches:
             self.area_attempt = None
-            return
-        if now - previous.started_at >= quest.interaction_seconds:
-            self.area_attempt = None
-            self.finish_mission_interaction(quest, MISSION_STATE_REQUEST)
+            return diagnose_request(self.server, MISSION_STATE_REQUEST, "action_not_started")
+        if now - previous.started_at < quest.interaction_seconds:
+            return diagnose_request(self.server, MISSION_STATE_REQUEST, "action_too_early")
+        self.area_attempt = None
+        if self.finish_mission_interaction(quest, MISSION_STATE_REQUEST):
+            diagnose_request(self.server, MISSION_STATE_REQUEST, accepted_transition="action_completed")
 
     def confirm_world_chat_objectives(self):
         """Credit accepted World text for matching active local quest objectives."""

@@ -1,5 +1,8 @@
 """Require a continuous public action and an explicit correct answer from the active character."""
 
+from unittest.mock import Mock, call
+
+import pytest
 import test_arrival_walk_quests as walk_fixture
 import test_global_game as fixture
 import test_mission_trials as trial_fixture
@@ -9,14 +12,21 @@ from protocol.fixture_fields import integer
 from test_mission_scene_events import CONTACT, POINT, SCENE, SOURCE, STATION
 
 from pwm.db import missions
+from pwm.events import RequestDiagnostics
 from pwm.game.global_missions import MISSION_ACCEPT, MISSION_STATE_REQUEST
 from pwm.game.global_shop import SILVER_COIN, wallet_balance
 
 READ, ANSWER = 2490, 2825
 
 
-def test_native_timed_action_and_correct_quiz_answer():
-    """Reject shortcuts, short holds, interrupted actions and incorrect selections."""
+@pytest.mark.parametrize("diagnostics", [False, True])
+def test_native_timed_action_and_correct_quiz_answer(monkeypatch, diagnostics):
+    """Reject shortcuts, short holds, interrupted actions and incorrect selections.
+
+    Args:
+        monkeypatch: Capture the diagnostic event stream separately from the game log.
+        diagnostics: Enable reporting without changing timing or progress.
+    """
     action = {"position": list(STATION), "radius": 0.24, "requires_interaction": True}
     rules = [
         {
@@ -56,7 +66,12 @@ def test_native_timed_action_and_correct_quiz_answer():
                 sender.barrier(client)
                 client.send(13032, position(STATION))
                 sender.barrier(client)
+                events = Mock()
+                monkeypatch.setattr("pwm.events.record", events)
+                if diagnostics:
+                    game.request_diagnostics = RequestDiagnostics()
                 submit(READ)
+                submit(READ, target=1, state=missions.ACCEPTED)
                 submit(READ, state=missions.ACCEPTED)
                 clock.value += 1
                 submit(READ)
@@ -73,6 +88,17 @@ def test_native_timed_action_and_correct_quiz_answer():
                 submit(READ)
                 assert case.stage(game, role, READ) == missions.TURNED_IN
                 assert case.stage(game, role, ANSWER) == missions.ACCEPTED
+
+                accepted = {"operation": "mission_interaction", "result": "accepted"}
+                rejected = {"operation": "mission_interaction", "result": "rejected"}
+                outcomes = [
+                    call("game_request_rejected", **rejected, reason="action_not_started"),
+                    call("game_request_rejected", **rejected, reason="wrong_target"),
+                    call("game_request_accepted", **accepted, transition="action_started"),
+                    call("game_request_rejected", **rejected, reason="action_too_early"),
+                    call("game_request_accepted", **accepted, transition="action_completed"),
+                ]
+                assert events.call_args_list == (outcomes if diagnostics else [])
 
                 submit(ANSWER, target=0)
                 assert case.stage(game, role, ANSWER) == missions.ACCEPTED

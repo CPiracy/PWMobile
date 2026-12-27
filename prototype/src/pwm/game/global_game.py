@@ -1136,6 +1136,23 @@ def practice_group_route_issues(scenes, admissions, visit_maps):
     ]
 
 
+def phoenix_floor_conflicts(scenes):
+    """Report Phoenix floors used by a separate group admission.
+
+    Args:
+        scenes: Scene profiles keyed by class ID.
+
+    Returns:
+        Diagnostics for maps claimed by two different admissions.
+    """
+    phoenix = scenes.get(global_phoenix.SOURCE)
+    return [
+        f"Phoenix floor {floor} is also a separate group dungeon"
+        for floor in getattr(phoenix, "party_floors", ())
+        if getattr(scenes.get(floor), "group_dungeon", None) is not None
+    ]
+
+
 def starting_routes(primary, scenes, missions, *, home_scene=None):
     """Resolve profession starts and verify automatic missions before accepting a profile.
 
@@ -17590,6 +17607,8 @@ class GlobalGameServer(ThreadingTCPServer):
         )
         self.protected_visit_maps = set(self.dungeon_readiness) | self.phoenix_visit_maps
         self.group_admission = bool(self.protected_visit_maps)
+        if issues := phoenix_floor_conflicts(self.scenes):
+            raise ValueError(issues[0])
         if phoenix is not None:
             for floor_id in phoenix.party_floors:
                 floor = self.scenes.get(floor_id)

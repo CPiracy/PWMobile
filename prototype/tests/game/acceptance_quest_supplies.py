@@ -227,7 +227,10 @@ def garden(career, key, successor):
     career.commit(key, False)
     with career.game.world.transaction(write=True) as db:
         save_wallet_balance(db, career.role_id, SILVER_COIN, 5000)
+    before_purchase, purchase_balance = inventory(career), career.holdings()
     career.commit(key)
+    career.commit(key, False)
+    native_receipt_matches_estimate(career, quest, before_purchase, purchase_balance, accepted=True)
     fertilizer, _ = quest.items[0]
     assert career.holdings()[1] == 0
     assert inventory(career)[fertilizer] == opening[fertilizer] + 1
@@ -235,6 +238,7 @@ def garden(career, key, successor):
     career.walk(reset.npc.area)
     career.accept(successor, False)
     apply = reset.pickup_prerequisite
+    before_application, reset_balance = inventory(career), career.holdings()
     career.walk(apply.targets[0].objects[0].area, pickup=True)
     timed_action(career, apply.pickup_mission_id, 0, seconds=5)
     assert inventory(career)[fertilizer] == opening[fertilizer]
@@ -245,6 +249,7 @@ def garden(career, key, successor):
     career.commit(successor)
     career.commit(successor, False)
     assert career.stage(successor) == missions.TURNED_IN
+    native_receipt_matches_estimate(career, reset, before_application, reset_balance)
     print(
         json.dumps({"mission": key, "price": 5000, "fertilize": apply.pickup_mission_id, "reset": successor}),
         flush=True,

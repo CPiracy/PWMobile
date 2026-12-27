@@ -27,6 +27,14 @@ class HeavenfallAdmission(Base):
     used: Mapped[int] = mapped_column(CheckConstraint("used > 0"))
 
 
+class HeavenfallStage(Base):
+    """The logical floor selected in the actor's current tower run."""
+
+    __tablename__ = "global_heavenfall_stages"
+    character_id: Mapped[int] = mapped_column(ForeignKey(Role.character_id, ondelete="CASCADE"), primary_key=True)
+    floor: Mapped[int] = mapped_column(CheckConstraint("floor > 0"))
+
+
 class MazePhase(Base):
     """Personal maze layout until the character leaves."""
 
@@ -37,6 +45,7 @@ class MazePhase(Base):
 
 ABYSSAL_SCHEMA = create_table(AbyssalFloor)
 HEAVENFALL_SCHEMA = create_table(HeavenfallAdmission)
+HEAVENFALL_STAGE_SCHEMA = create_table(HeavenfallStage)
 MAZE_PHASE_SCHEMA = create_table(MazePhase)
 
 
@@ -76,6 +85,22 @@ def reserve(database, role_id, day, limit):
         index_elements=list(table.primary_key), set_={"used": table.c.used + 1}, where=table.c.used < limit
     )
     return execute(database, change).rowcount == 1
+
+
+def heavenfall_stage(database, role_id):
+    """Restore the selected floor or use F1 for an already admitted legacy role."""
+    row = execute(database, select(HeavenfallStage.floor).filter_by(character_id=role_id)).fetchone()
+    return row[0] if row is not None else 1
+
+
+def set_heavenfall_stage(database, role_id, floor):
+    """Save the current floor inside the admission or promotion transaction."""
+    row = upsert(database, HeavenfallStage.__table__).values(character_id=role_id, floor=floor)
+    change_one(
+        database,
+        row.on_conflict_do_update(index_elements=[HeavenfallStage.character_id], set_={"floor": floor}),
+        "Could not save Heavenfall floor",
+    )
 
 
 def maze_phase(database, role_id):

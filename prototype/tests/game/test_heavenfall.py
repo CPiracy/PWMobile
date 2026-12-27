@@ -38,6 +38,21 @@ CALENDAR = {
 BAG = {"slots": 2, "items": {"9": {"bound": True, "max_stack": 10}}}
 
 
+def test_normal_tower_reports_only_ordered_boss_defeats():
+    """Progress to F3 through two actual saved defeats and stay there on victory."""
+    from pwm.game.global_heavenfall import current_floor
+
+    bosses = (1101, 1102, 1103)
+    for saved_health, expected in (
+        ({}, 1),
+        ({1101: 5}, 1),
+        ({1101: 0, 1103: 0}, 2),
+        ({1101: 0, 1102: 0}, 3),
+        ({1101: 0, 1102: 0, 1103: 0}, 3),
+    ):
+        assert current_floor(bosses, saved_health) == expected
+
+
 class HeavenfallEntry(unittest.TestCase):
     setUp = fixture.GlobalGameTest.setUp
     serve = fixture.GlobalGameTest.serve

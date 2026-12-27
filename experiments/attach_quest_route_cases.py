@@ -369,6 +369,7 @@ def prepare_scenes(root, profiles, scenes, pack):
             "player_data_ids",
             "practice_flight",
             "feitian_routes",
+            "heavenfall_bosses",
         }:
             raise ValueError(f"Route scene {key} has an unsupported scene change")
         if "feitian_routes" in row:

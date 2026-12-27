@@ -596,6 +596,7 @@ class MissionCopyScene:
     time_limit_seconds: int | None = None
     encounter: Encounter | None = None
     enter_on_accept: bool = True
+    enroll_on_solo_admission: bool = False
     entry_area: MissionArea | None = None
     professions: tuple[int, ...] = ()
     target_groups: tuple[tuple[int, ...], ...] = ()
@@ -2142,6 +2143,7 @@ def parse_missions(profile):
             and mission.life_skill_rank is None
             and not mission.turn_in_on_survey
             and mission.home_objective is None
+            and not (mission.copy_scene and mission.copy_scene.enroll_on_solo_admission)
         ):
             if not mission.prerequisites or any(
                 missions[prerequisite].auto_accept_next != mission.mission_id
@@ -2468,6 +2470,10 @@ def register_copy_route(quest, scenes, scripted_quests, leave_positions):
             raise ValueError("A solo challenge cannot use a mission copy entry_area")
         if not source.accepts_saved_position(copy.entry_area.position, source.ground_profile):
             raise ValueError("Mission copy entry_area requires checked ground in its source scene")
+    if copy.enroll_on_solo_admission and (
+        not destination.requires_solo_admission or destination.exit_to != source.class_id
+    ):
+        raise ValueError("Solo enrollment requires the registered admission route")
     if destination.requires_solo_admission and copy.events:
         raise ValueError("A solo challenge cannot start a scripted mission copy")
     if destination.extra_lines or destination.arrival_only:
@@ -3293,6 +3299,7 @@ def parse_mission(profile, previous_mission_id):
             "time_limit_seconds",
             "encounter",
             "enter_on_accept",
+            "enroll_on_solo_admission",
             "entry_area",
         }
         if not isinstance(values, dict) or values.keys() - optional_copy_fields - {"profession", "professions"} != {
@@ -3355,6 +3362,21 @@ def parse_mission(profile, previous_mission_id):
         enter_on_accept = values.get("enter_on_accept", bool(events or (encounter and npc is not None)))
         if type(enter_on_accept) is not bool or (enter_on_accept and not (events or encounter)):
             raise ValueError("Immediate mission copy entry requires a scripted event or timed encounter")
+        enroll_on_solo_admission = values.get("enroll_on_solo_admission", False)
+        if (
+            type(enroll_on_solo_admission) is not bool
+            or enroll_on_solo_admission
+            and (
+                npc is not None
+                or not prerequisites
+                or repeat_daily
+                or events
+                or not defeat_targets
+                or "client_accept" in profile
+                or access is not None
+            )
+        ):
+            raise ValueError("Solo enrollment requires a prior mission and a private defeat roster")
         entry_area = None
         if "entry_area" in values:
             entrance = values["entry_area"]
@@ -3407,6 +3429,7 @@ def parse_mission(profile, previous_mission_id):
             time_limit_seconds=limit,
             encounter=encounter,
             enter_on_accept=enter_on_accept,
+            enroll_on_solo_admission=enroll_on_solo_admission,
             entry_area=entry_area,
             professions=professions,
             auto_report_events=auto_report_events,

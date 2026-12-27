@@ -1942,6 +1942,7 @@ class Scene:
     abyssal_ticket_item: int | None = None
     abyssal_event_id: int | None = None
     heavenfall_start: bool = False
+    heavenfall_bosses: tuple[int, ...] = ()
     abyssal_start_scene: int | None = None
     start_professions: tuple[int, ...] = ()
     intro_cutscene: int | None = None
@@ -2199,6 +2200,14 @@ class Scene:
             )
         ):
             raise ValueError("A Heavenfall start requires a private ground layer and a return route to class 6")
+        if self.heavenfall_bosses:
+            if (
+                not self.heavenfall_start
+                or len(set(self.heavenfall_bosses)) != len(self.heavenfall_bosses)
+                or not all(positive_item_integer(boss) for boss in self.heavenfall_bosses)
+            ):
+                raise ValueError("Heavenfall boss floors require distinct targets and a Normal Tower scene")
+            object.__setattr__(self, "heavenfall_bosses", tuple(self.heavenfall_bosses))
         if self.solo_floor is not None:
             floor = self.solo_floor
             if not isinstance(floor, global_solo_floor.SoloFloor):
@@ -4887,6 +4896,10 @@ class GameHandler(BaseRequestHandler):
             ):
                 self.enter_solo_floor(tower, global_heavenfall.MIN_LEVEL, message)
             return
+        if message == global_heavenfall.NEXT_FLOOR and self.scene.heavenfall_bosses:
+            if self.scene_acknowledged and not self.role_selection_pending:
+                self.advance_heavenfall(catalog.only_argument(decoded, payload))
+            return
         if message == 12052:
             if (
                 self.scene_acknowledged
@@ -6181,9 +6194,12 @@ class GameHandler(BaseRequestHandler):
         reply_options = {} if expected_player is None else {"expected_player": expected_player}
         health = {}
         inactive_battles = set()
+        hidden_bosses = set()
         if self.server.combat_targets:
             with self.server.world.transaction() as database:
                 health = self.server.target_health(database, role_id, scene)
+                if scene.heavenfall_bosses:
+                    hidden_bosses = self.server.inactive_heavenfall_bosses(database, role_id, scene)
                 inactive_battles = {
                     mission_id
                     for mission_id in self.server.copy_battle_missions.get(scene.class_id, ())
@@ -6203,6 +6219,7 @@ class GameHandler(BaseRequestHandler):
             elif (
                 target.shared_respawn_ms is None
                 and target.requires_mission not in inactive_battles
+                and npc.server_id not in hidden_bosses
                 and target.available(health)
                 and (hp := min(target.hp, health.get(npc.server_id, target.hp))) > 0
             ):
@@ -7079,6 +7096,12 @@ class GameHandler(BaseRequestHandler):
             self.reply(ACTIVENESS_UPDATE, activeness)
         for npc, hp in unlocked:
             self.reply(CREATE_NPC, npc_message(npc, hp=hp, max_hp=hp))
+        if self.scene.heavenfall_bosses and any(
+            hp == 0 and npc.server_id in self.scene.heavenfall_bosses for npc, hp, _, _ in impacts
+        ):
+            with self.server.world.transaction() as database:
+                result = global_heavenfall.victory(database, self.role_id, self.server.world.clock())
+            self.reply(global_heavenfall.FIGHT_RESULT, result)
         if award is not None:
             role, amount, advanced = award
             self.publish_experience(role, amount, advanced=advanced)
@@ -14642,9 +14665,33 @@ class GameHandler(BaseRequestHandler):
             now: World time in seconds shared by the snapshot and reset calculation.
         """
         with self.server.world.transaction() as database:
-            snapshot = global_heavenfall.snapshot(database, self.role_id, now)
+            floor = global_heavenfall.FIRST_FLOOR
+            if self.scene.heavenfall_bosses:
+                floor = global_heavenfall.selected_floor(database, self.role_id)
+            snapshot = global_heavenfall.snapshot(database, self.role_id, now, floor)
         self.reply(global_heavenfall.SYNC, snapshot)
         self.next_heavenfall_reset = global_world_time.next_world_reset(now)
+
+    def advance_heavenfall(self, requested):
+        """Admit the next cleared floor on the live role's existing run."""
+        scene = self.scene
+        if requested is None or self.account.game_socket is not self.request:
+            return
+        with self.server.world.transaction(write=True) as database:
+            role = owned_role(database, self.account.id, self.role_id)
+            if (
+                role is None
+                or not role["hp"]
+                or (role["scene_class"], role["scene_instance"]) != (scene.class_id, scene.instance)
+            ):
+                return
+            health = self.server.target_health(database, self.role_id, scene)
+            admitted = global_heavenfall.advance(database, self.role_id, scene.heavenfall_bosses, health, requested)
+        command = global_heavenfall.NEXT_RESULT
+        self.reply(command, command_type(command)(f1=1 if admitted else 2).SerializeToString())
+        if admitted:
+            self.publish_scene_npcs(npc_ids={scene.heavenfall_bosses[requested - 1]})
+            self.send_heavenfall_attempts(self.server.world.clock())
 
     def enter_solo_floor(self, destination, min_level, request):
         """Enter a configured solo first floor from its city.
@@ -14664,6 +14711,7 @@ class GameHandler(BaseRequestHandler):
             return
         activity_update = None
         slots = {}
+        enrolled = []
         try:
             with self.server.world.transaction(write=True) as database:
                 role = owned_role(database, self.account.id, self.role_id)
@@ -14685,14 +14733,23 @@ class GameHandler(BaseRequestHandler):
                     if not global_heavenfall.admit(database, self.role_id, admitted_at):
                         return
                     combat_store.reset_private_targets(database, self.role_id, destination)
+                    if destination.heavenfall_bosses:
+                        global_heavenfall.reset_floor(database, self.role_id)
                 role = self.server.save_copy_position(database, self.account.id, role, destination)
-                objectives = [
-                    mission.mission_id
-                    for mission in self.server.missions.values()
-                    if mission.copy_scene is not None
-                    and mission.copy_scene.scene_class == destination.class_id
-                    and mission_stage(database, self.role_id, mission.mission_id) == ACCEPTED
-                ]
+                objectives = []
+                for mission in self.server.missions.values():
+                    copy = mission.copy_scene
+                    if copy is None or copy.scene_class != destination.class_id:
+                        continue
+                    if (
+                        copy.enroll_on_solo_admission
+                        and copy.admits(database, role)
+                        and mission_stage(database, self.role_id, mission.mission_id) is None
+                        and mission.accept(database, self.role_id, now=admitted_at, require_record=True)
+                    ):
+                        enrolled.append(mission)
+                    if mission_stage(database, self.role_id, mission.mission_id) == ACCEPTED:
+                        objectives.append(mission.mission_id)
                 if activity := self.server.activeness:
                     activity_update = activity.award_solo_admission(
                         database, role, activity.day(admitted_at), destination.class_id
@@ -14718,6 +14775,8 @@ class GameHandler(BaseRequestHandler):
             self.publish_bag_slots(slots)
         if activity_update is not None:
             self.reply(ACTIVENESS_UPDATE, activity_update)
+        for mission in enrolled:
+            self.publish_mission_acceptance(mission)
         for mission_id in objectives:
             self.reply(MISSION_STATE, mission_target_state(mission_id, ACCEPTED))
         self.enter_scene(role, destination=destination)
@@ -17625,6 +17684,8 @@ class GlobalGameServer(ThreadingTCPServer):
         self.guild_supplies = global_guild_supplies.SupplyBoard(self, supplies) if supplies is not None else None
         if self.guild_commissions is not None:
             self.restricted_recovery_maps.update(self.guild_commissions.rooms | {self.guild_commissions.base.class_id})
+        if self.heavenfall_tower is not None:
+            global_heavenfall.validate_bosses(self.heavenfall_tower, self.combat_targets)
         abyssal_tickets = {profile.abyssal_ticket_item for profile in profiles} - {None}
         if len(abyssal_tickets) > 1 or (
             abyssal_tickets and (self.bag is None or not abyssal_tickets.issubset(self.bag.items))
@@ -17795,6 +17856,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 self.chat_relay = global_bigworld_chat.LocalRelay(profile.relay_directory, world_id, profile.peers)
             startup = self.world.transaction(write=True) if startup_database is None else nullcontext(startup_database)
             with startup as database:
+                if self.heavenfall_tower is not None and self.heavenfall_tower.heavenfall_bosses:
+                    global_heavenfall.ensure_stages(database)
                 if self.resumable_airbus:
                     airbus_store.ensure_schema(database)
                 self.has_airbus_storage = bool(self.resumable_airbus) or table_exists(database, airbus_store.ActiveRide)
@@ -20100,12 +20163,19 @@ class GlobalGameServer(ThreadingTCPServer):
             quest is None or not quest.area_after_entry or quest.area_met(database, role_id)
         )
 
+    def inactive_heavenfall_bosses(self, database, role_id, scene):
+        """Return bosses outside the current floor of this owned tower run."""
+        floor = global_heavenfall.selected_floor(database, role_id)
+        return set(scene.heavenfall_bosses) - set(scene.heavenfall_bosses[floor - 1 : floor])
+
     def combat_target_hp(self, database, role_id, scene, actor, health):
         target = self.combat_targets.get((scene.class_id, actor.server_id))
         if (
             target is None
             or actor.server_id == role_id
             or not target.available(health)
+            or scene.heavenfall_bosses
+            and actor.server_id in self.inactive_heavenfall_bosses(database, role_id, scene)
             or (
                 target.requires_mission is not None and not self.battle_open(database, role_id, target.requires_mission)
             )
@@ -20540,6 +20610,7 @@ class GlobalGameServer(ThreadingTCPServer):
                         next_target is not None
                         and defeated_ids.intersection(next_target.requires_defeated)
                         and next_target.available(health)
+                        and actor.server_id not in scene.heavenfall_bosses
                         and health.get(actor.server_id, next_target.hp) > 0
                     ):
                         unlocked.append((actor, next_target.hp))
@@ -22903,7 +22974,11 @@ class GlobalGameServer(ThreadingTCPServer):
         Raises:
             storage_errors.Error: A database operation in the transaction failed.
         """
-        if not commit and quest.mission_id in self.treasure_hunts:
+        if not commit and (
+            quest.mission_id in self.treasure_hunts
+            or quest.copy_scene is not None
+            and quest.copy_scene.enroll_on_solo_admission
+        ):
             return None
         if return_handler is not None:
             if (

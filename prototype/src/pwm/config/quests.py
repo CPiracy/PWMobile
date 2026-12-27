@@ -179,6 +179,7 @@ class Instance(ProfessionAdmission):
     auto_report_events: bool | None = None
     block_while_counter_buff_active: bool | None = None
     enter_on_accept: bool | None = None
+    enroll_on_solo_admission: bool | None = None
     victory_exit_seconds: Id | NullMarker | None = None
     time_limit_seconds: Id | None = None
     encounter: dict[str, int | str | bool] | None = None

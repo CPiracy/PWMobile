@@ -56,6 +56,8 @@ from pwm.game.global_mount_skins import (
 from pwm.game.global_shop import SILVER_COIN, wallet_balance
 from pwm.game.lab_refinement import REFINE_EQUIPMENT, REFINE_RESULT
 
+WALK_WINDOW = 20
+
 
 def leaves_source_scene(mission):
     """Identify continuations that finish in another map.
@@ -922,8 +924,25 @@ def enter_cross_map_portal(client, state, mission, web, game, walk_area, copy_as
 
 
 def walk_to_guide(client, scene, mission):
-    """Follow both objectives step by step, with real-time pacing in soak mode."""
+    """Follow both starter objectives and check progress during the walk.
+
+    Parallel new characters can otherwise enqueue the entire trip before the
+    first delivery request. Its timeout would include every outstanding move.
+
+    Args:
+        client: Connected starter role.
+        scene: Loaded starting map with a surface model.
+        mission: First objective and its report contact.
+
+    Returns:
+        Last point sent to the server.
+
+    Raises:
+        AssertionError: A step is invalid or the server corrects the walk.
+        TimeoutError: A movement window is not acknowledged in time.
+    """
     paced = soak_enabled()
+    pending = 0
     last = scene.spawn
     for target in (mission.action.position, mission.turn_in_npc.area.position):
         start = last
@@ -937,6 +956,11 @@ def walk_to_guide(client, scene, mission):
                 sleep(0.1)
             client.send(13032, position(point))
             last = point
+            pending += 1
+            if pending == WALK_WINDOW:
+                client.send(1)
+                wait_for(client, 2)
+                pending = 0
     return last
 
 
@@ -1254,7 +1278,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
             if on_arrival is not None and contact(point, area, inclusive=False):
                 on_arrival()
                 on_arrival = None
-            if index % 20 == 0:
+            if index % WALK_WINDOW == 0:
                 client.send(1)
                 wait_for(client, 2)
         assert on_arrival is None, (state, area, last)

@@ -34,6 +34,42 @@ def test_fast_guide_walk_sends_every_checked_step_without_real_delays(monkeypatc
     assert clients[0].send.call_args_list == clients[1].send.call_args_list
 
 
+@pytest.mark.parametrize("reply", [2, 10049, 11370])
+def test_long_starter_walk_checks_responses_during_movement(monkeypatch, reply):
+    """Keep long walks within the same request window as other objective walks.
+
+    Args:
+        monkeypatch: Test-local virtual clock selection.
+        reply: Heartbeat, movement correction, or an unexpected repeated intro.
+    """
+    from types import SimpleNamespace
+    from unittest.mock import Mock, call
+
+    from acceptance_starts import walk_to_guide
+
+    monkeypatch.delenv("PWM_ACCEPTANCE_SOAK", raising=False)
+    scene = SimpleNamespace(
+        spawn=(0, 4, 0), ground=SimpleNamespace(surfaces_at=lambda x, z: (4.0,)), accepts_move=Mock(return_value=True)
+    )
+    mission = SimpleNamespace(
+        action=SimpleNamespace(position=(10, 4, 0)),
+        turn_in_npc=SimpleNamespace(area=SimpleNamespace(position=(10, 4, 9.6))),
+    )
+    client = Mock()
+    client.receive.return_value = (reply, b"")
+    if reply != 2:
+        with pytest.raises(AssertionError, match="Server corrected|Unexpected introduction"):
+            walk_to_guide(client, scene, mission)
+        assert scene.accepts_move.call_count == 20
+        return
+    with patch("acceptance_starts.sleep", side_effect=AssertionError):
+        assert walk_to_guide(client, scene, mission) == pytest.approx((10, 4, 9.6))
+    packets = client.send.call_args_list
+    assert [i for i, packet in enumerate(packets) if packet == call(1)] == [20, 41, 62]
+    assert client.receive.call_count == 3
+    assert sum(packet.args[0] == 13032 for packet in packets) == scene.accepts_move.call_count == 69
+
+
 def test_virtual_clock_crosses_a_deadline_without_sleeping(monkeypatch):
     """Advance the world in seconds while the host clock remains untouched.
 

@@ -619,6 +619,11 @@ def target_histories(
                         {"mission_id": mission_id, "minimum_level": minimum, "search_level": search_level}
                         for mission_id, minimum in path.level_blockers
                     ]
+                if path.order_conflicts:
+                    rows[key]["order_conflicts"] = [
+                        {"at_mission": step, "required": parent, "why": reason}
+                        for step, parent, reason in path.order_conflicts
+                    ]
                 if path.profession_blockers:
                     rows[key]["profession_blockers"] = [
                         {"mission_id": mission_id, "allowed_professions": list(jobs)}

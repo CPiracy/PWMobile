@@ -26,7 +26,11 @@ def test_choice_cannot_be_merged_with_its_excluded_ancestor():
         4: gate(any_of=(3,), excluded=(1,)),
     }
     assert plan_history(gates, 4, 0, 1).steps == (2, 3, 4)
-    assert not plan_history(gates, 4, 1, 1).steps
+    refused = plan_history(gates, 4, 1, 1)
+    assert refused.reason == "cycle_or_exclusion+profession"
+    assert refused.profession_blockers == ((2, (0,)),)
+    assert refused.order_conflicts == ((3, 1, "excluded"),)
+    assert not plan_history(gates, 4, 0, 1).order_conflicts
     result = plan_history(gates, 4, 0, 1, limit=1)
     assert result.reason == "search_limit" and not result.steps
 
@@ -50,6 +54,7 @@ def test_cycles_get_no_free_initial_completion():
     gates = {1: gate(any_of=(2,)), 2: gate(any_of=(1, 50))}
     held = plan_history(gates, 1, 0, 1)
     assert not held.steps and held.missing == (50,)
+    assert held.order_conflicts == ((2, 1, "already_ordered"),)
     gates[50] = gate()
     assert plan_history(gates, 1, 0, 1).steps == (50, 2, 1)
 

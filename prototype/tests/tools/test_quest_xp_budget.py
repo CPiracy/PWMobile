@@ -353,6 +353,10 @@ def test_mounted_witness_requires_independent_alternatives_and_exclusive_choice(
     assert rows[5]["scene_classes"] == [1, 2, 2]
     assert rows[5]["client_accepts"] == {5: 15}
     assert rows[13]["reason"] == "cycle_or_exclusion"
+    conflicts = rows[13]["order_conflicts"]
+    assert {"at_mission": 11, "required": 12, "why": "excluded"} in conflicts
+    assert {"at_mission": 12, "required": 11, "why": "excluded"} in conflicts
+    assert "order_conflicts" not in rows[5]
     assert rows[99]["reason"] == "not_configured"
 
 

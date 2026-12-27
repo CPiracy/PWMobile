@@ -23,6 +23,7 @@ class History:
     missing: tuple[int, ...] = ()
     level_blockers: tuple[tuple[int, int], ...] = ()
     profession_blockers: tuple[tuple[int, tuple[int, ...]], ...] = ()
+    order_conflicts: tuple[tuple[int, int, str], ...] = ()
 
 
 def plan_history(
@@ -35,7 +36,9 @@ def plan_history(
     Search each fully specified order before trying its siblings. Because the
     stack expands the suffix first, visit consumers before their required
     receipts. Prefer an already paid or required alternative without pruning
-    any other permissible order.
+    any other permissible order. Report blocked requirements only when no
+    order succeeded. A conflict with one attempted suffix alone cannot prove
+    that the whole graph contains an unresolvable cycle.
 
     Args:
         gates: Conditions indexed by prepared server mission ID.
@@ -58,7 +61,7 @@ def plan_history(
     started = {key for key, stage in initial_stages.items() if stage is not None}
     pending = [(frozenset({target}), frozenset(), ())]
     seen, missing, refused, saved_conflicts = set(), set(), set(), set()
-    level_blockers, profession_blockers = set(), set()
+    level_blockers, profession_blockers, order_conflicts = set(), set(), set()
     additional_choices = additional_choices or {}
     variants = variants or {}
     while pending:
@@ -74,6 +77,7 @@ def plan_history(
                 missing=tuple(sorted(missing)),
                 level_blockers=tuple(sorted(level_blockers)),
                 profession_blockers=tuple(sorted(profession_blockers)),
+                order_conflicts=tuple(sorted(order_conflicts)),
             )
         seen.add(state)
         absent = {key for key in required if key not in gates}
@@ -107,8 +111,11 @@ def plan_history(
                 groups = (sorted(reversed(options), key=preferred.__contains__) for options in choices)
                 for selection in product(*groups):
                     needed = parents.union(selection).difference(settled)
-                    if needed & blocked:
+                    if conflicts := needed & blocked:
                         refused.add("cycle_or_exclusion")
+                        for parent in conflicts:
+                            why = "already_ordered" if parent == key or parent in suffix else "excluded"
+                            order_conflicts.add((key, parent, why))
                     else:
                         pending.append((needed, blocked, (key, *suffix)))
     reason = "unresolved_parent" if missing else "+".join(sorted(refused))
@@ -117,6 +124,7 @@ def plan_history(
         missing=tuple(sorted(missing | saved_conflicts)),
         level_blockers=tuple(sorted(level_blockers)),
         profession_blockers=tuple(sorted(profession_blockers)),
+        order_conflicts=tuple(sorted(order_conflicts)),
     )
 
 

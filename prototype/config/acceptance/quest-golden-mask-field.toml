@@ -1,0 +1,11 @@
+[[maps]]
+source = 38
+scene = 346
+entrance = [286.85, 299.35, 103.19]
+landing = [343.43, 319.8, 182.1]
+
+[[maps]]
+source = 11
+scene = 346
+entrance = [112.6, 299.48, 67.38]
+landing = [250.33, 299.06, 196.24]

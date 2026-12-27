@@ -1,0 +1,6 @@
+[[maps]]
+source = 38
+scene = 1305
+entrance = [291.85, 299.26, 98.19]
+landing = [241.77, 354.0, 147.16]
+exact_landing = true

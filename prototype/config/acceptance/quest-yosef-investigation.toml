@@ -1,0 +1,352 @@
+[[copies]]
+class_id = 635
+native_source = 1333
+exit_to = 1333
+spawn = [156.1, 398.23, 109.2]
+move_speed = 3.6
+personal_copy = true
+environment_id = 1
+
+[[actors]]
+scene_class = 635
+server_id = 76208953
+data_id = 8953
+position = [156.1,398.23,109.2]
+level = 500
+force = 1
+
+[[actors]]
+scene_class = 1333
+server_id = 76218953
+data_id = 8953
+position = [156.1,398.23,109.2]
+level = 500
+force = 1
+
+[[actors]]
+scene_class = 635
+server_id = 76208959
+data_id = 8959
+position = [156.1,398.23,113.23]
+level = 500
+force = 1
+
+[[actors]]
+scene_class = 1333
+server_id = 76218959
+data_id = 8959
+position = [156.1,398.23,113.23]
+level = 500
+force = 1
+
+[[actors]]
+scene_class = 635
+server_id = 76208960
+data_id = 8960
+position = [156.1,398.23,111.2]
+level = 500
+force = 1
+
+[[actors]]
+scene_class = 1333
+server_id = 76218960
+data_id = 8960
+position = [156.1,398.23,111.2]
+level = 500
+force = 1
+
+[[actors]]
+scene_class = 635
+server_id = 76208962
+data_id = 8962
+position = [153.6,398.23,111.2]
+level = 500
+force = 1
+
+[[actors]]
+scene_class = 635
+server_id = 76208958
+data_id = 8958
+position = [154.1,398.23,113.23]
+level = 400
+force = 1
+
+[[actors]]
+scene_class = 635
+server_id = 76214874
+data_id = 8954
+position = [151.1,398.23,109.2]
+level = 500
+force = 3
+
+[[combat_targets]]
+scene_class = 635
+server_id = 76214874
+hp = 132
+experience = 0
+requires_mission = 4874
+
+[[actors]]
+scene_class = 635
+server_id = 76214881
+data_id = 8954
+position = [148.08,398.23,111.16]
+level = 500
+force = 3
+
+[[combat_targets]]
+scene_class = 635
+server_id = 76214881
+hp = 168
+experience = 0
+requires_mission = 4881
+
+[[actors]]
+scene_class = 635
+server_id = 76214876
+data_id = 8955
+position = [148.08,398.23,111.16]
+level = 500
+force = 3
+
+[[combat_targets]]
+scene_class = 635
+server_id = 76214876
+hp = 204
+experience = 0
+requires_mission = 4876
+
+[[actors]]
+scene_class = 635
+server_id = 76214877
+data_id = 8955
+position = [144.4,398.23,113.23]
+level = 500
+force = 3
+
+[[combat_targets]]
+scene_class = 635
+server_id = 76214877
+hp = 228
+experience = 0
+requires_mission = 4877
+
+[[battle_batches]]
+missions = [4878]
+npc_data_id = 8957
+actor_base = 76200000
+rounds = 2
+hp = 72
+positions = [
+    [141.93, 398.23, 110.37],
+    [144.4, 398.23, 113.23],
+    [148.08, 398.23, 111.16],
+    [151.1, 398.23, 109.2],
+]
+
+[[approaches]]
+class_id = 635
+areas = [
+    [156.1, 398.23, 109.2, 0.65],
+    [156.1, 398.23, 111.2, 0.65],
+    [156.1, 398.23, 113.23, 0.65],
+    [154.1, 398.23, 113.23, 0.65],
+    [153.6, 398.23, 111.2, 0.65],
+    [151.1, 398.23, 109.2, 0.65],
+    [148.08, 398.23, 111.16, 0.65],
+    [144.4, 398.23, 113.23, 0.65],
+    [141.93, 398.23, 110.37, 0.65],
+]
+
+[[missions]]
+mission_id = 4872
+native_logic = 12
+scene_class = 1333
+prerequisite_id = 4871
+npc = {data_id = 8953, position = [156.1,398.23,109.2], radius = 1.15}
+turn_in_npc = {data_id = 8959, position = [156.1,398.23,113.23], radius = 1.15}
+fixed_only = true
+
+[missions.action.copy_scene]
+scene_class = 635
+min_level = 529
+professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+excluded_missions = []
+return_position = [156.1,398.23,109.2]
+enter_on_accept = true
+
+[[missions.action.copy_scene.events]]
+interaction = {position = [156.1,398.23,109.2], radius = 0.65}
+npcs = [76208953]
+
+[[missions.action.copy_scene.events]]
+interaction = {position = [156.1,398.23,111.2], radius = 0.65}
+npcs = [76208960]
+
+[[missions.action.copy_scene.events]]
+interaction = {position = [156.1,398.23,113.23], radius = 0.65}
+npcs = [76208959]
+
+[[missions]]
+mission_id = 4873
+native_logic = 12
+scene_class = 1333
+prerequisite_id = 4872
+npc = {data_id = 8959, position = [156.1,398.23,113.23], radius = 1.15}
+turn_in_npc = {data_id = 8953, position = [156.1,398.23,109.2], radius = 1.15}
+fixed_only = true
+
+[missions.action.copy_scene]
+scene_class = 635
+min_level = 529
+professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+excluded_missions = []
+return_position = [156.1,398.23,113.23]
+enter_on_accept = true
+
+[[missions.action.copy_scene.events]]
+interaction = {position = [154.1,398.23,113.23], radius = 0.65}
+npcs = [76208958]
+
+[[missions.action.copy_scene.events]]
+interaction = {position = [153.6,398.23,111.2], radius = 0.65}
+npcs = [76208962]
+
+[[missions.action.copy_scene.events]]
+interaction = {position = [156.1,398.23,109.2], radius = 0.65}
+npcs = [76208953]
+
+[[missions]]
+mission_id = 4874
+native_logic = 12
+scene_class = 1333
+prerequisite_id = 4873
+npc = {data_id = 8953, position = [156.1,398.23,109.2], radius = 1.15}
+fixed_only = true
+auto_accept_next = 4881
+
+[missions.action.copy_scene]
+scene_class = 635
+min_level = 529
+professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+excluded_missions = []
+return_position = [156.1,398.23,109.2]
+enter_on_accept = true
+defeat_targets = [76214874]
+
+[[missions.action.copy_scene.events]]
+interaction = {position = [156.1,398.23,109.2], radius = 0.65}
+npcs = [76208953]
+
+[[missions]]
+mission_id = 4881
+native_logic = 12
+scene_class = 1333
+prerequisite_id = 4874
+npc = {data_id = 8953, position = [156.1,398.23,109.2], radius = 1.15}
+turn_in_npc = {data_id = 8959, position = [156.1,398.23,113.23], radius = 1.15}
+fixed_only = true
+
+[missions.action.copy_scene]
+scene_class = 635
+min_level = 529
+professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+excluded_missions = []
+return_position = [156.1,398.23,109.2]
+enter_on_accept = false
+defeat_targets = [76214881]
+
+[[missions.action.copy_scene.events]]
+interaction = {position = [148.08,398.23,111.16], radius = 0.65}
+
+[[missions]]
+mission_id = 4875
+native_logic = 12
+scene_class = 1333
+prerequisite_id = 4881
+npc = {data_id = 8959, position = [156.1,398.23,113.23], radius = 1.15}
+turn_in_npc = {data_id = 8960, position = [156.1,398.23,111.2], radius = 1.15}
+fixed_only = true
+
+[missions.action.copy_scene]
+scene_class = 635
+min_level = 529
+professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+excluded_missions = []
+return_position = [156.1,398.23,113.23]
+enter_on_accept = true
+
+[[missions.action.copy_scene.events]]
+interaction = {position = [156.1,398.23,113.23], radius = 0.65, seconds = 2}
+npcs = [76208959]
+
+[[missions.action.copy_scene.events]]
+interaction = {position = [156.1,398.23,111.2], radius = 0.65, seconds = 4}
+npcs = [76208960]
+
+[[missions]]
+mission_id = 4876
+native_logic = 2
+native_defeat_count = 1
+native_defeat_model = 8955
+scene_class = 1333
+prerequisite_id = 4875
+npc = {data_id = 8960, position = [156.1,398.23,111.2], radius = 1.15}
+fixed_only = true
+
+[missions.action.copy_scene]
+scene_class = 635
+min_level = 529
+professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+excluded_missions = []
+return_position = [156.1,398.23,111.2]
+enter_on_accept = true
+defeat_targets = [76214876]
+
+[[missions.action.copy_scene.events]]
+interaction = {position = [156.1,398.23,111.2], radius = 0.65}
+npcs = [76208960]
+
+[[missions]]
+mission_id = 4877
+native_logic = 12
+scene_class = 1333
+prerequisite_id = 4876
+npc = {data_id = 8960, position = [156.1,398.23,111.2], radius = 1.15}
+fixed_only = true
+turn_in_on_return = true
+auto_accept_next = 4878
+
+[missions.action.copy_scene]
+scene_class = 635
+min_level = 529
+professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+excluded_missions = []
+return_position = [156.1,398.23,111.2]
+enter_on_accept = true
+defeat_targets = [76214877]
+
+[[missions.action.copy_scene.events]]
+interaction = {position = [148.08,398.23,111.16], radius = 0.65}
+
+[[missions]]
+mission_id = 4878
+native_logic = 2
+native_defeat_count = 8
+native_defeat_model = 8957
+scene_class = 1333
+prerequisite_id = 4877
+npc = {data_id = 8960, position = [156.1,398.23,111.2], radius = 1.15}
+fixed_only = true
+turn_in_on_return = true
+
+[missions.action.copy_scene]
+scene_class = 635
+min_level = 529
+professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+excluded_missions = []
+return_position = [156.1,398.23,111.2]
+enter_on_accept = false
+
+[[missions.action.copy_scene.events]]
+interaction = {position = [148.08,398.23,111.16], radius = 0.65}

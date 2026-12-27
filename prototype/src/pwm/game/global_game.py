@@ -17671,7 +17671,16 @@ class GlobalGameServer(ThreadingTCPServer):
                 and not next_copy.enter_on_accept
                 and self.missions[quest.auto_accept_next].copy_source_scene_class == quest.scene_class
             )
-            if not (same_trial or after_survey):
+            following = self.missions[quest.auto_accept_next]
+            after_copy_report = (
+                current is not None
+                and current.events
+                and next_copy.events
+                and not next_copy.enter_on_accept
+                and following.npc is not None
+                and following.copy_source_scene_class == quest.copy_source_scene_class
+            )
+            if not (same_trial or after_survey or after_copy_report):
                 raise ValueError("A personal copy cannot be accepted by turning in another mission")
         self.mission_trials = {}
         self.pinnacle_quest = None

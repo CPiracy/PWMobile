@@ -1,0 +1,223 @@
+[[copies]]
+class_id = 562
+native_source = 1305
+exit_to = 1305
+spawn = [230.47, 354.01, 148.81]
+move_speed = 3.6
+exact_spawn = true
+personal_copy = true
+
+[[actors]]
+scene_class = 1305
+server_id = 76008852
+data_id = 8852
+position = [244.77, 354.0, 147.16]
+level = 350
+force = 1
+
+[[battle_batches]]
+missions = [4528, 4529, 4530, 4531, 4532]
+npc_data_id = 8849
+actor_base = 76000000
+rounds = 5
+hp = 36
+positions = [
+    [228.51, 354.01, 148.26],
+    [231.97, 354.01, 149.81],
+    [225.51, 354.0, 148.26],
+    [231.01, 354.01, 148.26],
+    [232.51, 354.01, 148.26],
+    [228.51, 354.01, 152.26],
+    [225.51, 354.0, 150.76],
+    [230.47, 354.01, 148.81],
+]
+
+[[battle_batches]]
+missions = [4527]
+npc_data_id = 8849
+actor_base = 76000000
+rounds = 1
+hp = 36
+positions = [
+    [228.51, 354.01, 148.26],
+    [231.97, 354.01, 149.81],
+    [228.51, 354.01, 152.26],
+]
+
+[[approaches]]
+class_id = 562
+areas = [
+    [228.51, 354.01, 148.26, 0.65],
+    [231.97, 354.01, 149.81, 0.65],
+    [225.51, 354.0, 148.26, 0.65],
+    [231.01, 354.01, 148.26, 0.65],
+    [232.51, 354.01, 148.26, 0.65],
+    [228.51, 354.01, 152.26, 0.65],
+    [225.51, 354.0, 150.76, 0.65],
+]
+
+[[actors]]
+scene_class = 562
+server_id = 76010000
+data_id = 8851
+position = [229.25, 354.01, 149.8]
+level = 450
+force = 1
+
+[[missions]]
+mission_id = 4527
+native_logic = 7
+native_copy = [1305, 8852, 562]
+scene_class = 1305
+prerequisite_id = 4526
+npc = {data_id = 8852, position = [244.77, 354.0, 147.16], radius = 1.5}
+fixed_only = true
+auto_accept_next = 4528
+
+[missions.action.copy_scene]
+scene_class = 562
+min_level = 389
+professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+excluded_missions = []
+return_position = [244.77, 354.0, 147.16]
+enter_on_accept = true
+encounter = {goal = "hold", seconds = 18, pulse_seconds = 3, damage = 3, protected_actor = 76010000, protected_hp = 35, auto_report = true}
+
+[[actors]]
+scene_class = 562
+server_id = 76010001
+data_id = 8851
+position = [229.25, 354.01, 149.8]
+level = 450
+force = 1
+
+[[missions]]
+mission_id = 4528
+native_logic = 2
+native_defeat_count = 40
+native_defeat_model = 8849
+scene_class = 1305
+prerequisite_id = 4527
+npc = {json_null = true}
+fixed_only = true
+auto_accept_next = 4529
+
+[missions.action.copy_scene]
+scene_class = 562
+min_level = 389
+professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+excluded_missions = []
+return_position = [244.77, 354.0, 147.16]
+enter_on_accept = false
+encounter = {goal = "eliminate", seconds = 300, pulse_seconds = 15, damage = 5, protected_actor = 76010001, protected_hp = 420, auto_report = true}
+
+[[actors]]
+scene_class = 562
+server_id = 76010002
+data_id = 8851
+position = [229.25, 354.01, 149.8]
+level = 450
+force = 1
+
+[[missions]]
+mission_id = 4529
+native_logic = 2
+native_defeat_count = 40
+native_defeat_model = 8849
+scene_class = 1305
+prerequisite_id = 4528
+npc = {json_null = true}
+fixed_only = true
+auto_accept_next = 4530
+
+[missions.action.copy_scene]
+scene_class = 562
+min_level = 389
+professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+excluded_missions = []
+return_position = [244.77, 354.0, 147.16]
+enter_on_accept = false
+encounter = {goal = "eliminate", seconds = 300, pulse_seconds = 15, damage = 5, protected_actor = 76010002, protected_hp = 420, auto_report = true}
+
+[[actors]]
+scene_class = 562
+server_id = 76010003
+data_id = 8851
+position = [229.25, 354.01, 149.8]
+level = 450
+force = 1
+
+[[missions]]
+mission_id = 4530
+native_logic = 2
+native_defeat_count = 40
+native_defeat_model = 8849
+scene_class = 1305
+prerequisite_id = 4529
+npc = {json_null = true}
+fixed_only = true
+auto_accept_next = 4531
+
+[missions.action.copy_scene]
+scene_class = 562
+min_level = 389
+professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+excluded_missions = []
+return_position = [244.77, 354.0, 147.16]
+enter_on_accept = false
+encounter = {goal = "eliminate", seconds = 300, pulse_seconds = 15, damage = 5, protected_actor = 76010003, protected_hp = 420, auto_report = true}
+
+[[actors]]
+scene_class = 562
+server_id = 76010004
+data_id = 8851
+position = [229.25, 354.01, 149.8]
+level = 450
+force = 1
+
+[[missions]]
+mission_id = 4531
+native_logic = 2
+native_defeat_count = 40
+native_defeat_model = 8849
+scene_class = 1305
+prerequisite_id = 4530
+npc = {json_null = true}
+fixed_only = true
+auto_accept_next = 4532
+
+[missions.action.copy_scene]
+scene_class = 562
+min_level = 389
+professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+excluded_missions = []
+return_position = [244.77, 354.0, 147.16]
+enter_on_accept = false
+encounter = {goal = "eliminate", seconds = 300, pulse_seconds = 15, damage = 5, protected_actor = 76010004, protected_hp = 420, auto_report = true}
+
+[[actors]]
+scene_class = 562
+server_id = 76010005
+data_id = 8851
+position = [229.25, 354.01, 149.8]
+level = 450
+force = 1
+
+[[missions]]
+mission_id = 4532
+native_logic = 2
+native_defeat_count = 40
+native_defeat_model = 8849
+scene_class = 1305
+prerequisite_id = 4531
+npc = {json_null = true}
+fixed_only = true
+
+[missions.action.copy_scene]
+scene_class = 562
+min_level = 389
+professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+excluded_missions = []
+return_position = [244.77, 354.0, 147.16]
+enter_on_accept = false
+encounter = {goal = "eliminate", seconds = 300, pulse_seconds = 15, damage = 5, protected_actor = 76010005, protected_hp = 420, auto_report = true}

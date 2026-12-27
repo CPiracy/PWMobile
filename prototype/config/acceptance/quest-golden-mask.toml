@@ -1,0 +1,180 @@
+[[copies]]
+class_id = 430
+native_source = 346
+exit_to = 346
+spawn = [255.33, 299.0, 196.24]
+move_speed = 3.6
+personal_copy = true
+
+[[actors]]
+scene_class = 346
+server_id = 76106669
+data_id = 6669
+position = [343.43, 319.8, 187.1]
+level = 200
+force = 1
+
+[[actors]]
+scene_class = 346
+server_id = 76106671
+data_id = 6671
+position = [255.33, 299.0, 196.24]
+level = 200
+force = 1
+
+[[actors]]
+scene_class = 430
+server_id = 76106676
+data_id = 6676
+position = [255.33, 298.93, 201.24]
+level = 200
+force = 1
+
+[[actors]]
+scene_class = 430
+server_id = 76106681
+data_id = 6681
+position = [253.0, 299.08, 196.24]
+level = 200
+force = 3
+
+[[actors]]
+scene_class = 430
+server_id = 76106684
+data_id = 6684
+position = [258.0, 298.85, 196.24]
+level = 200
+force = 3
+
+[[actors]]
+scene_class = 430
+server_id = 76106685
+data_id = 6685
+position = [258.33, 298.76, 198.24]
+level = 200
+force = 3
+
+[[actors]]
+scene_class = 430
+server_id = 76106683
+data_id = 6683
+position = [255.33, 298.44, 190.0]
+level = 200
+force = 3
+
+[[combat_targets]]
+scene_class = 430
+server_id = 76106681
+hp = 144
+experience = 0
+requires_mission = 3484
+
+[[combat_targets]]
+scene_class = 430
+server_id = 76106684
+hp = 144
+experience = 0
+requires_mission = 3485
+
+[[combat_targets]]
+scene_class = 430
+server_id = 76106685
+hp = 144
+experience = 0
+requires_mission = 3485
+
+[[combat_targets]]
+scene_class = 430
+server_id = 76106683
+hp = 192
+experience = 0
+requires_mission = 3486
+
+[[approaches]]
+class_id = 430
+areas = [
+    [253.0, 299.08, 196.24, 0.65],
+    [258.0, 298.85, 196.24, 0.65],
+    [255.33, 298.93, 201.24, 0.65],
+    [258.33, 298.76, 198.24, 0.65],
+    [255.33, 298.44, 190.0, 0.65],
+]
+
+[[missions]]
+mission_id = 3482
+native_logic = 3
+scene_class = 346
+prerequisite_id = 3481
+npc = {data_id = 6669, position = [343.43, 319.8, 187.1], radius = 1.5}
+turn_in_npc = {data_id = 6671, position = [255.33, 299.0, 196.24], radius = 1.5}
+access = {min_level = 119}
+fixed_only = true
+action = {observe_sequence = [
+    {position = [347.43, 319.8, 191.1], radius = 0.65, seconds = 3},
+    {position = [252.83, 299.08, 196.24], radius = 0.65, seconds = 3},
+]}
+
+[[missions]]
+mission_id = 3484
+native_logic = 7
+native_copy = [346, 6671, 430]
+native_limit = {PreMisIDOr = [3483]}
+verify_client_area = [346, 255.33, 299.0, 196.24]
+scene_class = 346
+prerequisite_id = 3482
+npc = {data_id = 6671, position = [255.33, 299.0, 196.24], radius = 1.5}
+fixed_only = true
+auto_accept_next = 3485
+area_prerequisite = {area_mission_id = 3483, scene_class = 346, areas = [
+    {position = [255.33, 299.0, 196.24], radius = 0.75, seconds = 2},
+]}
+
+[missions.action.copy_scene]
+scene_class = 430
+min_level = 119
+professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+excluded_missions = []
+return_position = [255.33, 299.0, 196.24]
+enter_on_accept = true
+defeat_targets = [76106681]
+encounter = {goal = "hold", seconds = 18, pulse_seconds = 3, damage = 3, auto_report = true}
+
+[[missions]]
+mission_id = 3485
+native_logic = 12
+scene_class = 346
+prerequisite_id = 3484
+npc = {json_null = true}
+fixed_only = true
+auto_accept_next = 3486
+
+[missions.action.copy_scene]
+scene_class = 430
+min_level = 119
+professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+excluded_missions = []
+return_position = [255.33, 299.0, 196.24]
+enter_on_accept = false
+defeat_targets = [76106684, 76106685]
+encounter = {goal = "hold", seconds = 24, pulse_seconds = 4, damage = 4, auto_report = true}
+
+[[missions]]
+mission_id = 3486
+native_logic = 2
+native_defeat_count = 1
+native_defeat_model = 6683
+scene_class = 346
+prerequisite_id = 3485
+npc = {json_null = true}
+fixed_only = true
+
+[missions.action.copy_scene]
+scene_class = 430
+min_level = 119
+professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+excluded_missions = []
+return_position = [255.33, 299.0, 196.24]
+enter_on_accept = false
+defeat_targets = [76106683]
+target_groups = [[76106683]]
+encounter = {goal = "eliminate", seconds = 36, pulse_seconds = 6, damage = 6, protected_actor = 76106676, protected_hp = 48, auto_report = true}

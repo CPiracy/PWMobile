@@ -321,7 +321,7 @@ def auto_follow_up(missions, stages, quest, profession, level, *, selected=None,
     if following is None or following.mission_id in stages:
         return None
     if (
-        following.area_prerequisite is not None
+        following.area_prerequisite is not None and (selected is not None or not following.area_after_entry)
         or following.entry_items
         or following.item_operation is not None and following.item_operation.has_entry
         or following.prerequisites and not (selected is not None and following.choice_alternative)

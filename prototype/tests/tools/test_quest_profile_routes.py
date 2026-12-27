@@ -287,6 +287,54 @@ def test_unowned_destination_still_requires_a_private_receipt(arrival_rooms):
     }
 
 
+def test_owned_passages_return_through_every_parent_before_the_public_walk(arrival_rooms):
+    """Use each paid door in reverse order, keeping the parent's exact landing.
+
+    Args:
+        arrival_rooms: Registered first room and its grounded public exit.
+    """
+    outer = arrival_rooms[45]
+    inner = replace(outer, class_id=46, exit_to=45, exit_position=(1.25, 2.5, 0.25))
+    last = replace(outer, class_id=47, exit_to=46)
+    rooms = arrival_rooms | {46: inner, 47: last}
+    gate = MissionNpc(900, 11, MissionArea(CITY.spawn, 0.2))
+    quests = {
+        801: MissionProfile(11, 801, gate, None, None, 1, None, arrival_scene=45),
+        802: MissionProfile(45, 802, None, None, None, 2, 801, arrival_route=801, enter_scene_on_turn_in=46),
+        803: MissionProfile(46, 803, None, None, None, 2, 802, arrival_route=802, enter_scene_on_turn_in=47),
+        804: MissionProfile(47, 804, None, None, None, 2, 803, arrival_route=803),
+        805: MissionProfile(11, 805, None, None, None, 2, 804),
+    }
+    trace = trace_route(quests, rooms, tuple(quests), 11, {}, terrain_limit=8)
+    assert trace["first_unverified"] is None
+    final = trace["steps"][-1]
+    assert final["departure"] == {"kind": "arrival_exit", "scene_class": 11, "via": [46, 45]}
+    assert final["public_route"] == [11]
+    assert final["terrain"]["end"] == outer.exit_position
+    missing = trace_route(quests, rooms, (805,), 47, {804: TURNED_IN})
+    assert missing["first_unverified"]["reason"] == "private_return_receipt_unverified"
+    assert missing["first_unverified"]["from_scene"] == 47
+
+
+def test_rejected_return_does_not_skip_an_invalid_parent_landing(arrival_rooms):
+    """Keep the first broken leg visible even when the final public exit is traversable.
+
+    Args:
+        arrival_rooms: Registered first room and its grounded public exit.
+    """
+    outer = arrival_rooms[45]
+    inner = replace(outer, class_id=46, exit_to=45, exit_position=(11.25, 2.5, 0.25))
+    rooms = arrival_rooms | {46: inner}
+    gate = MissionNpc(900, 11, MissionArea(CITY.spawn, 0.2))
+    quests = {
+        801: MissionProfile(11, 801, gate, None, None, 1, None, arrival_scene=45),
+        802: MissionProfile(45, 802, None, None, None, 2, 801, arrival_route=801, enter_scene_on_turn_in=46),
+        803: MissionProfile(11, 803, None, None, None, 2, 802),
+    }
+    trace = trace_route(quests, rooms, tuple(quests), 11, {}, terrain_limit=8)
+    assert trace["first_unverified"] == {"mission_id": 803, "reason": "landing_unverified", "scene_class": 45}
+
+
 def test_select_one_creation_model_for_bounded_scene_tracing():
     """Keep the other configured models outside a representative terrain replay."""
     stats = {"max_hp": 10, "max_mp": 10, "strength": 1, "dexterity": 1, "vitality": 1, "magic": 1}

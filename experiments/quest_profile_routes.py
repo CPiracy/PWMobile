@@ -395,6 +395,37 @@ def auto_follow_up(missions, stages, quest, profession, level, *, selected=None,
     return following
 
 
+def arrival_exits(scenes, origin, entry, passages, *, check_landings):
+    """Walk back through paid personal passages without skipping intermediate rooms.
+
+    Args:
+        scenes: Mounted scene templates indexed by class.
+        origin: Current personal room.
+        entry: Next required contact or objective.
+        passages: Child-to-parent links opened on this character's path.
+        check_landings: Whether to verify the configured floor at each hop.
+
+    Returns:
+        Ordered departure evidence and the first missing receipt or invalid landing.
+    """
+    visits, current = [], origin
+    while current != entry and scenes[current].arrival_only:
+        source = scenes[current]
+        parent = scenes.get(source.exit_to)
+        if parent is None or parent.class_id in visits or parent.class_id == origin:
+            return visits, {"reason": "arrival_route_unverified", "scene_class": current}
+        if parent.arrival_only and passages.get(current) != parent.class_id:
+            return visits, {
+                "reason": "private_return_receipt_unverified", "from_scene": current, "to_scene": parent.class_id,
+            }
+        landing = source.exit_position or parent.spawn
+        if check_landings and not parent.accepts_entry_position(landing, parent.ground_profile):
+            return visits, {"reason": "landing_unverified", "scene_class": parent.class_id}
+        current = parent.class_id
+        visits.append(current)
+    return visits, None
+
+
 def trace_route(
     missions, scenes, steps, origin, initial_stages, *, selections=None, day=None, daily_attempts=(),
     profession=0, level=1, routes=None, terrain_limit=0, position=None, paid_trade_steps=(), home_class_id=None,
@@ -429,6 +460,11 @@ def trace_route(
     stages = dict(initial_stages)
     selections = dict(selections or {})
     start = origin
+    passages = {
+        missions[key].enter_scene_on_turn_in: missions[key].scene_class
+        for key, state in stages.items()
+        if state == TURNED_IN and key in missions and missions[key].enter_scene_on_turn_in is not None
+    }
     if terrain_limit and position is None and origin in scenes:
         position = scenes[origin].spawn
     routes = routes if routes is not None else {}
@@ -450,11 +486,21 @@ def trace_route(
         departure = None
         if origin in scenes and entry != origin:
             previous = scenes[origin]
-            if (origin == home_class_id or previous.arrival_only) and previous.exit_to in scenes:
-                kind = "home_exit" if origin == home_class_id else "arrival_exit"
+            if origin == home_class_id and previous.exit_to in scenes:
                 origin = previous.exit_to
                 position = previous.exit_position or scenes[origin].spawn
-                departure = {"kind": kind, "scene_class": origin}
+                departure = {"kind": "home_exit", "scene_class": origin}
+            elif previous.arrival_only:
+                exits, issue = arrival_exits(scenes, origin, entry, passages, check_landings=bool(terrain_limit))
+                if issue and unverified is None:
+                    unverified = {"mission_id": key, **issue}
+                if exits:
+                    last = scenes[exits[-2]] if len(exits) > 1 else previous
+                    origin = exits[-1]
+                    position = last.exit_position or scenes[origin].spawn
+                    departure = {"kind": "arrival_exit", "scene_class": origin}
+                    if len(exits) > 1:
+                        departure["via"] = exits[:-1]
         edge = origin, entry
         if edge not in routes:
             routes[edge] = public_path(scenes, origin, entry)
@@ -518,6 +564,8 @@ def trace_route(
         ):
             stages[following.mission_id] = COMPLETED if following.complete_on_accept else ACCEPTED
             automatic[following.mission_id] = key
+        if quest.enter_scene_on_turn_in is not None:
+            passages[quest.enter_scene_on_turn_in] = quest.scene_class
         origin = quest.enter_scene_on_turn_in or report
         if terrain_limit and origin in scenes and (origin != report or home_work and report != entry):
             position = scenes[origin].spawn

@@ -1497,7 +1497,20 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
         return point
 
     def defeat_copy_targets(client, state, mission, source):
-        """Enter, leave, re-enter and clear a checked private battle copy."""
+        """Check the assignment on early exit, retry and win the private battle.
+
+        A shared scene may host trials with distinct return points. The active
+        trial takes precedence over the generic exit before any combat starts.
+
+        Args:
+            client: Connected character performing the trial.
+            state: Persisted account and role checkpoint.
+            mission: Active defeat trial in the personal room.
+            source: Public scene where the character accepted the trial.
+
+        Returns:
+            Return position and any outstanding timed victory deadline.
+        """
         _, role, *_ = state
         copy = mission.copy_scene
         destination = game.scenes[copy.scene_class]
@@ -1505,7 +1518,11 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
         client.send(LEAVE_COPY_SCENE)
         for _ in range(2):
             assert wait_for(client, MISSION_STATE) == {1: mission.mission_id, 2: 0, 3: 3}, state
-        return_position = game.copy_leave_positions.get(destination.class_id, destination.exit_position) or source.spawn
+        return_position = (
+            copy.return_position
+            or game.copy_leave_positions.get(destination.class_id, destination.exit_position)
+            or source.spawn
+        )
         point = copy_assignment(client, state, source, return_position)
         with web.transaction() as database:
             assert mission_store.mission_stage(database, role, mission.mission_id) == mission_store.ACCEPTED

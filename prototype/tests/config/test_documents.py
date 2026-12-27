@@ -5,6 +5,7 @@ from itertools import repeat
 from pathlib import Path
 
 import pytest
+import tomlkit
 from quest_batch_routes import Admissions
 
 from pwm.config.craft import complete_craft
@@ -616,3 +617,25 @@ def test_repeated_relative_and_absolute_file(tmp_path, monkeypatch):
     source = write(Path("notes.toml"), "# Reserved for world settings\n")
     with pytest.raises(ValueError, match="Duplicate configuration file"):
         ConfigFiles.load([source, tmp_path / source])
+
+
+def test_load_standard_toml_without_formatting_parser(tmp_path, monkeypatch):
+    """Read typed values without parsing the editable document representation.
+
+    Args:
+        tmp_path: Isolated test directory.
+        monkeypatch: Pytest fixture used to reject formatting parser calls.
+    """
+    path = write(tmp_path / "source.toml", "[server] # local\napi_port = 8080\n")
+
+    def unexpected_parse(*_args, **_kwargs):
+        """Fail if read-only loading invokes the formatting parser."""
+        pytest.fail("Loading valid TOML does not need the editing parser")
+
+    with monkeypatch.context() as monkey:
+        monkey.setattr(tomlkit, "parse", unexpected_parse)
+        configuration = ConfigFiles.load([path])
+    assert configuration.model.server.api_port == 8080
+    configuration.model.server.api_port = 9090
+    configuration.save()
+    assert path.read_text(encoding="utf-8") == "[server] # local\napi_port = 9090\n"

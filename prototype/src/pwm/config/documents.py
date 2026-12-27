@@ -1,5 +1,6 @@
 """Read and edit typed TOML documents without flattening their formatting."""
 
+import tomllib
 from collections import Counter, defaultdict, deque
 from collections.abc import Iterable
 from contextlib import ExitStack
@@ -80,6 +81,9 @@ def _source_path(data, detail):
 def _load(sources):
     """Combine source documents and validate the resulting settings.
 
+    Standard files are read as plain values. The editing parser still provides
+    compatibility and diagnostics for files rejected by the standard parser.
+
     Args:
         sources: UTF-8 bytes indexed by source path.
 
@@ -92,7 +96,11 @@ def _load(sources):
     merged, owners, sections = {}, {}, {}
     for file, raw in sources.items():
         try:
-            values = tomlkit.parse(raw.decode()).unwrap()
+            text = raw.decode()
+            try:
+                values = tomllib.loads(text)
+            except tomllib.TOMLDecodeError:
+                values = tomlkit.parse(text).unwrap()
         except (TOMLKitError, UnicodeError) as error:
             raise ValueError(f"{file.name}: {file}: {error}") from error
         for path, value in _leaves(values):

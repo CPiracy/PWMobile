@@ -26,15 +26,16 @@ def test_profile_practice(tmp_path):
     """
     profile = load_profile()
     files, _, _, options = profile
-    nodes = options["practice"]
+    nodes = [node for node in options["practice"] if node["profession"] == 4]
     assert files.model.game.breakthrough_bonus == 0.5
     inspired_path = (
         Path(__file__).resolve().parents[3] / "experiments/progression_profiles/global-17990-inspired-blademaster.json"
     )
     inspired = json.loads(inspired_path.read_text(encoding="utf-8"))
     by_id = {node["node_id"]: node for node in nodes}
-    assert [by_id[node["node_id"]] for node in inspired] == inspired
     expected_ranks = {node["node_id"]: len(node.get("ranks", [{}])) for node in nodes}
+    assert len(nodes) == len(expected_ranks) == 79
+    assert sum(expected_ranks.values()) == 261
     case = fixture.HeavenfallEntry()
 
     def send(client, command, value=None, count=None):
@@ -93,15 +94,25 @@ def test_profile_practice(tmp_path):
     with serve() as (web, game):
         role = game.create_role("local", "PracticeAcceptance", {2: 0, 3: 4}, [])["id"]
         scene = game.scenes[11]
-        first = game.missions[105]
+        campaign = 2274 in game.missions
+        if campaign:
+            inspired[0]["mission_id"] = 2274
+            assert game.missions[2274].cultivation_trial_id == 338
+            with web.transaction(write=True) as db:
+                for key in (338, 1959, 2002):
+                    assert missions.accept(db, role, key, missions.TURNED_IN, None)
+                position = game.missions[2273].npc.area.position
+                assert roles.update_role_position(db, "local", role, position, scene, scene.ground_profile)
+        assert [by_id[node["node_id"]] for node in inspired] == inspired
         with case.connect(game, case.ticket(web, TEST_KEY)[1]) as client:
             select(client, role)
             send(client, 11841, scene.intro_cutscene)
-            walk_to_guide(client, scene, first)
-            case.replies(client)
-            with web.transaction() as db:
-                assert missions.mission_stage(db, role, 105) == missions.COMPLETED
-            turn_in(client, 105)
+            if not campaign:
+                walk_to_guide(client, scene, game.missions[105])
+                case.replies(client)
+                with web.transaction() as db:
+                    assert missions.mission_stage(db, role, 105) == missions.COMPLETED
+                turn_in(client, 105)
             with web.transaction(write=True) as db:
                 roles.save_stats(db, role, level=9)
                 save_wallet_balance(db, role, SILVER_COIN, 5000)
@@ -122,6 +133,14 @@ def test_profile_practice(tmp_path):
                 assert missions.mission_stage(db, role, 2273) == missions.COMPLETED
             check_rejected(client, practice.UPGRADE_REQUEST, 5020)
             turn_in(client, 2273)
+            if campaign:
+                check_rejected(client, practice.UPGRADE_REQUEST, 5020)
+                assert 10482 in send(client, 11257, 2274)
+                with web.transaction() as db:
+                    assert missions.mission_stage(db, role, 2274) == missions.COMPLETED
+                check_rejected(client, practice.UPGRADE_REQUEST, 5020)
+                verify_balance(web, game, role, 5000)
+                turn_in(client, 2274)
             check_rejected(client, practice.UPGRADE_REQUEST, 5021)
             check_rejected(client, practice.UPGRADE_REQUEST, 5022)
             with web.transaction(write=True) as db:
@@ -205,15 +224,15 @@ def test_profile_practice(tmp_path):
         assert wire_after[7] == wire_before[7] + 15
         assert (wire_after[67], wire_after[68]) == (38, 38)
         assert game.physical_attack_report(role)["effective"] == (38, 38)
-        assert game.cultivation_level(role) == 0
-        assert 43 not in game.role_live_attributes(game.role("local", role))
+        assert game.cultivation_level(role) == (11 if campaign else 0)
+        assert game.role_live_attributes(game.role("local", role)).get(43) == (11 if campaign else None)
         assert game.practice_xiu_zhen is None and game.cultivation_mission is None
         assert game.practice[5021].bonus_for_rank(1) == {"physical_attack_max": 15}
         assert game.practice[5022].bonus_for_rank(1) == {"physical_attack_min": 15}
         for stage in (17, 19):
             for command in (practice.BREAKTHROUGH_OPEN, practice.BREAKTHROUGH_CHARGE, practice.BREAKTHROUGH_REQUEST):
                 check_rejected(client, command, stage)
-        for mission in (2273, 4212):
+        for mission in (2273, 2274, 4212) if campaign else (2273, 4212):
             assert dict(scalar_fields(send(client, 12895, mission)[12550])) == {1: mission, 2: 0}
             with web.transaction() as db:
                 assert missions.mission_stage(db, role, mission) == missions.TURNED_IN

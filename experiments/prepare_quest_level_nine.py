@@ -5,9 +5,11 @@ import json
 from pathlib import Path
 
 import tomlkit
+from pydantic import Field, TypeAdapter
+
 from pwm.config.base import Model, read_profile_document
+from pwm.config.practice import Nodes
 from pwm.config.profile_fields import Balance, Count, Id
-from pydantic import Field
 
 
 class Progression(Model):
@@ -181,30 +183,77 @@ def apply_route(quests, branch, all_routes, progression, rewards, source_trials)
     }
 
 
-def build_practice(routes, progression, practice, rewards):
-    """Configure the documented purchase chain and require its earned campaign report."""
+def build_practice(policy, *sources):
+    """Keep the advanced ranks when routing starter purchases through the campaign.
+
+    The original introduction and the earned report may gate the same first
+    purchase. Only that specific change is allowed to replace a saved rule.
+
+    Args:
+        policy: Starter routes, prices, effects and campaign rewards.
+        *sources: Mounted ranks and optional earlier ranks, inline or by path.
+
+    Returns:
+        The ordered starter purchases followed by the remaining distinct ranks.
+
+    Raises:
+        ValueError: Funding, node ownership or an existing purchase rule conflicts.
+        OSError: A selected rank document could not be read.
+    """
+    practice = policy.practice
     cost = practice.silver_cost * len(practice.effects)
-    if cost != sum(reward.silver for _, reward in rewards):
+    if cost != sum(reward.silver for _, reward in policy.rewards):
         raise ValueError("The four payouts must fund the documented practice purchases")
-    nodes = []
-    for route in routes:
+    nodes = {}
+    introductions = {}
+    for route in policy.routes:
         for index, (node, bonus) in enumerate(zip(route.practice_nodes, practice.effects, strict=True)):
+            if node in nodes:
+                raise ValueError(f"Duplicate practice node {node}")
             gate = {"prerequisite_id": route.practice_nodes[index - 1]} if index else {"mission_id": route.rank_report}
-            nodes.append(
-                {
-                    "node_id": node,
-                    "profession": route.profession,
-                    "min_level": progression.required_level,
-                    "silver_cost": practice.silver_cost,
-                    "bonus": bonus,
-                    **gate,
-                }
-            )
-    return nodes
+            nodes[node] = {
+                "node_id": node,
+                "profession": route.profession,
+                "min_level": policy.progression.required_level,
+                "silver_cost": practice.silver_cost,
+                "bonus": bonus,
+                **gate,
+            }
+            if not index:
+                introductions[node] = dict(nodes[node], mission_id=route.guidance)
+    ranks = TypeAdapter(Nodes)
+    for source in sources:
+        rows = read_profile_document(source) if isinstance(source, Path) else source
+        ranks.validate_python(rows)
+        seen = set()
+        for row in [rows] if isinstance(rows, dict) else rows:
+            node = row["node_id"]
+            if node in seen:
+                raise ValueError(f"Duplicate practice node {node}")
+            seen.add(node)
+            previous = nodes.setdefault(node, row)
+            if row != previous and row != introductions.get(node):
+                raise ValueError(f"Conflicting practice node {node}")
+    return list(nodes.values())
 
 
-def build_world(profiles, policy):
-    """Attach the branches and keep both early payouts unique per role."""
+def build_world(profiles, policy, *, source_dir):
+    """Attach campaign reports and keep the original later practice stages.
+
+    Args:
+        profiles: Editable world profiles, including the early campaign.
+        policy: Checked routes to the level-nine reports.
+        source_dir: Directory of the world owning relative practice references.
+
+    Returns:
+        IDs of the three public reports.
+
+    Raises:
+        ValueError: A reward, route, practice node or dependency is inconsistent.
+        OSError: Referenced practice data could not be read.
+    """
+    source = profiles.get("practice", [])
+    nodes = build_practice(policy, source_dir / source if isinstance(source, str) else source)
     progression = policy.progression
     routes = policy.routes
     professions = [route.profession for route in routes]
@@ -226,7 +275,7 @@ def build_world(profiles, policy):
     ]
     quests.extend(tomlkit.item(report) for report in reports)
     profiles["quest"] = order_quests(quests)
-    profiles["practice"] = build_practice(routes, progression, policy.practice, policy.rewards)
+    profiles["practice"] = nodes
     return [report["mission_id"] for report in reports]
 
 
@@ -256,7 +305,7 @@ def main(argv=None):
     world = tomlkit.parse(args.world.read_text(encoding="utf-8-sig"))
     combat = tomlkit.parse(args.combat.read_text(encoding="utf-8-sig"))
     policy = Pilot.model_validate(read_profile_document(args.policy))
-    reports = build_world(world["scenario"]["profiles"], policy)
+    reports = build_world(world["scenario"]["profiles"], policy, source_dir=args.world.parent)
     profiles = combat["scenario"]["profiles"]
     if isinstance(profiles["progression"], str):
         profiles["progression"] = read_profile_document(args.combat.parent / profiles["progression"])

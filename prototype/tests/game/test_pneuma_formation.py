@@ -186,7 +186,7 @@ class PneumaFormationTest(unittest.TestCase):
 
     def test_formation_saturates_signed_and_float_stat_fields(self):
         """Cap native attributes after combining valid personal and set values."""
-        personal = dict.fromkeys(("max_hp", "evasion", "magical_critical_resistance"), [MAX_STAT])
+        personal = dict.fromkeys(("max_hp", "evasion", "magical_critical_resistance"), [MAX_STAT] * 3)
         combined = dict.fromkeys(personal, MAX_STAT)
         profile = {
             "slots": {"9": [3, 4]},
@@ -315,3 +315,53 @@ class PneumaFormationTest(unittest.TestCase):
             with closing(web.connect()) as database:
                 self.assertEqual(tuple(store.card(database, role, 1)), (1, 3))
                 self.assertEqual([tuple(row) for row in store.deployments(database, role)], [(0, 2, 3, 1)])
+
+    def test_startup_rejects_missing_bonuses_for_any_reachable_star(self):
+        """Use the configured scroll and shard grade limits before opening the world."""
+        bag = fixture.SnowfoxTest.low_grade_bag(self)
+        for card, max_rank in ((1, 3), (2, 3), (4, 6)):
+            settings = Settings.model_validate(
+                {
+                    "game": {
+                        "pneuma_formation": {
+                            "slots": {"0": [2]},
+                            "cards": {str(card): {"max_hp": [36] * (max_rank - 1), "evasion": [19] * max_rank}},
+                        }
+                    }
+                }
+            )
+            with (
+                self.subTest(card=card, max_rank=max_rank),
+                self.assertRaisesRegex(ValueError, rf"Pneuma card {card} requires max_hp through star {max_rank}"),
+                self.serve(
+                    Scene(41, (0, 0, 0)),
+                    bag=bag,
+                    quest=fixture.QUEST,
+                    starting_stats=LAB_STARTING_STATS,
+                    settings=settings,
+                ),
+            ):
+                pass
+
+    def test_startup_keeps_the_saved_rank_when_an_updated_profile_is_incomplete(self):
+        """Reject a shorter profile while preserving an earned rank and its position."""
+        original = deepcopy(FORMATION)
+        original["cards"]["18"] = {"max_hp": [73, 131], "magical_critical_resistance": [39, 70]}
+        with (
+            self.serve_formation(original) as (web, game),
+            self.connect(game, self.ticket(web, TEST_KEY)[1]) as client,
+        ):
+            role = self.create_with_cards(web, game, client, "SavedPneumaRank")
+            with closing(web.connect()) as database, database:
+                database.execute("UPDATE global_pneuma SET stars=2 WHERE character_id=? AND card_id=18", (role,))
+            self.assert_layout(change(client, 18), {18: (0, 2)}, sync_type=6)
+            self.assertEqual(attributes(client), (LAB_STARTING_STATS["1:0"]["max_hp"] + 131, 0, 70))
+        with (
+            self.assertRaisesRegex(ValueError, r"Pneuma card 18 requires max_hp through star 2"),
+            self.serve_formation(FORMATION),
+        ):
+            pass
+        with self.serve_formation(original) as (web, game), closing(web.connect()) as database:
+            self.assertEqual([tuple(row) for row in store.deployments(database, role)], [(0, 2, 18, 2)])
+            self.assertEqual(tuple(store.card(database, role, 18)), (0, 2))
+            self.assertEqual(game.role("local", role)["max_hp"], LAB_STARTING_STATS["1:0"]["max_hp"] + 131)

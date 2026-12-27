@@ -10034,18 +10034,7 @@ class GameHandler(BaseRequestHandler):
         card = global_pneuma.requested_star_up(payload, decoded=decoded)
         if card is None:
             return
-        color = (
-            2
-            if card == global_pneuma.SNOWFOX
-            else next(
-                (
-                    item.pneuma_color
-                    for item in self.server.bag.items.values()
-                    if item.pneuma_card == card and item.pneuma_color is not None
-                ),
-                None,
-            )
-        )
+        costs = global_pneuma.star_costs(self.server.bag, card)
         health = None
         try:
             with self.server.world.transaction(write=True) as database:
@@ -10053,7 +10042,7 @@ class GameHandler(BaseRequestHandler):
                     database,
                     self.role_id,
                     card,
-                    global_pneuma.STAR_COSTS.get(color),
+                    costs,
                     profile=self.server.pneuma_formation,
                 )
                 if result is not None and self.server.pneuma_formation is not None:

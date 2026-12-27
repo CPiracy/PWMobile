@@ -76,6 +76,29 @@ def requested_star_up(payload, *, decoded=None):
         return card
 
 
+def star_costs(bag, card_id):
+    """Resolve the same per-star costs for validation and for the upgrade transaction.
+
+    Args:
+        bag: Profile using Global item data, with grade information when available.
+        card_id: Activated Pneuma card template.
+
+    Returns:
+        Shard costs in rank order, or an empty tuple when upgrades are unavailable.
+    """
+    if card_id == SNOWFOX:
+        return STAR_COSTS[2]
+    color = next(
+        (
+            item.pneuma_color
+            for item in bag.items.values()
+            if item.pneuma_card == card_id and item.pneuma_color is not None
+        ),
+        None,
+    )
+    return STAR_COSTS.get(color, ())
+
+
 def star_up(database, role_id, card, costs, *, profile=None):
     """Spend the next star's dedicated shards within the caller's write transaction."""
     if not costs or not mission_is_turned_in(database, role_id, MISSION):
@@ -142,8 +165,7 @@ def formation_bonuses(database, role, profile):
     bonuses = Counter()
     for card, stars in deployed.values():
         for name, ranks in profile.cards[str(card)].items():
-            if stars <= len(ranks):
-                bonuses[name] += ranks[stars - 1]
+            bonuses[name] += ranks[stars - 1]
     for formation in profile.slots:
         for combination in combinations(profile, deployed, int(formation)):
             bonuses.update(profile.combinations[str(combination)].bonuses)
@@ -182,9 +204,26 @@ def update_health(database, role, profile):
         return dict(role, hp=min(role["hp"], maximum), max_hp=maximum)
 
 
-def restore_formations(database, profile):
-    """Restore supported positions' health contributions under the current startup profile."""
+def restore_formations(database, profile, bag):
+    """Validate configured ranks and restore health under the current startup profile.
+
+    Args:
+        database: Startup transaction after collection storage has been initialized.
+        profile: Current formation profile, or None to remove earlier health contributions.
+        bag: Active inventory profile used to resolve each card's upgrade limit.
+
+    Raises:
+        ValueError: A configured attribute lacks a reachable or already earned rank.
+        sqlite3.IntegrityError: A required health update was rejected by storage.
+    """
     if profile is not None:
+        highest = store.highest_stars(database, [int(key) for key in profile.cards])
+        for key, attributes in profile.cards.items():
+            card = int(key)
+            required = max(highest.get(card, 1), len(star_costs(bag, card)) + 1)
+            for name, ranks in attributes.items():
+                if len(ranks) < required:
+                    raise ValueError(f"Pneuma card {card} requires {name} through star {required}")
         store.create_formation_schema(database)
     elif not table_exists(database, store.HealthBonus):
         return

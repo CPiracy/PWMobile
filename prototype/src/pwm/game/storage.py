@@ -152,7 +152,7 @@ def _initialize_progress(server, database):
     initialize_artifacts(database, server.artifacts)
     if server.pneuma:
         global_pneuma.create_schema(database)
-    global_pneuma.restore_formations(database, server.pneuma_formation)
+    global_pneuma.restore_formations(database, server.pneuma_formation, server.bag)
     if server.reputation:
         ensure_tables(database, reputation.Reputation)
     ensure_tables(database, titles.Award, titles.Selection)

@@ -6,6 +6,7 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     UniqueConstraint,
     delete,
+    func,
     insert,
     select,
     update,
@@ -139,6 +140,20 @@ def cards(database, role_id):
     """Read the collection in stable template order for synchronization."""
     query = select(Card.card_id, Card.shards, Card.stars).where(Card.character_id == role_id).order_by(Card.card_id)
     return execute(database, query)
+
+
+def highest_stars(database, card_ids):
+    """Return the highest saved rank of each selected card across this world's roles.
+
+    Args:
+        database: World transaction holding the active card collection.
+        card_ids: Card template IDs configured by the formation profile.
+
+    Returns:
+        The subset of selected card IDs with a saved rank, mapped to that rank.
+    """
+    query = select(Card.card_id, func.max(Card.stars)).where(Card.card_id.in_(card_ids)).group_by(Card.card_id)
+    return dict(execute(database, query).fetchall())
 
 
 def card(database, role_id, card_id, *, minimum_level=None):

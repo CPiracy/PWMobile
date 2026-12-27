@@ -7,13 +7,13 @@ from unittest.mock import patch
 import pytest
 import test_global_game as fixture
 from acceptance_late_progression import fields
-from loopback_client import integer
+from loopback_client import integer, pending_packets
 from test_mission_pickups import CITY, POINTS, PRIOR, flat_scene, profiles
 from test_read_message_quest import acknowledge, packets_through_heartbeat, request_result, rewards
 
 from pwm.db import missions
 from pwm.game.global_combat import USE_SKILL
-from pwm.game.global_game import GlobalGameServer, SceneNpc
+from pwm.game.global_game import CREATE_NPC, GlobalGameServer, SceneNpc
 from pwm.game.global_missions import (
     MISSION_ACCEPT,
     MISSION_ACCEPT_RESULT,
@@ -21,6 +21,7 @@ from pwm.game.global_missions import (
     MISSION_COMMIT_RESULT,
     parse_missions,
 )
+from pwm.protocol.catalog import command_type
 
 MODEL, ACTOR, HUNT, SKILL = 8256, 77242, 7432, 42001
 
@@ -97,6 +98,12 @@ def test_shared_hunt_only_counts_live_defeats_after_admission(tmp_path, automati
             (target,) = game.shared_target_snapshot(scene)
             if seconds >= 12:
                 assert target[2].hp == 5
+                for opcode, payload in pending_packets(client, "shared enemy respawn"):
+                    if opcode == CREATE_NPC:
+                        actor = command_type(opcode).FromString(payload).f1
+                        if actor.f1 == target[1]:
+                            assert (actor.f2, actor.f12) == (MODEL, target[2].hp)
+                            break
             client.send(USE_SKILL, integer(1, SKILL) + integer(2, target[1]))
             return fields(packets_through_heartbeat(client), MISSION_COMMIT_RESULT)
 

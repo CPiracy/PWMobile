@@ -1,7 +1,6 @@
 """Replay two measured Bottom Plane walks on the local server with user-supplied terrain."""
 
 import argparse
-import json
 import struct
 import sys
 import unittest
@@ -11,6 +10,7 @@ from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
+from bottom_plane import ORIGIN, ROUTES, recorded_walk
 from protocol.fixture_fields import integer, scalar_fields
 from pwm.db.query import execute
 from pwm.db.roles import Stats
@@ -27,7 +27,6 @@ TRACE = (
     / "research/screenshots/map-acceptance"
     / "rtx-20261211-bottom-plane/native-events.ndjson"
 )
-ORIGIN = (193.39, 499.66, 212.15)
 
 
 class BottomPlaneReplay(unittest.TestCase):
@@ -69,11 +68,11 @@ class BottomPlaneReplay(unittest.TestCase):
 
     def test_manual_entry(self):
         """Enter the configured safe point and replay the recorded walk."""
-        self.replay(450, "fb_piaomiaoju", 4205, 4169, automatic=False)
+        self.replay(450)
 
     def test_automatic_entry(self):
         """Wait for assignment after automatic acceptance and restore the upper layer."""
-        self.replay(451, "fb_ronghuoxin", 4170, 4171, automatic=True)
+        self.replay(451)
 
     def test_catalog_entry_height_matches_only_ronghuoxin(self):
         """Check the shared catalog hint against each class's own POLE grid."""
@@ -141,27 +140,14 @@ class BottomPlaneReplay(unittest.TestCase):
                 for source, target in ((start, corner), (corner, middle), (middle, end), (end, finish)):
                     self.assertTrue(ground.supports_grounded_move(source, target), (source, target))
 
-    def replay(self, scene_id, terrain, previous, mission, *, automatic):
+    def replay(self, scene_id):
         """Exercise an authored approach, admission, walk and return.
 
         Args:
             scene_id: Destination in the recorded diagnostic run.
-            terrain: Local destination grid name without extension.
-            previous: Predecessor represented by a short test dialogue.
-            mission: Copy mission under test.
-            automatic: Whether turning in the predecessor grants the mission directly.
         """
-        records = [json.loads(line) for line in self.trace.read_text(encoding="utf-8").splitlines()]
-        (start,) = [
-            tuple(row["position"])
-            for row in records
-            if row["event"] == "game_scene_assigned" and row["scene"] == scene_id
-        ]
-        steps = [
-            tuple(row["position"])
-            for row in records
-            if row["event"] == "game_position_saved" and row["scene"] == scene_id
-        ]
+        terrain, previous, mission, automatic = ROUTES[scene_id]
+        start, steps = recorded_walk(self.trace, scene_id)
         self.assertTrue(steps)
         source = Scene(
             4, ORIGIN, ground=PoleGrid((self.terrain / "yw_tongtianhu.poles").read_bytes()), require_ground_contact=True

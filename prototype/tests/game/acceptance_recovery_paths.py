@@ -5,6 +5,7 @@ from pathlib import Path
 
 from acceptance_navigation import route_to
 
+from pwm.config.base import read_json_profile
 from pwm.config.documents import ConfigFiles
 from pwm.config.recovery import inspect_point
 from pwm.config.scenario import resolve_scenario
@@ -48,7 +49,12 @@ def test_profile_recovery_paths(tmp_path):
         assert scenes[SOURCE].party_instance_size == 3
         assert scenes[DESTINATION].exit_to == SOURCE
     private = {key for key, scene in scenes.items() if scene.exit_to is not None} - expected
-    assert set(scenes) == expected | private
+    documents = (
+        read_json_profile(profile) if isinstance(profile, Path) else profile
+        for profile in (args.game_scene, *(args.game_extra_scene or ()))
+    )
+    configured = {profile["class_id"] for profile in documents}
+    assert set(scenes) == expected | private | configured
     assert options["recovery_cast_ms"] == 6000
 
     for scene in scenes.values():

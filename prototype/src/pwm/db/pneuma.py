@@ -1,6 +1,15 @@
 """Persist Pneuma cards, star levels and the separate grade-wide shard balances."""
 
-from sqlalchemy import CheckConstraint, ForeignKey, insert, select, update
+from sqlalchemy import (
+    CheckConstraint,
+    ForeignKey,
+    ForeignKeyConstraint,
+    UniqueConstraint,
+    delete,
+    insert,
+    select,
+    update,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from pwm.db.accounts import Base
@@ -29,8 +38,24 @@ class Universal(Base):
     shards: Mapped[int] = mapped_column(CheckConstraint("shards BETWEEN 0 AND 2147483647"))
 
 
+class Deployment(Base):
+    """Assign an owned card to a single position across the role's formations."""
+
+    __tablename__ = "global_pneuma_deployments"
+    __table_args__ = (
+        ForeignKeyConstraint(["character_id", "card_id"], [Card.character_id, Card.card_id], ondelete="CASCADE"),
+        UniqueConstraint("character_id", "card_id"),
+    )
+
+    character_id: Mapped[int] = mapped_column(primary_key=True)
+    formation: Mapped[int] = mapped_column(CheckConstraint("formation BETWEEN 0 AND 9"), primary_key=True)
+    slot: Mapped[int] = mapped_column(CheckConstraint("slot BETWEEN 0 AND 4"), primary_key=True)
+    card_id: Mapped[int]
+
+
 SCHEMA = create_table(Card)
 UNIVERSAL_SCHEMA = create_table(Universal)
+DEPLOYMENT_SCHEMA = create_table(Deployment)
 
 
 def create_schema(database):
@@ -39,6 +64,37 @@ def create_schema(database):
     if "stars" not in table_columns(database, Card.__tablename__):
         add_column(database, Card.stars)
     run_ddl(database, UNIVERSAL_SCHEMA)
+
+
+def create_deployment_schema(database):
+    """Add formation positions to a world that already stores the card collection."""
+    run_ddl(database, DEPLOYMENT_SCHEMA)
+
+
+def deployments(database, role_id):
+    """Read the selected role's equipped cards and their current stars."""
+    statement = (
+        select(Deployment.formation, Deployment.slot, Deployment.card_id, Card.stars)
+        .join(Card)
+        .where(Deployment.character_id == role_id)
+        .order_by(Deployment.formation, Deployment.slot)
+    )
+    return execute(database, statement)
+
+
+def save_deployment(database, role_id, formation, slot, card_id):
+    """Replace or clear a position without updating the card collection."""
+    if card_id is None:
+        statement = delete(Deployment).where(
+            Deployment.character_id == role_id, Deployment.formation == formation, Deployment.slot == slot
+        )
+    else:
+        row = upsert(database, Deployment).values(character_id=role_id, formation=formation, slot=slot, card_id=card_id)
+        statement = row.on_conflict_do_update(
+            index_elements=[Deployment.character_id, Deployment.formation, Deployment.slot],
+            set_={"card_id": row.excluded.card_id},
+        )
+    change_one(database, statement, "Could not save Pneuma deployment")
 
 
 def cards(database, role_id):

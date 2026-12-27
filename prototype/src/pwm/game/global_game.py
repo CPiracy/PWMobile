@@ -4905,7 +4905,11 @@ class GameHandler(BaseRequestHandler):
                 and not self.role_selection_pending
                 and self.server.active_handler(self.account, self.role_id) is self
             ):
-                self.upgrade_pneuma(payload, decoded=decoded)
+                change = global_pneuma.requested_deployment(payload, decoded=decoded)
+                if change is not None and self.server.pneuma_formation is not None:
+                    self.change_pneuma_formation(change)
+                else:
+                    self.upgrade_pneuma(payload, decoded=decoded)
             return
         if message == global_eidolons.REQUEST_PACK:
             if (
@@ -6106,10 +6110,10 @@ class GameHandler(BaseRequestHandler):
             if first_ack and role is not None:
                 if self.server.mission_function_unlocks or self.server.heavenfall_tower:
                     self.sync_mission_function_unlocks(role, snapshot=True)
-                if self.server.mission_function_unlocks and self.server.pneuma:
+                if self.server.pneuma and (self.server.mission_function_unlocks or self.server.pneuma_formation):
                     with self.server.world.transaction() as database:
-                        if update := global_pneuma.card_update(database, role):
-                            self.reply(global_pneuma.SYNC_PNEUMA, update)
+                        for message, update in global_pneuma.snapshot(database, role, self.server.pneuma_formation):
+                            self.reply(message, update)
             if first_ack and role is not None:
                 if self.server.reputation:
                     with self.server.world.transaction() as database:
@@ -10041,12 +10045,32 @@ class GameHandler(BaseRequestHandler):
         )
         try:
             with self.server.world.transaction(write=True) as database:
-                result = global_pneuma.star_up(database, self.role_id, card, global_pneuma.STAR_COSTS.get(color))
+                result = global_pneuma.star_up(
+                    database,
+                    self.role_id,
+                    card,
+                    global_pneuma.STAR_COSTS.get(color),
+                    profile=self.server.pneuma_formation,
+                )
         except storage_errors.Error as error:
             record("game_pneuma_upgrade_failed", role_id=self.role_id, reason=type(error).__name__)
             return
         if result is not None:
             self.reply(global_pneuma.SYNC_PNEUMA, result)
+
+    def change_pneuma_formation(self, change):
+        """Publish the owner's new formation and combinations after the storage commit."""
+        try:
+            with self.server.world.transaction(write=True) as database:
+                role = owned_role(database, self.account.id, self.role_id)
+                if role is None:
+                    return
+                updates = global_pneuma.change_deployment(database, role, self.server.pneuma_formation, change)
+        except storage_errors.Error as error:
+            record("game_pneuma_deployment_failed", role_id=self.role_id, reason=type(error).__name__)
+            return
+        for message, update in updates or ():
+            self.reply(message, update)
 
     def learn_companion_skill(self, message, payload, *, decoded=None):
         """Publish the new skill only after saving both the book and companion.
@@ -11019,7 +11043,12 @@ class GameHandler(BaseRequestHandler):
             credit = self.server.item_credit(database, role, item)
             if is_shard and credit is None:
                 update = global_pneuma.card_update(
-                    database, role, item.pneuma_card, add_shards=stack.quantity, grade=item.pneuma_grade
+                    database,
+                    role,
+                    item.pneuma_card,
+                    add_shards=stack.quantity,
+                    grade=item.pneuma_grade,
+                    profile=self.server.pneuma_formation,
                 )
                 if update is None:
                     continue
@@ -17342,6 +17371,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 raise ValueError(f"Mission {mission.mission_id} requires a supported refinement rank and items")
         self.festivals = resolve_festivals(self.bag, world.settings.events)
         self.pneuma = global_pneuma.enabled(self.missions, self.bag)
+        self.pneuma_formation = world.settings.game.pneuma_formation
+        if self.pneuma_formation is not None and not self.pneuma:
+            raise ValueError("Pneuma formations require the collection introduction and its reward")
         self.reputation = self.bag is not None and any(
             item.restore_resource == "reputation" for item in self.bag.items.values()
         )
@@ -22770,6 +22802,10 @@ class GlobalGameServer(ThreadingTCPServer):
                     bonus += sum(self.meridians.node_critical_bonuses.get(slot, 0) for slot in slots)
             if bonus:
                 attributes[field] = min(MAX_STAT, attributes.get(field, 0) + bonus)
+        if self.pneuma_formation is not None:
+            with self.world.transaction() as database:
+                for field, bonus in global_pneuma.role_view_bonuses(database, role, self.pneuma_formation).items():
+                    attributes[field] = min(MAX_STAT, attributes.get(field, 0) + bonus)
         if (attack := attack or self.physical_attack_report(role["id"])) is not None:
             attributes.update(zip(dict(ROLE_VIEW_ATTACK_ATTRIBUTES), attack["effective"]))
         if (gate := self.role_level_gate(role)) is not None:
@@ -26507,6 +26543,7 @@ class GlobalGameServer(ThreadingTCPServer):
                         acquire=scroll,
                         add_shards=0 if scroll else count,
                         grade=item.pneuma_grade,
+                        profile=self.pneuma_formation,
                     )
                     if update is None:
                         return None

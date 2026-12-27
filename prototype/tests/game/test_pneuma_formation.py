@@ -1,0 +1,153 @@
+"""Exercise a private Pneuma formation through the Global command route."""
+
+import unittest
+from contextlib import closing
+from functools import partial
+
+import test_global_pneuma as fixture
+from acceptance_trade import exchange
+from protocol.fixture_fields import integer
+from test_global_game import LAB_STARTING_STATS, TEST_KEY
+
+from pwm.config.models import Settings
+from pwm.db import pneuma as store
+from pwm.game.global_game import Scene
+from pwm.protocol.catalog import command_type
+
+FORMATION = {
+    "slots": {"0": [2, 3], "1": [2]},
+    "cards": {
+        "1": {"max_hp": [36, 43, 57], "evasion": [19, 22, 29]},
+        "3": {"max_hp": [36], "magical_critical_resistance": [19]},
+        "18": {"max_hp": [73], "magical_critical_resistance": [39]},
+    },
+    "combinations": {"34": {"cards": [18, 1], "bonuses": {"magical_critical_resistance": 177}}},
+}
+
+
+def packets(replies, number):
+    """Decode replies for one command, preserving repeated values and signed fields."""
+    return [command_type(number).FromString(body) for code, body in replies if code == number]
+
+
+def change(client, card, *, slot=2, formation=0, operation=0):
+    """Send the native position arguments with the client's explicit zero parameter."""
+    payload = b"".join(integer(field, value) for field, value in enumerate((operation, card, slot, formation, 0), 1))
+    return exchange(client, 12445, payload)
+
+
+def attributes(client):
+    """Read private Stats with the native max HP, Evasion and MCrit Res fields."""
+    (stats,) = packets(exchange(client, 12356), 10333)
+    return (stats.f1.f7, stats.f1.f102, stats.f1.f72)
+
+
+class PneumaFormationTest(unittest.TestCase):
+    """Verify role ownership, the committed lineup and the derived bonuses."""
+
+    setUp = fixture.SnowfoxTest.setUp
+    serve = fixture.SnowfoxTest.serve
+    ticket = fixture.SnowfoxTest.ticket
+    connect = fixture.SnowfoxTest.connect
+    create = fixture.SnowfoxTest.create
+    take_body = fixture.SnowfoxTest.take_body
+    take = fixture.SnowfoxTest.take
+    read_scene = fixture.SnowfoxTest.read_scene
+
+    def assert_layout(self, reply, expected, *, sync_type):
+        """Require live slot and formation keys in each changed collection row."""
+        (update,) = packets(reply, 11109)
+        self.assertEqual(update.f3, sync_type)
+        self.assertEqual(list(update.f2), [2, 3, 102])
+        self.assertEqual(list(update.f4), [0, 1])
+        self.assertEqual({card.f1: (card.f9, card.f6) for card in update.f1}, expected)
+
+    def test_native_formation_routes_apply_card_and_same_formation_combination(self):
+        """Exercise assignment, stale and foreign requests, replacement and reinstatement."""
+        settings = Settings.model_validate({"game": {"pneuma_formation": FORMATION}})
+        serve = partial(
+            self.serve,
+            Scene(41, (0, 0, 0)),
+            bag=fixture.BAG,
+            quest=fixture.QUEST,
+            starting_stats=LAB_STARTING_STATS,
+            settings=settings,
+        )
+
+        def reenter(web, game):
+            """Get a fresh ticket after the saved world is restarted."""
+            return self.connect(game, self.ticket(web, TEST_KEY)[1])
+
+        with serve() as (web, game), reenter(web, game) as client:
+            self.take(client, 10003)
+            role = self.create(client, "SnowfoxLead")
+            self.read_scene(client, role, class_id=41, config={587: 0, 1445: 1})
+            exchange(client, 10276, integer(1, 1))
+            base = attributes(client)
+            self.assertFalse(packets(change(client, 1), 11109))
+            other = game.create_role("local", "OtherPneuma", {2: 0, 3: 1}, [])["id"]
+            with closing(web.connect()) as database, database:
+                database.execute("UPDATE global_role_stats SET level = 40 WHERE character_id IN (?, ?)", (role, other))
+                for owner, card in ((role, 1), (role, 18), (other, 3)):
+                    store.activate(database, owner, card)
+            self.assertFalse(packets(change(client, 1), 11109))
+            for commit in (False, True):
+                self.assertIsNotNone(game.change_mission("local", role, game.missions[1938], commit=commit))
+            self.assertEqual(attributes(client), base)
+            self.assertFalse(packets(change(client, 3), 11109))
+            self.assertFalse(packets(change(client, 1, slot=4), 11109))
+            self.assert_layout(change(client, 1), {1: (0, 2)}, sync_type=6)
+            self.assertFalse(packets(change(client, 1), 11109))
+            self.assertFalse(packets(change(client, 1, slot=3), 11109))
+            self.assertEqual(attributes(client), (base[0] + 36, base[1] + 19, base[2]))
+            split = change(client, 18, formation=1)
+            self.assert_layout(split, {18: (1, 2)}, sync_type=6)
+            self.assertEqual(list(packets(split, 10769)[0].f1), [])
+            self.assertEqual(attributes(client), (base[0] + 109, base[1] + 19, base[2] + 39))
+            self.assert_layout(change(client, 18, formation=1, operation=1), {18: (-1, -1)}, sync_type=7)
+            pair = change(client, 18, slot=3)
+            self.assert_layout(pair, {18: (0, 3)}, sync_type=6)
+            self.assertEqual(list(packets(pair, 10769)[0].f1), [34])
+            full = (base[0] + 109, base[1] + 19, base[2] + 216)
+            self.assertEqual(attributes(client), full)
+
+        with serve() as (web, game), reenter(web, game) as client:
+            self.take(client, 10003)
+            exchange(client, 11271, integer(1, role))
+            entry = exchange(client, 10276, integer(1, 1))
+            self.assert_layout(entry, {1: (0, 2), 18: (0, 3)}, sync_type=0)
+            self.assertIn([34], [list(message.f1) for message in packets(entry, 10769)])
+            self.assertEqual(attributes(client), full)
+            self.assertFalse(packets(change(client, 18, operation=1), 11109))
+            with closing(web.connect()) as database, database:
+                store.activate(database, role, 3)
+            replacement = change(client, 3, slot=3)
+            self.assert_layout(replacement, {3: (0, 3), 18: (-1, -1)}, sync_type=6)
+            self.assertEqual(list(packets(replacement, 10769)[0].f1), [])
+            self.assertEqual(attributes(client), (base[0] + 72, base[1] + 19, base[2] + 19))
+            with closing(web.connect()) as database, database:
+                database.execute("""
+                    CREATE TRIGGER reject_pneuma_replacement BEFORE UPDATE ON global_pneuma_deployments
+                    BEGIN SELECT RAISE(IGNORE); END
+                    """)
+            rejected = change(client, 18, slot=3)
+            self.assertFalse(packets(rejected, 11109) or packets(rejected, 10769))
+            self.assertEqual(attributes(client), (base[0] + 72, base[1] + 19, base[2] + 19))
+            with closing(web.connect()) as database, database:
+                database.execute("DROP TRIGGER reject_pneuma_replacement")
+            self.assert_layout(change(client, 18, slot=3), {3: (-1, -1), 18: (0, 3)}, sync_type=6)
+            self.assertEqual(attributes(client), full)
+            with closing(web.connect()) as database, database:
+                store.save_shards(database, role, 1, 5)
+            rank = change(client, 1, slot=0, formation=-1, operation=3)
+            self.assert_layout(rank, {1: (0, 2)}, sync_type=2)
+            self.assertEqual(packets(rank, 11109)[0].f1[0].f2, 2)
+            self.assertEqual(attributes(client), (base[0] + 116, base[1] + 22, base[2] + 216))
+            removal = change(client, 0, operation=1)
+            self.assert_layout(removal, {1: (-1, -1)}, sync_type=7)
+            self.assertEqual(list(packets(removal, 10769)[0].f1), [])
+            self.assertFalse(packets(change(client, 0, operation=1), 11109))
+            self.assertEqual(attributes(client), (base[0] + 73, base[1], base[2] + 39))
+            with closing(web.connect()) as database:
+                self.assertEqual({card for card, _, _ in store.cards(database, role)}, {1, 3, 18})
+                self.assertEqual({card for card, _, _ in store.cards(database, other)}, {3})

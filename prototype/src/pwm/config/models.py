@@ -20,6 +20,7 @@ from pydantic import (
 from pwm.config.base import Model, Name
 from pwm.config.profile_fields import Balance, Count, Distance, Id, IdKey, ItemAmount, Point
 from pwm.config.scenario import Scenario
+from pwm.config.skills import PneumaFormation
 from pwm.config.trade import stall_percent
 
 
@@ -254,6 +255,7 @@ class Game(Model):
     invite_seconds: Annotated[PositiveInt, Field(le=2**31 - 1)] | None = None
     breakthrough_bonus: Annotated[float, Field(gt=0, le=1, multiple_of=0.01)] | None = None
     fate_pack: bool = False
+    pneuma_formation: PneumaFormation | None = None
     discard: Literal["deny", "destroy", "drop"] | None = None
     ground_seconds: Annotated[PositiveInt, Field(le=2**31 - 1)] | None = None
     pickup_protection_seconds: Annotated[NonNegativeInt, Field(le=2**31 - 1)] | None = None

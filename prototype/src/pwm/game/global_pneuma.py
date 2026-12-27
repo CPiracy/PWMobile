@@ -1,8 +1,11 @@
-"""Quest-gated Pneuma cards and shard balances and star upgrades."""
+"""Quest-gated Pneuma collections, formations and derived bonuses."""
+
+from collections import Counter
 
 from pwm.db import pneuma as store
 from pwm.db.pneuma import SCHEMA as SCHEMA
 from pwm.db.pneuma import UNIVERSAL_SCHEMA as UNIVERSAL_SCHEMA
+from pwm.db.pneuma import create_deployment_schema as create_deployment_schema
 from pwm.db.pneuma import create_schema as create_schema
 from pwm.game.global_missions import mission_is_turned_in
 from pwm.protocol.catalog import command_type, single_values
@@ -16,13 +19,17 @@ SNOWFOX = 1
 OPEN_PNEUMA = 1445
 REQUEST_OPERATION = 12445
 SYNC_PNEUMA = 11109
+SYNC_COMBINATIONS = 10769
+EQUIP, UNEQUIP = 0, 1
 STAR_UP = 3
 STARS_CHANGED = 2
+EQUIPPED, UNEQUIPPED = 6, 7
 STAR_COSTS = {2: (5, 10), 3: (20, 25, 30, 35, 40), 4: (20, 25, 30, 35, 40)}
 INITIAL, ACTIVATED, SHARDS_CHANGED = 0, 3, 4
 UNIVERSAL_CHANGED = 15
 DUPLICATE_SHARDS = 50
 DUST_PER_A_SHARD = 4
+VIEW_BONUS_FIELDS = {"max_hp": 7, "evasion": 102, "magical_critical_resistance": 72}
 
 
 def enabled(missions, bag):
@@ -66,7 +73,7 @@ def requested_star_up(payload, *, decoded=None):
         return card
 
 
-def star_up(database, role_id, card, costs):
+def star_up(database, role_id, card, costs, *, profile=None):
     """Spend the next star's dedicated shards within the caller's write transaction."""
     if not costs or not mission_is_turned_in(database, role_id, MISSION):
         return None
@@ -76,9 +83,7 @@ def star_up(database, role_id, card, costs):
     shards, stars = current
     cost = costs[stars - 1]
     if store.star_up(database, role_id, card, stars, cost):
-        return command_type(SYNC_PNEUMA)(
-            f1=[card_record(card, shards - cost, stars + 1)], f3=STARS_CHANGED
-        ).SerializeToString()
+        return sync_cards(database, role_id, [(card, shards - cost, stars + 1)], STARS_CHANGED, profile=profile)
 
 
 def can_dismantle(database, role, card):
@@ -91,9 +96,120 @@ def can_dismantle(database, role, card):
     )
 
 
-def card_record(card_id, shards, stars):
-    """Encode an activated, unequipped card at its saved star rank."""
-    return {"f1": card_id, "f2": stars, "f3": 1, "f4": shards, "f5": 0, "f6": -1, "f7": True, "f9": -1}
+def available(database, role):
+    """Require both Global introduction conditions for this character."""
+    return role["level"] >= MIN_LEVEL and mission_is_turned_in(database, role["id"], MISSION)
+
+
+def requested_deployment(payload, *, decoded=None):
+    """Read an equip or unequip request with the position fields sent by Global."""
+    values = single_values(REQUEST_OPERATION, payload, decoded=decoded)
+    if not values or values.keys() not in ({1, 2, 3, 4}, {1, 2, 3, 4, 5}) or values.get(5, 0) != 0:
+        return None
+    operation, card, slot, formation = (values[tag] for tag in range(1, 5))
+    if operation in (EQUIP, UNEQUIP) and card >= 0 and slot in range(5) and formation in range(10):
+        return operation, card, formation, slot
+
+
+def active_deployments(database, role_id, profile):
+    """Read positions that still belong to the current formation profile."""
+    return {
+        (formation, slot): (card, stars)
+        for formation, slot, card, stars in store.deployments(database, role_id)
+        if slot in profile.slots.get(str(formation), ()) and str(card) in profile.cards
+    }
+
+
+def combinations(profile, deployed, formation):
+    """Resolve the complete combinations in one formation from its current members."""
+    members = {card for (group, _), (card, _) in deployed.items() if group == formation}
+    return sorted(int(key) for key, rule in profile.combinations.items() if members.issuperset(rule.cards))
+
+
+def combination_update(formation, active, added=()):
+    """Send the complete set of active combinations, including an explicit empty set."""
+    return command_type(SYNC_COMBINATIONS)(f1=active, f2=added, f3=formation).SerializeToString()
+
+
+def role_view_bonuses(database, role, profile):
+    """Sum rank and set effects from owned, deployed cards for the private Stats view."""
+    if not available(database, role):
+        return {}
+    deployed = active_deployments(database, role["id"], profile)
+    bonuses = Counter()
+    for card, stars in deployed.values():
+        for name, ranks in profile.cards[str(card)].items():
+            if stars <= len(ranks):
+                bonuses[name] += ranks[stars - 1]
+    for formation in profile.slots:
+        for combination in combinations(profile, deployed, int(formation)):
+            bonuses.update(profile.combinations[str(combination)].bonuses)
+    return {field: bonuses[name] for name, field in VIEW_BONUS_FIELDS.items()}
+
+
+def change_deployment(database, role, profile, change):
+    """Commit a valid placement and derive both client updates in the same transaction."""
+    operation, card, formation, slot = change
+    if slot not in profile.slots.get(str(formation), ()) or not available(database, role):
+        return None
+    role_id = role["id"]
+    deployed = active_deployments(database, role_id, profile)
+    current = deployed.get((formation, slot), (None, None))[0]
+    if operation == EQUIP:
+        if str(card) not in profile.cards or not store.card(database, role_id, card):
+            return None
+        if any(saved == card for _, _, saved, _ in store.deployments(database, role_id)):
+            return None
+        replacement = card
+    else:
+        if current is None or card not in (0, current):
+            return None
+        replacement = None
+    previous = set(combinations(profile, deployed, formation))
+    store.save_deployment(database, role_id, formation, slot, replacement)
+    deployed = active_deployments(database, role_id, profile)
+    active = combinations(profile, deployed, formation)
+    records = [row for row in store.cards(database, role_id) if row[0] in (current, replacement)]
+    return (
+        (
+            SYNC_PNEUMA,
+            sync_cards(
+                database, role_id, records, EQUIPPED if replacement else UNEQUIPPED, profile=profile, deployed=deployed
+            ),
+        ),
+        (SYNC_COMBINATIONS, combination_update(formation, active, [key for key in active if key not in previous])),
+    )
+
+
+def sync_cards(database, role_id, records, kind, *, profile=None, counts=(), deployed=None):
+    """Encode collection rows without clearing unrelated slots on an ordinary card update."""
+    fields = {"f3": kind, "f9": counts}
+    positions = {}
+    if profile is not None:
+        fields["f2"] = sorted(
+            int(formation) * 100 + slot for formation, slots in profile.slots.items() for slot in slots
+        )
+        fields["f4"] = sorted(map(int, profile.slots))
+        active = active_deployments(database, role_id, profile) if deployed is None else deployed
+        positions = {card: position for position, (card, _) in active.items()}
+    fields["f1"] = [card_record(card, shards, stars, positions.get(card, (-1, -1))) for card, shards, stars in records]
+    return command_type(SYNC_PNEUMA)(**fields).SerializeToString()
+
+
+def card_record(card_id, shards, stars, position=(-1, -1)):
+    """Encode a card's collection rank and optional formation position."""
+    formation, slot = position
+    return {"f1": card_id, "f2": stars, "f3": 1, "f4": shards, "f5": 0, "f6": slot, "f7": True, "f9": formation}
+
+
+def snapshot(database, role, profile):
+    """Restore the collection and each configured formation after scene entry."""
+    if update := card_update(database, role, profile=profile):
+        yield SYNC_PNEUMA, update
+        if profile is not None:
+            deployed = active_deployments(database, role["id"], profile)
+            for formation in sorted(map(int, profile.slots)):
+                yield SYNC_COMBINATIONS, combination_update(formation, combinations(profile, deployed, formation))
 
 
 def universal_counts(database, role_id):
@@ -102,10 +218,10 @@ def universal_counts(database, role_id):
     return [counts.get(grade, 0) for grade in range(5)] if counts else []
 
 
-def card_update(database, role, card_id=None, *, acquire=False, add_shards=0, grade=None):
+def card_update(database, role, card_id=None, *, acquire=False, add_shards=0, grade=None, profile=None):
     """Restore the collection or update one owned card in the caller's transaction."""
     role_id = role["id"]
-    if role["level"] < MIN_LEVEL or not mission_is_turned_in(database, role_id, MISSION):
+    if not available(database, role):
         return None
     if grade is not None:
         if grade not in (2, 3) or card_id is not None or acquire or add_shards <= 0:
@@ -117,11 +233,11 @@ def card_update(database, role, card_id=None, *, acquire=False, add_shards=0, gr
     if card_id is None:
         if acquire or add_shards:
             return None
-        records = [card_record(key, count, stars) for key, count, stars in store.cards(database, role_id)]
+        records = list(store.cards(database, role_id))
         counts = universal_counts(database, role_id)
         return (
-            command_type(SYNC_PNEUMA)(f1=records, f3=INITIAL, f9=counts).SerializeToString()
-            if records or counts
+            sync_cards(database, role_id, records, INITIAL, counts=counts, profile=profile)
+            if records or counts or profile is not None
             else None
         )
     row = store.card(database, role_id, card_id)
@@ -135,4 +251,4 @@ def card_update(database, role, card_id=None, *, acquire=False, add_shards=0, gr
         shards = row[0] + (DUPLICATE_SHARDS if acquire else add_shards)
         store.save_shards(database, role_id, card_id, shards)
         kind = SHARDS_CHANGED
-    return command_type(SYNC_PNEUMA)(f1=[card_record(card_id, shards, stars)], f3=kind).SerializeToString()
+    return sync_cards(database, role_id, [(card_id, shards, stars)], kind, profile=profile)

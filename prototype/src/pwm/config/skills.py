@@ -1,8 +1,8 @@
 """Typed manual, crafting, companion and equipment profile inputs."""
 
-from typing import Annotated
+from typing import Annotated, Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from pwm.config.base import Model
 from pwm.config.profile_fields import (
@@ -21,6 +21,43 @@ from pwm.config.profile_fields import (
 
 GuidKey = Annotated[str, Field(pattern=r"^[1-9][0-9]{0,19}$")]
 RecipeKey = Annotated[str, Field(pattern=r"^[0-9]{1,10}$")]
+PneumaAttribute = Literal["max_hp", "evasion", "magical_critical_resistance"]
+PneumaRankValues = Annotated[list[Count], Field(min_length=1, max_length=6)]
+PneumaSlot = Annotated[int, Field(ge=0, lt=5)]
+
+
+class PneumaCombination(Model):
+    """Bonuses awarded when a single formation holds the specified cards."""
+
+    cards: Annotated[list[Id], Field(min_length=2, max_length=5)]
+    bonuses: Annotated[dict[PneumaAttribute, Id], Field(min_length=1)]
+
+
+class PneumaFormation(Model):
+    """Unlocked formations and the personal effects of supported card ranks."""
+
+    slots: Annotated[
+        dict[IndexKey, Annotated[list[PneumaSlot], Field(min_length=1, max_length=5)]], Field(min_length=1)
+    ]
+    cards: Annotated[dict[IdKey, dict[PneumaAttribute, PneumaRankValues]], Field(min_length=1)]
+    combinations: dict[IdKey, PneumaCombination] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def check_members(self):
+        """Require usable positions and combinations backed by configured cards.
+
+        Returns:
+            The validated formation profile.
+
+        Raises:
+            ValueError: A slot or combination refers to an invalid position or card.
+        """
+        if any(int(formation) >= 10 or len(slots) != len(set(slots)) for formation, slots in self.slots.items()):
+            raise ValueError("Pneuma formations require distinct slots in formations 0 through 9")
+        for rule in self.combinations.values():
+            if len(rule.cards) != len(set(rule.cards)) or any(str(card) not in self.cards for card in rule.cards):
+                raise ValueError("Pneuma combinations require distinct configured cards")
+        return self
 
 
 class Combine(Model):

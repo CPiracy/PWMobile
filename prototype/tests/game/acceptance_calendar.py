@@ -12,6 +12,7 @@ from pwm.db import combat, floors, missions, roles
 from pwm.game import global_heavenfall, global_world_time
 from pwm.game.global_activeness import ACTIVENESS_CLAIM, ACTIVENESS_REQUEST, ACTIVENESS_UPDATE
 from pwm.game.global_inventory import load_bag
+from pwm.game.global_missions import MISSION_LIST, MissionSyncList
 from pwm.game.global_shop import SILVER_COIN, wallet_balance
 
 
@@ -78,13 +79,38 @@ def test_profile_calendar_reset(tmp_path):
             2: attempts,
         }
 
-    def check_points(client, points, count):
-        """Verify both the activity score and its single objective counter."""
+    def check_points(client, points, count, *, claimed=False):
+        """Verify the activity score, reward mask and single objective counter.
+
+        Args:
+            client: Acknowledged game connection.
+            points: Total points earned in the active period.
+            count: Expected qualifying entries into the tower.
+            claimed: Whether the character collected this period's milestone.
+        """
         fields = list(scalar_fields(send(client, ACTIVENESS_REQUEST)[ACTIVENESS_UPDATE]))
         assert dict(fields).get(1, 0) == points
+        assert dict(fields).get(2, 0) == (1 << activity.reward.award_index if claimed else 0)
         counters = [value for tag, value in fields if tag == 3]
         assert counters[activity.rule.activity_id] == count
         assert sum(counters) == count
+
+    def check_ascend(packets, *, turned_in):
+        """Check the quest state visible to a newly connected character.
+
+        Args:
+            packets: Native responses to the scene acknowledgment.
+            turned_in: Whether the final reward has been collected.
+        """
+        listing = MissionSyncList.FromString(packets[MISSION_LIST])
+        word, bit = divmod(mission_id, 32)
+        assert bool(listing.done_flag[word] & (1 << bit)) is turned_in
+        entries = [row for row in listing.missions if row.mission_id == mission_id]
+        if turned_in:
+            assert not entries
+        else:
+            (entry,) = entries
+            assert entry.targets[0].state == missions.COMPLETED
 
     def enter_floor(client, attempts, *, credited):
         """Charge one entry and check whether it credits the daily objective."""
@@ -178,12 +204,31 @@ def test_profile_calendar_reset(tmp_path):
             saved = game.role("local", role)
             assert holdings(web, game, role) == before
 
-    clock.return_value = boundary
-    with serve() as (web, game), case.connect(game, case.ticket(web, TEST_KEY)[1]) as client:
-        select(client, role, tower, limit)
+    def resume_victory(client, attempts):
+        """Restore the victorious attempt without triggering a second admission.
+
+        Args:
+            client: New game session for the same account.
+            attempts: Remaining entries on the current calendar day.
+        """
+        check_ascend(select(client, role, tower, attempts), turned_in=False)
         restored = game.role("local", role)
         assert tuple(restored[axis] for axis in "xyz") == tuple(saved[axis] for axis in "xyz")
         assert restored["scene_instance"] == saved["scene_instance"]
+        assert holdings(web, game, role) == before
+
+    with serve() as (web, game), case.connect(game, case.ticket(web, TEST_KEY)[1]) as client:
+        resume_victory(client, limit - 1)
+        check_points(client, activity.rule.points, 1)
+        assert 10954 not in send(client, global_heavenfall.CHALLENGE, challenge)
+        with web.transaction() as database:
+            assert combat.load_target_health(database, role, tower) == {target: 0}
+            assert floors.used(database, role, previous_day) == 1
+            assert activity.progress(database, role, previous_day) == (1, 0)
+
+    clock.return_value = boundary
+    with serve() as (web, game), case.connect(game, case.ticket(web, TEST_KEY)[1]) as client:
+        resume_victory(client, limit)
         check_points(client, 0, 0)
         claim = integer(1, activity.reward.claim_id)
         with web.transaction() as database:
@@ -225,6 +270,7 @@ def test_profile_calendar_reset(tmp_path):
 
     with serve() as (web, game), case.connect(game, case.ticket(web, TEST_KEY)[1]) as client:
         entry = select(client, role, city, limit)
+        check_ascend(entry, turned_in=True)
         assert holdings(web, game, role) == expected
         if continuation is not None:
             assert dict(scalar_fields(entry[11525])) == {1: continuation_id, 2: 0, 3: 0, 4: 1}
@@ -253,7 +299,7 @@ def test_profile_calendar_reset(tmp_path):
         defeat(client)
         with web.transaction() as database:
             assert combat.load_target_health(database, role, tower) == {target: 0}
-        check_points(client, activity.rule.points, 1)
+        check_points(client, activity.rule.points, 1, claimed=True)
         with web.transaction() as database:
             assert missions.mission_stage(database, role, mission_id) == missions.TURNED_IN
             assert floors.used(database, role, previous_day) == 1
@@ -265,7 +311,11 @@ def test_profile_calendar_reset(tmp_path):
 
     if continuation is not None:
         with serve() as (web, game), case.connect(game, case.ticket(web, TEST_KEY)[1]) as client:
-            select(client, role, tower, limit - 2)
+            check_ascend(select(client, role, tower, limit - 2), turned_in=True)
+            check_points(client, activity.rule.points, 1, claimed=True)
+            assert ACTIVENESS_UPDATE not in send(client, ACTIVENESS_CLAIM, claim)
+            with web.transaction() as database:
+                assert activity_items(database, role) == activity_items_before + activity.reward.quantity
             leave_floor(client, limit - 2)
             refuse_continuation(client)
             with web.transaction() as database:

@@ -4,11 +4,16 @@ from functools import partial
 
 from acceptance_profile import load_profile, serve_profile
 
+from pwm.db import missions
 from pwm.game.global_game import PROGRESSION_STATS
 
 
 def test_mounted_automatic_levels(tmp_path):
-    """Verify thresholds, retained experience and all attribute changes after restart."""
+    """Verify every price and stat change, preparing only the ascension mission receipts.
+
+    Args:
+        tmp_path: Isolated world database shared by the two server starts.
+    """
     profile = load_profile()
     options = profile[-1]
     models = sorted(options["creation_models"])
@@ -32,7 +37,7 @@ def test_mounted_automatic_levels(tmp_path):
         row = game.role(account, role)
         assert {key: row[key] for key in expected} == expected, (account, row["profession"])
 
-    with serve() as (_, game):
+    with serve() as (web, game):
         auto = game.automatic_progression
         assert auto is not None
         limit = game.level_limits.max_auto_level
@@ -50,15 +55,29 @@ def test_mounted_automatic_levels(tmp_path):
                     assert game.grant_experience(account, role, required - 1)
                     check(account, role, dict(expected, experience=required - 1))
                 assert game.grant_experience(account, role, 1)
+                gate = game.ascension_gates.get(level)
+                if gate is not None:
+                    check(account, role, dict(expected, experience=required))
+                    assert game.advance_level(account, role) is None
+                    with web.transaction(write=True) as db:
+                        assert missions.accept(db, role, gate, missions.TURNED_IN, None)
+                    assert game.advance_level(account, role) is not None
+                    assert game.advance_level(account, role) is None
                 for key, amount in increases.items():
                     expected[key] += amount
                 level += 1
-                expected.update(level=level, hp=expected["max_hp"], mp=expected["max_mp"])
+                expected["level"] = level
+                if gate is None:
+                    expected.update(hp=expected["max_hp"], mp=expected["max_mp"])
                 check(account, role, expected)
             through[profession] = level
             assert game.grant_experience(account, role, 1)
             saved[account, role] = dict(expected, experience=1)
             check(account, role, saved[account, role])
+            print(
+                f"Model {profession}:{sex} reached {level} with {len(game.ascension_gates)} manual crossings",
+                flush=True,
+            )
     with serve() as (_, game):
         for (account, role), expected in saved.items():
             check(account, role, expected)

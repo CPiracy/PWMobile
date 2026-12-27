@@ -699,7 +699,7 @@ def requires_predecessor(missions, mission_id, predecessor):
     return True
 
 
-def copy_victory_gaps(quest, destination, targets, *, scripted_quest=None):
+def copy_victory_gaps(quest, destination, targets, *, scripted_quests=()):
     """Check that the battle can be won and exited on the configured route.
 
     Within each phase, defeat every available wave before moving to the
@@ -709,15 +709,15 @@ def copy_victory_gaps(quest, destination, targets, *, scripted_quest=None):
         quest: Mission requiring defeats in a copy scene.
         destination: Registered battle scene.
         targets: Parsed combat targets indexed by scene and instance ID.
-        scripted_quest: Mission owning the destination's scripted phases, if any.
+        scripted_quests: Accepted story routes that can own this copy template.
 
     Returns:
         Diagnostics for an incorrect exit or inaccessible mission-bound enemies.
     """
     prefix = f"--game-combat: mission {quest.mission_id} in scene {destination.class_id}"
     gaps = []
-    if scripted_quest is not None and scripted_quest.mission_id != quest.mission_id:
-        gaps.append(f"{prefix} shares scripted copy with mission {scripted_quest.mission_id}")
+    if scripted_quests and quest not in scripted_quests:
+        gaps.append(f"{prefix} shares a scripted template with an unrelated battle")
     if destination.exit_to != quest.copy_source_scene_class:
         gaps.append(f"{prefix} must return to scene {quest.copy_source_scene_class}")
     copy = quest.copy_scene
@@ -732,7 +732,7 @@ def copy_victory_gaps(quest, destination, targets, *, scripted_quest=None):
             and (destination.heavenfall_start or destination.abyssal_stages)
             and target.requires_mission is None
             and target.shared_respawn_ms is None
-            and scripted_quest is None
+            and not scripted_quests
             and not copy.events
         )
         if target is None or (target.requires_mission != quest.mission_id and not independent_floor_target):

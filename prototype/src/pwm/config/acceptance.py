@@ -492,16 +492,11 @@ def acceptance_gaps(
                             f"--game-combat: mission {mission.mission_id} {reason} for professions "
                             + ", ".join(gaps_by_job)
                         )
-        scripted_quests = {
-            mission.copy_scene.scene_class: mission
-            for mission in missions.values()
-            if mission.copy_scene is not None and mission.copy_scene.events
-        }
         for mission in battles:
             if destination := registered.get(mission.copy_scene.scene_class):
                 gaps.extend(
                     copy_victory_gaps(
-                        mission, destination, targets, scripted_quest=scripted_quests.get(destination.class_id)
+                        mission, destination, targets, scripted_quests=copy_event_quests.get(destination.class_id, ())
                     )
                 )
         if loot_missions:

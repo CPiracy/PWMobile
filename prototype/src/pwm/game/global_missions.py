@@ -2531,7 +2531,7 @@ def register_copy_route(quest, scenes, scripted_quests, leave_positions):
         npc_ids = {npc.server_id for npc in destination.npcs}
         event_npcs = {npc_id for event in copy.events for npc_id in event.npc_ids}
         if (
-            copy.scene_class in scripted_quests
+            copy.scene_class in scripted_quests and not destination.personal_copy
             or destination.exit_to != source.class_id
             or destination.environment_id is None
             or event_npcs - npc_ids
@@ -2550,7 +2550,7 @@ def register_copy_route(quest, scenes, scripted_quests, leave_positions):
             raise ValueError("A copy interaction requires a checked position in the destination")
         if copy.scene_class in leave_positions:
             raise ValueError("A scripted copy scene already has a configured leave route")
-        scripted_quests[copy.scene_class] = quest
+        scripted_quests.setdefault(copy.scene_class, []).append(quest)
     elif copy.return_position is not None:
         if destination.exit_to != source.class_id or not source.accepts_saved_position(
             copy.return_position, source.ground_profile

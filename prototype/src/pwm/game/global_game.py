@@ -5784,7 +5784,7 @@ class GameHandler(BaseRequestHandler):
                     if self.server.home_scene is not None and self.scene.class_id == self.server.home_scene.class_id:
                         self.sync_home_layout(entering=True)
                     phase = victory = None
-                    copy_quest = self.server.copy_event_quests.get(self.scene.class_id)
+                    copy_quest = self.server.scripted_quest(self.scene.class_id, self.role_id)
                     if copy_quest is not None:
                         with self.server.world.transaction() as database:
                             phase = current_copy_event(database, self.role_id, copy_quest.mission_id)
@@ -12466,7 +12466,7 @@ class GameHandler(BaseRequestHandler):
             message: Native command identifying the expected event.
             payload: Canonical encoded event arguments.
         """
-        quest = self.server.copy_event_quests.get(self.scene.class_id)
+        quest = self.server.scripted_quest(self.scene.class_id, self.role_id)
         if quest is None:
             return
         production = quest.copy_scene.production is not None
@@ -13163,7 +13163,11 @@ class GameHandler(BaseRequestHandler):
             if owner is not None and (owner.interaction_seconds is not None or owner.quiz_answer is not None):
                 return self.confirm_local_action(owner, request[1], request[2])
         mission_id = interaction_mission_id(payload)
-        copy_quest = self.server.copy_event_quests.get(self.scene.class_id)
+        copy_quest = (
+            self.server.scripted_quest(self.scene.class_id, self.role_id)
+            if self.scene.class_id in self.server.copy_event_quests
+            else None
+        )
         if copy_quest is not None and copy_quest.mission_id == mission_id:
             self.advance_copy_event(
                 MISSION_STATE_REQUEST, command_type(MISSION_STATE_REQUEST)(f1=mission_id).SerializeToString()
@@ -14937,7 +14941,7 @@ class GameHandler(BaseRequestHandler):
             with self.server.world.transaction() as database:
                 if pending := route.pending(database, role["id"]):
                     waiting_missions += (pending.mission_id,)
-        copy_quest = self.server.copy_event_quests.get(self.scene.class_id)
+        copy_quest = self.server.scripted_quest(self.scene.class_id, self.role_id)
         entry_position = self.server.copy_leave_positions.get(self.scene.class_id, self.scene.exit_position)
         if self.scene.personal_copy and len(waiting_missions) == 1:
             trial = self.server.missions[waiting_missions[0]].copy_scene
@@ -15458,7 +15462,7 @@ class GameHandler(BaseRequestHandler):
         saved_class = role["scene_class"]
         if (
             destination is None
-            and (quest := self.server.copy_event_quests.get(saved_class)) is not None
+            and (quest := self.server.scripted_quest(saved_class, role["id"])) is not None
             and quest.copy_scene.victory_exit_seconds is not None
         ):
             try:
@@ -15488,11 +15492,12 @@ class GameHandler(BaseRequestHandler):
             saved_class = role["scene_class"]
         if arrival_return is not None:
             scene, entry_position = arrival_return
-        scripted_copy = self.server.copy_event_quests.get(scene.class_id)
-        if scripted_copy is not None and scene.personal_copy:
+        scripted_copy = self.server.scripted_quest(scene.class_id, role["id"], requested=copy_mission_id)
+        if scene.personal_copy and scene.class_id in self.server.copy_event_quests:
             with self.server.world.transaction() as database:
                 admitted = (
-                    scripted_copy.prerequisite_met(database, role["id"])
+                    scripted_copy is not None
+                    and scripted_copy.prerequisite_met(database, role["id"])
                     and scripted_copy.pickup_met(database, role["id"])
                     and mission_stage(database, role["id"], scripted_copy.mission_id) == ACCEPTED
                 )
@@ -15500,7 +15505,7 @@ class GameHandler(BaseRequestHandler):
                 scene = replace(scene, instance=role["id"])
             else:
                 scene = self.server.scenes[scene.exit_to]
-                entry_position = scripted_copy.copy_scene.return_position
+                entry_position = scripted_copy.copy_scene.return_position if scripted_copy is not None else None
         if scene.arrival_only:
             if destination is None:
                 with self.server.world.transaction() as database:
@@ -15628,7 +15633,7 @@ class GameHandler(BaseRequestHandler):
                 scene,
                 position=position_to_save,
                 clear_flight=clear_flight,
-                reset_story=self.server.copy_event_quests.get(saved_class) if waiting_missions else None,
+                reset_story=self.server.scripted_quest(saved_class, role["id"]) if waiting_missions else None,
                 reset_trial=self.active_mission_trial if waiting_missions else None,
                 clear_maze_phase=(
                     self.server.maze_phase_checkpoint is not None
@@ -15640,6 +15645,7 @@ class GameHandler(BaseRequestHandler):
                 observe_match=observe_match,
                 explicit_leave=explicit_leave,
                 arrival_mission_id=copy_mission_id if scene.arrival_only else None,
+                scripted_mission_id=copy_mission_id if scene.personal_copy else None,
                 **({"restoring_removed_arrival": True} if arrival_return is not None else {}),
                 **({"airbus_checkpoint": airbus_ride} if advancing_airbus else {}),
             )
@@ -15750,7 +15756,7 @@ class GameHandler(BaseRequestHandler):
         for quest in starting_missions:
             record("game_mission_accepted", role_id=self.role_id, mission_id=quest.mission_id)
             self.publish_mission_acceptance(quest, include_state=True)
-        copy_quest = self.server.copy_event_quests.get(scene.class_id)
+        copy_quest = self.server.scripted_quest(scene.class_id, role["id"])
         early_event = None
         frame = None
         practice = self.server.practice if destination is None else {}
@@ -16144,7 +16150,7 @@ class GameHandler(BaseRequestHandler):
         if scene.duel is not None:
             return False
         if self.copy_mount is not None:
-            quest = self.server.copy_event_quests.get(scene.class_id)
+            quest = self.server.scripted_quest(scene.class_id, self.role_id)
             return quest is not None and quest.copy_scene.transient_mount is self.copy_mount[0]
         return scene.supports_public_lines and scene.class_id not in self.server.restricted_recovery_maps
 
@@ -17910,7 +17916,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 quest,
                 self.scenes[copy.scene_class],
                 self.combat_targets,
-                scripted_quest=self.copy_event_quests.get(copy.scene_class),
+                scripted_quests=self.copy_event_quests.get(copy.scene_class, ()),
             ):
                 raise ValueError("; ".join(gaps))
         if self.activeness is not None:
@@ -20331,12 +20337,14 @@ class GlobalGameServer(ThreadingTCPServer):
         couple_room = scene.class_id in self.couple_rooms
         board = self.guild_commissions
         guild_room = board is not None and scene.class_id in board.rooms
+        personal_story = scene.personal_copy and scene.class_id in self.copy_event_quests
         if (
             target_id == role_id
             or (
-                not (group_room or guild_room or couple_room or scene.arrival_only)
+                not (group_room or guild_room or couple_room or scene.arrival_only or personal_story)
                 and self.scenes.get(scene.class_id) is not scene
             )
+            or personal_story and scene.instance != role_id
             or (target_id not in seen and (scene.class_id, target_id) not in self.combat_targets)
         ):
             return None
@@ -20360,7 +20368,10 @@ class GlobalGameServer(ThreadingTCPServer):
                 if root is not scene and not self.visit_active(database, root):
                     return None
             scene_npcs = scene.npcs
-            if (quest := self.copy_event_quests.get(scene.class_id)) is not None:
+            quest = self.scripted_quest(scene.class_id, role_id, database=database)
+            if quest is None and scene.class_id in self.copy_event_quests:
+                return None
+            if quest is not None:
                 phase = current_copy_event(database, role_id, quest.mission_id)
                 visible_ids = quest.copy_scene.visible_npc_ids(phase) if phase is not None else ()
                 if target_id not in visible_ids:
@@ -21294,6 +21305,7 @@ class GlobalGameServer(ThreadingTCPServer):
         observe_match=False,
         explicit_leave=False,
         arrival_mission_id=None,
+        scripted_mission_id=None,
         restoring_removed_arrival=False,
         airbus_checkpoint=None,
     ):
@@ -21312,6 +21324,7 @@ class GlobalGameServer(ThreadingTCPServer):
             observe_match: Whether a server transfer records entry to the current timed match.
             explicit_leave: Whether to apply the existing round leave action during native Leave.
             arrival_mission_id: Accepted arrival mission granting a new entry.
+            scripted_mission_id: Explicit branch selected on a shared personal template.
             restoring_removed_arrival: Whether to verify the retained receipt before returning.
             airbus_checkpoint: New itinerary leg saved with the destination, if any.
 
@@ -21327,6 +21340,7 @@ class GlobalGameServer(ThreadingTCPServer):
             position is None
             and not scene.arrival_only
             and scene.class_id not in self.couple_rooms
+            and scripted_mission_id is None
             and not clear_flight
             and not clear_maze_phase
             and reset_story is None
@@ -21347,6 +21361,11 @@ class GlobalGameServer(ThreadingTCPServer):
                 if not self.airbus_passenger_at(current, origin, previous):
                     raise storage_errors.IntegrityError("AirBus source changed during the boundary transition")
                 airbus_store.advance(database, role["id"], airbus_checkpoint.attempt, airbus_checkpoint.leg)
+            if scripted_mission_id is not None and len(self.copy_event_quests.get(scene.class_id, ())) > 1:
+                current = owned_role(database, account_id, role["id"])
+                if current is None or current["scene_class"] not in (scene.class_id, scene.exit_to):
+                    raise storage_errors.IntegrityError("Personal copy source changed during entry")
+                self.bind_scripted_quest(database, current, scene, scripted_mission_id)
             if restoring_removed_arrival:
                 current = owned_role(database, account_id, role["id"])
                 expected = None if current is None else self.removed_arrival_return(database, current)
@@ -23632,7 +23651,9 @@ class GlobalGameServer(ThreadingTCPServer):
                             changed_role = dict(role, hp=hp)
                     return MissionItemEntry(slots, balance, changed_role)
                 if copy is not None and copy.enter_on_accept and quest.mission_id != self.cultivation_mission:
-                    return self.save_copy_position(database, account_id, role, self.scenes[copy.scene_class])
+                    destination = self.scenes[copy.scene_class]
+                    self.bind_scripted_quest(database, role, destination, quest.mission_id)
+                    return self.save_copy_position(database, account_id, role, destination)
                 if quest.transfers_on_accept:
                     return self.save_copy_position(database, account_id, role, self.scenes[quest.scene_class])
                 return True
@@ -24292,6 +24313,32 @@ class GlobalGameServer(ThreadingTCPServer):
                 database, account_id, role, self.scenes[quest.copy_source_scene_class], position=copy.return_position
             )
 
+    def scripted_quest(self, scene_class, role_id, *, requested=None, database=None):
+        """Resolve the role's admitted story on a personal map with multiple scripts."""
+        routes = self.copy_event_quests.get(scene_class, ())
+        if requested is not None:
+            return next((quest for quest in routes if quest.mission_id == requested), None)
+        if len(routes) <= 1:
+            return routes[0] if routes else None
+        with self.world.transaction() if database is None else nullcontext(database) as reader:
+            selected = [
+                quest for quest in routes if mission_store.mission_arrival(reader, role_id, quest.mission_id) == scene_class
+            ]
+            if len(selected) == 1:
+                return selected[0]
+            accepted = [quest for quest in routes if mission_stage(reader, role_id, quest.mission_id) == ACCEPTED]
+            return accepted[0] if len(accepted) == 1 else None
+
+    def bind_scripted_quest(self, database, role, scene, mission_id):
+        """Save the explicit branch and its actual origin in the scene transaction."""
+        if len(self.copy_event_quests.get(scene.class_id, ())) <= 1:
+            return
+        selected = self.scripted_quest(scene.class_id, role["id"], requested=mission_id)
+        if selected is None or not selected.prerequisite_met(database, role["id"]):
+            raise storage_errors.IntegrityError("Personal copy branch changed during entry")
+        mission_store.clear_arrivals(database, role["id"], scene.class_id)
+        mission_store.record_arrival(database, role["id"], mission_id, scene.class_id, role)
+
     def advance_copy_event(self, account_id, role_id, quest, request):
         """Commit the next expected event and save the return on completion.
 
@@ -24314,7 +24361,11 @@ class GlobalGameServer(ThreadingTCPServer):
             if phase is None or phase >= len(copy.events) or request != copy.events[phase].request:
                 return None
             role = owned_role(database, account_id, role_id)
-            if role is None or role["scene_class"] != copy.scene_class:
+            if (
+                role is None
+                or role["scene_class"] != copy.scene_class
+                or self.scripted_quest(copy.scene_class, role_id, database=database) is not quest
+            ):
                 return None
             interaction = copy.events[phase].interaction
             if interaction is not None and not self.scenes[copy.scene_class].reaches_objective(
@@ -25769,7 +25820,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     and not scene.reaches_objective(move_from, quest.visit_before_speech)
                     and scene.reaches_objective(position, quest.visit_before_speech)
                 )
-        copy_quest = self.copy_event_quests.get(scene.class_id) if move_from is not None else None
+        copy_quest = self.scripted_quest(scene.class_id, role_id) if move_from is not None else None
         events = copy_quest.copy_scene.events if copy_quest else ()
         check_passage = any(event.closed_passage is not None for event in events)
         checkpoint = scene.maze_phase_checkpoint

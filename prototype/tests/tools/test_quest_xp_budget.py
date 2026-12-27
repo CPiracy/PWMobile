@@ -377,9 +377,9 @@ def test_path_resources_prices_entry_before_payout_and_counts_fixed_grants_once(
     budget = path_resources(path, 1, bag)
     assert budget["required_silver"] == 2
     assert budget["silver"] == 7 and budget["experience"] == 5
-    assert budget["required_items"] == {31: 2}
-    assert budget["items"] == {32: 1}
-    assert budget["backpack"] == {"slots": 4, "minimum_peak_slots_if_retained": 4}
+    assert budget["required_items"] == {}
+    assert budget["items"] == {31: 2, 32: 1}
+    assert budget["backpack"] == {"slots": 4, "minimum_peak_slots_if_retained": 3}
     assert budget["unpriced_actions"] == {3: "gather"}
 
 

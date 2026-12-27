@@ -220,9 +220,17 @@ def price_history(path, rules, prices, refinement):
         rule = rules[key]
         action = rule["action"]
         operation = ItemOperationTarget.model_validate(action["item_operation"]) if "item_operation" in action else None
-        fee = action.get("pay_silver", 0) + action.get("event_fee_silver", 0)
-        if operation is not None and key not in saved_accepts:
-            fee += operation.entry_fee_silver or 0
+        entry_fee = (operation.entry_fee_silver or 0) if operation is not None and key not in saved_accepts else 0
+        silver_debits = {
+            phase: amount
+            for phase, amount in (
+                ("acceptance", entry_fee),
+                ("activity", action.get("event_fee_silver", 0)),
+                ("turn_in", action.get("pay_silver", 0)),
+            )
+            if amount
+        }
+        fee = sum(silver_debits.values())
         silver -= fee
         fees += fee
         required_silver = max(required_silver, -silver)
@@ -234,13 +242,18 @@ def price_history(path, rules, prices, refinement):
             "experience": price["experience"],
             "silver": price["silver"],
         }
+        if silver_debits:
+            entry["silver_debits"] = silver_debits
         if key not in saved_accepts:
             entry_costs = Counter(action.get("entry_costs", {}))
             if entry_costs:
                 entry["entry_costs"] = dict(entry_costs)
             entry_grants = Counter(action.get("entry_grants", {}))
-            if operation is not None and operation.issue_at_accept:
-                entry_grants[operation.item_id] += operation.count
+            if not entry_grants and operation is not None:
+                if operation.issue_at_accept and operation.item_id is not None:
+                    entry_grants[operation.item_id] += operation.count
+                elif operation.entry_fee_silver is not None:
+                    entry_grants[operation.payment.item_id] += operation.payment.quantity
             if entry_grants:
                 entry["entry_grants"] = dict(entry_grants)
             apply_item_flow(inventory, required, entry_costs, entry_grants)

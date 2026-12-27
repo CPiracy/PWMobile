@@ -133,3 +133,63 @@ def test_identical_creation_models_share_one_route_replay():
         quote.reset_mock()
         target_histories({100: quest}, models, [100], saved_states={"1:0": {"stages": {}}})
         assert quote.call_count == 2
+
+
+def test_paid_exchange_issues_the_token_at_acceptance_and_consumes_it_once():
+    """Match the native barter even when the character starts without its token."""
+    operation = ItemOperationTarget(
+        kind="exchange",
+        item_id=402,
+        count=2,
+        source_id=1,
+        payment={"item_id": 401, "quantity": 1},
+        entry_fee_silver=17,
+    )
+    quest = MissionProfile(11, 7001, None, None, None, 0, None, item_operation=operation)
+    fresh = path_resources([quest], 1, None, snapshot={"items": {}, "silver": 17}, include_ledger=True)
+    assert fresh["first_unfunded_operation"] is None
+    assert fresh["required_items"] == {} and fresh["items"] == {402: 2}
+    assert fresh["ledger"][0]["entry_grants"] == {401: 1}
+    assert fresh["ledger"][0]["silver_debits"] == {"acceptance": 17}
+    saved = {"stages": {7001: ACCEPTED}, "items": {401: 1}, "silver": 0}
+    resumed = path_resources([quest], 1, None, snapshot=saved, include_ledger=True)
+    assert resumed["first_unfunded_operation"] is None
+    assert resumed["fees"] == 0 and "entry_grants" not in resumed["ledger"][0]
+
+
+def test_an_acceptance_material_precedes_a_later_forge_debit():
+    """Report the first failing transaction before trying to fund a later operation."""
+    operation = ItemOperationTarget.model_validate(
+        {
+            "kind": "craft",
+            "item_id": 6206,
+            "source_id": 5727,
+            "count": 1,
+            "count_by": "operations",
+            "forge_recipe": {
+                "materials": [{"item_id": 8802, "quantity": 1}, {"item_id": 8600, "quantity": 1}],
+                "silver": 10000,
+            },
+        }
+    )
+    quest = MissionProfile(
+        11,
+        640,
+        None,
+        None,
+        None,
+        0,
+        None,
+        item_operation=operation,
+        entry_cost=((12, 1),),
+        entry_items=((8802, 1), (8600, 1)),
+    )
+    report = path_resources([quest], 1, None, snapshot={"items": {}, "silver": 0}, include_ledger=True)
+    assert report["first_unfunded_operation"] == {
+        "mission_id": 640,
+        "kind": "item",
+        "item_id": 12,
+        "need": 1,
+        "available": 0,
+    }
+    assert report["ledger"][0]["silver_debits"] == {"activity": 10000}

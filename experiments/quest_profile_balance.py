@@ -224,9 +224,9 @@ def retained_slots(bag, holdings):
 def item_flows(step):
     """Replay the configured inventory mutation at each stage of the receipt."""
     return (
-        (step.get("entry_costs", {}), step.get("entry_grants", {})),
-        (step.get("event_costs", {}), step.get("event_grants", {})),
-        (step["costs"], step["grants"]),
+        ("acceptance", step.get("entry_costs", {}), step.get("entry_grants", {})),
+        ("activity", step.get("event_costs", {}), step.get("event_grants", {})),
+        ("turn_in", step["costs"], step["grants"]),
     )
 
 
@@ -248,11 +248,12 @@ def first_resource_shortfall(steps, snapshot, bag):
     inventory = Counter(snapshot.get("items", {}))
     for step in steps:
         key = step["mission_id"]
-        if silver is not None:
-            if silver < step["fee"]:
-                return {"mission_id": key, "kind": "silver", "need": step["fee"], "available": silver}
-            silver -= step["fee"]
-        for costs, grants in item_flows(step):
+        for phase, costs, grants in item_flows(step):
+            if silver is not None:
+                fee = step.get("silver_debits", {}).get(phase, 0)
+                if silver < fee:
+                    return {"mission_id": key, "kind": "silver", "need": fee, "available": silver}
+                silver -= fee
             for item, amount in sorted(costs.items()):
                 if inventory[item] < amount:
                     return {"mission_id": key, "kind": "item", "item_id": item, "need": amount, "available": inventory[item]}
@@ -333,14 +334,16 @@ def path_resources(path, profession, bag, *, snapshot=None, test_rewards=(), inc
         {step["mission_id"]: step["unpriced_item_operation"] for step in steps if "unpriced_item_operation" in step}
     )
     if bag is not None:
-        used_items = {item for step in steps for pair in item_flows(step) for flow in pair for item in flow}
+        used_items = {
+            item for step in steps for _, costs, grants in item_flows(step) for flow in (costs, grants) for item in flow
+        }
         absent = used_items - bag.items.keys()
         if absent:
             return report | {"unpriced_actions": unpriced, "backpack": {"missing_catalog_items": sorted(absent)}}
         holdings = Counter(report["required_items"])
         peak = retained_slots(bag, holdings)
         for step in steps:
-            for costs, grants in item_flows(step):
+            for _, costs, grants in item_flows(step):
                 holdings.subtract(costs)
                 holdings.update(grants)
                 peak = max(peak, retained_slots(bag, holdings))

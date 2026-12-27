@@ -735,6 +735,7 @@ def target_histories(
                     terrain_limit=terrain_limit, position=tuple(snapshot["position"]) if snapshot and "position" in snapshot else None,
                     home_class_id=getattr(mounted[1].get("home_scene"), "class_id", None), guild=guild,
                     primary_class_id=scene.class_id,
+                    copy_event_phases=snapshot.get("copy_event_phases") if snapshot else None,
                 )
     return {
         "scope": "Serial admission conditions at the optimistic level and fixed quest payouts. Real actions, XP, "

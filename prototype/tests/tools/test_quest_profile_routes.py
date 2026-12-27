@@ -17,7 +17,15 @@ from quest_profile_routes import (
 from pwm.config.quests import CharacterObjective, CommissionEncounter, HomeObjective
 from pwm.db.missions import ACCEPTED, COMPLETED, TURNED_IN
 from pwm.game.global_game import Scene
-from pwm.game.global_missions import LegacyAdmission, MissionArea, MissionClientAccept, MissionNpc, MissionProfile
+from pwm.game.global_missions import (
+    LegacyAdmission,
+    MissionArea,
+    MissionClientAccept,
+    MissionCopyEvent,
+    MissionCopyScene,
+    MissionNpc,
+    MissionProfile,
+)
 from pwm.game.navigation import PoleGrid
 
 CITY = Scene(11, (0.25, 2.5, 0.25))
@@ -609,3 +617,100 @@ def test_external_readiness_and_character_operation_have_independent_evidence():
     assert requirements(stone, ACCEPTED) == [
         {"kind": "character_operation", "operation": "ascension", "target": 59, "item_id": 10001}
     ]
+
+
+
+@pytest.fixture
+def jade_room(arrival_rooms):
+    """Provide two distinct story stations and a separate return contact."""
+    source = arrival_rooms[11]
+    room = replace(arrival_rooms[45], class_id=545, personal_copy=True, arrival_only=False, environment_id=1)
+    first, second = (
+        MissionCopyEvent((12040, b""), None, (), interaction=MissionArea(point, 0.18))
+        for point in (source.spawn, room.spawn)
+    )
+    copy = MissionCopyScene(
+        545, 1, None, (), events=(first, second), return_position=source.spawn, enter_on_accept=False,
+    )
+    npc = MissionNpc(8792, 11, MissionArea((0.75, 2.5, 0.25), 0.18))
+    quest = MissionProfile(11, 4460, npc, npc, None, 0, None, copy_scene=copy)
+    return quest, {11: source, 545: room}
+
+
+def test_saved_script_walks_only_pending_stations_before_return(jade_room):
+    """Resume the Red Jade story from its recorded position inside the personal room."""
+    quest, scenes = jade_room
+    follow_up = MissionProfile(11, 4461, quest.npc, quest.npc, None, 0, 4460)
+    saved = (1.25, 2.5, 0.25)
+    trace = trace_route(
+        {4460: quest, 4461: follow_up}, scenes, [4460, 4461], 545, {4460: ACCEPTED},
+        terrain_limit=32, position=saved, copy_event_phases={4460: 1},
+    )
+    assert trace["first_unverified"] is None
+    step, next_step = trace["steps"]
+    assert step["public_route"] is None
+    assert step["entry"] == {
+        "kind": "saved_scripted_copy", "scene_class": 545, "phase": 1,
+        "return_scene": 11, "return_position": scenes[11].spawn,
+    }
+    assert step["terrain"]["entrance"]["end"] == saved
+    (remaining,) = step["terrain"]["copy_stations"]
+    assert remaining["end"] == scenes[545].spawn
+    assert step["terrain"]["report"]["end"] == quest.npc.area.position
+    assert next_step["public_route"] == [11]
+
+
+def test_scripted_room_resume_ignores_another_room_acceptance(jade_room):
+    """Recognize the matching route even when walking is outside the report scope."""
+    quest, scenes = jade_room
+    other = replace(quest, mission_id=4461, copy_scene=replace(quest.copy_scene, scene_class=546))
+    trace = trace_route(
+        {4460: quest, 4461: other}, scenes, [4460], 545, {4460: ACCEPTED, 4461: ACCEPTED},
+        position=(1.25, 2.5, 0.25), copy_event_phases={4460: 1},
+    )
+    assert trace["first_unverified"] is None
+    (step,) = trace["steps"]
+    assert step["entry"]["phase"] == 1 and step["report_scene"] == 11
+    assert step["public_route"] is None and "terrain" not in step
+
+
+@pytest.mark.parametrize("reason", ["ambiguous", "unsupported_position", "missing_position", "unsupported_return"])
+def test_saved_script_rejects_unproven_private_routes(jade_room, reason):
+    """Reject missing room ownership or terrain even when general walking is disabled."""
+    quest, scenes = jade_room
+    missions = {4460: quest}
+    stages = {4460: ACCEPTED}
+    position = (1.25, 2.5, 0.25)
+    if reason == "ambiguous":
+        missions[4461] = replace(quest, mission_id=4461)
+        stages[4461] = ACCEPTED
+    elif reason == "unsupported_position":
+        position = (1.25, 10.0, 0.25)
+    elif reason == "missing_position":
+        position = None
+    else:
+        missions[4460] = replace(quest, copy_scene=replace(quest.copy_scene, return_position=(0.25, 10.0, 0.25)))
+    trace = trace_route(missions, scenes, [4460], 545, stages, position=position, copy_event_phases={4460: 1})
+    assert trace["first_unverified"] == {
+        "mission_id": 4460,
+        "reason": {
+            "ambiguous": "scripted_copy_branch_unverified",
+            "unsupported_position": "position_unverified",
+            "missing_position": "position_unverified",
+            "unsupported_return": "landing_unverified",
+        }[reason],
+        "scene_class": 11 if reason == "unsupported_return" else 545,
+    }
+    assert "entry" not in trace["steps"][0]
+
+
+def test_some_other_story_receipt_is_not_a_private_passage(jade_room):
+    """Leave a room witness unverified when its phase is for another assignment."""
+    quest, scenes = jade_room
+    other = replace(quest, mission_id=4461)
+    trace = trace_route(
+        {4460: quest, 4461: other}, scenes, [4460], 545, {4461: ACCEPTED},
+        position=(1.25, 2.5, 0.25), copy_event_phases={4461: 1},
+    )
+    assert trace["first_unverified"]["reason"] == "public_transfer_unverified"
+    assert "entry" not in trace["steps"][0]

@@ -3,12 +3,14 @@
 import json
 from unittest.mock import patch
 
+from acceptance_exorcism import checkpoint, inventory, timed_action
 from acceptance_late_progression import Clock, fields, selected
 from acceptance_middle_reports import travel
-from acceptance_navigation import cache_route_searches
+from acceptance_navigation import cache_route_searches, route_to
 from acceptance_profile import load_profile, serve_profile
 from acceptance_rank_ladder import private_fight
 from test_global_game import ACCOUNTS, TEST_KEY
+from test_read_message_quest import packets_through_heartbeat
 
 from pwm.db import missions
 from pwm.db.roles import save_role_progression
@@ -229,3 +231,97 @@ def test_native_void_lower_passage_stations_and_upper_regression(tmp_path):
             check_passage_and_battle(career)
             check_stations_and_report(career)
             assert all(career.stage(key) == missions.TURNED_IN for key in (4343, 4344, 4345, 4346, 4347, 4348))
+
+
+def check_machine_action(career, key):
+    """Complete one timed machine action with a native start and delayed confirmation.
+
+    Args:
+        career: Role on the island following the previous completed objective.
+        key: Quest for fueling or starting the machine.
+    """
+    quest = career.game.missions[key]
+    career.walk(quest.npc.area, dry_only=False)
+    career.accept(key)
+    career.walk(quest.action, dry_only=False)
+    before = career.holdings()
+    career.request(MISSION_STATE_REQUEST, (1, key), (2, 0), (3, missions.COMPLETED))
+    assert career.stage(key) == missions.ACCEPTED
+    career.request(MISSION_STATE_REQUEST, (1, key), (2, 0), (3, missions.ACCEPTED))
+    timed_action(career, key, 0, quest.interaction_seconds - 1)
+    assert career.stage(key) == missions.ACCEPTED
+    timed_action(career, key, 0, 1)
+    career.commit(key, False)
+    check_payout(career, before, key)
+
+
+def check_observations(career):
+    """Observe the two stations in order and submit one successful public report.
+
+    Args:
+        career: Role that has already started the machine.
+    """
+    key = 4587
+    quest = career.game.missions[key]
+    career.walk(quest.npc.area, dry_only=False)
+    career.accept(key)
+    before, initial_goods = career.holdings(), inventory(career)
+    first, second = quest.observe_sequence
+    career.walk(second, dry_only=False)
+    career.clock.value += second.seconds + 1
+    career.game.service_actions()
+    packets_through_heartbeat(career.client)
+    assert career.stage(key) == missions.ACCEPTED
+    for stop in (first, second):
+        career.walk(stop, dry_only=False)
+        career.clock.value += stop.seconds + 1
+        career.game.service_actions()
+        packets_through_heartbeat(career.client)
+    assert career.stage(key) == missions.COMPLETED
+    career.walk(quest.turn_in_npc.area, dry_only=False)
+    career.commit(key)
+    career.commit(key, False)
+    check_payout(career, before, key)
+    assert inventory(career)[2003] - initial_goods[2003] == 1
+
+
+def test_native_island_machine_uses_grounded_moves_from_existing_port(tmp_path):
+    """Follow server-approved floor support from the north port to 4585–4587.
+
+    The dry-only navigation helper excludes submerged terrain. This scenario
+    follows the ordinary server movement rule with no aircraft or swimming,
+    requiring the actor's current ground support for each accepted move.
+
+    Args:
+        tmp_path: Isolated campaign database directory.
+    """
+    clock = Clock(2_000_000_000.0)
+    with (
+        cache_route_searches(),
+        patch("pwm.game.global_game.time_ns", side_effect=lambda: int(clock.value * 1_000_000_000)),
+        serve_profile(load_profile(), tmp_path / "island-machine.sqlite", ACCOUNTS, clock=clock) as (_, game),
+    ):
+        role = checkpoint(game, "IslandMachine", 4533)
+        snapshot = game.role("local", role)
+        with game.world.transaction(write=True) as db:
+            save_role_progression(db, dict(snapshot, level=59))
+
+        with selected(game, clock, role, account="local", ticket=TEST_KEY) as career:
+            career.finish(4584)
+            career.transfer(UPPER_PORT)
+            career.transfer(ISLAND)
+            scene = career.scene()
+            assert scene.require_ground_contact and not scene.allow_pole_swim
+            position = tuple(career.role()[axis] for axis in "xyz")
+            path = route_to(scene, position, game.missions[4585].npc.area, dry_only=False)
+            wet_steps = sum(scene.ground.in_water(point) for point in path)
+            assert wet_steps > 0
+            print(json.dumps({"mission": 4585, "approach": len(path), "submerged_ground_steps": wet_steps}))
+            for key in (4585, 4586):
+                check_machine_action(career, key)
+            check_observations(career)
+
+            (route,) = (route for route in scene.feitian_routes if route.destination_scene == UPPER_PORT)
+            career.walk(route.entrance, dry_only=False)
+            career.acknowledge(career.request(CHANGE_SCENE_FEITIAN, (1, UPPER_PORT)), UPPER_PORT)
+            career.transfer(CITY)

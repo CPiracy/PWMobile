@@ -1,9 +1,26 @@
 """Verify that the quest replay composes real CLI arguments and fails closed."""
 
+import tomllib
 from pathlib import Path
 
 import pytest
 import rebuild_quest_world as replay
+
+
+def test_checked_in_recipe_reaches_the_last_portal_with_local_sources(tmp_path):
+    """Check all bundled compiler and policy references in the published recipe."""
+    data = tomllib.loads(replay.RECIPE.read_text(encoding="utf-8"))
+    packs = data.get("combined_packs", {})
+    steps = data["step"]
+    commands = replay.plan_commands(steps, tmp_path, (), Path("input.apk"), Path("schema"), packs)
+    assert sum(step.get("trade", False) for step in steps) == 1
+    for cmd in commands:
+        assert (replay.EXPERIMENTS / f"{cmd.tool}.py").is_file()
+    required = {step["pack"] for step in steps if "pack" in step} - packs.keys()
+    required.update(name for members in packs.values() for name in members)
+    assert not [name for name in sorted(required) if not (replay.CONFIG / name).is_file()]
+    assert commands[-1].world.name == "maps-v7-quests-2815.toml"
+    assert commands[-1].combat.name == "lab-missions-v7-quests-2815.toml"
 
 
 def one_step(name, **options):

@@ -380,3 +380,10 @@ tool = "attach_quest_route_cases"
 pack = "quest-crane-fate.toml"
 world_flag = "--world-output"
 combat = true
+
+[[step]]
+name = "2815"
+tool = "attach_quest_route_cases"
+pack = "quest-temporal-portal.toml"
+world_flag = "--world-output"
+combat = true

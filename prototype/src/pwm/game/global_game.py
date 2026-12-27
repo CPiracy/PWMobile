@@ -69,6 +69,7 @@ from pwm.game import (
     global_chat_frames,
     global_constellation,
     global_costumes,
+    global_couple_trials,
     global_currency_exchange,
     global_daily_sign_in,
     global_decompose,
@@ -3496,6 +3497,7 @@ class GameHandler(BaseRequestHandler):
         self.area_attempt = None
         self.pickup_attempt = None
         self.observation_attempts = ()
+        self.couple_gesture_proof = None
         self.trail_attempts = {}
         self.trail_guides = {}
         self.achievement_level_seen = None
@@ -11592,7 +11594,8 @@ class GameHandler(BaseRequestHandler):
         quest = self.server.missions.get(mission_id)
         commit = message == MISSION_COMMIT
         checked_report = quest is not None and (
-            quest.choice_alternative
+            quest.paired_mission_id is not None
+            or quest.choice_alternative
             or quest.airbus_prerequisite is not None
             or quest.guild_commission is not None
             or quest.legacy_admission is not None
@@ -11910,6 +11913,14 @@ class GameHandler(BaseRequestHandler):
             with self.server.world.transaction(write=True) as database:
                 if quest.guild_commission is not None:
                     abandoned = self.server.guild_commissions.abandon(database, self, quest)
+                elif quest.paired_mission_id is not None:
+                    if self.local_action_ready():
+                        current = global_couple_trials.previous_assignment(database, self.role_id, quest)
+                        abandoned = global_couple_trials.abandon(
+                            database, self.account.id, self.role_id, quest, current=current
+                        )
+                        if abandoned:
+                            self.couple_gesture_proof = None
                 else:
                     abandoned = quest.abandon(database, self.account.id, self.role_id)
         result = MissionAbandonResult(mission_id=mission_id, result=int(abandoned))
@@ -13226,7 +13237,13 @@ class GameHandler(BaseRequestHandler):
             self.advance_copy_event(SINGLE_INTERACT, payload)
             return
         quest = self.server.gesture_quests.get((self.scene.class_id, gesture))
-        if quest is not None and self.finish_mission_interaction(quest, SINGLE_INTERACT):
+        if quest is None:
+            return
+        if quest.paired_mission_id is not None:
+            accepted = global_couple_trials.perform_gesture(self, quest)
+        else:
+            accepted = self.finish_mission_interaction(quest, SINGLE_INTERACT)
+        if accepted:
             self.reply(SINGLE_INTERACT_RESULT, command_type(SINGLE_INTERACT_RESULT)(f1=gesture, f2=self.role_id))
 
     def finish_mission_interaction(self, quest, message):
@@ -15634,6 +15651,7 @@ class GameHandler(BaseRequestHandler):
                     self.reply(MISSION_STATE, copy_state)
         self.area_attempt = None
         self.pickup_attempt = None
+        self.couple_gesture_proof = None
         self.observation_attempts = ()
         self.trail_attempts = {}
         self.trail_guides = {}
@@ -16218,6 +16236,7 @@ class GameHandler(BaseRequestHandler):
         if moved:
             self.area_attempt = None
             self.pickup_attempt = None
+            self.couple_gesture_proof = None
             self.observation_attempts = ()
         if moved and self.pending_cast is not None and isinstance(self.pending_cast[0], RecoveryCast):
             self.publish_cast_break(self.clear_pending_cast())
@@ -16562,6 +16581,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     raise ValueError("Mission gestures must be distinct within a scene")
                 self.gesture_quests[key] = mission
         self.has_daily_missions = any(mission.repeat_daily for mission in self.missions.values())
+        self.has_couple_trials = any(mission.paired_mission_id is not None for mission in self.missions.values())
         self.daily_field_missions = {}
         for mission in self.missions.values():
             if source := mission.shared_defeat_source:
@@ -17862,6 +17882,8 @@ class GlobalGameServer(ThreadingTCPServer):
             with startup as database:
                 if self.heavenfall_tower is not None and self.heavenfall_tower.heavenfall_bosses:
                     global_heavenfall.ensure_stages(database)
+                if self.has_couple_trials:
+                    global_couple_trials.ensure_schema(database)
                 if self.resumable_airbus:
                     airbus_store.ensure_schema(database)
                 self.has_airbus_storage = bool(self.resumable_airbus) or table_exists(database, airbus_store.ActiveRide)
@@ -23042,6 +23064,13 @@ class GlobalGameServer(ThreadingTCPServer):
             role = owned_role(database, account_id, role_id)
             if role is None:
                 return None
+            partnership = None
+            if quest.paired_mission_id is not None:
+                partnership = global_couple_trials.mission_admission(
+                    self, database, role, quest, contact_scene, commit=commit
+                )
+                if partnership is None:
+                    return None
             if quest.guild_circle is not None and not self.guild_commissions.circle_claimable(
                 database, role, reading_handler
             ):
@@ -23418,8 +23447,13 @@ class GlobalGameServer(ThreadingTCPServer):
                         and (not role["hp"] or role["max_hp"] <= 1)
                     ):
                         return None
-                if not quest.accept(database, role_id, now=self.world.clock(), confirmed_item_entry=item_entry):
+                now = self.world.clock()
+                if partnership is not None:
+                    global_couple_trials.prepare_acceptance(database, account_id, role_id, quest, now)
+                if not quest.accept(database, role_id, now=now, confirmed_item_entry=item_entry):
                     return None
+                if partnership is not None:
+                    global_couple_trials.reserve(database, partnership, role_id, quest)
                 self.reset_open_defeat_targets(database, role_id, quest)
                 if quest.guild_commission is not None:
                     self.guild_commissions.assign(database, role_id, quest)

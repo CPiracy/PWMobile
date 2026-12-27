@@ -292,7 +292,7 @@ def daily_pool_available(database, role_id, mission_ids, day):
     return execute(database, pending).fetchone() is None
 
 
-def start_daily_attempt(database, role_id, mission_id, day):
+def start_daily_attempt(database, role_id, mission_id, day, *, reopen_abandoned=False):
     """Reserve a fresh daily attempt and replace only previously paid progress.
 
     A legacy paid quest without a date starts its cooldown on first evaluation.
@@ -303,6 +303,7 @@ def start_daily_attempt(database, role_id, mission_id, day):
         role_id: Owner of the assignment.
         mission_id: Opted-in daily objective.
         day: Current world-day key.
+        reopen_abandoned: Allow a fresh acceptance after unpaid progress was removed.
 
     Returns:
         Whether a fresh attempt was reserved.
@@ -316,7 +317,14 @@ def start_daily_attempt(database, role_id, mission_id, day):
     if stage == TURNED_IN and previous is None:
         _record_legacy_daily_payout(database, role_id, mission_id, day)
         return False
-    if not _daily_reopens(stage, previous, day):
+    abandoned = (
+        reopen_abandoned
+        and stage is None
+        and previous is not None
+        and previous.paid_day is not None
+        and day > previous.paid_day
+    )
+    if not abandoned and not _daily_reopens(stage, previous, day):
         return False
     if stage == TURNED_IN:
         removal = delete(Progress.__table__).where(_key(role_id, mission_id), Progress.stage == TURNED_IN)
@@ -357,6 +365,21 @@ def settle_daily_attempt(database, role_id, mission_id, day):
             .values(paid_day=day)
         )
     change_one(database, row, "Could not record the daily quest payout")
+    return True
+
+
+def discard_unpaid_daily_attempt(database, account_id, role_id, mission_id):
+    """Discard unfinished daily progress while retaining every paid receipt."""
+    current = _last_daily_attempt(database, role_id, mission_id)
+    if current is None or current.paid_day is not None or not abandon(database, account_id, role_id, mission_id):
+        return False
+    statement = delete(DailyAttempt).where(
+        DailyAttempt.character_id == role_id,
+        DailyAttempt.mission_id == mission_id,
+        DailyAttempt.accepted_day == current.accepted_day,
+        DailyAttempt.paid_day.is_(None),
+    )
+    change_one(database, statement, "Could not discard the unfinished daily attempt")
     return True
 
 

@@ -877,6 +877,7 @@ class Quest(Model):
     client_accept: ClientAccept | None = None
     can_abandon: bool | None = None
     repeat_daily: bool | None = None
+    paired_mission_id: Id | None = None
     offer_window: Window | None = None
     skill_soul: Count | None = None
     unlock_function: Id | NullMarker | None = None

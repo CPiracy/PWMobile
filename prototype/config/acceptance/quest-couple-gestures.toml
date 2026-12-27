@@ -1,0 +1,153 @@
+[[approaches]]
+class_id = 6
+areas = [[293.76, 303.53, 324.86, 1.25], [300.21, 303.53, 324.86, 1.25]]
+
+[[actors]]
+scene_class = 6
+server_id = 68603499
+data_id = 3499
+position = [293.76, 303.53, 324.86]
+level = 15
+force = 1
+
+[[missions]]
+mission_id = 7765
+scene_class = 6
+native_logic = 13
+native_limit = {IsLoop = 1}
+prerequisite_id = {json_null = true}
+paired_mission_id = 7766
+repeat_daily = true
+can_abandon = true
+npc = {data_id = 3499, position = [293.76, 303.53, 324.86], radius = 1.25}
+
+[missions.action]
+position = [293.76, 303.53, 324.86]
+radius = 1.25
+requires_interaction = true
+gestures = [6]
+
+[[actors]]
+scene_class = 6
+server_id = 68603500
+data_id = 3500
+position = [300.21, 303.53, 324.86]
+level = 15
+force = 1
+
+[[missions]]
+mission_id = 7766
+scene_class = 6
+native_logic = 13
+native_limit = {IsLoop = 1}
+prerequisite_id = {json_null = true}
+paired_mission_id = 7765
+repeat_daily = true
+can_abandon = true
+npc = {data_id = 3500, position = [300.21, 303.53, 324.86], radius = 1.25}
+
+[missions.action]
+position = [300.21, 303.53, 324.86]
+radius = 1.25
+requires_interaction = true
+gestures = [5]
+
+[[actors]]
+scene_class = 6
+server_id = 68603501
+data_id = 3501
+position = [293.76, 303.53, 324.86]
+level = 15
+force = 1
+
+[[missions]]
+mission_id = 7767
+scene_class = 6
+native_logic = 13
+native_limit = {IsLoop = 1}
+prerequisite_id = {json_null = true}
+paired_mission_id = 7768
+repeat_daily = true
+can_abandon = true
+npc = {data_id = 3501, position = [293.76, 303.53, 324.86], radius = 1.25}
+
+[missions.action]
+position = [293.76, 303.53, 324.86]
+radius = 1.25
+requires_interaction = true
+gestures = [3]
+
+[[actors]]
+scene_class = 6
+server_id = 68603502
+data_id = 3502
+position = [300.21, 303.53, 324.86]
+level = 15
+force = 1
+
+[[missions]]
+mission_id = 7768
+scene_class = 6
+native_logic = 13
+native_limit = {IsLoop = 1}
+prerequisite_id = {json_null = true}
+paired_mission_id = 7767
+repeat_daily = true
+can_abandon = true
+npc = {data_id = 3502, position = [300.21, 303.53, 324.86], radius = 1.25}
+
+[missions.action]
+position = [300.21, 303.53, 324.86]
+radius = 1.25
+requires_interaction = true
+gestures = [1]
+
+[[actors]]
+scene_class = 6
+server_id = 68603503
+data_id = 3503
+position = [293.76, 303.53, 324.86]
+level = 15
+force = 1
+
+[[missions]]
+mission_id = 7769
+scene_class = 6
+native_logic = 13
+native_limit = {IsLoop = 1}
+prerequisite_id = {json_null = true}
+paired_mission_id = 7770
+repeat_daily = true
+can_abandon = true
+npc = {data_id = 3503, position = [293.76, 303.53, 324.86], radius = 1.25}
+
+[missions.action]
+position = [293.76, 303.53, 324.86]
+radius = 1.25
+requires_interaction = true
+gestures = [17]
+
+[[actors]]
+scene_class = 6
+server_id = 68603504
+data_id = 3504
+position = [300.21, 303.53, 324.86]
+level = 15
+force = 1
+
+[[missions]]
+mission_id = 7770
+scene_class = 6
+native_logic = 13
+native_limit = {IsLoop = 1}
+prerequisite_id = {json_null = true}
+paired_mission_id = 7769
+repeat_daily = true
+can_abandon = true
+npc = {data_id = 3504, position = [300.21, 303.53, 324.86], radius = 1.25}
+
+[missions.action]
+position = [300.21, 303.53, 324.86]
+radius = 1.25
+requires_interaction = true
+gestures = [2]

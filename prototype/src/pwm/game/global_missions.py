@@ -785,6 +785,7 @@ class MissionProfile:
     client_accept: MissionClientAccept | None = None
     can_abandon: bool = False
     repeat_daily: bool = False
+    paired_mission_id: int | None = None
     offer_window: Window | None = None
     unlock_function: int | None = None
     unlock_function_min_level: int = 1
@@ -1219,7 +1220,9 @@ class MissionProfile:
             return False
         if self.repeat_daily:
             day = world_day(time() if now is None else now)
-            if not mission_store.start_daily_attempt(database, role_id, self.mission_id, day):
+            if not mission_store.start_daily_attempt(
+                database, role_id, self.mission_id, day, reopen_abandoned=self.paired_mission_id is not None
+            ):
                 return False
         stage = COMPLETED if self.complete_on_accept else ACCEPTED
         deadline = None
@@ -1923,6 +1926,10 @@ def parse_missions(profile):
         prerequisite_id = mission.mission_id
     daily = {mission.mission_id for mission in missions.values() if mission.repeat_daily}
     for mission in missions.values():
+        if mission.paired_mission_id is not None:
+            peer = missions.get(mission.paired_mission_id)
+            if peer is None or peer.paired_mission_id != mission.mission_id or peer.scene_class != mission.scene_class:
+                raise ValueError("Paired gestures must refer to reciprocal missions in the same scene")
         references = set(mission.prerequisites)
         if mission.legacy_predecessor_id is not None:
             references.add(mission.legacy_predecessor_id)
@@ -2753,6 +2760,7 @@ def parse_mission(profile, previous_mission_id):
         "client_accept",
         "can_abandon",
         "repeat_daily",
+        "paired_mission_id",
         "offer_window",
         "skill_soul",
         "unlock_function",
@@ -2810,6 +2818,11 @@ def parse_mission(profile, previous_mission_id):
         raise ValueError("Mission can_abandon must be a boolean")
     repeat_daily = profile.get("repeat_daily", False)
     window = Window.model_validate(profile["offer_window"]) if "offer_window" in profile else None
+    paired_mission_id = profile.get("paired_mission_id")
+    if paired_mission_id is not None and (
+        type(paired_mission_id) is not int or not 1 <= paired_mission_id <= MAX_MISSION_ID
+    ):
+        raise ValueError("Invalid paired mission ID")
     if type(repeat_daily) is not bool:
         raise ValueError("Mission repeat_daily must be a boolean")
     unlock_function = profile.get("unlock_function")
@@ -4157,6 +4170,7 @@ def parse_mission(profile, previous_mission_id):
         or auto_accept_next is not None
         or choice_prerequisite is not None
         or can_abandon
+        and paired_mission_id is None
         and (guild_commission is None or guild_commission.kind != "clear")
         or unlock_function is not None
         or "client_accept" in profile
@@ -4176,6 +4190,17 @@ def parse_mission(profile, previous_mission_id):
         )
     ):
         raise ValueError("A daily mission requires an independent objective with manual local acceptance and delivery")
+    if paired_mission_id is not None and (
+        not repeat_daily
+        or prerequisites
+        or not requires_interaction
+        or len(gestures) != 1
+        or paired_mission_id == mission_id
+        or copy_scene is not None
+        or pickup is not None
+        or item_operation is not None
+    ):
+        raise ValueError("A paired gesture requires two daily missions with a single native gesture each")
     return MissionProfile(
         scene_class,
         mission_id,
@@ -4248,6 +4273,7 @@ def parse_mission(profile, previous_mission_id):
         client_accept=client_accept,
         can_abandon=can_abandon,
         repeat_daily=repeat_daily,
+        paired_mission_id=paired_mission_id,
         offer_window=window,
         unlock_function=unlock_function,
         unlock_function_min_level=unlock_function_min_level,

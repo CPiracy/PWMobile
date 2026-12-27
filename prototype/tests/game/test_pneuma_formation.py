@@ -282,3 +282,35 @@ class PneumaFormationTest(unittest.TestCase):
             wrapped = packets(change(client, 0, operation=1), 11109)
             self.assertEqual([(m.f3, m.f1[0].f1, m.f1[0].f6) for m in wrapped], [(6, 18, 2), (7, 18, -1)])
             self.assertFalse(packets(change(client, 0, operation=1), 11109))
+
+    def test_pneuma_stars_and_formation_share_the_same_frame_order(self):
+        """Spend shards once for each new request across rank and lineup changes."""
+        with (
+            self.serve_formation(FORMATION) as (web, game),
+            self.connect(game, self.ticket(web, TEST_KEY)[1]) as client,
+        ):
+            role = self.create_with_cards(web, game, client, "RankOrderPneuma")
+            with closing(web.connect()) as database, database:
+                store.save_shards(database, role, 1, 16)
+            placement = client.sequence
+            self.assert_layout(change(client, 1), {1: (0, 2)}, sync_type=6)
+            upgrade = client.sequence
+            options = {"operation": 3, "slot": 0, "formation": -1}
+            self.assert_layout(change(client, 1, **options), {1: (0, 2)}, sync_type=2)
+            next_sequence = client.sequence
+            client.sequence = upgrade
+            self.assertFalse(packets(change(client, 1, **options), 11109))
+            client.sequence = next_sequence
+            self.assert_layout(change(client, 3), {1: (-1, -1), 3: (0, 2)}, sync_type=6)
+            next_sequence = client.sequence
+            client.sequence = upgrade
+            self.assertFalse(packets(change(client, 1, **options), 11109))
+            with closing(web.connect()) as database:
+                self.assertEqual(tuple(store.card(database, role, 1)), (11, 2))
+            client.sequence = next_sequence
+            self.assert_layout(change(client, 1, **options), {1: (-1, -1)}, sync_type=2)
+            client.sequence = placement
+            self.assertFalse(packets(change(client, 1), 11109))
+            with closing(web.connect()) as database:
+                self.assertEqual(tuple(store.card(database, role, 1)), (1, 3))
+                self.assertEqual([tuple(row) for row in store.deployments(database, role)], [(0, 2, 3, 1)])

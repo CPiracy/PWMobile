@@ -3605,7 +3605,7 @@ class GameHandler(BaseRequestHandler):
         self.airbus_ride = None
         self.store_trade_sequence = None
         self.craft_sequence = None
-        self.pneuma_formation_sequence = None
+        self.pneuma_sequence = None
         self.treasure_sequence = None
         self.engraving_sequence = None
         self.recast_sequence = None
@@ -4905,12 +4905,14 @@ class GameHandler(BaseRequestHandler):
                 and self.scene_acknowledged
                 and not self.role_selection_pending
                 and self.server.active_handler(self.account, self.role_id) is self
+                and sequence is not None
+                and (self.pneuma_sequence is None or 0 < (sequence - self.pneuma_sequence) % (2**32) < 2**31)
             ):
                 change = global_pneuma.requested_deployment(payload, decoded=decoded)
                 if change is not None and self.server.pneuma_formation is not None:
                     self.change_pneuma_formation(change, sequence)
                 else:
-                    self.upgrade_pneuma(payload, decoded=decoded)
+                    self.upgrade_pneuma(payload, sequence, decoded=decoded)
             return
         if message == global_eidolons.REQUEST_PACK:
             if (
@@ -10027,8 +10029,8 @@ class GameHandler(BaseRequestHandler):
         for code, body in replies:
             self.reply(code, body)
 
-    def upgrade_pneuma(self, payload, *, decoded=None):
-        """Publish the new star rank only after the shard debit commits."""
+    def upgrade_pneuma(self, payload, sequence, *, decoded=None):
+        """Publish the new star rank once after the ordered shard debit commits."""
         card = global_pneuma.requested_star_up(payload, decoded=decoded)
         if card is None:
             return
@@ -10062,6 +10064,7 @@ class GameHandler(BaseRequestHandler):
             record("game_pneuma_upgrade_failed", role_id=self.role_id, reason=type(error).__name__)
             return
         if result is not None:
+            self.pneuma_sequence = sequence
             self.reply(global_pneuma.SYNC_PNEUMA, result)
             self.sync_attributes(health)
 
@@ -10072,11 +10075,6 @@ class GameHandler(BaseRequestHandler):
             change: Validated action, card, formation and slot.
             sequence: Unsigned client frame number for this connection.
         """
-        if sequence is None or (
-            self.pneuma_formation_sequence is not None
-            and not 0 < (sequence - self.pneuma_formation_sequence) % (2**32) < 2**31
-        ):
-            return
         try:
             with self.server.world.transaction(write=True) as database:
                 role = owned_role(database, self.account.id, self.role_id)
@@ -10089,7 +10087,7 @@ class GameHandler(BaseRequestHandler):
         except storage_errors.Error as error:
             record("game_pneuma_deployment_failed", role_id=self.role_id, reason=type(error).__name__)
             return
-        self.pneuma_formation_sequence = sequence
+        self.pneuma_sequence = sequence
         for message, update in updates:
             self.reply(message, update)
         self.sync_attributes(health)

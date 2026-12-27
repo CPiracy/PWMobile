@@ -17,6 +17,23 @@ from pwm.game.global_item_data import read_selected_rows
 SCROLLS = {13000: 1, 13040: 3, 13340: 18}
 
 
+def add_scrolls(bag, bag_data):
+    """Check all three activation links before extending a private item selection.
+
+    Args:
+        bag: Editable lab inventory definition.
+        bag_data: Mounted item tables containing the scroll scripts.
+    """
+    wanted = {str(item): str(card) for item, card in SCROLLS.items()}
+    columns = ("ScriptId", "UseParamA", "UseParamC")
+    originals = read_selected_rows(bag_data, "UsableItem", columns, wanted)
+    assert originals == {
+        item: {"ScriptId": "291", "UseParamA": card, "UseParamC": "0"} for item, card in wanted.items()
+    }
+    for item in wanted:
+        bag["items"].setdefault(item, {"bound": True})
+
+
 def prepare_profile(tmp_path):
     """Use CDN item definitions for the control scrolls in a disposable inventory profile.
 
@@ -28,15 +45,8 @@ def prepare_profile(tmp_path):
     """
     files, args, _, _ = load_profile()
     assert files.model.game.pneuma_formation is not None, "Mount prototype/config/acceptance/pneuma-formation.toml"
-    wanted = {str(item): str(card) for item, card in SCROLLS.items()}
-    columns = ("ScriptId", "UseParamA", "UseParamC")
-    originals = read_selected_rows(args.game_bag_data, "UsableItem", columns, wanted)
-    assert originals == {
-        item: {"ScriptId": "291", "UseParamA": card, "UseParamC": "0"} for item, card in wanted.items()
-    }
     bag = load_object(args.game_bag, "--game-bag", encoding="utf-8")
-    for item in wanted:
-        bag["items"].setdefault(item, {"bound": True})
+    add_scrolls(bag, args.game_bag_data)
     bag_path = tmp_path / "pneuma-formation-bag.json"
     bag_path.write_text(json.dumps(bag, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return load_profile(argv=("--game-bag", str(bag_path))), bag_path
@@ -50,7 +60,20 @@ def test_prepare_pneuma_formation_role(tmp_path):
     """
     profile, bag_path = prepare_profile(tmp_path)
     database = tmp_path / "pneuma-formation.sqlite3"
-    serve = partial(serve_profile, profile, database, {"local": fixture.TEST_KEY})
+    prepare_pneuma_account(profile, database, {"local": fixture.TEST_KEY}, "local")
+    print(f"bag={bag_path}")
+
+
+def prepare_pneuma_account(profile, database, accounts, owner):
+    """Leave three activated, unequipped cards for the specified diagnostic owner.
+
+    Args:
+        profile: Acceptance world with the scrolls and Pneuma formation enabled.
+        database: New or shared disposable roster.
+        accounts: Diagnostic credentials for this run.
+        owner: Owner of the new character.
+    """
+    serve = partial(serve_profile, profile, database, accounts)
     case = fixture.GlobalGameTest()
 
     def enter(client):
@@ -73,7 +96,7 @@ def test_prepare_pneuma_formation_role(tmp_path):
         lesson = game.missions[1939]
         assert game.pneuma and (lesson.unlock_function, lesson.unlock_function_min_level) == (108, 40)
         assert lesson.pickup_prerequisite.pickup_mission_id == 1938
-        role = game.create_role("local", "PneumaReady", {2: 0, 3: 1}, [])["id"]
+        role = game.create_role(owner, "PneumaReady", {2: 0, 3: 1}, [])["id"]
         with web.transaction(write=True) as db:
             roles.save_stats(db, role, level=55)
             intro = {1938} | {
@@ -82,10 +105,10 @@ def test_prepare_pneuma_formation_role(tmp_path):
             for mission in sorted(intro):
                 assert missions.accept(db, role, mission, missions.TURNED_IN, None)
         for item in SCROLLS:
-            game.grant_item("local", role, item, 1)
+            assert game.grant_item(owner, role, item, 1)
         with web.transaction() as db:
             guids = {stack.item_id: stack.guid for stack in load_bag(db, role).values() if stack.item_id in SCROLLS}
-        _, ticket = case.ticket(web, fixture.TEST_KEY)
+        _, ticket = case.ticket(web, accounts[owner])
         with case.connect(game, ticket) as client:
             entry = enter(client)
             assert 108 in packets(entry, 10433)[0].f1
@@ -103,7 +126,7 @@ def test_prepare_pneuma_formation_role(tmp_path):
             assert attributes(client) == full
 
     with serve() as (web, game):
-        _, ticket = case.ticket(web, fixture.TEST_KEY)
+        _, ticket = case.ticket(web, accounts[owner])
         with case.connect(game, ticket) as client:
             restored = enter(client)
             (snapshot,) = packets(restored, 11109)
@@ -123,6 +146,6 @@ def test_prepare_pneuma_formation_role(tmp_path):
             assert not list(pneuma.deployments(db, role))
             assert not {stack.item_id for stack in load_bag(db, role).values()} & SCROLLS.keys()
     print(
-        f"PneumaReady account=local role={role} level=55 base={base} "
-        f"lesson=1939 prerequisite=1938 function=108 option=12035[1445] database={database} bag={bag_path}"
+        f"PneumaReady account={owner} role={role} level=55 base={base} "
+        f"lesson=1939 prerequisite=1938 function=108 option=12035[1445] database={database}"
     )

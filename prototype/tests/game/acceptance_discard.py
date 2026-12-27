@@ -25,6 +25,18 @@ SOURCE = {
 }
 
 
+def add_unbound_chest(bag, bag_data):
+    """Add the unbound control only after matching the five client item rows.
+
+    Args:
+        bag: Editable lab inventory definition without the control chest.
+        bag_data: Mounted item tables containing the discard and binding flags.
+    """
+    assert read_selected_rows(bag_data, "CommonItem", ("CanThrow", "BindType", "MaxStackSize"), SOURCE) == SOURCE
+    assert str(CHEST) not in bag["items"]
+    bag["items"][str(CHEST)] = {"bound": False, "discardable": True}
+
+
 def prepare_profile(tmp_path):
     """Check CDN item flags and add the unbound control to a private selection.
 
@@ -36,12 +48,8 @@ def prepare_profile(tmp_path):
     """
     files, args, _, _ = load_profile()
     assert files.model.game.discard is None
-    assert (
-        read_selected_rows(args.game_bag_data, "CommonItem", ("CanThrow", "BindType", "MaxStackSize"), SOURCE) == SOURCE
-    )
     bag = load_object(args.game_bag, "--game-bag", encoding="utf-8-sig")
-    assert str(CHEST) not in bag["items"]
-    bag["items"][str(CHEST)] = {"bound": False, "discardable": True}
+    add_unbound_chest(bag, args.game_bag_data)
     bag_path = tmp_path / "discard-bag.json"
     bag_path.write_text(json.dumps(bag, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return load_profile(argv=("--game-bag", str(bag_path))), bag_path

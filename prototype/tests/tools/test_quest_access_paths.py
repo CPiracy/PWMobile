@@ -127,3 +127,13 @@ def test_a_chosen_optional_route_keeps_its_own_prerequisites():
     witness = plan_history(gates, 3, 0, 1, initial_stages=stages, variants=alternatives)
     assert witness.steps == (3,)
     assert prove(gates, witness.steps, 0, initial_stages=stages, variants=alternatives) == 1
+
+
+def test_independent_prerequisites_fit_a_small_history_search_budget():
+    """Find one valid order without enumerating all permutations of independent payments."""
+    gates = {key: gate() for key in range(1, 13)}
+    gates[999] = gate(all_of=tuple(gates))
+    witness = plan_history(gates, 999, 0, 1, limit=30)
+    assert witness.reason is None
+    assert witness.steps[-1] == 999 and len(witness.steps) == len(gates)
+    assert prove(gates, witness.steps, 0) == 1

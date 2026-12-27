@@ -2,7 +2,7 @@
 
 import argparse
 import json
-from collections import Counter, defaultdict, deque
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from itertools import product
 from pathlib import Path
@@ -27,11 +27,11 @@ class History:
 def plan_history(
     gates, target, profession, level, *, limit=4096, additional_choices=None, initial_stages=None, variants=None
 ):
-    """Find a short feasible order by choosing the last remaining turn-in first.
+    """Find one feasible order by choosing the last remaining turn-in first.
 
     A suffix forbids its own IDs and everything excluded by its steps. An OR
     selects one predecessor. All mandatory siblings remain in the same history.
-    Different orders matter if a mission excludes a sibling in one direction.
+    Search each fully specified order before trying its siblings.
 
     Args:
         gates: Conditions indexed by prepared server mission ID.
@@ -52,13 +52,13 @@ def plan_history(
     if target in settled:
         return History(reason="already_turned_in")
     started = {key for key, stage in initial_stages.items() if stage is not None}
-    queue = deque([(frozenset({target}), frozenset(), ())])
+    pending = [(frozenset({target}), frozenset(), ())]
     seen, missing, refused, saved_conflicts = set(), set(), set(), set()
     level_blockers, profession_blockers = set(), set()
     additional_choices = additional_choices or {}
     variants = variants or {}
-    while queue:
-        required, forbidden, suffix = queue.popleft()
+    while pending:
+        required, forbidden, suffix = pending.pop()
         if not required:
             return History(suffix)
         state = (required, forbidden)
@@ -77,7 +77,7 @@ def plan_history(
             missing.update(absent)
             continue
         for key in sorted(required):
-            for gate in variants.get(key, (gates[key],)):
+            for gate in reversed(variants.get(key, (gates[key],))):
                 if gate.professions and profession not in gate.professions:
                     refused.add("profession")
                     profession_blockers.add((key, gate.professions))
@@ -95,12 +95,12 @@ def plan_history(
                 choices = additional_choices.get(key, ())
                 if gate.any_of:
                     choices = (gate.any_of, *choices)
-                for selection in product(*choices):
+                for selection in product(*(reversed(options) for options in choices)):
                     needed = parents.union(selection).difference(settled)
                     if needed & blocked:
                         refused.add("cycle_or_exclusion")
                     else:
-                        queue.append((needed, blocked, (key, *suffix)))
+                        pending.append((needed, blocked, (key, *suffix)))
     reason = "unresolved_parent" if missing else "+".join(sorted(refused))
     return History(
         reason=reason,

@@ -3475,7 +3475,10 @@ def parse_mission(profile, previous_mission_id):
             daily_trial = repeat_daily and npc is not None and bool(defeat_targets) and not events
             makeover = npc is not None and bool(events and events[0].wardrobe)
             if "client_accept" in profile or enter_on_accept or not (automatic or daily_trial or makeover):
-                raise ValueError("Mission copy entry_area requires checked delayed admission")
+                raise ValueError(
+                    "Mission copy entry_area requires an automatic predecessor and delayed admission "
+                    "or a delayed daily trial or wardrobe event"
+                )
             entry_area = parse_area(entrance["position"], entrance["radius"])
         if events and "return_position" not in values:
             raise ValueError("Scripted mission copies require a return position")

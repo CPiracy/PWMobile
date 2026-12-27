@@ -86,6 +86,16 @@ def test_all_inline_profiles_match_original_loader(tmp_path, monkeypatch):
         "partnership_appointment": {"starts_at": 1, "ends_at": 2},
         "round_seasons": [{"starts_at": 1, "ends_at": 3}],
         "story_timing": {"command": "wait", "duration_seconds": 2},
+        "class_training": {
+            "skills": [
+                {
+                    "class_id": 45,
+                    "profession": 1,
+                    "variants": [45],
+                    "ranks": [{"silver": 4, "spirit": 3, "minimum_level": 5, "known_count": 0, "known_rank": 0}],
+                }
+            ]
+        },
         "practice": [{"node_id": 15, "min_level": 5, "silver_cost": 2}],
         "quest": [
             {
@@ -117,7 +127,7 @@ def test_all_inline_profiles_match_original_loader(tmp_path, monkeypatch):
         flags.extend(["--" + argument_name(key).replace("_", "-"), str(profile)])
     output = tmp_path / "all.toml"
     files = convert_legacy(output, flags, inline=Profiles.model_fields)
-    assert len(files.model.scenario.profiles.model_dump(exclude_none=True)) == 48
+    assert files.model.scenario.profiles.model_dump(exclude_none=True).keys() == examples.keys()
     options = dict(api_port=8060, game_port=0, allow_registration=False, require_game=False)
     _, original = parse_options(flags, database=None, **options)
     _, converted = parse_options([], database=":memory:", scenario=resolve_scenario(files), **options)

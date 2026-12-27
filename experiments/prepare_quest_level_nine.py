@@ -75,7 +75,7 @@ def order_quests(quests):
 
     def visit(key):
         """Visit dependencies available in this world before adding its quest."""
-        if key in ordered or key not in rows:
+        if key is None or key in ordered or key not in rows:
             return
         if key in visiting:
             raise ValueError(f"Pilot admission creates a cycle at mission {key}")
@@ -86,6 +86,8 @@ def order_quests(quests):
         for predecessor in (
             *((direct,) if isinstance(direct, int) else ()),
             *row.get("prerequisite_any_of", []),
+            row.get("legacy_predecessor_id"),
+            row.get("legacy_admission", {}).get("prerequisite_id"),
             *access.get("all_of", []),
             *access.get("any_of", []),
         ):

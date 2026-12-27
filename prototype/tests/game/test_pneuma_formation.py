@@ -2,6 +2,7 @@
 
 import unittest
 from contextlib import closing
+from copy import deepcopy
 from functools import partial
 
 import test_global_pneuma as fixture
@@ -53,6 +54,32 @@ class PneumaFormationTest(unittest.TestCase):
     take_body = fixture.SnowfoxTest.take_body
     take = fixture.SnowfoxTest.take
     read_scene = fixture.SnowfoxTest.read_scene
+
+    def serve_formation(self, profile, **options):
+        """Use a quest-backed disposable configuration for the selected layout."""
+        settings = Settings.model_validate({"game": {"pneuma_formation": profile}})
+        return self.serve(
+            Scene(41, (0, 0, 0)),
+            bag=fixture.BAG,
+            quest=fixture.QUEST,
+            starting_stats=LAB_STARTING_STATS,
+            settings=settings,
+            **options,
+        )
+
+    def create_with_cards(self, web, game, client, name):
+        """Prepare the quest gate and owned cards in the scenario's own database."""
+        self.take(client, 10003)
+        role = self.create(client, name)
+        self.read_scene(client, role, class_id=41, config={587: 0, 1445: 1})
+        with closing(web.connect()) as database, database:
+            database.execute("UPDATE global_role_stats SET level = 40 WHERE character_id = ?", (role,))
+            for card in (1, 3, 18):
+                store.activate(database, role, card)
+        for commit in (False, True):
+            self.assertIsNotNone(game.change_mission("local", role, game.missions[1938], commit=commit))
+        exchange(client, 10276, integer(1, 1))
+        return role
 
     def assert_layout(self, reply, expected, *, sync_type):
         """Require live slot and formation keys in each changed collection row."""
@@ -190,3 +217,39 @@ class PneumaFormationTest(unittest.TestCase):
             pair = change(client, MAX_STAT, formation=9, slot=4)
             self.assertEqual(list(packets(pair, 10769)[0].f1), [MAX_STAT])
             self.assertEqual(attributes(client), (MAX_STAT, 2**31 - 128, MAX_STAT))
+
+    def test_card_from_closed_position_can_move_without_losing_collection(self):
+        """After a profile change, replace the obsolete position in one transaction."""
+        with (
+            self.serve_formation(FORMATION) as (web, game),
+            self.connect(game, self.ticket(web, TEST_KEY)[1]) as client,
+        ):
+            role = self.create_with_cards(web, game, client, "MovedPneuma")
+            self.assert_layout(change(client, 1), {1: (0, 2)}, sync_type=6)
+        narrower = deepcopy(FORMATION)
+        narrower["slots"]["0"] = [3, 4]
+        with (
+            self.serve_formation(narrower) as (web, game),
+            self.connect(game, self.ticket(web, TEST_KEY)[1]) as client,
+        ):
+            self.take(client, 10003)
+            exchange(client, 11271, integer(1, role))
+            entry = exchange(client, 10276, integer(1, 1))
+            (snapshot,) = packets(entry, 11109)
+            self.assertEqual([(c.f9, c.f6) for c in snapshot.f1 if c.f1 == 1], [(-1, -1)])
+            self.assertEqual(attributes(client), (LAB_STARTING_STATS["1:0"]["max_hp"], 0, 0))
+            with closing(web.connect()) as database, database:
+                database.execute("""
+                    CREATE TRIGGER reject_pneuma_move BEFORE INSERT ON global_pneuma_deployments
+                    BEGIN SELECT RAISE(IGNORE); END
+                    """)
+            self.assertFalse(packets(change(client, 1, slot=3), 11109))
+            with closing(web.connect()) as database, database:
+                self.assertEqual([tuple(row) for row in store.deployments(database, role)], [(0, 2, 1, 1)])
+                database.execute("DROP TRIGGER reject_pneuma_move")
+            (moved,) = packets(change(client, 1, slot=3), 11109)
+            self.assertEqual([(c.f1, c.f9, c.f6) for c in moved.f1], [(1, 0, 3)])
+            self.assertFalse(packets(change(client, 1, slot=4), 11109))
+            with closing(web.connect()) as database:
+                self.assertEqual([tuple(row) for row in store.deployments(database, role)], [(0, 3, 1, 1)])
+                self.assertEqual({card for card, _, _ in store.cards(database, role)}, {1, 3, 18})

@@ -160,8 +160,13 @@ def change_deployment(database, role, profile, change):
     if operation == EQUIP:
         if str(card) not in profile.cards or not store.card(database, role_id, card):
             return None
-        if any(saved == card for _, _, saved, _ in store.deployments(database, role_id)):
-            return None
+        saved = next(
+            ((group, index) for group, index, item, _ in store.deployments(database, role_id) if item == card), None
+        )
+        if saved is not None:
+            if saved in deployed:
+                return None
+            store.save_deployment(database, role_id, *saved, card_id=None)
         replacement = card
     else:
         if current is None or card not in (0, current):

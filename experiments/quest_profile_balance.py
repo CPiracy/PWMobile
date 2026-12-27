@@ -9,6 +9,7 @@ from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 
+from acceptance_navigation import cache_route_searches
 from attach_quest_dialogues import load_profile
 from pwm.config.base import read_json_profile, read_profile_document
 from pwm.config.mission_access import MissionAccess
@@ -81,7 +82,7 @@ def trade_budget(cycle, models):
     }
 
 
-def profile_balance(missions, settings, *, include_order=False):
+def profile_balance(missions, settings, *, include_order=False, selected_models=()):
     """Measure one-time XP and possible turn-ins from level one for each creation model.
 
     The configured progression costs and positive prerequisites constrain the
@@ -95,6 +96,8 @@ def profile_balance(missions, settings, *, include_order=False):
         settings.get("creation_models"),
         missions,
     )
+    if selected_models:
+        capacity["models"] = {key: model for key, model in capacity["models"].items() if key in selected_models}
     computed = {}
     for model, state in capacity["models"].items():
         state["quest_xp_bound"] = None
@@ -525,6 +528,7 @@ def target_histories(
                     day=snapshot.get("world_day") if snapshot else None,
                     daily_attempts=snapshot.get("daily_attempts", ()) if snapshot else (),
                     terrain_limit=terrain_limit, position=tuple(snapshot["position"]) if snapshot and "position" in snapshot else None,
+                    home_class_id=getattr(mounted[1].get("home_scene"), "class_id", None),
                 )
     return {
         "scope": "Serial admission conditions at the optimistic level and fixed quest payouts. Real actions, XP, "
@@ -572,7 +576,10 @@ def nominal_reward_matches(missions):
 def mounted_scene_context(missions, primary, settings):
     """Use the same per-profession start selection as the mounted server."""
     scenes = {scene.class_id: scene for scene in (primary, *settings.get("extra_scenes", ()))}
-    starts = starting_routes(primary, scenes, missions, home_scene=settings.get("home_scene"))
+    home = settings.get("home_scene")
+    starts = starting_routes(primary, scenes, missions, home_scene=home)
+    if home is not None:
+        scenes[home.class_id] = home
     return primary, starts, scenes
 
 
@@ -646,12 +653,15 @@ def recurring_offer(cycle, schedule, snapshot, bound):
     return result
 
 
+@cache_route_searches()
 def read_balance(
     paths, targets=(), *, inputs=None, saved_states=None, state_limit=4096, terrain_limit=0, include_ledger=False,
+    selected_models=(),
 ):
     """Resolve launch documents exactly as loaded and identify the audited profile."""
     scene, settings, missions = inputs if inputs is not None else read_inputs(paths)
-    result = {"profile_id": xp_profile_id(scene, settings), **profile_balance(missions, settings, include_order=bool(targets))}
+    capacity = profile_balance(missions, settings, include_order=bool(targets), selected_models=selected_models)
+    result = {"profile_id": xp_profile_id(scene, settings), **capacity}
     if targets:
         result["target_histories"] = target_histories(
             missions, result["models"], targets, parse_bag(settings.get("bag")),
@@ -751,6 +761,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", type=Path, action="append", required=True, help="Current launch document in order")
     parser.add_argument("--baseline-profile", type=Path, action="append", help="Previous launch document in order")
+    parser.add_argument("--model", action="append", default=[], help="Creation model as profession:sex, repeatable")
     parser.add_argument("--target", type=int, action="append", default=[], help="Quest ID for an admission witness")
     parser.add_argument("--changed", action="store_true", help="Trace changed mission rules and their dependent routes")
     parser.add_argument("--saved-state", type=Path, help="JSON snapshot by profession and creation model")
@@ -784,10 +795,13 @@ def main(argv=None):
         options = {
             "targets": sorted(targets), "saved_states": saved,
             "state_limit": args.state_limit, "terrain_limit": args.terrain_limit, "include_ledger": args.ledger,
+            "selected_models": set(args.model),
         }
         report = read_balance(args.profile, inputs=current, **options)
+        available_models = set(report["models"])
         if baseline:
             preceding = read_balance(args.baseline_profile, inputs=baseline, **options)
+            available_models.update(preceding["models"])
             report["comparison"] = {"baseline_profile_id": preceding["profile_id"], **compare_profiles(preceding, report)}
             if args.changed:
                 report["comparison"]["changed_rules"] = changes
@@ -796,6 +810,8 @@ def main(argv=None):
                 old, new = preceding["target_histories"], report["target_histories"]
                 report["comparison"]["baseline_target_histories"] = old
                 report["comparison"]["route_changes"] = compare_histories(old, new)
+        if missing_models := set(args.model) - available_models:
+            raise ValueError(f"No mounted creation model for {sorted(missing_models)}")
     except (OSError, ValueError, KeyError) as error:
         parser.error(str(error))
     print(json.dumps(report, indent=2))

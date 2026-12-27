@@ -3,8 +3,10 @@
 from dataclasses import replace
 from struct import pack
 
+from quest_profile_balance import profile_balance
 from quest_profile_routes import changed_rules, dependent_missions, trace_route, walk_public_path
 
+from pwm.config.quests import HomeObjective
 from pwm.db.missions import ACCEPTED, COMPLETED
 from pwm.game.global_game import Scene
 from pwm.game.global_missions import MissionArea, MissionClientAccept, MissionNpc, MissionProfile
@@ -110,3 +112,45 @@ def test_changed_predecessor_covers_unchanged_follow_ups_and_route_exclusions():
     ordinary = {row.mission_id: row for row in (trial, pickup, visit, facility, incompatible, mission(7345))}
     retired_branch = {8778: mission(8778, prerequisite_id=5558)}
     assert dependent_missions((ordinary | retired_branch, ordinary), {5577}) == {5558, 5578, 5579, 8777, 8778}
+
+
+def test_home_visit_moves_the_report_and_automatic_followup_to_the_house():
+    """Track the native private entrance when the first visit has a public issuer."""
+    house = Scene(87, CITY.spawn, exit_to=11, exit_position=CITY.spawn)
+    initial = MissionProfile(
+        11, 5579, MissionNpc(3545, 11, None), None, None, 0, None,
+        home_objective=HomeObjective(operation="visit_self"), auto_accept_next=5558,
+    )
+    lesson = MissionProfile(
+        87, 5558, None, None, None, 0, 5579,
+        home_objective=HomeObjective(operation="unlock", target=2),
+    )
+    next_city = MissionProfile(11, 5559, None, None, None, 0, 5558)
+    quests = {row.mission_id: row for row in (initial, lesson, next_city)}
+    route = trace_route(quests, SCENES | {87: house}, (5579, 5558, 5559), 11, {}, home_class_id=87)
+    visit, work, returned = route["steps"]
+    assert route["first_unverified"] is None
+    assert visit["objective_scene"] == 87 and visit["report_scene"] == 87
+    assert visit["requirements"] == [{"kind": "home_operation", "operation": "visit_self"}]
+    assert work["admission"]["kind"] == "automatic" and work["public_route"] == [87]
+    assert returned["departure"] == {"kind": "home_exit", "scene_class": 11}
+
+
+def test_select_one_creation_model_for_bounded_scene_tracing():
+    """Keep the other configured models outside a representative terrain replay."""
+    stats = {"max_hp": 10, "max_mp": 10, "strength": 1, "dexterity": 1, "vitality": 1, "magic": 1}
+    options = {"creation_models": {(1, 0), (1, 1)}, "starting_stats": {"1:0": stats, "1:1": stats}}
+    result = profile_balance({}, options, selected_models={"1:0"})
+    assert set(result["models"]) == {"1:0"}
+
+
+def test_chosen_child_admission_is_automatically_saved_with_its_parent():
+    """Track the selected answer in the same journal before its report."""
+    source = MissionProfile(11, 7100, None, None, None, 2, None, choice=(7101, 7102))
+    first = MissionProfile(11, 7101, None, None, None, 0, 7100, choice_prerequisite=7100)
+    second = replace(first, mission_id=7102)
+    missions = {row.mission_id: row for row in (source, first, second)}
+    trace = trace_route(missions, SCENES, (7100, 7101), 11, {})
+    assert trace["steps"][0]["choice"] == {"successor": 7101, "available": [7101, 7102]}
+    assert trace["steps"][1]["admission"] == {"kind": "automatic", "mission_id": 7100}
+    assert trace_route(missions, SCENES, (7100,), 11, {})["steps"][0]["choice"] == {"available": [7101, 7102]}

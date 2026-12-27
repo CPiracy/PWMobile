@@ -113,6 +113,9 @@ def walk_public_path(scenes, path, start, target, limit):
         if walk["status"] != "checked_walk":
             return walk | {"legs": legs}
         position = transfer.destination
+        target_scene = scenes[destination]
+        if not target_scene.accepts_entry_position(position, target_scene.ground_profile):
+            return {"status": "landing_unverified", "scene_class": destination, "legs": legs}
     if target is None:
         return {"status": "checked_walk", "legs": legs, "end": position}
     finish = walk_to_contact(scenes[path[-1]], position, target, limit)
@@ -200,6 +203,8 @@ def requirements(quest, state, *, day=None, daily_attempts=()):
         result.append({"kind": "authorized_mentor_participant_and_result"})
     if getattr(quest, "dungeon_thresholds", ()):
         result.append({"kind": "daily_group_results"})
+    if quest.home_objective is not None:
+        result.append({"kind": "home_operation", "operation": quest.home_objective.operation})
     if quest.airbus_prerequisite is not None:
         result.append({"kind": "airbus_arrival", "line_id": quest.airbus_prerequisite})
     if quest.refine_gear is not None or quest.refinement_prerequisite is not None:
@@ -224,16 +229,17 @@ def requirements(quest, state, *, day=None, daily_attempts=()):
     return result
 
 
-def auto_follow_up(missions, stages, quest, profession, level, *, paid_trade_steps=()):
+def auto_follow_up(missions, stages, quest, profession, level, *, selected=None, paid_trade_steps=()):
     """Apply the supported automatic enrollment gates without granting advancement."""
-    following = missions.get(quest.auto_accept_next)
+    following = missions.get(selected if selected is not None else quest.auto_accept_next)
     if following is None or following.mission_id in stages:
         return None
     if (
         following.area_prerequisite is not None
         or following.entry_items
         or following.item_operation is not None and following.item_operation.has_entry
-        or following.prerequisites and not any(stages.get(parent) == TURNED_IN for parent in following.prerequisites)
+        or following.prerequisites and not (selected is not None and following.choice_alternative)
+        and not any(stages.get(parent) == TURNED_IN for parent in following.prerequisites)
         or any(parent in stages for parent in following.excluded_missions)
         or following.access is not None and following.access.reasons({"profession": profession, "level": level}, stages)
         or (trade := following.trade_prerequisite) is not None
@@ -246,24 +252,33 @@ def auto_follow_up(missions, stages, quest, profession, level, *, paid_trade_ste
 
 def trace_route(
     missions, scenes, steps, origin, initial_stages, *, selections=None, day=None, daily_attempts=(),
-    profession=0, level=1, routes=None, terrain_limit=0, position=None, paid_trade_steps=(),
+    profession=0, level=1, routes=None, terrain_limit=0, position=None, paid_trade_steps=(), home_class_id=None,
 ):
     """Replay the scene assignments and admission modes without executing external actions."""
     rows, automatic = [], {}
     unverified = None
     stages = dict(initial_stages)
-    selections = selections or {}
+    selections = dict(selections or {})
     start = origin
     if terrain_limit and position is None and origin in scenes:
         position = scenes[origin].spawn
     routes = routes if routes is not None else {}
-    for key in steps:
+    for index, key in enumerate(steps):
         quest = missions[key]
         accepted = admission(quest, stages, automatic, selections)
         contact = quest.npc
         entry = contact.scene_class if contact is not None else quest.scene_class
+        home_work = quest.home_objective is not None and home_class_id in scenes
         if stages.get(key) == COMPLETED and quest.turn_in_npc is not None:
             entry = quest.turn_in_npc.scene_class
+        elif home_work and quest.turn_in_npc is None and stages.get(key) in (ACCEPTED, COMPLETED):
+            entry = home_class_id
+        departure = None
+        if origin == home_class_id and origin in scenes and entry != origin:
+            house = scenes[origin]
+            if house.exit_to in scenes:
+                origin, position = house.exit_to, house.exit_position
+                departure = {"kind": "home_exit", "scene_class": origin}
         edge = origin, entry
         if edge not in routes:
             routes[edge] = public_path(scenes, origin, entry)
@@ -273,10 +288,15 @@ def trace_route(
         if blocked and unverified is None:
             unverified = {"mission_id": key, "reason": "active_automatic_exclusion", "active_missions": sorted(blocked)}
         if movement is None and unverified is None:
-            unverified = {"mission_id": key, "reason": "public_transfer_unverified", "from_scene": origin, "to_scene": entry}
+            reason = "home_entry_receipt_unverified" if home_work and entry == home_class_id else "public_transfer_unverified"
+            unverified = {"mission_id": key, "reason": reason, "from_scene": origin, "to_scene": entry}
         copy = quest.copy_scene
         objective = (copy.scene_class if copy else quest.arrival_scene) or quest.scene_class
         report = quest.turn_in_npc.scene_class if quest.turn_in_npc is not None else entry
+        if home_work:
+            objective = home_class_id
+            if quest.turn_in_npc is None:
+                report = home_class_id
         if quest.transfers_on_accept:
             report = quest.scene_class if quest.turn_in_npc is None else report
         if not unverified and objective not in scenes and not quest.home_objective:
@@ -289,6 +309,8 @@ def trace_route(
             "report_scene": report,
             "requirements": requirements(quest, stages.get(key), day=day, daily_attempts=daily_attempts),
         }
+        if departure is not None:
+            row["departure"] = departure
         if terrain_limit and not unverified:
             evidence = terrain_step(quest, scenes, movement, position, entry, report, stages.get(key), terrain_limit)
             row["terrain"] = evidence
@@ -296,13 +318,25 @@ def trace_route(
                 position = evidence["end"]
             else:
                 unverified = {"mission_id": key, "reason": evidence["status"]}
+        selected = None
+        if quest.choice:
+            planned = set(quest.choice).intersection(steps[index + 1:])
+            selected = selections.get(key)
+            if selected is None and len(planned) == 1:
+                selected = planned.pop()
+                selections[key] = selected
+            row["choice"] = {"available": list(quest.choice)}
+            if selected is not None:
+                row["choice"]["successor"] = selected
         rows.append(row)
         stages[key] = TURNED_IN
         automatic.pop(key, None)
-        if following := auto_follow_up(missions, stages, quest, profession, level, paid_trade_steps=paid_trade_steps):
+        if following := auto_follow_up(
+            missions, stages, quest, profession, level, selected=selected, paid_trade_steps=paid_trade_steps,
+        ):
             stages[following.mission_id] = COMPLETED if following.complete_on_accept else ACCEPTED
             automatic[following.mission_id] = key
         origin = quest.enter_scene_on_turn_in or report
-        if terrain_limit and origin != report and origin in scenes:
+        if terrain_limit and origin in scenes and (origin != report or home_work and report != entry):
             position = scenes[origin].spawn
     return {"starting_scene": start, "steps": rows, "first_unverified": unverified}

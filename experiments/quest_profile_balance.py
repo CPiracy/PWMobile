@@ -423,11 +423,18 @@ def target_histories(
     defaults = None if mounted is None else {"silver": starting_silver(mounted[1]), "items": {}}
     reward_kinds = nominal_reward_matches(missions) if mounted is not None else set()
     recurring = recurring_paths(trade_cycle)
-    routes, witnesses = {}, {}
+    routes, witnesses, repeated = {}, {}, {}
     for model, state in models.items():
         profession = int(model.split(":")[0])
         bound = state["quest_xp_bound"]
         snapshot = saved_states.get(model)
+        context = (
+            profession, id(bound), state.get("maximum"), state.get("unconditional_level"), state.get("reason"),
+            tuple(sorted(state.get("experience_thresholds", {}).items())),
+        )
+        if snapshot is None and context in repeated:
+            histories[model] = repeated[context]
+            continue
         model_stages = dict(snapshot["stages"]) if snapshot else {
             key: COMPLETED if quest.complete_on_accept else ACCEPTED
             for key, quest in missions.items() if profession in quest.start_professions
@@ -441,6 +448,8 @@ def target_histories(
         else:
             model_projection = projection
         histories[model] = rows = {}
+        if snapshot is None:
+            repeated[context] = rows
         for key in targets:
             stages = model_stages
             gates, alternatives, variants, refused = model_projection
@@ -797,6 +806,7 @@ def main(argv=None):
     parser.add_argument("--changed", action="store_true", help="Trace changed mission rules and their dependent routes")
     parser.add_argument("--saved-state", type=Path, help="JSON snapshot by profession and creation model")
     parser.add_argument("--state-limit", type=int, default=4096, help="Search state limit per target and role")
+    parser.add_argument("--compact", action="store_true", help="Write full machine-readable output without indentation")
     parser.add_argument("--ledger", action="store_true", help="Include each fixed receipt and its preceding balance")
     parser.add_argument("--terrain-limit", type=int, default=0, help="Walking search budget per checked contact (zero skips)")
     args = parser.parse_args(argv)
@@ -845,7 +855,8 @@ def main(argv=None):
             raise ValueError(f"No mounted creation model for {sorted(missing_models)}")
     except (OSError, ValueError, KeyError) as error:
         parser.error(str(error))
-    print(json.dumps(report, indent=2))
+    formatting = {"separators": (",", ":")} if args.compact else {"indent": 2}
+    print(json.dumps(report, **formatting))
 
 
 if __name__ == "__main__":

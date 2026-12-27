@@ -1,5 +1,7 @@
 """Check exact acceptance, item activity and settlement costs on a single path."""
 
+from unittest.mock import patch
+
 import pytest
 from quest_profile_balance import daily_availability, path_resources, target_histories
 
@@ -117,3 +119,17 @@ def test_return_to_a_repeatable_daily_after_the_paid_world_day():
     )["models"]["1:0"][5261]
     assert today["reason"] == "daily_used"
     assert tomorrow["turn_ins"] == [5261] and tomorrow["daily"]["kind"] == "reopen"
+
+
+def test_identical_creation_models_share_one_route_replay():
+    """Reuse the default result without applying it to a saved role."""
+    quest = MissionProfile(11, 100, None, None, None, 2, None)
+    state = {"quest_xp_bound": {"level": 1}, "experience_thresholds": {1: 0}}
+    models = {"1:0": state, "1:1": state}
+    with patch("quest_profile_balance.path_resources", wraps=path_resources) as quote:
+        rows = target_histories({100: quest}, models, [100])["models"]
+        assert rows["1:0"] == rows["1:1"]
+        quote.assert_called_once()
+        quote.reset_mock()
+        target_histories({100: quest}, models, [100], saved_states={"1:0": {"stages": {}}})
+        assert quote.call_count == 2

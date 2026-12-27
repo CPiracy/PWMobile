@@ -1,5 +1,6 @@
 """Summarize one comparison without counting two models as two profession paths."""
 
+from quest_profile_balance import compare_histories
 from quest_profile_summary import audit_summary, summarize_model
 
 
@@ -46,6 +47,46 @@ def test_audit_summary_groups_models_and_keeps_external_evidence():
         "dependent_missions": 1,
         "lost_witnesses": {"0:1": [5249]},
     }
+
+
+def test_comparison_distinguishes_deferred_access_from_a_removed_route():
+    """Group changed access by first missing resource without calling a slower path lost."""
+    prior = {key: {"turn_ins": [key]} for key in (310, 311, 312, 313, 314, 315, 316)}
+    missing_xp = {"mission_id": 5101, "level": 80, "preceding_xp": 4, "required_xp": 94550283}
+    now = {
+        310: {"turn_ins": [5101, 310], "first_unfunded_level": missing_xp},
+        311: {"turn_ins": [5101, 311], "first_unfunded_level": missing_xp},
+        312: {"reason": "not_configured"},
+        313: {
+            "turn_ins": [2167, 313],
+            "first_unfunded_level": {"mission_id": 2167, "reason": "manual_ascension_required", "boundary": 120},
+        },
+        314: {"turn_ins": [314], "resource_estimate": {"first_unfunded_operation": {"mission_id": 314}}},
+        315: {"turn_ins": [315]},
+        316: {"reason": "search_limit"},
+    }
+    old, new = {"models": {"0:0": prior}}, {"models": {"0:0": now}}
+    changes = compare_histories(old, new)
+    assert changes["0:0"]["lost_witnesses"] == [312]
+    report = audit_summary(
+        {
+            "profile_id": "new",
+            "target_histories": new,
+            "comparison": {
+                "baseline_profile_id": "old",
+                "baseline_target_histories": old,
+                "route_changes": changes,
+            },
+        }
+    )
+    assert report["comparison"]["deferred_witnesses"] == {
+        "0:0": {
+            "example_needs_experience": {"5101": [310, 311]},
+            "manual_ascension_required": {"2167": [313]},
+            "example_needs_resources": {"314": [314]},
+        }
+    }
+    assert report["comparison"]["unresolved_witnesses"] == {"0:0": [316]}
 
 
 def test_summary_distinguishes_manual_ascension_from_missing_experience():

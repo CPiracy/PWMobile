@@ -73,13 +73,60 @@ def summarize_side(histories, profile_id):
     }
 
 
+def witness_changes(comparison, current):
+    """Distinguish a withdrawn route from later access or incomplete evidence.
+
+    A route can retain its ordered steps but need levels, a manual advancement
+    or a purchase before a previously available target. Report the first such
+    step, so descendants point to one cause and a search limit stays separate.
+
+    Args:
+        comparison: Matched route changes including confirmed losses by model.
+        current: Per-model target histories, using in-memory or JSON keys.
+
+    Returns:
+        Nonempty sets of deferred and unresolved targets grouped by model.
+    """
+    deferred, unresolved = {}, {}
+    for model, report in comparison["route_changes"].items():
+        lost = set(map(int, report["lost_witnesses"]))
+        rows = current["models"].get(model, {})
+        for key, change in sorted(report.get("changed_paths", {}).items(), key=lambda item: int(item[0])):
+            reason = change["after"]
+            if change["before"] != "admission_witness" or reason == "admission_witness" or int(key) in lost:
+                continue
+            row = rows.get(key, {})
+            obstacle = row.get("first_unfunded_level")
+            if reason == "example_needs_resources":
+                obstacle = row["resource_estimate"]["first_unfunded_operation"]
+            if obstacle and "mission_id" in obstacle:
+                roots = deferred.setdefault(model, {}).setdefault(reason, {})
+                roots.setdefault(str(obstacle["mission_id"]), []).append(int(key))
+            else:
+                unresolved.setdefault(model, []).append(int(key))
+    result = {}
+    if deferred:
+        result["deferred_witnesses"] = deferred
+    if unresolved:
+        result["unresolved_witnesses"] = unresolved
+    return result
+
+
 def audit_summary(report):
-    """Reduce a complete route audit without repeating detailed witness paths."""
+    """Reduce a complete route audit without repeating detailed witness paths.
+
+    Args:
+        report: Full history audit with an optional baseline comparison.
+
+    Returns:
+        Counts per creation model, profession differences and changes in access.
+    """
     result = {"current": summarize_side(report["target_histories"], report["profile_id"])}
     comparison = report.get("comparison")
     if comparison is not None and "baseline_target_histories" in comparison:
         result["baseline"] = summarize_side(comparison["baseline_target_histories"], comparison["baseline_profile_id"])
         result["comparison"] = {
+            **witness_changes(comparison, report["target_histories"]),
             "direct_changes": len(comparison.get("changed_rules", {})),
             "dependent_missions": len(comparison.get("dependent_missions", ())),
             "lost_witnesses": {

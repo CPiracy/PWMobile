@@ -315,6 +315,8 @@ def path_resources(
     """Price configured receipts and keep external supply options separate.
 
     Manual actions can explain a shortfall but cannot pay it without a receipt.
+    A mandatory first rank on a specific issued item always starts at zero.
+    Higher ranks or freely chosen equipment need an observed starting rank.
 
     Args:
         path: Distinct ordinary mission profiles in expected settlement order.
@@ -352,8 +354,18 @@ def path_resources(
                     action["event_fee_silver"] = operation.forge_recipe.silver
         if mission.pay_silver is not None:
             action["pay_silver"] = mission.pay_silver
-        if mission.refine_gear is not None:
-            unpriced[key] = "refinement_requires_operation_evidence"
+        if (upgrade := mission.refine_gear) is not None and stages.get(key) != COMPLETED:
+            rule = bag.refinement if bag is not None else None
+            if (
+                rule is not None
+                and upgrade.require_inputs
+                and upgrade.grant_mission_id is not None
+                and upgrade.level == 1
+                and set(upgrade.item_ids) <= set(rule.eligible_item_ids)
+            ):
+                action["event_costs"] = {rule.material_id: rule.material_quantity}
+            else:
+                unpriced[key] = "refinement_requires_operation_evidence"
         if mission.airbus_prerequisite is not None:
             unpriced[key] = "airbus_requires_terminal_receipt"
         if mission.entry_cost:

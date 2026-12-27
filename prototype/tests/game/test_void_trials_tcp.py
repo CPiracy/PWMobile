@@ -170,11 +170,11 @@ def test_mounted_photo_itinerary_and_both_void_waves(tmp_path, mounted_void):
             assert career.stage(4232) == missions.TURNED_IN
 
 
-def test_mounted_ayan_stations_open_the_eight_enemy_encounter(tmp_path, mounted_void):
-    """Reveal each witness, defeat the eight owned opponents and safely return."""
+def play_ayan_encounter(tmp_path, profile, *, on_public_return=None):
+    """Complete the Ayan encounter and optionally continue on the same public role."""
     case = walk_fixture.ArrivalWalkTest()
     clock = Clock(2_000_000_000)
-    with serve_profile(mounted_void, tmp_path / "ayan.sqlite3", fixture.ACCOUNTS, clock=clock) as (web, game):
+    with serve_profile(profile, tmp_path / "ayan.sqlite3", fixture.ACCOUNTS, clock=clock) as (web, game):
         entry = game.missions[4982]
         role = create(case, web, game, "AyanWitness")
         prepare_source(game, web, role, entry, 571)
@@ -188,3 +188,11 @@ def test_mounted_ayan_stations_open_the_eight_enemy_encounter(tmp_path, mounted_
             fight(case, client, game, web, role, entry.arrival_scene, 4983, clock)
             client.send(LEAVE_COPY_SCENE)
             assign(case, client, role, entry.scene_class)
+            if on_public_return is not None:
+                with patch("pwm.game.global_game.time_ns", side_effect=lambda: int(clock.value * 1_000_000_000)):
+                    on_public_return(Career(game, client, clock, role, "local"))
+
+
+def test_mounted_ayan_stations_open_the_eight_enemy_encounter(tmp_path, mounted_void):
+    """Reveal each witness, defeat the eight owned opponents and safely return."""
+    play_ayan_encounter(tmp_path, mounted_void)

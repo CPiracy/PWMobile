@@ -1,11 +1,12 @@
 """Run all authored F4 routes with mounted positions and native TCP actions."""
 
 import os
+from unittest.mock import patch
 
 import pytest
 import test_arrival_walk_quests as walk_fixture
 import test_global_game as fixture
-from acceptance_late_progression import fields
+from acceptance_late_progression import Career, Clock, fields
 from acceptance_navigation import route_to
 from acceptance_profile import load_profile, serve_profile
 from protocol.fixture_fields import integer
@@ -185,15 +186,11 @@ def later_stages(case, client, world, game, role, key, scene, source, current, m
         assert mission_stage(world, role, quest.mission_id) == TURNED_IN
 
 
-@pytest.mark.parametrize(
-    ("key", "report_approach"),
-    [*((key, "stationary") for key in ROOTS), (4776, "far"), (4776, "outside"), (4776, "persisted")],
-)
-def test_mounted_trail_and_related_actions(tmp_path, composed_trails, key, report_approach):
-    """Prove the movement, real client actions, admission ownership and ordinary rewards."""
+def play_mounted_trail(tmp_path, profile, key, report_approach, *, on_public_return=None):
+    """Complete an authored trail and optionally continue on the same public role."""
     case = walk_fixture.ArrivalWalkTest()
     moment = [1000.0]
-    with serve_profile(composed_trails, tmp_path / "trail.sqlite", fixture.ACCOUNTS, clock=lambda: moment[0]) as (
+    with serve_profile(profile, tmp_path / "trail.sqlite", fixture.ACCOUNTS, clock=lambda: moment[0]) as (
         world,
         game,
     ):
@@ -236,6 +233,26 @@ def test_mounted_trail_and_related_actions(tmp_path, composed_trails, key, repor
             current = run_trail(case, client, scene, quest, current, moment)
             assert mission_stage(world, role, key) == TURNED_IN
             later_stages(case, client, world, game, role, key, scene, source, current, moment, report_approach)
+            if on_public_return is None:
+                return
+            if game.role("local", role)["scene_class"] != source.class_id:
+                client.send(LEAVE_COPY_SCENE)
+                assign(case, client, role, source.class_id)
+            clock = Clock(moment[0])
+            with (
+                patch.object(world, "clock", clock),
+                patch("pwm.game.global_game.time_ns", side_effect=lambda: int(clock.value * 1_000_000_000)),
+            ):
+                on_public_return(Career(game, client, clock, role, "local"))
+
+
+@pytest.mark.parametrize(
+    ("key", "report_approach"),
+    [*((key, "stationary") for key in ROOTS), (4776, "far"), (4776, "outside"), (4776, "persisted")],
+)
+def test_mounted_trail_and_related_actions(tmp_path, composed_trails, key, report_approach):
+    """Prove the movement, real client actions, admission ownership and ordinary rewards."""
+    play_mounted_trail(tmp_path, composed_trails, key, report_approach)
 
 
 def test_mounted_left_choice_keeps_existing_report_and_blocks_escape(tmp_path, composed_trails):

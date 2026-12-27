@@ -157,11 +157,12 @@ def interaction_mission_id(payload):
     return None
 
 
-def area_interaction(payload):
+def area_interaction(payload, *, target_count=3):
     """Decode an explicit start or completion of one client-area target.
 
     Args:
         payload: Original mission state request.
+        target_count: Number of positional targets or allowed answer indexes.
 
     Returns:
         Client mission ID, explicit target index and state, or None for malformed requests.
@@ -171,7 +172,7 @@ def area_interaction(payload):
         request is not None
         and 1 <= request.mission_id <= MAX_MISSION_ID
         and request.HasField("target_index")
-        and 0 <= request.target_index < 3
+        and 0 <= request.target_index < target_count
         and request.state in (ACCEPTED, COMPLETED)
     ):
         return request.mission_id, request.target_index, request.state
@@ -813,6 +814,9 @@ class MissionProfile:
     visit_before_speech: MissionArea | None = None
     turn_in_on_move: bool = False
     accept_in_arrival: bool = False
+    arrival_route: int | None = None
+    exclusive_arrival: int | None = None
+    revisit_arrival: bool = False
     turn_in_on_public_move: bool = False
     turn_in_on_survey: bool = False
     airborne_survey: bool = False
@@ -912,7 +916,9 @@ class MissionProfile:
     @property
     def arrival_continuation(self):
         """Return whether this objective resumes in its private arrival scene."""
-        return self.arrival_scene is None and (self.turn_in_on_move or self.turn_in_on_defeat or self.arrival_report)
+        return self.arrival_scene is None and (
+            self.arrival_route is not None or self.turn_in_on_move or self.turn_in_on_defeat or self.arrival_report
+        )
 
     @property
     def private_walk_scene(self):
@@ -1059,6 +1065,13 @@ class MissionProfile:
             return self.legacy_admission.turn_in_npc or self.turn_in_npc
         return self.turn_in_npc
 
+    def arrival_branch_available(self, database, role_id):
+        """Check that the alternative departure has not recorded its room."""
+        return (
+            self.exclusive_arrival is None
+            or mission_store.mission_arrival(database, role_id, self.exclusive_arrival) != self.arrival_scene
+        )
+
     def prerequisite_met(self, database, role_id):
         """Check the positive prerequisites and mission exclusions.
 
@@ -1079,6 +1092,12 @@ class MissionProfile:
             Whether a required precursor is turned in and all exclusions are clear.
         """
         prerequisites = self.prerequisites
+        if not self.arrival_branch_available(database, role_id):
+            return False
+        if self.arrival_route is not None and (
+            mission_store.mission_arrival(database, role_id, self.arrival_route) != self.scene_class
+        ):
+            return False
         if (trade := self.trade_prerequisite) is not None and not (
             mission_is_turned_in(database, role_id, trade.mission_id)
             or mission_periods.has_paid_step(database, role_id, trade.family_id, trade.mission_id)
@@ -2185,6 +2204,26 @@ def parse_missions(profile):
             for parent in mission.prerequisites
         ):
             raise ValueError("A training ride requires a predecessor in its own scene")
+        if mission.exclusive_arrival is not None:
+            alternate = missions.get(mission.exclusive_arrival)
+            if (
+                alternate is None
+                or alternate.exclusive_arrival != mission.mission_id
+                or alternate.arrival_scene != mission.arrival_scene
+                or alternate.scene_class != mission.scene_class
+            ):
+                raise ValueError("Exclusive arrivals require reciprocal entrances to the same copy")
+        if mission.arrival_route is not None:
+            entrance = missions.get(mission.arrival_route)
+            if (
+                entrance is None
+                or entrance.arrival_scene != mission.scene_class
+                or any(
+                    parent != mission.arrival_route and missions[parent].arrival_route != mission.arrival_route
+                    for parent in mission.prerequisites
+                )
+            ):
+                raise ValueError("A local arrival objective must continue the same checked route")
         if mission.arrival_continuation and any(
             missions[parent].arrival_scene != mission.scene_class
             and not (missions[parent].arrival_continuation and missions[parent].scene_class == mission.scene_class)
@@ -2861,6 +2900,9 @@ def parse_mission(profile, previous_mission_id):
         "turn_in_on_interaction",
         "turn_in_on_move",
         "accept_in_arrival",
+        "arrival_route",
+        "exclusive_arrival",
+        "revisit_arrival",
         "turn_in_on_public_move",
         "public_walk_scene",
         "turn_in_on_defeat",
@@ -3770,7 +3812,7 @@ def parse_mission(profile, previous_mission_id):
                 raise ValueError("A timed interaction requires a positive bounded duration")
         if "quiz_answer" in native_proofs:
             quiz_answer = action["quiz_answer"]
-            if type(quiz_answer) is not int or quiz_answer not in (0, 1, 2):
+            if type(quiz_answer) is not int or not 0 <= quiz_answer <= 4:
                 raise ValueError("A quiz requires a supported answer index")
         if "world_chat" in native_proofs:
             if action["world_chat"] is not True:
@@ -4367,6 +4409,23 @@ def parse_mission(profile, previous_mission_id):
             or copy_scene.victory_exit_seconds is not None
         ):
             raise ValueError("A paired battle requires a shared roster with a checked manual return")
+    arrival_route = profile.get("arrival_route")
+    exclusive_arrival = profile.get("exclusive_arrival")
+    revisit_arrival = profile.get("revisit_arrival", False)
+    if type(revisit_arrival) is not bool or any(
+        type(key) is not int or not 1 <= key <= MAX_MISSION_ID or key == mission_id
+        for key in (arrival_route, exclusive_arrival)
+        if key is not None
+    ):
+        raise ValueError("Invalid private story arrival linkage")
+    if arrival_route is not None and (
+        destination_on_arrival is not None or copy_scene is not None or not prerequisites or repeat_daily
+    ):
+        raise ValueError("A local private objective requires one established arrival route")
+    if (exclusive_arrival is not None or revisit_arrival) and (
+        destination_on_arrival is None or npc is None or turn_in_on_return or turn_in_on_move
+    ):
+        raise ValueError("An exclusive or revisitable entrance requires a checked direct arrival")
     return MissionProfile(
         scene_class,
         mission_id,
@@ -4395,6 +4454,9 @@ def parse_mission(profile, previous_mission_id):
         visit_before_speech=visit_before_speech,
         turn_in_on_move=turn_in_on_move,
         accept_in_arrival=accept_in_arrival,
+        arrival_route=arrival_route,
+        exclusive_arrival=exclusive_arrival,
+        revisit_arrival=revisit_arrival,
         turn_in_on_public_move=public_move,
         turn_in_on_survey=survey,
         airborne_survey=airborne_survey,

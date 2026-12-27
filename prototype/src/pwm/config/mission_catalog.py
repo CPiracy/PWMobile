@@ -43,13 +43,17 @@ def _cached_localized(read):
     """Reuse a successfully validated projection and isolate returned mutable rows."""
 
     @wraps(read)
-    def cached(root, table, keys, columns, *, optional=False, integers=False, canonical_integers=False):
+    def cached(
+        root, table, keys, columns, *, optional=False, integers=False, canonical_integers=False, allow_disabled=False
+    ):
         cache = _CATALOG_CACHE.get()
-        flags = dict(optional=optional, integers=integers, canonical_integers=canonical_integers)
+        flags = dict(
+            optional=optional, integers=integers, canonical_integers=canonical_integers, allow_disabled=allow_disabled
+        )
         if cache is None or (keys is not None and not isinstance(keys, Set)) or not isinstance(columns, (tuple, list)):
             return read(root, table, keys, columns, **flags)
         selector = None if keys is None else frozenset(keys)
-        signature = (root, table, tuple(columns), optional, integers, canonical_integers, _table_stamp(root, table))
+        signature = (root, table, tuple(columns), tuple(flags.items()), _table_stamp(root, table))
         entries = cache.setdefault(signature, {})
         if selector in entries:
             return {key: row.copy() for key, row in entries[selector].items()}
@@ -167,7 +171,7 @@ def integer_rows(reader, path, label, columns):
         first = False
 
 
-def _localized_records(reader, headers, columns, keys, path, table, *, numeric):
+def _localized_records(reader, headers, columns, keys, path, table, *, numeric, allow_disabled):
     """Yield only the requested cells without building full dictionaries for unrelated rows."""
     id_index = headers.index("Id")
     indexes = tuple(headers.index(column) for column in columns)
@@ -178,7 +182,9 @@ def _localized_records(reader, headers, columns, keys, path, table, *, numeric):
             continue
         width = len(record)
         key = record[id_index] if id_index < width else ""
-        if numeric and key.startswith("#"):
+        if allow_disabled and key.startswith("#") and key[1:].isdecimal() and int(key[1:]) in keys:
+            key = key[1:]
+        elif numeric and key.startswith("#"):
             continue
         if numeric:
             cells = tuple(record[index] if index < width else None for index in indexes)
@@ -201,7 +207,9 @@ def _localized_records(reader, headers, columns, keys, path, table, *, numeric):
 
 
 @_cached_localized
-def localized_rows(root, table, keys, columns, *, optional=False, integers=False, canonical_integers=False):
+def localized_rows(
+    root, table, keys, columns, *, optional=False, integers=False, canonical_integers=False, allow_disabled=False
+):
     """Select gameplay fields and require agreement between available languages.
 
     Args:
@@ -212,6 +220,7 @@ def localized_rows(root, table, keys, columns, *, optional=False, integers=False
         optional: Permit absent rows or an entirely missing field group.
         integers: Validate every row before filtering the numeric catalog.
         canonical_integers: Validate all integer cells and compare canonical decimal values.
+        allow_disabled: Also read explicitly selected rows whose numeric ID is prefixed by a comment marker.
 
     Returns:
         Selected numeric strings indexed by ID.
@@ -219,6 +228,8 @@ def localized_rows(root, table, keys, columns, *, optional=False, integers=False
     Raises:
         ValueError: A row, column or localized copy is inconsistent.
     """
+    if allow_disabled and keys is None:
+        raise ValueError("Disabled catalog rows require explicit IDs")
     columns = tuple(columns)
     result = None
     for path in sorted((root / "UpdateResPackage/ResData").glob(f"*/Table/{table}_JD.txt")):
@@ -234,7 +245,14 @@ def localized_rows(root, table, keys, columns, *, optional=False, integers=False
             if any(headers.count(name) != 1 for name in ("Id", *columns)):
                 raise ValueError(f"Missing or duplicate {table} columns in {path}")
             records = _localized_records(
-                reader, headers, columns, keys, path, table, numeric=integers or canonical_integers
+                reader,
+                headers,
+                columns,
+                keys,
+                path,
+                table,
+                numeric=integers or canonical_integers,
+                allow_disabled=allow_disabled,
             )
             for key, cells in records:
                 if canonical_integers:

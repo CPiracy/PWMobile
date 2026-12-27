@@ -865,13 +865,14 @@ def arrival_origin(database, role_id, scene_class):
     return tuple(origin) if isinstance(origin, list) and len(origin) == 5 else None
 
 
-def clear_arrivals(database, role_id, scene_class):
+def clear_arrivals(database, role_id, scene_class, *, retain_selection=()):
     """Clear the role's receipts on exit, including when a mission profile was removed.
 
     Args:
         database: Current scene transaction, possibly without the optional mission table.
         role_id: Character leaving the instance.
         scene_class: Previous scene recorded for the character.
+        retain_selection: Entrance mission IDs whose exclusive branch stays selected.
     """
     columns = table_columns(database, Progress.__tablename__)
     if "arrival_scene" not in columns:
@@ -881,12 +882,15 @@ def clear_arrivals(database, role_id, scene_class):
         values["arrival_origin"] = None
     if "arrival_acknowledged" in columns:
         values["arrival_acknowledged"] = None
-    statement = (
-        update(Progress.__table__)
-        .where(Progress.character_id == role_id, Progress.arrival_scene == scene_class)
-        .values(**values)
+    statement = update(Progress.__table__).where(
+        Progress.character_id == role_id, Progress.arrival_scene == scene_class
     )
-    execute(database, statement)
+    if retain_selection:
+        transient = {key: value for key, value in values.items() if key != "arrival_scene"}
+        if transient:
+            execute(database, statement.where(Progress.mission_id.in_(retain_selection)).values(**transient))
+        statement = statement.where(Progress.mission_id.not_in(retain_selection))
+    execute(database, statement.values(**values))
 
 
 def mission_timers(database, role_id, now, *, mission_ids=None):

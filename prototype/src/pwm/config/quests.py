@@ -400,7 +400,7 @@ class Reach(Area):
     allow_npc_talk: bool | None = None
     gestures: Annotated[list[Id], Field(min_length=1), AfterValidator(require_distinct_ids)] | None = None
     interaction_seconds: Annotated[int | float, Field(gt=0, le=180)] | None = None
-    quiz_answer: Literal[0, 1, 2] | None = None
+    quiz_answer: Literal[0, 1, 2, 3, 4] | None = None
     world_chat: Literal[True] | None = None
 
 
@@ -979,6 +979,9 @@ class Quest(Model):
     turn_in_on_interaction: bool | None = None
     turn_in_on_move: bool | None = None
     accept_in_arrival: bool | None = None
+    arrival_route: MissionId | None = None
+    exclusive_arrival: MissionId | None = None
+    revisit_arrival: bool | None = None
     trail: TrailRule | None = None
     turn_in_on_public_move: bool | None = None
     public_walk_scene: Id | None = None

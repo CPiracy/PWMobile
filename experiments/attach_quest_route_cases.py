@@ -15,6 +15,7 @@ from attach_quest_movement_routes import SCENE_FIELDS, rebase_owner_paths
 from attach_quest_progression_levels import publish_profiles
 from audit_mission_limits import limit_fields, load_tables
 from build_global_quest_reward_profile import fixed_rewards
+from prepare_quest_level_nine import order_quests
 from pwm.config.base import read_profile_document
 from pwm.config.documents import ConfigFiles
 from pwm.config.mission_catalog import (
@@ -35,6 +36,7 @@ from pwm.game.global_missions import (
     validate_arrival_defeat,
     validate_arrival_scene,
     validate_arrival_walk,
+    validate_pickup_scene,
 )
 from pwm.game.movement_routes import movement_routes
 from pwm.game.trail_trials import check_trail_scene
@@ -59,17 +61,19 @@ def route_awards(bonus_id, bonus, fixed_only):
     }
 
 
+REWARD_FIELDS = {
+    "experience",
+    "silver",
+    "skill_soul",
+    "items",
+    "profession_items",
+    "title_id",
+}
+
+
 def authored_missions(rows, references, links, tables, limits=None):
     """Bind each authored action to its release, exact prerequisites and awards."""
     result = []
-    reward_fields = {
-        "experience",
-        "silver",
-        "skill_soul",
-        "items",
-        "profession_items",
-        "title_id",
-    }
     for row in rows:
         key = row["mission_id"]
         reference = references[key]
@@ -85,7 +89,8 @@ def authored_missions(rows, references, links, tables, limits=None):
         client_bridge = row.get("client_bridge", False)
         if (
             is_client != (client_choice or client_bridge)
-            or client_bridge and (client_choice or native_logic not in (14, 18, 21, 25, 27))
+            or client_bridge
+            and (client_choice or native_logic not in (14, 18, 21, 25, 27))
             or native_logic is not None
             and objective != native_logic
             or client_choice
@@ -110,6 +115,8 @@ def authored_missions(rows, references, links, tables, limits=None):
                 "native_limit",
                 "native_copy",
                 "native_copy_table",
+                "native_pickup",
+                "native_quiz",
                 "native_defeat_count",
                 "native_defeat_model",
                 "client_choice",
@@ -136,7 +143,9 @@ def authored_missions(rows, references, links, tables, limits=None):
         expected.update(row.get("native_limit", {}))
         if native_copy := row.get("native_copy"):
             copy_table = row.get("native_copy_table", "MisCopyScene")
-            if copy_table != ("MisMultiCopyScene" if objective == 15 else "MisCopyScene"):
+            if copy_table != (
+                "MisMultiCopyScene" if objective == 15 else "MisCopyScene"
+            ):
                 raise ValueError(f"Mission {key} has an incompatible native copy table")
             copy = tables[copy_table][int(reference["LogicID0"])]
             if [
@@ -147,7 +156,7 @@ def authored_missions(rows, references, links, tables, limits=None):
                 raise ValueError(
                     f"Mission {key} has an incompatible native copy binding"
                 )
-        if limit != expected or reward_fields & mission.keys():
+        if limit != expected or REWARD_FIELDS & mission.keys():
             raise ValueError(
                 f"Mission {key} differs from its reviewed native admission or awards: {limit}"
             )
@@ -240,8 +249,11 @@ def verify_client_bridges(root, rows, links, references, tables):
         if row.get("client_bridge") and row["native_logic"] == 14
     }
     actions = (
-        localized_rows(root, "MisAction", set(timed.values()), ("TarSceneID", "ActionTime"))
-        if timed else {}
+        localized_rows(
+            root, "MisAction", set(timed.values()), ("TarSceneID", "ActionTime")
+        )
+        if timed
+        else {}
     )
     for row in rows:
         if not row.get("client_bridge"):
@@ -251,10 +263,9 @@ def verify_client_bridges(root, rows, links, references, tables):
         action = row["action"]
         if kind == 14:
             native = actions[timed[key]]
-            valid = (
-                action.get("interaction_seconds") == float(native["ActionTime"])
-                and row["scene_class"] == int(native["TarSceneID"])
-            )
+            valid = action.get("interaction_seconds") == float(
+                native["ActionTime"]
+            ) and row["scene_class"] == int(native["TarSceneID"])
         elif kind == 18:
             photo = tables["MisTakePhoto"][int(references[key]["LogicID0"])]
             valid = (
@@ -263,21 +274,60 @@ def verify_client_bridges(root, rows, links, references, tables):
                 and action.keys() == {"position", "radius", "requires_interaction"}
             )
         elif kind == 21:
-            valid = type(action.get("quiz_answer")) is int
+            answer = action.get("quiz_answer")
+            native = tables["MisQA"][row["native_quiz"]] if "native_quiz" in row else None
+            valid = type(answer) is int and (
+                native is None or native["m_MissionID"] == key and native["m_CorrectAnswer"] == answer
+            )
         elif kind == 25:
             valid = action.get("world_chat") is True
         else:
-            valid = kind == 27 and action.get("movement_checkpoint", {}).get("mode") == "jump"
+            valid = (
+                kind == 27
+                and action.get("movement_checkpoint", {}).get("mode") == "jump"
+            )
         if not valid:
             raise ValueError(f"Client mission {key} lacks a checked native bridge")
+
+
+def verify_native_pickups(root, rows, references, links, tables):
+    """Bind the physical collection receipt to the native client step and local map."""
+    candidates = {row["native_pickup"]: row for row in rows if "native_pickup" in row}
+    if not candidates:
+        return
+    counts = progress_counts(root, candidates.keys())
+    for key, row in candidates.items():
+        pickup = row["pickup_prerequisite"]
+        client, next_steps, (_, logic) = links[key]
+        source = references[key]
+        native = tables["MisPickItem"][int(source["LogicID0"])]
+        limit = limit_fields(tables["MisLimit"][int(source["LimitID"])])
+        if (
+            not client
+            or logic != 9
+            or pickup["pickup_mission_id"] != key
+            or pickup["scene_class"] != native["m_TarSceneID"]
+            or native["m_TarIndex"] != len(pickup["targets"])
+            or row["mission_id"] not in next_steps.values()
+            or limit.get("PreMisIDOr") != [row["prerequisite_id"]]
+            or counts.get(key) != [sum(target["count"] for target in pickup["targets"])]
+        ):
+            raise ValueError(f"Client pickup {key} has a different native route")
 
 
 def copy_profile(root, row):
     """Prepare a fresh numbered scene using its mounted POLE and authorized exit."""
     key = row["class_id"]
-    native = localized_rows(root, "SceneClass", {key}, (*SCENE_FIELDS, "Near_SceneID"))[
-        key
-    ]
+    allow_disabled = row.get("allow_disabled_scene", False)
+    if type(allow_disabled) is not bool:
+        raise ValueError("A disabled native copy override must be boolean")
+    native = localized_rows(
+        root,
+        "SceneClass",
+        {key},
+        (*SCENE_FIELDS, "Near_SceneID"),
+        allow_disabled=allow_disabled,
+    )[key]
     source = int(native["SourceSceneClass"])
     if source <= 0:
         source = int(native["Near_SceneID"])
@@ -304,7 +354,7 @@ def copy_profile(root, row):
         raise ValueError(
             f"Route scene {key} has an invalid entry hint: {position}"
         ) from error
-    layout = {key: value for key, value in row.items() if key not in {"native_source", "exact_spawn"}}
+    layout = {key: value for key, value in row.items() if key not in {"native_source", "exact_spawn", "allow_disabled_scene"}}
     layout.update(spawn=list(spawn), ground_poles=str(path), require_ground_contact=True)
     if not row.get("exact_spawn"):
         layout.setdefault("safe_point_fallback", list(spawn))
@@ -332,7 +382,9 @@ def prepare_scenes(root, profiles, scenes, pack):
         key = row["class_id"]
         if key in scenes or key in layout_index or row.keys() != {"class_id", "spawn"}:
             raise ValueError(f"Unexpected new public map {key}")
-        native = localized_rows(root, "SceneClass", {key}, ("Type", "CopySceneID", "ScenePolesInfo"))[key]
+        native = localized_rows(
+            root, "SceneClass", {key}, ("Type", "CopySceneID", "ScenePolesInfo")
+        )[key]
         if native["Type"] not in ("0", "1") or native["CopySceneID"] != "0":
             raise ValueError(f"Scene {key} is not a native public map")
         path, ground = mounted_ground(root, native, key)
@@ -350,8 +402,14 @@ def prepare_scenes(root, profiles, scenes, pack):
     }
     discovered = (altered & scenes.keys()) - layout_index.keys()
     if discovered:
-        add_scene_profiles(profiles, scenes, root, dict.fromkeys(sorted(discovered), ()))
-        layout_index.update((row["class_id"], row) for row in profiles["extra_scene"] if isinstance(row, dict))
+        add_scene_profiles(
+            profiles, scenes, root, dict.fromkeys(sorted(discovered), ())
+        )
+        layout_index.update(
+            (row["class_id"], row)
+            for row in profiles["extra_scene"]
+            if isinstance(row, dict)
+        )
     selected = set()
     for row in pack.get("copies", []):
         key = row["class_id"]
@@ -375,7 +433,10 @@ def prepare_scenes(root, profiles, scenes, pack):
         }:
             raise ValueError(f"Route scene {key} has an unsupported scene change")
         if "feitian_routes" in row:
-            profile["feitian_routes"] = [*profile.get("feitian_routes", ()), *row["feitian_routes"]]
+            profile["feitian_routes"] = [
+                *profile.get("feitian_routes", ()),
+                *row["feitian_routes"],
+            ]
         for field in row.keys() - {"class_id", "feitian_routes"}:
             if field in profile:
                 raise ValueError(f"Route scene {key} already defines {field}")
@@ -409,6 +470,8 @@ def verify_geometry(routes, missions, added, options, scenes):
                     )
         if quest.area_prerequisite is not None:
             validate_area_scene(quest, scenes)
+        if quest.pickup_steps:
+            validate_pickup_scene(quest, scenes)
         if quest.trail is not None:
             check_trail_scene(quest, scenes[quest.trail_scene])
         if quest.arrival_scene is not None:
@@ -561,6 +624,49 @@ def stage_battle_batches(root, pack):
                 copy["target_groups"] = [roster]
 
 
+def replace_legacy_routes(profiles, previous, rows, declarations):
+    """Move explicitly matched legacy records into the route while keeping their awards."""
+    mounted = {row["mission_id"]: row for row in profiles["quest"]}
+    changes = {row["mission_id"]: row for row in rows}
+    keys = set()
+    for entry in declarations:
+        key = entry["mission_id"]
+        old = previous.get(key)
+        if (
+            entry.keys() != {"mission_id", "scene_class", "prerequisites"}
+            or old is None
+            or key not in mounted
+            or key not in changes
+            or key in keys
+            or old.scene_class != entry["scene_class"]
+            or old.prerequisites != tuple(entry["prerequisites"])
+        ):
+            raise ValueError(f"Mission {key} does not match the reviewed older route")
+        keys.add(key)
+        replacement = changes[key]
+        for field in REWARD_FIELDS:
+            replacement.pop(field, None)
+            if field in mounted[key]:
+                replacement[field] = mounted[key][field]
+    for key, row in mounted.items():
+        if (
+            key not in keys
+            and "prerequisite_id" not in row
+            and "prerequisite_any_of" not in row
+        ):
+            predecessor = previous[key].prerequisite_id
+            row["prerequisite_id"] = (
+                predecessor if predecessor is not None else {"json_null": True}
+            )
+    profiles["quest"] = order_quests(
+        [
+            *(changes.get(key, row) for key, row in mounted.items()),
+            *(row for key, row in changes.items() if key not in mounted),
+        ]
+    )
+    return keys
+
+
 @cache_catalog_reads()
 def attach(configs, pack, apk, schema, outputs):
     """Install verified route actions without altering previous effective quests."""
@@ -577,6 +683,7 @@ def attach(configs, pack, apk, schema, outputs):
         "choice_attachments",
         "abyssal_roster",
         "battle_batches",
+        "replacements",
     }:
         raise ValueError("Unsupported authored route section")
     owner, output = configs[0], outputs["world"]
@@ -588,12 +695,21 @@ def attach(configs, pack, apk, schema, outputs):
     launch, primary, options = load_profile(configs)
     root = Path(launch["game_profession_cdn_root"])
     table_names = ["MisLimit", "MisBonus", "MisCopyScene"]
-    if any(row.get("native_copy_table") == "MisMultiCopyScene" for row in pack["missions"]):
+    if any(
+        row.get("native_copy_table") == "MisMultiCopyScene" for row in pack["missions"]
+    ):
         table_names.append("MisMultiCopyScene")
-    if any(row.get("client_bridge") and row["native_logic"] == 18 for row in pack["missions"]):
+    if any(
+        row.get("client_bridge") and row["native_logic"] == 18
+        for row in pack["missions"]
+    ):
         table_names.append("MisTakePhoto")
     if any("native_defeat_model" in row for row in pack["missions"]):
         table_names.append("MisKillMonster")
+    if any("native_quiz" in row for row in pack["missions"]):
+        table_names.append("MisQA")
+    if any(row.get("native_pickup") for row in pack["missions"]):
+        table_names.append("MisPickItem")
     tables = {
         name: rows
         for name, (rows, _) in load_tables(
@@ -606,7 +722,12 @@ def attach(configs, pack, apk, schema, outputs):
     references, links = read_mission_server_rows(root), read_mission_links(root)
     verify_client_actions(root, pack["missions"], links, references, tables)
     verify_client_bridges(root, pack["missions"], links, references, tables)
-    defeats = {row["mission_id"]: row for row in pack["missions"] if "native_defeat_count" in row}
+    verify_native_pickups(root, pack["missions"], references, links, tables)
+    defeats = {
+        row["mission_id"]: row
+        for row in pack["missions"]
+        if "native_defeat_count" in row
+    }
     if defeats:
         counts = progress_counts(root, defeats.keys())
         for key, row in defeats.items():
@@ -623,8 +744,17 @@ def attach(configs, pack, apk, schema, outputs):
     rows = authored_missions(pack["missions"], references, links, tables)
     previous = parse_missions(options["quest"])
     added = {row["mission_id"] for row in rows}
-    if not added or len(added) != len(rows) or added.intersection(previous):
-        raise ValueError("Authored route mission IDs must be new and distinct")
+    declared = pack.get("replacements", [])
+    if (
+        not added
+        or len(added) != len(rows)
+        or added.intersection(previous) != {row["mission_id"] for row in declared}
+    ):
+        raise ValueError(
+            "Authored route IDs must be distinct and any legacy replacements declared. "
+            f"Found existing IDs {sorted(added.intersection(previous))}, "
+            f"declared {sorted(row['mission_id'] for row in declared)}"
+        )
     document = tomlkit.parse(owner.read_text(encoding="utf-8-sig"))
     rebase_owner_paths(document, owner.parent)
     profiles = document["scenario"]["profiles"]
@@ -671,7 +801,11 @@ def attach(configs, pack, apk, schema, outputs):
             "radius": entry["radius"],
         }
         upgraded.add(key)
-    profiles["quest"].extend(rows)
+    if declared:
+        replaced = replace_legacy_routes(profiles, previous, rows, declared)
+    else:
+        profiles["quest"].extend(rows)
+        replaced = set()
     stage_abyssal_roster(root, pack)
     scenes = {scene.class_id: scene for scene in (primary, *options["extra_scenes"])}
     prepare_scenes(root, profiles, scenes, pack)
@@ -699,6 +833,7 @@ def attach(configs, pack, apk, schema, outputs):
                 choice_alternative=key in choices or rule.choice_alternative,
             )
             for key, rule in previous.items()
+            if key not in replaced
         ):
             raise ValueError("Route composition changed an unrelated mission")
         scenes = {
@@ -711,7 +846,10 @@ def attach(configs, pack, apk, schema, outputs):
             profiles["bag"] = str(outputs["bag"])
             stage = stack.enter_context(staged_toml(output, document))
         publish_profiles((*staged, (stage, output)))
-    return {"added": sorted(added), "loaded": len(parsed)}
+    result = {"added": sorted(added - replaced), "loaded": len(parsed)}
+    if replaced:
+        result["replaced"] = sorted(replaced)
+    return result
 
 
 def main(argv=None):

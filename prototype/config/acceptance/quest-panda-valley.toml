@@ -1,0 +1,661 @@
+[[approaches]]
+class_id = 34
+areas = [[137.58, 305.06, 81, 1.2]]
+
+[[approaches]]
+class_id = 590
+areas = [[206.51, 299.67, 207.49, 0.85], [186.21, 301.84, 190.16, 0.85], [182.16, 302.01, 188.74, 1.2], [184.49, 301.99, 186.25, 1.2], [178.25, 302.01, 177.25, 0.85], [150.26, 304.18, 195.31, 1.2], [156.66, 301.96, 137.04, 0.9], [161.39, 301.95, 137.71, 1.2], [158.64, 302.01, 162.17, 0.45], [157.64, 302.01, 162.17, 0.45], [159.64, 302.02, 162.17, 0.45], [158.64, 302.01, 163.67, 0.45], [158.64, 302.04, 160.67, 0.45], [153.52, 302.01, 166.14, 0.45], [152.52, 302.01, 166.14, 0.45], [154.52, 302.01, 166.14, 0.45], [153.52, 302.01, 167.64, 0.45], [153.52, 302.01, 164.64, 0.45]]
+
+[[copies]]
+class_id = 590
+native_source = 34
+allow_disabled_scene = true
+arrival_only = true
+exit_to = 34
+exit_position = [137.58, 305.06, 81]
+
+[[actors]]
+scene_class = 34
+server_id = 59080000
+data_id = 9832
+position = [137.58, 305.06, 81]
+level = 1
+force = 1
+
+[[actors]]
+scene_class = 590
+server_id = 59080003
+data_id = 9839
+position = [182.16, 302.01, 188.74]
+level = 1
+force = 1
+
+[[actors]]
+scene_class = 590
+server_id = 59080004
+data_id = 9840
+position = [184.49, 301.99, 186.25]
+level = 1
+force = 1
+
+[[actors]]
+scene_class = 590
+server_id = 59080005
+data_id = 9836
+position = [150.26, 304.18, 195.31]
+level = 1
+force = 1
+
+[[actors]]
+scene_class = 590
+server_id = 59080006
+data_id = 9841
+position = [161.39, 301.95, 137.71]
+level = 1
+force = 1
+[[missions]]
+mission_id = 4673
+scene_class = 34
+native_logic = 7
+prerequisite_id = 4672
+native_copy = [34, 9832, 590]
+exclusive_arrival = 4687
+revisit_arrival = true
+auto_accept_next = 4674
+
+[missions.native_limit]
+LowLevel = 999
+
+[missions.npc]
+data_id = 9832
+position = [137.58, 305.06, 81]
+radius = 1.2
+
+[missions.action]
+arrival_scene = 590
+
+[missions.access]
+min_level = 299
+
+[[missions]]
+mission_id = 4674
+scene_class = 590
+native_logic = 5
+prerequisite_id = 4673
+arrival_route = 4673
+turn_in_on_move = true
+accept_in_arrival = false
+
+[missions.native_limit]
+LowLevel = 999
+
+[missions.npc]
+json_null = true
+
+[missions.action]
+position = [206.51, 299.67, 207.49]
+radius = 0.85
+
+[[missions]]
+mission_id = 4675
+scene_class = 590
+native_logic = 5
+prerequisite_id = 4674
+arrival_route = 4673
+turn_in_on_move = true
+accept_in_arrival = true
+
+[missions.native_limit]
+LowLevel = 999
+
+[missions.npc]
+json_null = true
+
+[missions.action]
+position = [186.21, 301.84, 190.16]
+radius = 0.85
+
+[[missions]]
+mission_id = 4676
+scene_class = 590
+native_logic = 18
+prerequisite_id = 4675
+arrival_route = 4673
+client_bridge = true
+turn_in_on_interaction = true
+
+[missions.native_limit]
+LowLevel = 999
+
+[missions.npc]
+data_id = 9839
+position = [182.16, 302.01, 188.74]
+radius = 1.2
+
+[missions.action]
+position = [178.25, 302.01, 177.25]
+radius = 1.0
+requires_interaction = true
+
+[[missions]]
+mission_id = 4677
+scene_class = 590
+native_logic = 12
+prerequisite_id = 4676
+arrival_route = 4673
+
+[missions.native_limit]
+LowLevel = 999
+
+[missions.npc]
+data_id = 9840
+position = [184.49, 301.99, 186.25]
+radius = 1.2
+
+[[missions.action.observe_sequence]]
+position = [181.75, 302.01, 179.75]
+radius = 0.65
+seconds = 2
+
+[[missions.action.observe_sequence]]
+position = [184.25, 302.02, 182.25]
+radius = 0.65
+seconds = 3
+
+[missions.turn_in_npc]
+data_id = 9840
+position = [184.49, 301.99, 186.25]
+radius = 1.2
+
+[[missions]]
+mission_id = 4678
+native_quiz = 125
+scene_class = 590
+native_logic = 21
+prerequisite_id = 4677
+arrival_route = 4673
+client_bridge = true
+turn_in_on_interaction = true
+
+[missions.native_limit]
+LowLevel = 999
+
+[missions.npc]
+data_id = 9840
+position = [184.49, 301.99, 186.25]
+radius = 1.2
+
+[missions.action]
+position = [184.49, 301.99, 186.25]
+radius = 0.8
+requires_interaction = true
+quiz_answer = 4
+
+[[missions]]
+mission_id = 4679
+native_quiz = 126
+scene_class = 590
+native_logic = 21
+prerequisite_id = 4678
+arrival_route = 4673
+client_bridge = true
+turn_in_on_interaction = true
+
+[missions.native_limit]
+LowLevel = 999
+
+[missions.npc]
+data_id = 9840
+position = [184.49, 301.99, 186.25]
+radius = 1.2
+
+[missions.action]
+position = [184.49, 301.99, 186.25]
+radius = 0.8
+requires_interaction = true
+quiz_answer = 2
+
+[[missions]]
+mission_id = 4681
+scene_class = 590
+native_logic = 5
+prerequisite_id = 4679
+arrival_route = 4673
+native_pickup = 4680
+
+[missions.native_limit]
+LowLevel = 999
+PreMisIDOr = [4680]
+
+[missions.npc]
+data_id = 9840
+position = [184.49, 301.99, 186.25]
+radius = 1.2
+
+[missions.action]
+position = [156.66, 301.96, 137.04]
+radius = 0.9
+
+[missions.turn_in_npc]
+data_id = 9841
+position = [161.39, 301.95, 137.71]
+radius = 1.2
+
+[missions.pickup_prerequisite]
+pickup_mission_id = 4680
+scene_class = 590
+
+[[missions.pickup_prerequisite.targets]]
+count = 5
+
+[[missions.pickup_prerequisite.targets.objects]]
+object_id = 59074680
+position = [158.64, 302.01, 162.17]
+radius = 0.45
+seconds = 2
+
+[[missions.pickup_prerequisite.targets.objects]]
+object_id = 59084680
+position = [157.64, 302.01, 162.17]
+radius = 0.45
+seconds = 2
+
+[[missions.pickup_prerequisite.targets.objects]]
+object_id = 59094680
+position = [159.64, 302.02, 162.17]
+radius = 0.45
+seconds = 2
+
+[[missions.pickup_prerequisite.targets.objects]]
+object_id = 59104680
+position = [158.64, 302.01, 163.67]
+radius = 0.45
+seconds = 2
+
+[[missions.pickup_prerequisite.targets.objects]]
+object_id = 59114680
+position = [158.64, 302.04, 160.67]
+radius = 0.45
+seconds = 2
+[[missions]]
+mission_id = 4683
+scene_class = 590
+native_logic = 3
+prerequisite_id = 4681
+auto_accept_next = 4682
+arrival_route = 4673
+
+[missions.native_limit]
+LowLevel = 999
+
+[missions.npc]
+data_id = 9841
+position = [161.39, 301.95, 137.71]
+radius = 1.2
+
+[missions.action]
+speak = true
+
+[missions.turn_in_npc]
+data_id = 9841
+position = [161.39, 301.95, 137.71]
+radius = 1.2
+
+[[missions]]
+mission_id = 4682
+scene_class = 34
+native_logic = 3
+prerequisite_id = 4683
+
+[missions.native_limit]
+LowLevel = 999
+
+[missions.npc]
+data_id = 9832
+position = [137.58, 305.06, 81]
+radius = 1.2
+
+[missions.action]
+speak = true
+
+[missions.turn_in_npc]
+data_id = 9832
+position = [137.58, 305.06, 81]
+radius = 1.2
+
+[missions.legacy_admission]
+prerequisite_id = 4628
+
+[missions.legacy_admission.turn_in_npc]
+scene_class = 11
+data_id = 5657
+position = [120.64, 299.48, 72.14]
+radius = 0.8
+
+[[missions]]
+mission_id = 4686
+scene_class = 34
+native_logic = 3
+prerequisite_id = 4685
+
+[missions.native_limit]
+LowLevel = 999
+
+[missions.npc]
+data_id = 9832
+position = [137.58, 305.06, 81]
+radius = 1.2
+
+[missions.action]
+speak = true
+
+[missions.turn_in_npc]
+data_id = 9832
+position = [137.58, 305.06, 81]
+radius = 1.2
+
+[missions.access]
+min_level = 299
+
+[[missions]]
+mission_id = 4687
+scene_class = 34
+native_logic = 7
+prerequisite_id = 4686
+native_copy = [34, 9832, 590]
+exclusive_arrival = 4673
+revisit_arrival = true
+
+[missions.native_limit]
+LowLevel = 999
+
+[missions.npc]
+data_id = 9832
+position = [137.58, 305.06, 81]
+radius = 1.2
+
+[missions.action]
+arrival_scene = 590
+
+[missions.access]
+min_level = 299
+
+[[missions]]
+mission_id = 4688
+scene_class = 590
+native_logic = 5
+prerequisite_id = 4687
+arrival_route = 4687
+turn_in_on_move = true
+accept_in_arrival = true
+
+[missions.native_limit]
+LowLevel = 999
+
+[missions.npc]
+json_null = true
+
+[missions.action]
+position = [206.51, 299.67, 207.49]
+radius = 0.85
+
+[[missions]]
+mission_id = 4689
+scene_class = 590
+native_logic = 5
+prerequisite_id = 4688
+arrival_route = 4687
+turn_in_on_move = true
+accept_in_arrival = true
+
+[missions.native_limit]
+LowLevel = 999
+
+[missions.npc]
+json_null = true
+
+[missions.action]
+position = [186.21, 301.84, 190.16]
+radius = 0.85
+
+[[missions]]
+mission_id = 4690
+scene_class = 590
+native_logic = 18
+prerequisite_id = 4689
+arrival_route = 4687
+client_bridge = true
+turn_in_on_interaction = true
+
+[missions.native_limit]
+LowLevel = 999
+
+[missions.npc]
+data_id = 9839
+position = [182.16, 302.01, 188.74]
+radius = 1.2
+
+[missions.action]
+position = [178.25, 302.01, 177.25]
+radius = 1.0
+requires_interaction = true
+
+[[missions]]
+mission_id = 4691
+scene_class = 590
+native_logic = 12
+prerequisite_id = 4690
+arrival_route = 4687
+
+[missions.native_limit]
+LowLevel = 999
+
+[missions.npc]
+data_id = 9840
+position = [184.49, 301.99, 186.25]
+radius = 1.2
+
+[[missions.action.observe_sequence]]
+position = [181.75, 302.01, 179.75]
+radius = 0.65
+seconds = 2
+
+[[missions.action.observe_sequence]]
+position = [184.25, 302.02, 182.25]
+radius = 0.65
+seconds = 3
+
+[missions.turn_in_npc]
+data_id = 9840
+position = [184.49, 301.99, 186.25]
+radius = 1.2
+
+[[missions]]
+mission_id = 4692
+native_quiz = 133
+scene_class = 590
+native_logic = 21
+prerequisite_id = 4691
+arrival_route = 4687
+client_bridge = true
+turn_in_on_interaction = true
+
+[missions.native_limit]
+LowLevel = 999
+
+[missions.npc]
+data_id = 9840
+position = [184.49, 301.99, 186.25]
+radius = 1.2
+
+[missions.action]
+position = [184.49, 301.99, 186.25]
+radius = 0.8
+requires_interaction = true
+quiz_answer = 4
+
+[[missions]]
+mission_id = 4693
+native_quiz = 134
+scene_class = 590
+native_logic = 21
+prerequisite_id = 4692
+arrival_route = 4687
+client_bridge = true
+turn_in_on_interaction = true
+
+[missions.native_limit]
+LowLevel = 999
+
+[missions.npc]
+data_id = 9840
+position = [184.49, 301.99, 186.25]
+radius = 1.2
+
+[missions.action]
+position = [184.49, 301.99, 186.25]
+radius = 0.8
+requires_interaction = true
+quiz_answer = 2
+
+[[missions]]
+mission_id = 4695
+scene_class = 590
+native_logic = 5
+prerequisite_id = 4693
+arrival_route = 4687
+native_pickup = 4694
+
+[missions.native_limit]
+LowLevel = 999
+PreMisIDOr = [4694]
+
+[missions.npc]
+data_id = 9840
+position = [184.49, 301.99, 186.25]
+radius = 1.2
+
+[missions.action]
+position = [156.66, 301.96, 137.04]
+radius = 0.9
+
+[missions.turn_in_npc]
+data_id = 9841
+position = [161.39, 301.95, 137.71]
+radius = 1.2
+
+[missions.pickup_prerequisite]
+pickup_mission_id = 4694
+scene_class = 590
+
+[[missions.pickup_prerequisite.targets]]
+count = 5
+
+[[missions.pickup_prerequisite.targets.objects]]
+object_id = 59074694
+position = [153.52, 302.01, 166.14]
+radius = 0.45
+seconds = 2
+
+[[missions.pickup_prerequisite.targets.objects]]
+object_id = 59084694
+position = [152.52, 302.01, 166.14]
+radius = 0.45
+seconds = 2
+
+[[missions.pickup_prerequisite.targets.objects]]
+object_id = 59094694
+position = [154.52, 302.01, 166.14]
+radius = 0.45
+seconds = 2
+
+[[missions.pickup_prerequisite.targets.objects]]
+object_id = 59104694
+position = [153.52, 302.01, 167.64]
+radius = 0.45
+seconds = 2
+
+[[missions.pickup_prerequisite.targets.objects]]
+object_id = 59114694
+position = [153.52, 302.01, 164.64]
+radius = 0.45
+seconds = 2
+[[missions]]
+mission_id = 4697
+scene_class = 590
+native_logic = 3
+prerequisite_id = 4695
+auto_accept_next = 4696
+arrival_route = 4687
+
+[missions.native_limit]
+LowLevel = 999
+
+[missions.npc]
+data_id = 9841
+position = [161.39, 301.95, 137.71]
+radius = 1.2
+
+[missions.action]
+speak = true
+
+[missions.turn_in_npc]
+data_id = 9841
+position = [161.39, 301.95, 137.71]
+radius = 1.2
+
+[[missions]]
+mission_id = 4696
+scene_class = 34
+native_logic = 3
+prerequisite_id = 4697
+
+[missions.native_limit]
+LowLevel = 999
+
+[missions.npc]
+data_id = 9832
+position = [137.58, 305.06, 81]
+radius = 1.2
+
+[missions.action]
+speak = true
+
+[missions.turn_in_npc]
+data_id = 9832
+position = [137.58, 305.06, 81]
+radius = 1.2
+
+[missions.legacy_admission]
+prerequisite_id = 4686
+
+[missions.legacy_admission.turn_in_npc]
+scene_class = 11
+data_id = 5657
+position = [120.64, 299.48, 72.14]
+radius = 0.8
+
+[[replacements]]
+mission_id = 4682
+scene_class = 11
+prerequisites = [4628]
+
+[[replacements]]
+mission_id = 4686
+scene_class = 11
+prerequisites = []
+
+[[replacements]]
+mission_id = 4687
+scene_class = 11
+prerequisites = [4686]
+
+[[replacements]]
+mission_id = 4696
+scene_class = 11
+prerequisites = [4686]
+
+[[replacements]]
+mission_id = 4697
+scene_class = 11
+prerequisites = [4696]

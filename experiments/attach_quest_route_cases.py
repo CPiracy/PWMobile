@@ -15,6 +15,7 @@ from attach_quest_movement_routes import SCENE_FIELDS, rebase_owner_paths
 from attach_quest_progression_levels import publish_profiles
 from audit_mission_limits import limit_fields, load_tables
 from build_global_quest_reward_profile import fixed_rewards
+
 from pwm.config.base import read_profile_document
 from pwm.config.documents import ConfigFiles
 from pwm.config.mission_catalog import (
@@ -309,7 +310,17 @@ def copy_profile(root, row):
 
 
 def prepare_scenes(root, profiles, scenes, pack):
-    """Apply supported scene additions while validating actors and POLE changes."""
+    """Mount new routes and keep their checked landings available if SceneClass Safe fails.
+
+    Args:
+        root: Mounted release data.
+        profiles: World profiles to update.
+        scenes: Current scenes keyed by class ID.
+        pack: Route, scene and actor declarations.
+
+    Raises:
+        ValueError: A map is incompatible or a change conflicts with the installed world.
+    """
     layout_index = {
         row["class_id"]: row
         for row in (profiles["scene"], *profiles["extra_scene"])
@@ -323,8 +334,10 @@ def prepare_scenes(root, profiles, scenes, pack):
         if native["Type"] not in ("0", "1") or native["CopySceneID"] != "0":
             raise ValueError(f"Scene {key} is not a native public map")
         path, ground = mounted_ground(root, native, key)
+        landing = ground.resolve_entry(row["spawn"])
         layout = row | {
-            "spawn": list(ground.resolve_entry(row["spawn"])),
+            "spawn": list(landing),
+            "safe_point_fallback": list(landing),
             "ground_poles": str(path),
             "require_ground_contact": True,
         }

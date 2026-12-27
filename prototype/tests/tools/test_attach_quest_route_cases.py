@@ -1,11 +1,29 @@
 """Check composition boundaries for independently authored quest routes."""
 
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 import pytest
-from attach_quest_route_cases import authored_missions, route_awards
+from attach_quest_route_cases import authored_missions, prepare_scenes, route_awards
 
 from pwm.config.base import read_profile_document
+
+
+def test_new_public_maps_keep_the_checked_entry_as_a_recovery_fallback():
+    """Keep the corrected entry when SceneClass Safe cannot return a character to public terrain."""
+    profiles = {"scene": {"class_id": 11}, "extra_scene": []}
+    field = {"class_id": 1305, "spawn": [101.84, 300.0, 88.82]}
+    public = {1305: {"Type": "0", "CopySceneID": "0"}}
+    ground = Mock()
+    ground.resolve_entry.return_value = (101.84, 299.55, 88.82)
+    with (
+        patch("attach_quest_route_cases.localized_rows", return_value=public),
+        patch("attach_quest_route_cases.mounted_ground", return_value=(Path("field.poles"), ground)),
+    ):
+        prepare_scenes(Path("."), profiles, {}, {"public_maps": [field]})
+    (scene,) = profiles["extra_scene"]
+    assert scene["safe_point_fallback"] == scene["spawn"] == [101.84, 299.55, 88.82]
+    assert field["spawn"][1] == 300.0
 
 
 @pytest.mark.parametrize(

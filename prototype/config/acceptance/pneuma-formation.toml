@@ -1,0 +1,19 @@
+[game.pneuma_formation.slots]
+"0" = [2, 3]
+"1" = [2]
+
+[game.pneuma_formation.cards."1"]
+max_hp = [36, 43, 57]
+evasion = [19, 22, 29]
+
+[game.pneuma_formation.cards."3"]
+max_hp = [36, 43, 57]
+magical_critical_resistance = [19, 22, 29]
+
+[game.pneuma_formation.cards."18"]
+max_hp = [73, 131, 204, 292, 394, 511]
+magical_critical_resistance = [39, 70, 109, 156, 211, 274]
+
+[game.pneuma_formation.combinations."34"]
+cards = [18, 1]
+bonuses = { magical_critical_resistance = 177 }

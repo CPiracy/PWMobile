@@ -11,14 +11,6 @@ from pathlib import Path
 
 from acceptance_navigation import cache_route_searches
 from attach_quest_dialogues import load_profile
-from pwm.config.base import read_json_profile, read_profile_document
-from pwm.config.mission_access import MissionAccess
-from pwm.config.mission_catalog import cache_catalog_reads
-from pwm.config.mission_trade_cycle import TradeHistory, entry_offer
-from pwm.db.missions import ACCEPTED, COMPLETED, TURNED_IN
-from pwm.game.global_game import starting_routes, valid_position
-from pwm.game.global_inventory import parse_bag
-from pwm.game.global_missions import parse_missions
 from quest_access_paths import plan_history, prove
 from quest_profile_funding import funded_history
 from quest_profile_routes import (
@@ -32,6 +24,15 @@ from quest_progression_routes import level_capacity
 from quest_reward_replay import price_history
 from quest_xp_budget import live_progression_bound
 from quest_xp_supply import mission_numeric_gate, xp_profile_id
+
+from pwm.config.base import read_json_profile, read_profile_document
+from pwm.config.mission_access import MissionAccess
+from pwm.config.mission_catalog import cache_catalog_reads
+from pwm.config.mission_trade_cycle import TradeHistory, entry_offer
+from pwm.db.missions import ACCEPTED, COMPLETED, TURNED_IN
+from pwm.game.global_game import starting_routes, valid_position
+from pwm.game.global_inventory import parse_bag
+from pwm.game.global_missions import parse_missions
 
 
 def trade_budget(cycle, models):
@@ -798,35 +799,146 @@ def read_saved_states(path):
     return states
 
 
+def build_comparison(args, current, baseline, options, changes, affected):
+    """Build matching detailed reports for one group of character models.
+
+    Args:
+        args: Command options with source paths and change reporting flags.
+        current: Resolved current scene, settings and mission registry.
+        baseline: Optional resolved earlier profile.
+        options: Shared inputs to each balance calculation.
+        changes: Direct changes, including recurring schedules.
+        affected: Descendants of those changes in either mounted profile.
+
+    Returns:
+        The current report with the optional earlier histories and differences.
+
+    Raises:
+        ValueError: A requested model is absent from both mounted profiles.
+    """
+    report = read_balance(args.profile, inputs=current, **options)
+    available_models = set(report["models"])
+    if baseline:
+        preceding = read_balance(args.baseline_profile, inputs=baseline, **options)
+        available_models.update(preceding["models"])
+        report["comparison"] = {"baseline_profile_id": preceding["profile_id"], **compare_profiles(preceding, report)}
+        if args.changed:
+            report["comparison"]["changed_rules"] = changes
+            report["comparison"]["dependent_missions"] = sorted(affected)
+        if options["targets"]:
+            old, new = preceding["target_histories"], report["target_histories"]
+            report["comparison"]["baseline_target_histories"] = old
+            report["comparison"]["route_changes"] = compare_histories(old, new)
+    if missing_models := options["selected_models"] - available_models:
+        raise ValueError(f"No mounted creation model for {sorted(missing_models)}")
+    return report
+
+
+def write_professions(directory, profiles, selected, calculate, formatting):
+    """Write one complete comparison at a time without retaining earlier route histories.
+
+    Args:
+        directory: Output directory for new JSON files.
+        profiles: Resolved inputs on the two sides of the comparison.
+        selected: Requested models, or an empty set for all available models.
+        calculate: Calculate one report for the given models.
+        formatting: JSON output options.
+
+    Returns:
+        Profile identifiers and a map from profession to its output file.
+
+    Raises:
+        ValueError: No matching models are mounted or the requested selection is incomplete.
+        OSError: An output exists or could not be written.
+    """
+    models = set()
+    for _, settings, missions in profiles:
+        capacity = level_capacity(
+            settings.get("progression"),
+            settings.get("level_gate"),
+            settings.get("starting_stats"),
+            settings.get("creation_models"),
+            missions,
+        )
+        models.update(capacity["models"])
+    if missing := selected - models:
+        raise ValueError(f"No mounted creation model for {sorted(missing)}")
+    if not models:
+        raise ValueError("No character models in either profile")
+    jobs = {}
+    for model in sorted(selected or models):
+        jobs.setdefault(int(model.split(":")[0]), set()).add(model)
+    directory.mkdir(parents=True, exist_ok=True)
+    files = {job: f"profession-{job:02}.json" for job in jobs}
+    for name in files.values():
+        if (directory / name).exists():
+            raise FileExistsError(f"Existing profession report: {directory / name}")
+    manifest = {"files": files}
+    for job, group in jobs.items():
+        report = calculate(group)
+        manifest["profile_id"] = report["profile_id"]
+        if "comparison" in report:
+            manifest["baseline_profile_id"] = report["comparison"]["baseline_profile_id"]
+        with (directory / files[job]).open("x", encoding="utf-8") as stream:
+            json.dump(report, stream, **formatting)
+        del report
+    return manifest
+
+
 @cache_catalog_reads()
 def main(argv=None):
-    """Print the composed profile audit and, optionally, the difference to an earlier profile."""
+    """Print a composed profile audit and, optionally, the difference to an earlier profile.
+
+    Args:
+        argv: Optional override for the command line arguments.
+
+    Raises:
+        SystemExit: The request is invalid or a profile or report file is unavailable.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", type=Path, action="append", required=True, help="Current launch document in order")
     parser.add_argument("--baseline-profile", type=Path, action="append", help="Previous launch document in order")
     parser.add_argument("--model", action="append", default=[], help="Creation model as profession:sex, repeatable")
+    parser.add_argument(
+        "--all-targets", action="store_true", help="Trace every ordinary and recurring ID in either world"
+    )
+    parser.add_argument("--by-profession", type=Path, help="Write one report per profession here and print a manifest")
     parser.add_argument("--target", type=int, action="append", default=[], help="Quest ID for an admission witness")
     parser.add_argument(
-        "--changed", "--affected", action="store_true", help="Trace changed mission rules and their dependent routes",
+        "--changed",
+        "--affected",
+        action="store_true",
+        help="Trace changed mission rules and their dependent routes",
     )
     parser.add_argument("--saved-state", type=Path, help="JSON snapshot by profession and creation model")
     parser.add_argument("--state-limit", type=int, default=4096, help="Search state limit per target and role")
     parser.add_argument("--compact", action="store_true", help="Write full machine-readable output without indentation")
     parser.add_argument("--ledger", action="store_true", help="Include each fixed receipt and its preceding balance")
-    parser.add_argument("--terrain-limit", type=int, default=0, help="Walking search budget per checked contact (zero skips)")
+    parser.add_argument(
+        "--terrain-limit", type=int, default=0, help="Walking search budget per checked contact (zero skips)"
+    )
     args = parser.parse_args(argv)
     if any(key <= 0 for key in args.target) or args.state_limit < 1 or args.terrain_limit < 0:
         parser.error("Quest IDs and the search limit must be positive, terrain limit must be nonnegative")
     if args.changed and not args.baseline_profile:
         parser.error("--changed and --affected require a --baseline-profile")
+    formatting = {"separators": (",", ":")} if args.compact else {"indent": 2}
     try:
         current = read_inputs(args.profile)
         baseline = read_inputs(args.baseline_profile) if args.baseline_profile else None
+        profiles = (current, baseline) if baseline else (current,)
         targets = set(args.target)
+        if args.all_targets:
+            for _, settings, missions in profiles:
+                targets.update(missions)
+                targets.update(recurring_paths(settings.get("mission_trade")))
         changes = {}
+        affected = set()
         if args.changed:
             changes = changed_rules(
-                baseline[2], current[2], before_targets=combat_by_mission(baseline[1].get("combat")),
+                baseline[2],
+                current[2],
+                before_targets=combat_by_mission(baseline[1].get("combat")),
                 after_targets=combat_by_mission(current[1].get("combat")),
             )
             previous_trade = recurring_paths(baseline[1].get("mission_trade"))
@@ -839,28 +951,32 @@ def main(argv=None):
             targets.update(affected)
         saved = read_saved_states(args.saved_state) if args.saved_state else None
         options = {
-            "targets": sorted(targets), "saved_states": saved,
-            "state_limit": args.state_limit, "terrain_limit": args.terrain_limit, "include_ledger": args.ledger,
+            "targets": sorted(targets),
+            "saved_states": saved,
+            "state_limit": args.state_limit,
+            "terrain_limit": args.terrain_limit,
+            "include_ledger": args.ledger,
             "selected_models": set(args.model),
         }
-        report = read_balance(args.profile, inputs=current, **options)
-        available_models = set(report["models"])
-        if baseline:
-            preceding = read_balance(args.baseline_profile, inputs=baseline, **options)
-            available_models.update(preceding["models"])
-            report["comparison"] = {"baseline_profile_id": preceding["profile_id"], **compare_profiles(preceding, report)}
-            if args.changed:
-                report["comparison"]["changed_rules"] = changes
-                report["comparison"]["dependent_missions"] = sorted(affected)
-            if targets:
-                old, new = preceding["target_histories"], report["target_histories"]
-                report["comparison"]["baseline_target_histories"] = old
-                report["comparison"]["route_changes"] = compare_histories(old, new)
-        if missing_models := set(args.model) - available_models:
-            raise ValueError(f"No mounted creation model for {sorted(missing_models)}")
+        if args.by_profession is None:
+            report = build_comparison(args, current, baseline, options, changes, affected)
+        else:
+            report = write_professions(
+                args.by_profession,
+                profiles,
+                options["selected_models"],
+                lambda models: build_comparison(
+                    args,
+                    current,
+                    baseline,
+                    options | {"selected_models": models},
+                    changes,
+                    affected,
+                ),
+                formatting,
+            )
     except (OSError, ValueError, KeyError) as error:
         parser.error(str(error))
-    formatting = {"separators": (",", ":")} if args.compact else {"indent": 2}
     print(json.dumps(report, **formatting))
 
 

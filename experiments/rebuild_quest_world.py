@@ -3,16 +3,18 @@
 import argparse
 import hashlib
 import json
-import os
 import re
+import runpy
 import shutil
-import subprocess
 import sys
 import tomllib
+import traceback
+from contextlib import chdir, redirect_stderr, redirect_stdout
 from dataclasses import dataclass
 from pathlib import Path
 
 import tomlkit
+from pwm.config.mission_catalog import cache_catalog_reads
 
 EXPERIMENTS = Path(__file__).resolve().parent
 REPO = EXPERIMENTS.parent
@@ -197,20 +199,23 @@ def run_stage(command, logs):
         ValueError: The compiler failed or did not publish its expected files.
     """
     log = logs / f"{command.name}.log"
-    search_path = (REPO / "prototype/src", EXPERIMENTS)
-    env = os.environ | {"PYTHONPATH": os.pathsep.join(map(str, search_path)), "PYTHONUTF8": "1"}
+    script = EXPERIMENTS / f"{command.tool}.py"
     print(f"Building {command.name} ({command.tool})", flush=True)
-    with log.open("wb") as stream:
-        result = subprocess.run(
-            [sys.executable, "-u", "-B", str(EXPERIMENTS / f"{command.tool}.py"), *command.args],
-            cwd=REPO,
-            env=env,
-            stdout=stream,
-            stderr=subprocess.STDOUT,
-            check=False,
-        )
-    if result.returncode:
-        raise ValueError(f"{command.name} exited with code {result.returncode}. See {log}")
+    original_argv = sys.argv
+    sys.argv = [str(script), *command.args]
+    try:
+        with log.open("w", encoding="utf-8") as stream, chdir(REPO), redirect_stdout(stream), redirect_stderr(stream):
+            try:
+                runpy.run_path(str(script), run_name="__main__")
+            except SystemExit as error:
+                if error.code not in (0, None):
+                    traceback.print_exc(file=stream)
+                    raise ValueError(f"{command.name} exited with {error.code}. See {log}") from error
+            except Exception as error:
+                traceback.print_exc(file=stream)
+                raise ValueError(f"{command.name} failed: {error}. See {log}") from error
+    finally:
+        sys.argv = original_argv
     if not all(path.is_file() and path.stat().st_size for path in command.outputs):
         raise ValueError(f"{command.name} did not create its expected outputs. See {log}")
 
@@ -234,7 +239,9 @@ def input_hashes(files):
 def execute(commands, output, source_files):
     """Run the recipe and verify that each supplied source file survived unchanged.
 
-    Verify the original inputs even when a compiler exits unsuccessfully.
+    Share validated client-table reads across compilers. Each stage still
+    loads and validates the current world and its outputs. Verify the
+    original inputs even when a compiler exits unsuccessfully.
 
     Args:
         commands: Validated compiler invocations in execution order.
@@ -247,8 +254,9 @@ def execute(commands, output, source_files):
     originals = input_hashes(source_files)
     (output / "input-sha256.json").write_text(json.dumps(originals, indent=2) + "\n", encoding="utf-8")
     try:
-        for command in commands:
-            run_stage(command, output / "logs")
+        with cache_catalog_reads():
+            for command in commands:
+                run_stage(command, output / "logs")
     finally:
         if originals != input_hashes(source_files):
             raise ValueError("A source file changed during the replay")

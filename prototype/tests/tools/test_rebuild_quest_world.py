@@ -1,6 +1,7 @@
 """Verify that the quest replay composes real CLI arguments and fails closed."""
 
 import tomllib
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -128,3 +129,30 @@ def test_relocation_changes_only_copied_paths(tmp_path):
     assert "/opt/asset mirror/cache/item.json" in rewritten
     assert "Other asset" in rewritten
     assert "C:/Asset Volume" in original.read_text(encoding="utf-8")
+
+
+def test_replay_shares_source_catalog_scope_between_steps(tmp_path, monkeypatch):
+    """Keep the same read-only catalog scope around each compiler invocation."""
+    active = []
+    observed = []
+
+    @contextmanager
+    def scope():
+        """Provide a single identifiable scope around the build."""
+        active.append(object())
+        yield
+
+    def observe(command, _logs):
+        """Record the cache scope visible to one stage."""
+        assert active
+        observed.append((command.name, active[-1]))
+
+    build = tmp_path / "build"
+    replay.prepare_output(build)
+    commands = replay.plan_commands([one_step("one"), one_step("two")], build, (), Path("input.apk"), Path("schema"))
+    monkeypatch.setattr(replay, "cache_catalog_reads", scope, raising=False)
+    monkeypatch.setattr(replay, "run_stage", observe)
+    replay.execute(commands, build, [])
+    assert [name for name, _ in observed] == ["one", "two"]
+    assert len(active) == 1
+    assert observed[0][1] is observed[1][1]

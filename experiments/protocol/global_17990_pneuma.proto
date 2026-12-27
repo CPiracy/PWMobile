@@ -24,6 +24,13 @@ message PneumaSync {
   repeated int32 universal_shards = 9 [packed = false];
 }
 
+// GC_SERVANT_SYNC_KIZUNA (10769).
+message PneumaCombinationSync {
+  repeated int32 active_combination_ids = 1 [packed = false];
+  repeated int32 added_combination_ids = 2 [packed = false];
+  optional int32 formation = 3;
+}
+
 message PneumaCard {
   optional int32 card_id = 1;
   optional int32 stars = 2;

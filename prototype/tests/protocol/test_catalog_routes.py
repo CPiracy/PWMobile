@@ -75,7 +75,8 @@ def test_all_dispatch_sites_are_client_commands():
     assert totals["CG"]["routes_without_stored_examples"] == [10002]
     assert not any(row["profile_source"] and row["cases"] for row in rows.values())
     assert all(r["route"] for r in rows.values() if r["profile_source"])
-    assert totals["CG"]["fixtures"] + totals["GC"]["fixtures"] == 108
+    assert totals["CG"]["fixtures"] + totals["GC"]["fixtures"] == 109
+    assert rows[10769]["cases"] == {"exact": 2}
     for direction in totals.values():
         assert direction["cases"].keys() <= {"exact", "normalised"}
 

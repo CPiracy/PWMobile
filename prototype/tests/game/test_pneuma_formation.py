@@ -7,6 +7,7 @@ from functools import partial
 
 import test_global_pneuma as fixture
 from acceptance_trade import exchange
+from protocol.examples import example_body
 from protocol.fixture_fields import integer
 from test_global_game import LAB_STARTING_STATS, TEST_KEY
 
@@ -127,7 +128,7 @@ class PneumaFormationTest(unittest.TestCase):
                 with self.subTest(arguments=arguments):
                     self.assertFalse(packets(change(client, 1, **arguments), 11109))
             self.assertFalse(packets(change(client, 2**31), 11109))
-            self.assert_layout(change(client, 1), {1: (0, 2)}, sync_type=6)
+            self.assert_layout(exchange(client, 12445, example_body(12445, "equip_pneuma")), {1: (0, 2)}, sync_type=6)
             self.assertFalse(packets(change(client, 1), 11109))
             self.assertFalse(packets(change(client, 1, slot=3), 11109))
             self.assertEqual(attributes(client), (base[0] + 36, base[1] + 19, base[2]))

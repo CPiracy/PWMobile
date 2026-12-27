@@ -20,6 +20,7 @@ from pwm.game import global_inventory as bag
 from pwm.game import global_missions as missions
 from pwm.game import global_party as party
 from pwm.game import global_personal_chat as chat
+from pwm.game import global_pneuma as pneuma
 from pwm.game import global_shop as shop
 from pwm.game import global_star_shift as stars
 from pwm.game import global_token_shop as tokens
@@ -104,6 +105,16 @@ def test_profile_checkpoints_cover_every_profile():
     assert not additional & (replies | scenarios.keys())
     for reply in replies | scenarios.keys() | additional:
         assert COMMANDS[reply].name.startswith("GC_")
+
+
+@pytest.mark.parametrize(
+    ("name", "operation", "card"),
+    [("equip_pneuma", 0, 1), ("unequip_pneuma", 1, 1), ("unequip_pneuma_by_slot", 1, 0)],
+)
+def test_pneuma_formation_examples_preserve_native_position_fields(name, operation, card):
+    """Keep the explicit zero selectors in the example used by the local route audit."""
+    body = example_body(12445, name)
+    assert pneuma.requested_deployment(body) == (operation, card, 0, 2)
 
 
 @pytest.mark.parametrize("number,decode,expected", ARGUMENT_CASES)

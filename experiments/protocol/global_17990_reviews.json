@@ -80,8 +80,13 @@
     }
   },
   "12445": {
-    "issues": [23, 274],
-    "cases": {"snowfox_star_up": "partial"}
+    "issues": [23, 274, 347],
+    "cases": {
+      "snowfox_star_up": "partial",
+      "equip_pneuma": "local",
+      "unequip_pneuma": "local",
+      "unequip_pneuma_by_slot": "local"
+    }
   },
   "10922": {
     "criteria": ["73.2"],

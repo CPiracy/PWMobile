@@ -108,6 +108,9 @@ OUTBOUND_CASES = {
     "test_global_pneuma::test_universal_shards_are_stored_by_grade_without_assigning_a_card": {
         11109: example(11109, "both_grades"),
     },
+    "test_pneuma_formation::test_native_formation_routes_apply_card_and_same_formation_combination": {
+        10769: example(10769, "snowfox_euphoria_active"),
+    },
     "test_global_practice::test_xiu_zhen_cleared_scenes_precede_breakthrough_and_stay_scoped_to_the_role": {
         12713: lambda m: (
             [row.f1 for row in m.f1] == [139, 379] and all(row.HasField("f2") and row.f2 == 0 for row in m.f1)

@@ -2419,6 +2419,20 @@
       }
     }
   },
+  "10769": {
+    "message": "PneumaCombinationSync",
+    "direction": "server_to_client",
+    "cases": {
+      "snowfox_euphoria_active": {
+        "body_hex": ["08 22 10 22 18 00"],
+        "fields": {"active_combination_ids": [34], "added_combination_ids": [34], "formation": 0}
+      },
+      "formation_without_combinations": {
+        "body_hex": ["18 00"],
+        "fields": {"formation": 0}
+      }
+    }
+  },
   "12445": {
     "message": "PneumaOperation",
     "direction": "client_to_server",
@@ -2426,6 +2440,18 @@
       "snowfox_star_up": {
         "body_hex": ["08 03 10 01 18 00 20 ff ff ff ff ff ff ff ff ff 01 28 00"],
         "fields": {"operation": 3, "card_id": 1, "param0": 0, "param1": -1, "param2": 0}
+      },
+      "equip_pneuma": {
+        "body_hex": ["08 00 10 01 18 02 20 00 28 00"],
+        "fields": {"operation": 0, "card_id": 1, "param0": 2, "param1": 0, "param2": 0}
+      },
+      "unequip_pneuma": {
+        "body_hex": ["08 01 10 01 18 02 20 00 28 00"],
+        "fields": {"operation": 1, "card_id": 1, "param0": 2, "param1": 0, "param2": 0}
+      },
+      "unequip_pneuma_by_slot": {
+        "body_hex": ["08 01 10 00 18 02 20 00 28 00"],
+        "fields": {"operation": 1, "card_id": 0, "param0": 2, "param1": 0, "param2": 0}
       }
     }
   },
@@ -2433,6 +2459,16 @@
     "message": "PneumaSync",
     "direction": "server_to_client",
     "cases": {
+      "snowfox_assigned": {
+        "body_hex": ["0a 10 08 01 10 01 18 01 20 00 28 00 30 02 38 01 48 00 10 02 10 03 10 66 18 06 20 00 20 01"],
+        "fields": {
+          "cards": [{"card_id": 1, "stars": 1, "level": 1, "shards": 0, "experience": 0,
+                     "slot": 2, "active": true, "formation": 0}],
+          "open_slots": [2, 3, 102],
+          "sync_type": 6,
+          "open_formations": [0, 1]
+        }
+      },
       "snowfox_two_stars": {
         "body_hex": [
           "0a 22 08 01 10 02 18 01 20 2d 28 00 30 ff ff ff ff ff ff ff ff ff 01 38",

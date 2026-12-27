@@ -5,6 +5,7 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 import test_global_game as fixture
+
 from pwm.api.local_world import LocalWorldServer
 from pwm.config.documents import ConfigFiles
 from pwm.config.scenario import resolve_scenario

@@ -2,6 +2,7 @@
 
 import pytest
 from prepare_firm_preview import firm_preview
+
 from pwm.game.global_inventory import BagItem, BagProfile
 from pwm.game.system_market import parse_system_market
 

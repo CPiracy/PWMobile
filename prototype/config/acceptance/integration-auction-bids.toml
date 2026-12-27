@@ -1,0 +1,6 @@
+# Отдельные учебные кредиты каждой роли. Ставки не затрагивают реальные платежи.
+# Подключать только к копии профиля с собственным каталогом аукциона.
+[scenario]
+test_bid_credits = 100
+test_guild_auction = true
+test_guild_auction_membership_24h = true

@@ -118,6 +118,16 @@ def test_auction_and_market_trade_after_restart(tmp_path):
     Args:
         tmp_path: Isolated directory for the acceptance database.
     """
+    check_auction_and_market_trade(tmp_path, bids=False)
+
+
+def check_auction_and_market_trade(tmp_path, *, bids):
+    """Run the same fixed-price sales with or without the additional bid ledger.
+
+    Args:
+        tmp_path: Isolated directory for the acceptance database.
+        bids: Whether the integration profile must include test bids in both tabs.
+    """
     profile = load_profile()
     files, _, primary, options = profile
     assert not options.get("test_recharges") and not options.get("recharge_catalog")
@@ -128,7 +138,8 @@ def test_auction_and_market_trade_after_restart(tmp_path):
     with serve() as (web, game):
         assert game.auction.buyout_starting_balance is not None
         assert game.auction.max_lots == 1
-        assert game.test_bid_credits is None and not game.test_guild_auction
+        assert game.test_bid_credits == (100 if bids else None)
+        assert game.test_guild_auction is bids
         assert game.test_recharges is None and not game.recharge_catalog
         assert game.market.catalog.approval_delay_seconds == 0
         scene = game.scenes[game.market.scene_class]

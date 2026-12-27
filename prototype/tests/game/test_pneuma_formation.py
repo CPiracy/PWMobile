@@ -253,3 +253,32 @@ class PneumaFormationTest(unittest.TestCase):
             with closing(web.connect()) as database:
                 self.assertEqual([tuple(row) for row in store.deployments(database, role)], [(0, 3, 1, 1)])
                 self.assertEqual({card for card, _, _ in store.cards(database, role)}, {1, 3, 18})
+
+    def test_a_replayed_frame_cannot_change_a_new_pneuma_occupant(self):
+        """Permit a new slot-addressed removal but refuse an old equip or removal frame."""
+        with (
+            self.serve_formation(FORMATION) as (web, game),
+            self.connect(game, self.ticket(web, TEST_KEY)[1]) as client,
+        ):
+            self.create_with_cards(web, game, client, "ReplayPneuma")
+            client.sequence = 2**32 - 12
+            equip_sequence = client.sequence
+            self.assert_layout(change(client, 1), {1: (0, 2)}, sync_type=6)
+            remove_sequence = client.sequence
+            self.assert_layout(change(client, 0, operation=1), {1: (-1, -1)}, sync_type=7)
+            self.assert_layout(change(client, 3), {3: (0, 2)}, sync_type=6)
+            next_sequence = client.sequence
+            for sequence, card, operation in ((equip_sequence, 1, 0), (remove_sequence, 0, 1)):
+                client.sequence = sequence
+                with self.subTest(operation=operation):
+                    reply = change(client, card, operation=operation)
+                    self.assertFalse(packets(reply, 11109) or packets(reply, 10769))
+            client.sequence = next_sequence
+            self.assertFalse(packets(change(client, 1, operation=1), 11109))
+            self.assert_layout(change(client, 0, operation=1), {3: (-1, -1)}, sync_type=7)
+            client.sequence = 2**32 - 1
+            client.send(12445, command_type(12445)(f1=0, f2=18, f3=2, f4=0, f5=0).SerializeToString())
+            client.sequence = 0
+            wrapped = packets(change(client, 0, operation=1), 11109)
+            self.assertEqual([(m.f3, m.f1[0].f1, m.f1[0].f6) for m in wrapped], [(6, 18, 2), (7, 18, -1)])
+            self.assertFalse(packets(change(client, 0, operation=1), 11109))

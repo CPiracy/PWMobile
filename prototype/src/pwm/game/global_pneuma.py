@@ -3,10 +3,11 @@
 from collections import Counter
 
 from pwm.db import pneuma as store
+from pwm.db import roles
 from pwm.db.pneuma import SCHEMA as SCHEMA
 from pwm.db.pneuma import UNIVERSAL_SCHEMA as UNIVERSAL_SCHEMA
-from pwm.db.pneuma import create_deployment_schema as create_deployment_schema
 from pwm.db.pneuma import create_schema as create_schema
+from pwm.db.query import table_exists
 from pwm.game.global_missions import mission_is_turned_in
 from pwm.protocol.catalog import command_type, single_values
 
@@ -31,7 +32,7 @@ DUPLICATE_SHARDS = 50
 DUST_PER_A_SHARD = 4
 VIEW_EVASION = 102
 VIEW_EVASION_MAX = 2**31 - 128
-VIEW_BONUS_FIELDS = {"max_hp": 7, "evasion": VIEW_EVASION, "magical_critical_resistance": 72}
+VIEW_BONUS_FIELDS = {"evasion": VIEW_EVASION, "magical_critical_resistance": 72}
 
 
 def enabled(missions, bag):
@@ -133,10 +134,10 @@ def combination_update(formation, active, added=()):
     return command_type(SYNC_COMBINATIONS)(f1=active, f2=added, f3=formation).SerializeToString()
 
 
-def role_view_bonuses(database, role, profile):
-    """Sum rank and set effects from owned, deployed cards for the private Stats view."""
-    if not available(database, role):
-        return {}
+def formation_bonuses(database, role, profile):
+    """Sum rank and set effects from owned, deployed cards."""
+    if profile is None or not available(database, role):
+        return None
     deployed = active_deployments(database, role["id"], profile)
     bonuses = Counter()
     for card, stars in deployed.values():
@@ -146,7 +147,49 @@ def role_view_bonuses(database, role, profile):
     for formation in profile.slots:
         for combination in combinations(profile, deployed, int(formation)):
             bonuses.update(profile.combinations[str(combination)].bonuses)
-    return {field: bonuses[name] for name, field in VIEW_BONUS_FIELDS.items()}
+    return bonuses
+
+
+def role_view_bonuses(database, role, profile):
+    """Project bonus fields whose underlying combat attributes have no saved counter."""
+    bonuses = formation_bonuses(database, role, profile)
+    return {field: bonuses[name] for name, field in VIEW_BONUS_FIELDS.items()} if bonuses is not None else {}
+
+
+def update_health(database, role, profile):
+    """Apply the change in maximum health while preserving all other modifiers.
+
+    Args:
+        database: Transaction holding the role's saved health and formation.
+        role: Current saved role before applying the new contribution.
+        profile: Enabled formation rules, or None to remove the previous contribution.
+
+    Returns:
+        Updated role attributes for live synchronization, or None when health did not change.
+    """
+    if role["max_hp"] is None:
+        return None
+    role_id = role["id"]
+    previous = store.health_bonus(database, role_id)
+    bonuses = formation_bonuses(database, role, profile)
+    desired = bonuses["max_hp"] if bonuses is not None else 0
+    base = role["max_hp"] - previous
+    applied = min(desired, 2**31 - 1 - base)
+    if applied != previous:
+        roles.adjust_max_hp(database, role_id, applied - previous, "Could not save Pneuma maximum health")
+        store.save_health_bonus(database, role_id, applied)
+        maximum = base + applied
+        return dict(role, hp=min(role["hp"], maximum), max_hp=maximum)
+
+
+def restore_formations(database, profile):
+    """Restore supported positions' health contributions under the current startup profile."""
+    if profile is not None:
+        store.create_formation_schema(database)
+    elif not table_exists(database, store.HealthBonus):
+        return
+    for role in list(store.health_roles(database, include_deployments=profile is not None)):
+        update_health(database, role, profile)
 
 
 def change_deployment(database, role, profile, change):

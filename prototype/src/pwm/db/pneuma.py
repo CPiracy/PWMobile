@@ -53,9 +53,19 @@ class Deployment(Base):
     card_id: Mapped[int]
 
 
+class HealthBonus(Base):
+    """The Pneuma portion already included in the role's saved maximum health."""
+
+    __tablename__ = "global_pneuma_health"
+
+    character_id: Mapped[int] = mapped_column(ForeignKey(Stats.character_id, ondelete="CASCADE"), primary_key=True)
+    amount: Mapped[int] = mapped_column(CheckConstraint("amount BETWEEN 1 AND 2147483646"))
+
+
 SCHEMA = create_table(Card)
 UNIVERSAL_SCHEMA = create_table(Universal)
 DEPLOYMENT_SCHEMA = create_table(Deployment)
+HEALTH_SCHEMA = create_table(HealthBonus)
 
 
 def create_schema(database):
@@ -66,9 +76,37 @@ def create_schema(database):
     run_ddl(database, UNIVERSAL_SCHEMA)
 
 
-def create_deployment_schema(database):
-    """Add formation positions to a world that already stores the card collection."""
+def create_formation_schema(database):
+    """Add formation positions and inherited resource adjustments to an existing collection."""
     run_ddl(database, DEPLOYMENT_SCHEMA)
+    run_ddl(database, HEALTH_SCHEMA)
+
+
+def health_roles(database, *, include_deployments):
+    """Find roles whose resource limits may change when the formation profile is mounted."""
+    ids = select(HealthBonus.character_id)
+    if include_deployments:
+        ids = ids.union(select(Deployment.character_id))
+    roles = select(Stats.character_id.label("id"), Stats.level, Stats.hp, Stats.max_hp)
+    return execute(database, roles.where(Stats.character_id.in_(ids))).mappings()
+
+
+def health_bonus(database, role_id):
+    """Read the amount already applied to the saved health limit."""
+    row = execute(database, select(HealthBonus.amount).where(HealthBonus.character_id == role_id)).fetchone()
+    return row[0] if row is not None else 0
+
+
+def save_health_bonus(database, role_id, amount):
+    """Record the applied amount in the same transaction as the character stats."""
+    if amount:
+        row = upsert(database, HealthBonus).values(character_id=role_id, amount=amount)
+        statement = row.on_conflict_do_update(
+            index_elements=[HealthBonus.character_id], set_={"amount": row.excluded.amount}
+        )
+    else:
+        statement = delete(HealthBonus).where(HealthBonus.character_id == role_id)
+    change_one(database, statement, "Could not save Pneuma maximum health contribution")
 
 
 def deployments(database, role_id):

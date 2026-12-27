@@ -10044,6 +10044,7 @@ class GameHandler(BaseRequestHandler):
                 None,
             )
         )
+        health = None
         try:
             with self.server.world.transaction(write=True) as database:
                 result = global_pneuma.star_up(
@@ -10053,11 +10054,16 @@ class GameHandler(BaseRequestHandler):
                     global_pneuma.STAR_COSTS.get(color),
                     profile=self.server.pneuma_formation,
                 )
+                if result is not None and self.server.pneuma_formation is not None:
+                    role = owned_role(database, self.account.id, self.role_id)
+                    if role is not None:
+                        health = global_pneuma.update_health(database, role, self.server.pneuma_formation)
         except storage_errors.Error as error:
             record("game_pneuma_upgrade_failed", role_id=self.role_id, reason=type(error).__name__)
             return
         if result is not None:
             self.reply(global_pneuma.SYNC_PNEUMA, result)
+            self.sync_attributes(health)
 
     def change_pneuma_formation(self, change, sequence):
         """Publish a committed formation change once for an ordered client frame.
@@ -10077,13 +10083,16 @@ class GameHandler(BaseRequestHandler):
                 if role is None:
                     return
                 updates = global_pneuma.change_deployment(database, role, self.server.pneuma_formation, change)
+                if updates is None:
+                    return
+                health = global_pneuma.update_health(database, role, self.server.pneuma_formation)
         except storage_errors.Error as error:
             record("game_pneuma_deployment_failed", role_id=self.role_id, reason=type(error).__name__)
             return
-        if updates is not None:
-            self.pneuma_formation_sequence = sequence
-            for message, update in updates:
-                self.reply(message, update)
+        self.pneuma_formation_sequence = sequence
+        for message, update in updates:
+            self.reply(message, update)
+        self.sync_attributes(health)
 
     def learn_companion_skill(self, message, payload, *, decoded=None):
         """Publish the new skill only after saving both the book and companion.

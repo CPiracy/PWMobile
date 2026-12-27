@@ -40,7 +40,9 @@ def test_all_parents_need_one_possible_order_with_one_profession():
     assert not plan_history(gates, 4, 0, 4).steps
     gates[2], gates[3] = gate(professions=(1,)), gate(professions=(2,))
     for job in (1, 2):
-        assert not plan_history(gates, 4, job, 4).steps
+        blocked = plan_history(gates, 4, job, 4)
+        assert not blocked.steps and blocked.reason == "profession"
+        assert blocked.profession_blockers == (((3, (2,)),) if job == 1 else ((2, (1,)),))
 
 
 def test_cycles_get_no_free_initial_completion():

@@ -27,3 +27,12 @@ def test_supporting_rewards_cannot_borrow_a_previous_or_conflicting_payout():
     gates = {1: MissionAccess(), 2: MissionAccess(min_level=2, excluded=(3,)), 3: MissionAccess(), 4: MissionAccess()}
     result = funded_history(missions, gates, (1, 2), (3, 4), 0, {1: 0, 2: 10}, initial_stages={4: TURNED_IN})
     assert result is None
+
+
+def test_supporting_rewards_do_not_reorder_the_winning_xp_branch():
+    """Skip a stale unavailable receipt when it appears before a paid prerequisite."""
+    missions = {1: profile(1, 0), 2: profile(2, 0), 3: profile(3, 10), 4: profile(4, 1)}
+    gates = {1: MissionAccess(), 2: MissionAccess(min_level=2, all_of=(1,))}
+    gates.update({3: MissionAccess(all_of=(4,)), 4: MissionAccess()})
+    assert funded_history(missions, gates, (1, 2), (3, 4), 0, {1: 0, 2: 10}) is None
+    assert funded_history(missions, gates, (1, 2), (4, 3), 0, {1: 0, 2: 10}) == (1, 4, 3, 2)

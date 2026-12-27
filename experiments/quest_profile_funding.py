@@ -1,6 +1,7 @@
 """Construct one compatible quest-funded prefix for an existing admission route."""
 
 from bisect import bisect_right
+from collections import deque
 
 from pwm.db.missions import TURNED_IN
 
@@ -8,7 +9,7 @@ from pwm.db.missions import TURNED_IN
 def funded_history(
     missions, gates, steps, support, profession, thresholds, *,
     initial_stages=None, starting_level=1, starting_experience=0,
-    alternatives=None, variants=None, level_ceiling=None, support_limit=128, follow_support_order=False,
+    alternatives=None, variants=None, level_ceiling=None, support_limit=128,
 ):
     """Try compatible fixed rewards before each admission on the proposed route.
 
@@ -18,8 +19,7 @@ def funded_history(
     alternatives, variants = alternatives or {}, variants or {}
     stages = dict(initial_stages or {})
     steps = tuple(steps)
-    order = {key: index for index, key in enumerate(support)}
-    additions = order.keys() & gates.keys() - set(steps)
+    additions = set(support) & gates.keys() - set(steps)
     additions.difference_update(key for key, stage in stages.items() if stage == TURNED_IN)
     ordered_levels = sorted(thresholds.items())
     levels, costs = tuple(zip(*ordered_levels, strict=True))
@@ -34,6 +34,7 @@ def funded_history(
         or earned + sum(missions[key].experience for key in additions.union(steps)) < thresholds[largest_gate]
     ):
         return None
+    pending = deque(key for key in dict.fromkeys(support) if key in additions)
     played = []
 
     def eligible(key, level):
@@ -62,15 +63,11 @@ def funded_history(
                 break
             if len(played) - index >= support_limit:
                 return None
-            candidates = [
-                candidate for candidate in additions - future_excluded if eligible(candidate, level)
-            ]
-            if not candidates:
+            while pending:
+                candidate = pending.popleft()
+                if candidate not in future_excluded and eligible(candidate, level):
+                    settle(candidate)
+                    break
+            else:
                 return None
-            best = min(
-                candidates,
-                key=order.get if follow_support_order else lambda candidate: (-missions[candidate].experience, candidate),
-            )
-            additions.remove(best)
-            settle(best)
     return tuple(played)

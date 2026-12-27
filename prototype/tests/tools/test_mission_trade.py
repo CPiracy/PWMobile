@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 import test_compile_quest_trade_plan as fixture
-from quest_profile_balance import compare_profiles, profile_balance, target_histories
+from quest_profile_balance import compare_profiles, profile_balance, recurring_offer, recurring_paths, target_histories
 from quest_xp_supply import xp_profile_id
 from test_compile_quest_trade_plan import inputs as inputs
 
@@ -573,3 +573,35 @@ def test_double_submit_only_pays_for_one_saved_step(tmp_path, cycle):
         assert sorted(f.result() for f in futures) == [False, True]
         assert status(office, role)[1] == 6
         assert office.game.role(ACCOUNT, role)["experience"] == 4
+
+
+def test_recurring_route_retains_the_exact_paid_prefix_on_resume(cycle):
+    """Reuse the saved token chain on the next day and refuse a second same-day start."""
+    variant = cycle.variants[0]
+    terminal = variant.steps[-1].mission_id
+    by_mission = recurring_paths(cycle)
+    schedule = by_mission[terminal]
+    started = cycle.policy.epoch_utc
+    day = (started - datetime(1970, 1, 1, tzinfo=timezone.utc).date()).days
+    remaining = [step.mission_id for step in variant.steps[4:]]
+    snapshot = {
+        "level": 1,
+        "world_day": day + 1,
+        "trade": {
+            "start_day": started.isoformat(),
+            "root_mission_id": variant.root_mission_id,
+            "next_mission_id": remaining[0],
+        },
+    }
+    assert schedule["max_active_chains"] == schedule["max_daily_starts"] == 1
+    assert schedule["experience_before_goal"] == variant.total_experience - variant.steps[-1].experience
+    assert schedule["operations"][-1]["grant"] is None
+    assert recurring_offer(cycle, schedule, snapshot, None) == {
+        "kind": "resume",
+        "root_mission_id": variant.root_mission_id,
+        "next_mission_id": remaining[0],
+        "remaining_turn_ins": remaining,
+    }
+    snapshot["world_day"] = day
+    snapshot["trade"]["next_mission_id"] = None
+    assert recurring_offer(cycle, schedule, snapshot, None) == {"kind": "daily_limit"}

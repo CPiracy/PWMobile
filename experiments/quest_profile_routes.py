@@ -1,7 +1,9 @@
 """Describe the mounted scene transitions and outstanding proofs of a quest history."""
 
 from collections import defaultdict, deque
+from itertools import pairwise
 
+from acceptance_navigation import route_to
 from pwm.db.missions import ACCEPTED, COMPLETED, TURNED_IN
 
 
@@ -34,6 +36,36 @@ def changed_rules(before, after, *, before_targets=None, after_targets=None):
     return changes
 
 
+def dependent_missions(profiles, changes):
+    """Expand direct profile changes to routes whose admission can use them."""
+    dependents = defaultdict(set)
+    for missions in profiles:
+        for key, quest in missions.items():
+            access, copy, trade = quest.access, quest.copy_scene, quest.trade_prerequisite
+            dependencies = set(quest.prerequisites) | set(quest.excluded_missions) | set(quest.choice or ())
+            dependencies.update((
+                quest.choice_prerequisite, quest.legacy_predecessor_id, quest.paired_mission_id,
+                quest.arrival_route, quest.exclusive_arrival, quest.report_at_temporary_contact,
+                quest.legacy_admission.prerequisite_id if quest.legacy_admission else None,
+                trade.mission_id if trade else None,
+            ))
+            if access:
+                dependencies.update(access.mission_ids)
+            if copy:
+                dependencies.update(copy.excluded_missions)
+            for parent in dependencies - {None, key}:
+                dependents[parent].add(key)
+            if quest.auto_accept_next is not None:
+                dependents[key].add(quest.auto_accept_next)
+    visited = set(changes)
+    pending = deque(visited)
+    while pending:
+        added = dependents[pending.popleft()] - visited
+        visited.update(added)
+        pending.extend(added)
+    return visited.difference(changes)
+
+
 def public_path(scenes, origin, destination):
     """Find a public Feitian route without assuming an unaudited relocation."""
     if origin not in scenes or destination not in scenes:
@@ -53,6 +85,86 @@ def public_path(scenes, origin, destination):
                 visited.add(neighbor)
                 pending.append((*path, neighbor))
     return None
+
+
+def walk_to_contact(scene, start, area, limit):
+    """Report one bounded walk from a verified position using mounted movement rules."""
+    if scene.ground is None or not scene.require_ground_contact:
+        return {"status": "ground_unverified", "scene_class": scene.class_id}
+    if not scene.accepts_saved_position(start, scene.ground_profile):
+        return {"status": "position_unverified", "scene_class": scene.class_id, "position": list(start)}
+    try:
+        steps = route_to(
+            scene, start, area, dry_only=not scene.allow_pole_swim, max_positions=limit,
+        )
+    except (AssertionError, ValueError):
+        return {"status": "walk_search_limited", "scene_class": scene.class_id, "target": list(area.position)}
+    return {"status": "checked_walk", "scene_class": scene.class_id, "waypoints": steps, "end": steps[-1] if steps else start}
+
+
+def walk_public_path(scenes, path, start, target, limit):
+    """Verify each chosen Feitian marker, its landing and the destination contact."""
+    legs, position = [], start
+    for origin, destination in pairwise(path):
+        source = scenes[origin]
+        transfer = next(route for route in source.feitian_routes if route.destination_scene == destination)
+        walk = walk_to_contact(source, position, transfer.entrance, limit)
+        legs.append(walk | {"destination_scene": destination, "landing": list(transfer.destination)})
+        if walk["status"] != "checked_walk":
+            return walk | {"legs": legs}
+        position = transfer.destination
+    if target is None:
+        return {"status": "checked_walk", "legs": legs, "end": position}
+    finish = walk_to_contact(scenes[path[-1]], position, target, limit)
+    return finish | {"legs": legs}
+
+
+def terrain_step(quest, scenes, movement, position, entry, report, stage, limit):
+    """Check grounded stations that have a concrete approach within the proposed route."""
+    if movement is None or position is None:
+        return {"status": "public_transfer_unverified"}
+    entrance = quest.turn_in_npc if stage == COMPLETED and quest.turn_in_npc else quest.npc
+    entry_area = entrance.area if entrance is not None and entrance.scene_class == entry else None
+    checked = walk_public_path(scenes, movement, position, entry_area, limit)
+    observations = {"entrance": checked}
+    if checked["status"] != "checked_walk":
+        return {"status": checked["status"], **observations}
+    cursor = checked["end"]
+    if stage != COMPLETED and (copy := quest.copy_scene) is not None:
+        room = scenes.get(copy.scene_class)
+        if room is None:
+            return {"status": "objective_scene_missing", **observations}
+        cursor = room.spawn
+        visits = []
+        for event in copy.events:
+            if event.interaction is None:
+                continue
+            visit = walk_to_contact(room, cursor, event.interaction, limit)
+            visits.append(visit)
+            if visit["status"] != "checked_walk":
+                return {"status": visit["status"], **observations, "copy_stations": visits}
+            cursor = visit["end"]
+        cursor = copy.return_position or scenes[entry].spawn
+        observations["copy_stations"] = visits
+    elif stage != COMPLETED and quest.action is not None and not quest.airborne_survey and quest.scene_class == entry:
+        objective = walk_to_contact(scenes[entry], cursor, quest.action, limit)
+        observations["objective"] = objective
+        if objective["status"] != "checked_walk":
+            return {"status": objective["status"], **observations}
+        cursor = objective["end"]
+    if quest.airborne_survey:
+        observations["flight"] = "movement_receipt_required"
+    recipient = quest.turn_in_npc
+    if recipient is not None and recipient.area is not None:
+        if report != entry and quest.copy_scene is None:
+            return {"status": "report_transfer_unverified", **observations}
+        if report == entry:
+            approach = walk_to_contact(scenes[report], cursor, recipient.area, limit)
+            observations["report"] = approach
+            if approach["status"] != "checked_walk":
+                return {"status": approach["status"], **observations}
+            cursor = approach["end"]
+    return {"status": "checked_walk", "end": cursor, **observations}
 
 
 def admission(quest, stages, automatic, selections):
@@ -132,7 +244,7 @@ def auto_follow_up(missions, stages, quest, profession, level):
 
 def trace_route(
     missions, scenes, steps, origin, initial_stages, *, selections=None, day=None, daily_attempts=(),
-    profession=0, level=1, routes=None
+    profession=0, level=1, routes=None, terrain_limit=0, position=None
 ):
     """Replay the scene assignments and admission modes without executing external actions."""
     rows, automatic = [], {}
@@ -140,6 +252,8 @@ def trace_route(
     stages = dict(initial_stages)
     selections = selections or {}
     start = origin
+    if terrain_limit and position is None and origin in scenes:
+        position = scenes[origin].spawn
     routes = routes if routes is not None else {}
     for key in steps:
         quest = missions[key]
@@ -165,18 +279,28 @@ def trace_route(
             report = quest.scene_class if quest.turn_in_npc is None else report
         if not unverified and objective not in scenes and not quest.home_objective:
             unverified = {"mission_id": key, "reason": "objective_scene_missing", "scene_class": objective}
-        rows.append({
+        row = {
             "mission_id": key,
             "admission": accepted,
             "public_route": list(movement) if movement is not None else None,
             "objective_scene": objective,
             "report_scene": report,
             "requirements": requirements(quest, stages.get(key), day=day, daily_attempts=daily_attempts),
-        })
+        }
+        if terrain_limit and not unverified:
+            evidence = terrain_step(quest, scenes, movement, position, entry, report, stages.get(key), terrain_limit)
+            row["terrain"] = evidence
+            if evidence["status"] == "checked_walk":
+                position = evidence["end"]
+            else:
+                unverified = {"mission_id": key, "reason": evidence["status"]}
+        rows.append(row)
         stages[key] = TURNED_IN
         automatic.pop(key, None)
         if following := auto_follow_up(missions, stages, quest, profession, level):
             stages[following.mission_id] = COMPLETED if following.complete_on_accept else ACCEPTED
             automatic[following.mission_id] = key
         origin = quest.enter_scene_on_turn_in or report
+        if terrain_limit and origin != report and origin in scenes:
+            position = scenes[origin].spawn
     return {"starting_scene": start, "steps": rows, "first_unverified": unverified}

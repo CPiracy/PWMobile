@@ -21,6 +21,7 @@ class History:
     reason: str | None = None
     missing: tuple[int, ...] = ()
     level_blockers: tuple[tuple[int, int], ...] = ()
+    profession_blockers: tuple[tuple[int, tuple[int, ...]], ...] = ()
 
 
 def plan_history(
@@ -52,7 +53,8 @@ def plan_history(
         return History(reason="already_turned_in")
     started = {key for key, stage in initial_stages.items() if stage is not None}
     queue = deque([(frozenset({target}), frozenset(), ())])
-    seen, missing, refused, saved_conflicts, level_blockers = set(), set(), set(), set(), set()
+    seen, missing, refused, saved_conflicts = set(), set(), set(), set()
+    level_blockers, profession_blockers = set(), set()
     additional_choices = additional_choices or {}
     variants = variants or {}
     while queue:
@@ -63,7 +65,12 @@ def plan_history(
         if state in seen:
             continue
         if len(seen) >= limit:
-            return History(reason="search_limit", missing=tuple(sorted(missing)), level_blockers=tuple(sorted(level_blockers)))
+            return History(
+                reason="search_limit",
+                missing=tuple(sorted(missing)),
+                level_blockers=tuple(sorted(level_blockers)),
+                profession_blockers=tuple(sorted(profession_blockers)),
+            )
         seen.add(state)
         absent = {key for key in required if key not in gates}
         if absent:
@@ -73,6 +80,7 @@ def plan_history(
             for gate in variants.get(key, (gates[key],)):
                 if gate.professions and profession not in gate.professions:
                     refused.add("profession")
+                    profession_blockers.add((key, gate.professions))
                     continue
                 if gate.min_level > level:
                     refused.add("level")
@@ -95,7 +103,10 @@ def plan_history(
                         queue.append((needed, blocked, (key, *suffix)))
     reason = "unresolved_parent" if missing else "+".join(sorted(refused))
     return History(
-        reason=reason, missing=tuple(sorted(missing | saved_conflicts)), level_blockers=tuple(sorted(level_blockers))
+        reason=reason,
+        missing=tuple(sorted(missing | saved_conflicts)),
+        level_blockers=tuple(sorted(level_blockers)),
+        profession_blockers=tuple(sorted(profession_blockers)),
     )
 
 

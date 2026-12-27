@@ -1,12 +1,14 @@
 """Exercise mounted route evidence without mixing saved facts or scene assignments."""
 
 from dataclasses import replace
+from struct import pack
 
-from quest_profile_routes import changed_rules, trace_route
+from quest_profile_routes import changed_rules, dependent_missions, trace_route, walk_public_path
 
 from pwm.db.missions import ACCEPTED, COMPLETED
 from pwm.game.global_game import Scene
-from pwm.game.global_missions import MissionClientAccept, MissionNpc, MissionProfile
+from pwm.game.global_missions import MissionArea, MissionClientAccept, MissionNpc, MissionProfile
+from pwm.game.navigation import PoleGrid
 
 CITY = Scene(11, (0.25, 2.5, 0.25))
 SHORE = Scene(38, (0.25, 2.5, 0.25))
@@ -57,3 +59,44 @@ def test_a_followup_still_active_can_block_an_independent_report():
     assert trace["first_unverified"] == {
         "mission_id": 7102, "reason": "active_automatic_exclusion", "active_missions": [7101]
     }
+
+
+
+def test_public_walk_uses_the_real_landing_floor_and_checked_route_length():
+    """Follow a configured transfer and establish an actual objective position."""
+    floor = pack("<IBBHH", 0, 1, 0, 250, 200)
+    grid = PoleGrid(pack("<4sI4fii", b"POLE", 2, 0.5, 2.0, 0.5, 10.0, 4, 1) + floor * 4)
+    one = Scene(
+        11,
+        (0.25, 2.5, 0.25),
+        ground=grid,
+        require_ground_contact=True,
+        feitian_routes=({
+            "source": [0.75, 2.5, 0.25], "radius": 0.2, "destination_scene": 38,
+            "destination": [1.25, 2.5, 0.25],
+        },),
+    )
+    two = Scene(38, (0.25, 2.5, 0.25), ground=grid, require_ground_contact=True)
+    target = MissionArea((1.75, 2.5, 0.25), 0.2)
+    result = walk_public_path({11: one, 38: two}, (11, 38), one.spawn, target, 8)
+    assert result["status"] == "checked_walk"
+    assert result["end"] == target.position
+    assert result["legs"][0]["landing"] == [1.25, 2.5, 0.25]
+    distant = MissionArea((10.0, 2.5, 0.25), 0.2)
+    assert walk_public_path({11: one, 38: two}, (11, 38), one.spawn, distant, 1)["status"] == "walk_search_limited"
+
+
+def test_changed_predecessor_covers_unchanged_follow_ups_and_route_exclusions():
+    """Find regressions in unchanged descendants through either mounted graph."""
+    def mission(key, prerequisite_id=None, **options):
+        """Mount a named step in either version of the Home family."""
+        return MissionProfile(11, key, None, None, None, 0, prerequisite_id, **options)
+
+    trial = mission(5577)
+    pickup = mission(5578, prerequisite_id=5577)
+    visit = mission(5579, prerequisite_id=5578, auto_accept_next=5558)
+    facility = mission(5558)
+    incompatible = mission(8777, excluded_missions=(5558,))
+    ordinary = {row.mission_id: row for row in (trial, pickup, visit, facility, incompatible, mission(7345))}
+    retired_branch = {8778: mission(8778, prerequisite_id=5558)}
+    assert dependent_missions((ordinary | retired_branch, ordinary), {5577}) == {5558, 5578, 5579, 8777, 8778}

@@ -14,6 +14,8 @@ from pwm.config.models import Settings
 from pwm.config.scenario import JSON_NULL, Inputs, Profiles, Scenario, argument_name
 from pwm.config.world import parse_options
 
+LEGACY_PROFILES = tuple(key for key in Profiles.model_fields if key != "recovery_points")
+
 
 def _relative(source, base):
     """Relocate a reference without resolving its target's contents.
@@ -133,7 +135,7 @@ def convert_legacy(output, argv, *, inline=()):
     Args:
         output: New file to create, never an existing document.
         argv: Original options including --state.
-        inline: Explicitly selected local exercises to embed.
+        inline: Legacy profile inputs to embed. Recovery overrides are authored directly in TOML.
 
     Returns:
         The validated output with its original document metadata.
@@ -144,9 +146,9 @@ def convert_legacy(output, argv, *, inline=()):
         SystemExit: Incompatible legacy arguments.
     """
     selected = set(inline)
-    invalid = selected - Profiles.model_fields.keys()
+    invalid = selected.difference(LEGACY_PROFILES)
     if invalid:
-        raise ValueError(f"Only authored profiles can be embedded: {sorted(invalid)}")
+        raise ValueError(f"Only legacy profile inputs can be embedded: {sorted(invalid)}")
     output = Path(output)
     if output.exists():
         raise FileExistsError(output)
@@ -169,7 +171,7 @@ def convert_legacy(output, argv, *, inline=()):
         key: path.resolve() for key in Inputs.model_fields if (path := getattr(args, argument_name(key))) is not None
     }
     profiles = {}
-    for key in Profiles.model_fields:
+    for key in LEGACY_PROFILES:
         source = getattr(args, argument_name(key))
         if source is None:
             if key in selected:

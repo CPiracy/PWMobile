@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from pwm.config.documents import ConfigFiles
-from pwm.config.scenario import Inputs, Profiles, Scenario, argument_name, resolve_scenario
+from pwm.config.scenario import Inputs, Scenario, argument_name, resolve_scenario
 from pwm.config.world import game_options, parse_options
 
 
@@ -16,7 +16,7 @@ def test_all_references_without_opening_resources(tmp_path):
     Args:
         tmp_path: Temporary profile directory.
     """
-    from pwm.config.convert import convert_legacy
+    from pwm.config.convert import LEGACY_PROFILES, convert_legacy
 
     flags = ["--state", str(tmp_path / "world.db"), "--port", "0", "--game-port", "0", "--allow-registration"]
     switches = {
@@ -32,19 +32,19 @@ def test_all_references_without_opening_resources(tmp_path):
             flags.extend(map(str, value))
         elif value is not True:
             flags.append(str(value))
-    for group in (Inputs, Profiles):
-        for key in group.model_fields:
-            flags.extend(["--" + argument_name(key).replace("_", "-"), str(tmp_path / key)])
+    references = (*Inputs.model_fields, *LEGACY_PROFILES)
+    for key in references:
+        flags.extend(["--" + argument_name(key).replace("_", "-"), str(tmp_path / key)])
     path = tmp_path / "many.toml"
     files = convert_legacy(path, flags)
     values = resolve_scenario(files)
-    assert set(values) == {argument_name(key) for key in (*switches, *Inputs.model_fields, *Profiles.model_fields)}
+    assert set(values) == {argument_name(key) for key in (*switches, *references)}
     assert files.model.server.database == "world.db"
     assert files.model.server.api_port == files.model.server.game_port == 0
     assert files.model.server.allow_registration
     for key in switches:
         assert values[argument_name(key)] == switches[key]
-    for key in (*Inputs.model_fields, *Profiles.model_fields):
+    for key in references:
         expected = tmp_path / key
         assert values[argument_name(key)] == ([expected] if key == "extra_scene" else expected)
     files.save()
@@ -109,6 +109,20 @@ def test_inline_quest_and_scene_paths(tmp_path):
     assert options["game_send_mask_file"] == source / "mask.bin"
     assert not (source / "lab.db").exists()
     assert not (source / "mask.bin").exists()
+
+
+def test_recovery_points_cannot_be_requested_from_a_legacy_launch(tmp_path):
+    """Reject the TOML-only override before trying to locate an input file.
+
+    Args:
+        tmp_path: Destination for the converted scenario.
+    """
+    from pwm.config.convert import convert_legacy
+
+    output = tmp_path / "legacy.toml"
+    with pytest.raises(ValueError, match="legacy profile inputs.*recovery_points"):
+        convert_legacy(output, ["--state", "world.db"], inline=["recovery_points"])
+    assert not output.exists()
 
 
 @pytest.mark.parametrize("key", list(Inputs.model_fields))

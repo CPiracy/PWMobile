@@ -120,13 +120,13 @@ def test_all_inline_profiles_match_original_loader(tmp_path, monkeypatch):
             }
         ],
     }
-    assert examples.keys() == Profiles.model_fields.keys()
-    for key in Profiles.model_fields:
+    assert examples.keys() == Profiles.model_fields.keys() - {"recovery_points"}
+    for key in examples:
         profile = tmp_path / f"{key}.json"
         profile.write_text(json.dumps(examples[key]), encoding="utf-8")
         flags.extend(["--" + argument_name(key).replace("_", "-"), str(profile)])
     output = tmp_path / "all.toml"
-    files = convert_legacy(output, flags, inline=Profiles.model_fields)
+    files = convert_legacy(output, flags, inline=examples)
     assert files.model.scenario.profiles.model_dump(exclude_none=True).keys() == examples.keys()
     options = dict(api_port=8060, game_port=0, allow_registration=False, require_game=False)
     _, original = parse_options(flags, database=None, **options)

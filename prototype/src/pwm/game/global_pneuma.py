@@ -100,7 +100,18 @@ def star_costs(bag, card_id):
 
 
 def star_up(database, role_id, card, costs, *, profile=None):
-    """Spend the next star's dedicated shards within the caller's write transaction."""
+    """Spend the next star's dedicated shards within the caller's write transaction.
+
+    Args:
+        database: Transaction holding the role's collection and shard balance.
+        role_id: Selected character who owns the card.
+        card: Card template to upgrade.
+        costs: Consecutive upgrade costs from the initial rank.
+        profile: Optional formation profile used to preserve the card's position.
+
+    Returns:
+        Serialized rank update, or None if ownership, level, rank or funds prevent the upgrade.
+    """
     if not costs or not mission_is_turned_in(database, role_id, MISSION):
         return None
     current = store.card(database, role_id, card, minimum_level=MIN_LEVEL)
@@ -128,7 +139,15 @@ def available(database, role):
 
 
 def requested_deployment(payload, *, decoded=None):
-    """Read an equip or unequip request with the position fields sent by Global."""
+    """Read an equip or unequip request with the position fields sent by Global.
+
+    Args:
+        payload: Original command body, including explicitly supplied zero fields.
+        decoded: Optional command model checked by the dispatcher.
+
+    Returns:
+        Operation, card ID, formation and slot, or None for another action or invalid fields.
+    """
     values = single_values(REQUEST_OPERATION, payload, decoded=decoded)
     if not values or values.keys() not in ({1, 2, 3, 4}, {1, 2, 3, 4, 5}) or values.get(5, 0) != 0:
         return None
@@ -138,7 +157,16 @@ def requested_deployment(payload, *, decoded=None):
 
 
 def active_deployments(database, role_id, profile):
-    """Read positions that still belong to the current formation profile."""
+    """Read positions that still belong to the current formation profile.
+
+    Args:
+        database: Transaction holding the role's collection and assignments.
+        role_id: Character who owns the cards.
+        profile: Current open positions and card rules.
+
+    Returns:
+        The active positions keyed by formation and slot, with card ID and stars as values.
+    """
     return {
         (formation, slot): (card, stars)
         for formation, slot, card, stars in store.deployments(database, role_id)
@@ -147,18 +175,45 @@ def active_deployments(database, role_id, profile):
 
 
 def combinations(profile, deployed, formation):
-    """Resolve the complete combinations in one formation from its current members."""
+    """Resolve the complete combinations in one formation from its current members.
+
+    Args:
+        profile: Configured combination membership and bonuses.
+        deployed: Card IDs and ranks indexed by their active positions.
+        formation: Formation index whose members may contribute.
+
+    Returns:
+        Sorted IDs of combinations completed by cards in that formation.
+    """
     members = {card for (group, _), (card, _) in deployed.items() if group == formation}
     return sorted(int(key) for key, rule in profile.combinations.items() if members.issuperset(rule.cards))
 
 
 def combination_update(formation, active, added=()):
-    """Send the complete set of active combinations, including an explicit empty set."""
+    """Encode the complete set of active combinations, including an explicit empty set.
+
+    Args:
+        formation: Address of the formation in the client.
+        active: All combinations now active in the formation.
+        added: Combinations newly activated by the current action.
+
+    Returns:
+        Serialized combination update for this formation.
+    """
     return command_type(SYNC_COMBINATIONS)(f1=active, f2=added, f3=formation).SerializeToString()
 
 
 def formation_bonuses(database, role, profile):
-    """Sum rank and set effects from owned, deployed cards."""
+    """Sum rank and set effects from owned, deployed cards.
+
+    Args:
+        database: Transaction holding the role's unlock, assignments and collection.
+        role: Saved character snapshot with ID and level.
+        profile: Validated formation profile, or None when disabled.
+
+    Returns:
+        Bonus amounts by attribute, or None if the formation is unavailable to the role.
+    """
     if profile is None or not available(database, role):
         return None
     deployed = active_deployments(database, role["id"], profile)
@@ -173,7 +228,16 @@ def formation_bonuses(database, role, profile):
 
 
 def role_view_bonuses(database, role, profile):
-    """Project bonus fields whose underlying combat attributes have no saved counter."""
+    """Project game attributes that are derived only for the private Stats view.
+
+    Args:
+        database: Transaction holding the saved assignments and ranks.
+        role: Character receiving their private attributes.
+        profile: Validated formation profile.
+
+    Returns:
+        Evasion and magical critical resistance bonuses indexed by their wire field.
+    """
     bonuses = formation_bonuses(database, role, profile)
     return {field: bonuses[name] for name, field in VIEW_BONUS_FIELDS.items()} if bonuses is not None else {}
 
@@ -232,7 +296,20 @@ def restore_formations(database, profile, bag):
 
 
 def change_deployment(database, role, profile, change):
-    """Commit a valid placement and derive both client updates in the same transaction."""
+    """Store a valid placement and derive both client updates in the caller's transaction.
+
+    Args:
+        database: Write transaction for assignments and owned cards.
+        role: Selected, authenticated character.
+        profile: Open positions, card rules and combination membership.
+        change: Operation, card ID, formation and slot validated by the request decoder.
+
+    Returns:
+        Opcode and body pairs for the collection and combination, or None for a refused change.
+
+    Raises:
+        sqlite3.IntegrityError: Storage refused an assignment change.
+    """
     operation, card, formation, slot = change
     if slot not in profile.slots.get(str(formation), ()) or not available(database, role):
         return None
@@ -271,7 +348,20 @@ def change_deployment(database, role, profile, change):
 
 
 def sync_cards(database, role_id, records, kind, *, profile=None, counts=(), deployed=None):
-    """Encode collection rows without clearing unrelated slots on an ordinary card update."""
+    """Encode collection rows without clearing unrelated slots on an ordinary card update.
+
+    Args:
+        database: Transaction holding the role's latest formation.
+        role_id: Character who owns the collection.
+        records: Card ID, shard count and rank of each row to publish.
+        kind: Native synchronization type.
+        profile: Optional formation profile for open positions.
+        counts: Optional balance vector for grade-wide shards.
+        deployed: Optional position snapshot already read in the current transaction.
+
+    Returns:
+        Serialized collection update with each published card's current position.
+    """
     fields = {"f3": kind, "f9": counts}
     positions = {}
     if profile is not None:
@@ -292,7 +382,16 @@ def card_record(card_id, shards, stars, position=(-1, -1)):
 
 
 def snapshot(database, role, profile):
-    """Restore the collection and each configured formation after scene entry."""
+    """Restore the collection and each configured formation after scene entry.
+
+    Args:
+        database: Read transaction holding the saved collection and positions.
+        role: Selected character entering a scene.
+        profile: Optional formation profile.
+
+    Yields:
+        Opcode and body pairs for the collection and each formation's active combinations.
+    """
     if update := card_update(database, role, profile=profile):
         yield SYNC_PNEUMA, update
         if profile is not None:

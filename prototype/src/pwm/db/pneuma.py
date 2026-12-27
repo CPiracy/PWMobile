@@ -84,7 +84,15 @@ def create_formation_schema(database):
 
 
 def health_roles(database, *, include_deployments):
-    """Find roles whose resource limits may change when the formation profile is mounted."""
+    """Find roles whose resource limits may change when the formation profile is mounted.
+
+    Args:
+        database: Startup transaction that can read role and deployment records.
+        include_deployments: Include positions that may gain health under the new profile.
+
+    Returns:
+        Role snapshots containing ID, level, current health and the saved health limit.
+    """
     ids = select(HealthBonus.character_id)
     if include_deployments:
         ids = ids.union(select(Deployment.character_id))
@@ -99,7 +107,16 @@ def health_bonus(database, role_id):
 
 
 def save_health_bonus(database, role_id, amount):
-    """Record the applied amount in the same transaction as the character stats."""
+    """Record the applied amount in the same transaction as the character stats.
+
+    Args:
+        database: Transaction that updates the role's maximum health.
+        role_id: Character whose health changed.
+        amount: Applied bonus, or zero to clear the previously applied bonus.
+
+    Raises:
+        sqlite3.IntegrityError: The requested marker change did not affect the saved row.
+    """
     if amount:
         row = upsert(database, HealthBonus).values(character_id=role_id, amount=amount)
         statement = row.on_conflict_do_update(
@@ -111,7 +128,15 @@ def save_health_bonus(database, role_id, amount):
 
 
 def deployments(database, role_id):
-    """Read the selected role's equipped cards and their current stars."""
+    """Read the selected role's equipped cards and their current stars.
+
+    Args:
+        database: Transaction holding positions and collection ranks.
+        role_id: Character who owns the assignments.
+
+    Returns:
+        Rows of formation, slot, card ID and rank, ordered by position.
+    """
     statement = (
         select(Deployment.formation, Deployment.slot, Deployment.card_id, Card.stars)
         .join(Card)
@@ -122,7 +147,18 @@ def deployments(database, role_id):
 
 
 def save_deployment(database, role_id, formation, slot, card_id):
-    """Replace or clear a position without updating the card collection."""
+    """Replace or clear a position without updating the card collection.
+
+    Args:
+        database: Transaction that validated the ownership of the assignment.
+        role_id: Character owning the selected position.
+        formation: Formation index.
+        slot: Position within the formation.
+        card_id: Owned card to assign, or None to clear the existing assignment.
+
+    Raises:
+        sqlite3.IntegrityError: The requested write did not affect the position.
+    """
     if card_id is None:
         statement = delete(Deployment).where(
             Deployment.character_id == role_id, Deployment.formation == formation, Deployment.slot == slot

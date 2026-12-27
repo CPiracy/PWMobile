@@ -15,6 +15,8 @@ from pwm.config.quests import (
     CommissionEncounter,
     DefeatGroup,
     DefeatGroups,
+    DungeonQuota,
+    DungeonThresholds,
     Fireworks,
     GuildCircle,
     HomeObjective,
@@ -777,6 +779,7 @@ class MissionProfile:
     skill_soul: int = 0
     loot: MissionLoot | None = None
     defeat_groups: tuple[DefeatGroup, ...] = ()
+    dungeon_thresholds: tuple[DungeonQuota, ...] = ()
     copy_scene: MissionCopyScene | None = None
     complete_on_accept: bool = False
     auto_accept_next: int | None = None
@@ -948,7 +951,7 @@ class MissionProfile:
         """Return the ordered quotas of a personal field or copy battle."""
         if self.copy_scene is not None:
             return tuple(map(len, self.copy_scene.target_groups))
-        return tuple(group.count for group in self.defeat_groups)
+        return tuple(group.count for group in (self.defeat_groups or self.dungeon_thresholds))
 
     def entry(self, state, loot_count=0, *, scene_class=None, group_counts=None):
         """Encode a mission's stage for the character's current scene.
@@ -3025,6 +3028,8 @@ def parse_mission(profile, previous_mission_id):
         raise ValueError("An automatic station result requires dedicated private mission stations")
     manual_arrival_report = manual_trail_report or arrival_station_activity
     capture_report = arrival_objective and "capture" in action and "turn_in_npc" in profile
+    dungeon_thresholds = ()
+    dungeon_clear = isinstance(action, dict) and action.keys() == {"dungeon_thresholds"}
     grouped_arrival = arrival_objective and "defeat_groups" in action
     turn_in_npc = (
         None
@@ -3037,6 +3042,7 @@ def parse_mission(profile, previous_mission_id):
             and not grouped_arrival
         )
         or (read_message and not deliver_on_arrival)
+        or dungeon_clear
         or personal_level_report
         or (public_move and "turn_in_npc" not in profile)
         or (home_objective is not None and home_objective.operation == "visit_self" and "turn_in_npc" not in profile)
@@ -3115,6 +3121,7 @@ def parse_mission(profile, previous_mission_id):
         or personal_level_report
         or life_skill_rank is not None
         or automatic_trial
+        or dungeon_clear
         or auto_report_capture
         or auto_report_defeat
         or survey
@@ -3341,6 +3348,18 @@ def parse_mission(profile, previous_mission_id):
             raise ValueError("A survey requires a one-time automatic area without contacts")
         area = parse_area(values["position"], values["radius"])
         airborne_survey = values.get("airborne", False)
+    elif dungeon_clear:
+        thresholds = DungeonThresholds.model_validate(action).dungeon_thresholds
+        if (
+            not repeat_daily
+            or prerequisites
+            or npc is None
+            or npc.data_id is None
+            or "turn_in_npc" in profile
+            or len({threshold.activity_id for threshold in thresholds}) != len(thresholds)
+        ):
+            raise ValueError("Dungeon thresholds require an independent daily offer with distinct activity results")
+        dungeon_thresholds = tuple(thresholds)
     elif action.keys() == {"defeat_groups"}:
         groups = DefeatGroups.model_validate(action).defeat_groups
         if (
@@ -4272,8 +4291,8 @@ def parse_mission(profile, previous_mission_id):
         and (
             npc is None
             or npc.scene_class != scene_class
-            or turn_in_npc is None
-            or turn_in_npc.scene_class != scene_class
+            or not dungeon_thresholds
+            and (turn_in_npc is None or turn_in_npc.scene_class != scene_class)
         )
         or start_professions
         or auto_accept_next is not None
@@ -4290,6 +4309,7 @@ def parse_mission(profile, previous_mission_id):
             or mentor_result is not None
             or fireworks is not None
             or home_objective is not None
+            or dungeon_thresholds
             or requires_interaction
             or copy_scene is not None
             and copy_scene.defeat_targets
@@ -4368,6 +4388,7 @@ def parse_mission(profile, previous_mission_id):
         skill_soul=skill_soul,
         loot=loot,
         defeat_groups=defeat_groups,
+        dungeon_thresholds=dungeon_thresholds,
         copy_scene=copy_scene,
         complete_on_accept=complete_on_accept,
         auto_accept_next=auto_accept_next,

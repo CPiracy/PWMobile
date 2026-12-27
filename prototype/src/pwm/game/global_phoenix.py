@@ -151,6 +151,7 @@ class Attempt:
     deadline: float
     ready: set[int]
     outcome: str | None = None
+    destination: int = DESTINATION
 
     def publish(self, server, *, initial=False, admitting=False):
         """Send aligned roster and status fields to the original scene players.
@@ -163,7 +164,7 @@ class Attempt:
         body = command_type(VIEW)(
             f1=list(self.peers),
             f2=[CLOSED if self.outcome else int(role in self.ready) for role in self.peers],
-            f3=DESTINATION,
+            f3=self.destination,
             f6=initial,
         ).SerializeToString()
         if admitting:
@@ -179,16 +180,31 @@ class Admission:
 
     party_id: int
     attempt: Attempt
+    readiness: "Readiness"
 
 
 class Readiness:
     """Own transient ready checks and the optional authored copy admission."""
 
-    def __init__(self, admission_roles=(), party_size=None):
+    def __init__(self, admission_roles=(), party_size=None, *, source=SOURCE, destination=DESTINATION, dungeon=None):
         """Start with no window and the optional fixed admission roster."""
         self.attempts = {}
         self.admission_roles = frozenset(admission_roles)
         self.party_size = party_size or len(self.admission_roles)
+        self.source = source
+        self.destination = destination
+        self.dungeon = dungeon
+
+    @property
+    def is_admission(self):
+        """Return whether a unanimous roster enters an authored room."""
+        return bool(self.party_size or self.dungeon is not None)
+
+    def has_source(self, scene, position):
+        """Verify the route's acknowledged public origin and the leader's approach."""
+        if self.dungeon is None:
+            return scene.phoenix_readiness
+        return scene.class_id == self.source and scene.reaches_objective(position, self.dungeon.entrance)
 
     def handle(self, server, handler, message, payload, *, decoded=None):
         """Open an authored check or process one answer from its active connection.
@@ -208,11 +224,11 @@ class Readiness:
             return
         choice = values.get(2)
         if (
-            values.get(1) != DESTINATION
+            values.get(1) != self.destination
             or not (choice == 1 or message == ANSWER and choice == NO)
             or not handler.scene_acknowledged
             or handler.role_selection_pending
-            or not handler.scene.phoenix_readiness
+            or (self.dungeon is None and not handler.scene.phoenix_readiness)
         ):
             return
         with server.team_lock:
@@ -237,18 +253,20 @@ class Readiness:
                     attempt.ready.add(role)
                     if len(attempt.ready) == len(attempt.peers):
                         self._close(server, party, attempt, "ready")
-                        if self.party_size:
-                            return Admission(party, attempt)
+                        if self.is_admission:
+                            return Admission(party, attempt, self)
                     else:
                         attempt.publish(server)
                 return
 
     def permits(self, role_id):
         """Check a participant against the optional list of eligible characters."""
-        return bool(self.party_size) and (not self.admission_roles or role_id in self.admission_roles)
+        return self.is_admission and (not self.admission_roles or role_id in self.admission_roles)
 
     def accepts(self, roles):
         """Check the current team size and every participant before admission."""
+        if self.dungeon is not None:
+            return self.dungeon.minimum_members <= len(roles) <= TEAM_SIZE
         return bool(roles) and len(roles) == self.party_size and all(self.permits(role) for role in roles)
 
     def _open_check(self, server, handler, now, peers):
@@ -260,8 +278,8 @@ class Readiness:
             now: Current time from the world clock.
             peers: Snapshot of the live game handlers and scene players.
         """
-        if self.party_size:
-            deadline = server.scenes[DESTINATION].copy_deadline
+        if self.is_admission:
+            deadline = server.scenes[self.destination].copy_deadline
             if deadline is not None and now >= deadline:
                 return
         leader = handler.role_id
@@ -269,13 +287,13 @@ class Readiness:
         if state is None:
             return
         party, signature, roster = state
-        if self.party_size and not self.accepts(roster):
+        if self.is_admission and not self.accepts(roster):
             return
         if roster[leader][0] is not handler or any(
             party == existing or roster.keys() & attempt.peers.keys() for existing, attempt in self.attempts.items()
         ):
             return
-        attempt = Attempt(leader, signature, roster, now + WINDOW_SECONDS, {leader})
+        attempt = Attempt(leader, signature, roster, now + WINDOW_SECONDS, {leader}, destination=self.destination)
         self.attempts[party] = attempt
         attempt.publish(server, initial=True)
 
@@ -293,7 +311,7 @@ class Readiness:
         attempt = admission.attempt
         party = admission.party_id
         handlers = tuple(peer for peer, _ in attempt.peers.values())
-        destination = server.scenes[DESTINATION]
+        destination = server.scenes[self.destination]
         with ExitStack() as locks:
             for handler in sorted(handlers, key=lambda peer: peer.account.id):
                 locks.enter_context(handler.account.lock)
@@ -309,7 +327,13 @@ class Readiness:
                     ):
                         return
                     entries = tuple((peer.account.id, role) for role, (peer, _) in attempt.peers.items())
-                    roles = server.persist_phoenix_admission(entries, destination, ready_deadline=attempt.deadline)
+                    roles = (
+                        server.persist_phoenix_admission(entries, destination, ready_deadline=attempt.deadline)
+                        if self.dungeon is None
+                        else server.persist_ready_admission(
+                            entries, destination, self, ready_deadline=attempt.deadline, leader_id=attempt.leader
+                        )
+                    )
                     if roles is None:
                         return
                     attempt.outcome = "admitted"
@@ -317,7 +341,10 @@ class Readiness:
                 record("game_phoenix_admission_unavailable", party_id=party, reason=type(error).__name__)
                 return
 
-            destination = server.visit_room(roles[0]["scene_instance"])
+            with server.world.transaction() as database:
+                destination = server.assigned_copy(database, roles[0])
+            if destination is None:
+                return
             record("game_phoenix_party_admitted", party_id=party, instance=destination.instance)
             for peer, role in zip(handlers, roles, strict=True):
                 try:
@@ -373,11 +400,10 @@ class Readiness:
             outcome: Reason the check ended, including unanimous readiness.
         """
         attempt.outcome = outcome
-        attempt.publish(server, admitting=outcome == "ready" and bool(self.party_size))
+        attempt.publish(server, admitting=outcome == "ready" and self.is_admission)
         record("game_phoenix_readiness_closed", party_id=party, outcome=outcome)
 
-    @staticmethod
-    def _snapshot(server, leader, peers):
+    def _snapshot(self, server, leader, peers):
         """Read the eligible party roster and bind it to one live source room.
 
         Args:
@@ -390,7 +416,7 @@ class Readiness:
             scene players, or None when the party cannot start or remain ready.
         """
         leader_peer = peers.get(leader)
-        if leader_peer is None or not leader_peer[1].scene.phoenix_readiness:
+        if leader_peer is None or not self.has_source(leader_peer[1].scene, leader_peer[0].position):
             return None
         with server.world.transaction() as database:
             membership = party_for(database, leader)
@@ -399,7 +425,7 @@ class Readiness:
             party = membership["id"]
             members = match_roster(database, party, leader)
         room = leader_peer[1].room
-        minimum = leader_peer[1].scene.phoenix_min_level
+        minimum = leader_peer[1].scene.phoenix_min_level if self.dungeon is None else self.dungeon.minimum_level
         if not MIN_MEMBERS <= len(members) <= TEAM_SIZE or any(
             level < minimum or role not in peers or peers[role][0].role_selection_pending or peers[role][1].room != room
             for role, _, _, level in members

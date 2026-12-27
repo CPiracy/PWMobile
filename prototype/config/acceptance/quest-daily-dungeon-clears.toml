@@ -1,0 +1,131 @@
+[[copies]]
+class_id = 5
+native_source = 6
+exit_to = 6
+spawn = [17.52, 80.68, 21.1]
+move_speed = 3.6
+copy_progress = true
+group_dungeon = {activity_id = 2021, minimum_level = 29, minimum_members = 3, seconds = 900, position = [170.2, 300.01, 188.19], radius = 2}
+
+[[copies]]
+class_id = 270
+native_source = 6
+exit_to = 6
+spawn = [15.28, 7.22, 98.7]
+move_speed = 3.6
+copy_progress = true
+group_dungeon = {activity_id = 2022, minimum_level = 109, minimum_members = 3, seconds = 900, position = [219.47, 300.13, 208.23], radius = 2}
+
+[[actors]]
+scene_class = 6
+server_id = 75803401
+data_id = 3401
+position = [170.2, 300.01, 188.19]
+level = 29
+force = 1
+
+[[actors]]
+scene_class = 6
+server_id = 75815409
+data_id = 15409
+position = [219.47, 300.13, 208.23]
+level = 109
+force = 1
+
+[[actors]]
+scene_class = 5
+server_id = 75804110
+data_id = 4110
+position = [19.52, 80.68, 21.1]
+level = 29
+force = 3
+
+[[actors]]
+scene_class = 5
+server_id = 75804112
+data_id = 4112
+position = [17.52, 80.68, 27.1]
+level = 29
+force = 3
+
+[[actors]]
+scene_class = 270
+server_id = 75816302
+data_id = 16302
+position = [17.28, 7.22, 98.7]
+level = 109
+force = 3
+
+[[actors]]
+scene_class = 270
+server_id = 75816303
+data_id = 16303
+position = [15.28, 7.7, 104.7]
+level = 109
+force = 3
+
+[[actors]]
+scene_class = 270
+server_id = 75816346
+data_id = 16346
+position = [9.28, 7.22, 101.7]
+level = 109
+force = 3
+
+[[combat_targets]]
+scene_class = 5
+server_id = 75804110
+hp = 72
+experience = 0
+shared_respawn_ms = 900000
+
+[[combat_targets]]
+scene_class = 5
+server_id = 75804112
+hp = 96
+experience = 0
+shared_respawn_ms = 900000
+
+[[combat_targets]]
+scene_class = 270
+server_id = 75816302
+hp = 108
+experience = 0
+shared_respawn_ms = 900000
+
+[[combat_targets]]
+scene_class = 270
+server_id = 75816303
+hp = 132
+experience = 0
+shared_respawn_ms = 900000
+
+[[combat_targets]]
+scene_class = 270
+server_id = 75816346
+hp = 156
+experience = 0
+shared_respawn_ms = 900000
+
+[[missions]]
+mission_id = 2699
+native_logic = 7
+scene_class = 6
+prerequisite_id = {json_null = true}
+npc = {data_id = 3401, position = [170.2, 300.01, 188.19], radius = 2}
+access = {min_level = 261}
+repeat_daily = true
+action = {dungeon_thresholds = [{activity_id = 2022, count = 1}, {activity_id = 2021, count = 2}]}
+fixed_only = true
+
+[[approaches]]
+class_id = 6
+areas = [[170.2, 300.01, 188.19, 2], [219.47, 300.13, 208.23, 2]]
+
+[[approaches]]
+class_id = 5
+areas = [[19.52, 80.68, 21.1, 0.8], [17.52, 80.68, 27.1, 0.8]]
+
+[[approaches]]
+class_id = 270
+areas = [[17.28, 7.22, 98.7, 0.8], [15.28, 7.7, 104.7, 0.8], [9.28, 7.22, 101.7, 0.8]]

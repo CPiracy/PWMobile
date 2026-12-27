@@ -315,6 +315,19 @@ class DefeatGroups(Model):
     defeat_groups: list[DefeatGroup] = Field(min_length=2, max_length=3)
 
 
+class DungeonQuota(Model):
+    """One activity family and its quota of independent clear receipts."""
+
+    activity_id: Id
+    count: Id
+
+
+class DungeonThresholds(Model):
+    """Separate result counters for the selected activity families."""
+
+    dungeon_thresholds: list[DungeonQuota] = Field(min_length=2, max_length=3)
+
+
 class CaptureActor(Model):
     """A fixed scene actor identified independently of its appearance."""
 
@@ -860,6 +873,7 @@ class Quest(Model):
         | FireworksAction
         | Loot
         | DefeatGroups
+        | DungeonThresholds
         | Capture
         | Reach
         | Survey

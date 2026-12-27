@@ -11,6 +11,7 @@ from pwm.db import (
     copy_rewards,
     costumes,
     depot,
+    dungeon_trials,
     eidolons,
     engraving,
     equipment,
@@ -119,7 +120,8 @@ def _restore_roles(server, database):
         if destination := server.scenes.get(global_phoenix.DESTINATION):
             visits.cap_deadlines(database, destination)
     if server.group_admission:
-        visits.initialize_counter(database, server.scenes[global_phoenix.DESTINATION], server.visit_maps)
+        destination = max((server.scenes[key] for key in server.protected_visit_maps), key=lambda room: room.instance)
+        visits.initialize_counter(database, destination, server.visit_maps)
     for profession, sex in server.starting_stats:
         server.initialize_missing_stats(database, profession, sex)
 
@@ -132,6 +134,8 @@ def _initialize_progress(server, database):
         or any(rule.required_mission for rule in server.practice_pills.values())
     ):
         initialize_missions(database)
+    if server.dungeon_missions:
+        ensure_tables(database, dungeon_trials.ClearReceipt)
     if server.guild_commissions is not None:
         ensure_tables(database, guild_commissions.Room, guild_commissions.Assignment, guild_commissions.BaseOrigin)
     if server.guild_supplies is not None:

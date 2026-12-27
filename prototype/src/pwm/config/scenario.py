@@ -98,6 +98,7 @@ class SceneProfile(Model):
     share_experience: bool | None = None
     copy_deadline: int | NullMarker | None = None
     copy_progress: bool | None = None
+    group_dungeon: dict[str, int | float | list[float]] | NullMarker | None = None
     copy_reward: scenes.CopyReward | NullMarker | None = None
     practice_jump: bool | None = None
     jump_landing: scenes.Landing | NullMarker | None = None

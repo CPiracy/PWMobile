@@ -1,19 +1,20 @@
 """Exercise the two-window Phoenix Vale route on the prepared v0.1 roster."""
 
+import json
 import os
 import secrets
 from contextlib import ExitStack, closing
 from pathlib import Path
 from sqlite3 import connect
+from threading import Event
 from time import monotonic, sleep
 from types import SimpleNamespace
 
 import pytest
 import test_global_game as fixture
-from acceptance_profile import load_profile, serve_profile
 from acceptance_roster import ACCOUNTS
 from acceptance_trade import exchange
-from loopback_client import SERVER_MASK, integer
+from loopback_client import integer
 from protocol.fixture_fields import scalar_fields
 
 from pwm.db import visits
@@ -105,16 +106,17 @@ def test_ready_requires_the_exact_confirmed_roster(monkeypatch, scene, destinati
     assert replies == ([(global_phoenix.ANSWER, global_phoenix.OPEN_PAYLOAD)] if answer else [])
 
 
-def test_four_helpers_follow_only_two_prepared_leaders_across_restart(prepared_roster):
-    """Cover isolation, protected accounts and persistent visits using a nondefault response mask."""
-    from phoenix_helpers import ROSTERS, phoenix_helpers
+def test_four_helpers_follow_only_two_prepared_leaders_across_restart(prepared_roster, monkeypatch, request):
+    """Run the diagnostic console, interrupt admission before ACK and restore both visits."""
+    from phoenix_helpers import ROSTERS, operator_console, operator_world, phoenix_helpers
 
-    profile = load_profile()
     keys = {account: secrets.token_urlsafe(32) for account in ACCOUNTS}
     helper_keys = {account: keys[account] for account in ("second", "third", "fifth", "sixth")}
-    mask = profile[3]["send_mask"]
-    assert mask != SERVER_MASK
-    with serve_profile(profile, prepared_roster, keys, send_mask=mask) as (web, game), ExitStack() as leaders:
+    accounts_path = prepared_roster.with_suffix(".json")
+    request.addfinalizer(lambda: accounts_path.unlink(missing_ok=True))
+    accounts_path.write_text(json.dumps(keys), encoding="utf-8")
+    with operator_world(prepared_roster, accounts_path, api_port=0, game_port=0) as game, ExitStack() as leaders:
+        web = game.world
         ids = {
             account: next(row["id"] for row in web.account_store.characters(account) if row["name"] == f"Phoenix{n}")
             for n, account in enumerate(ACCOUNTS, 1)
@@ -139,13 +141,16 @@ def test_four_helpers_follow_only_two_prepared_leaders_across_restart(prepared_r
             occupied_handler = game.active_handler(web.configured_accounts["second"], ids["second"])
             with pytest.raises(ValueError, match="already"), phoenix_helpers(game, prepared_roster, helper_keys):
                 pytest.fail("An active player should not be displaced")
+            blocked_console = iter(("start", "quit"))
+            operator_console(game, prepared_roster, helper_keys, read=lambda _: next(blocked_console))
             exchange(occupied, 1)
             assert game.active_handler(web.configured_accounts["second"], ids["second"]) is occupied_handler
             assert all(web.configured_accounts[name].token == "" for name in ("third", "fifth", "sixth"))
         # Use a fresh world after the occupied-role check left a normal test grant.
         assert game.active_handler(web.configured_accounts["local"], ids["local"]) is active_before
 
-    with serve_profile(profile, prepared_roster, keys, send_mask=mask) as (web, game), ExitStack() as leaders:
+    with operator_world(prepared_roster, accounts_path, api_port=0, game_port=0) as game, ExitStack() as leaders:
+        web = game.world
         first = open_leader(leaders, web, game, "local", keys["local"], ids["local"], lobby)
         second = open_leader(leaders, web, game, "fourth", keys["fourth"], ids["fourth"], lobby)
         with phoenix_helpers(game, prepared_roster, helper_keys) as helpers:
@@ -157,31 +162,67 @@ def test_four_helpers_follow_only_two_prepared_leaders_across_restart(prepared_r
                     exchange(client, global_party.INVITE, integer(1, role))
 
             wait_for(lambda: confirmed_rosters(web, rosters))
+            interrupted, _, handler, _ = helpers._connections["third"]
+            original_send = interrupted.send
+            withheld = Event()
+
+            def without_ack(opcode, body=b""):
+                """Interrupt after entry assignment but before the player's acknowledgment."""
+                if opcode == 10276:
+                    withheld.set()
+                else:
+                    original_send(opcode, body)
+
+            monkeypatch.setattr(interrupted, "send", without_ack)
             exchange(first, global_phoenix.OPEN, global_phoenix.OPEN_PAYLOAD)
             exchange(second, global_phoenix.OPEN, global_phoenix.OPEN_PAYLOAD)
             group_rooms = wait_for(lambda: current_rooms(web, rosters))
             assert all(len(set(group)) == 1 for group in group_rooms)
             assert group_rooms[0][0] != group_rooms[1][0]
-            for client in (first, second):
-                exchange(client, 10276, integer(1, 1))
+            assert withheld.wait(timeout=10)
+            assert handler.scene.class_id == 43 and not handler.scene_acknowledged
             helpers.disconnect("third")
             assert web.configured_accounts["third"].game_socket is None
-            assert game.active_handler(web.configured_accounts["second"], ids["second"]) is not None
+            wait_for(lambda: game.active_handler(web.configured_accounts["second"], ids["second"]))
             assert current_rooms(web, rosters) == group_rooms
         assert all(web.configured_accounts[account].game_socket is None for account in helper_keys)
-        assert game.active_handler(web.configured_accounts["local"], ids["local"]) is not None
+        assert all(web.configured_accounts[name].game_socket is not None for name in ("local", "fourth"))
 
     changed_keys = {account: secrets.token_urlsafe(32) for account in ACCOUNTS}
     helper_keys = {account: changed_keys[account] for account in helper_keys}
-    with serve_profile(profile, prepared_roster, changed_keys, send_mask=mask) as (web, game), ExitStack() as leaders:
+    accounts_path.write_text(json.dumps(changed_keys), encoding="utf-8")
+    with operator_world(prepared_roster, accounts_path, api_port=0, game_port=0) as game, ExitStack() as leaders:
+        web = game.world
+        leader_clients = {}
         for account, rooms in zip(("local", "fourth"), group_rooms, strict=True):
-            open_leader(leaders, web, game, account, changed_keys[account], ids[account], (43, rooms[0]))
-        with phoenix_helpers(game, prepared_roster, helper_keys) as helpers:
-            assert helpers.roles == {name: ids[name] for name in helper_keys}
+            leader_clients[account] = open_leader(
+                leaders, web, game, account, changed_keys[account], ids[account], (43, rooms[0])
+            )
+        leader_handlers = {
+            name: game.active_handler(web.configured_accounts[name], ids[name]) for name in leader_clients
+        }
+
+        def commands():
+            """Drive the same stdin commands documented for the operator."""
+            yield "start"
             assert current_rooms(web, rosters) == group_rooms
             for (_, *peers), rooms in zip(ROSTERS, group_rooms, strict=True):
                 for account in peers:
                     handler = game.active_handler(web.configured_accounts[account], ids[account])
                     assert (handler.scene.class_id, handler.scene.instance) == (43, rooms[0])
+            yield "floor local"
+            reply = dict(exchange(leader_clients["local"], 10276, integer(1, 1)))
+            assignment = dict(scalar_fields(reply[10954]))
+            assert (assignment[1], assignment[2]) == (212, group_rooms[0][0])
+            assert game.active_handler(web.configured_accounts["fourth"], ids["fourth"]) is leader_handlers["fourth"]
+            yield "stop"
+            yield "quit"
+
+        controller = iter(commands())
+        operator_console(game, prepared_roster, helper_keys, read=lambda _: next(controller))
         assert all(web.configured_accounts[account].game_socket is None for account in helper_keys)
+        assert all(
+            game.active_handler(web.configured_accounts[name], ids[name]) is leader_handlers[name]
+            for name in leader_clients
+        )
     print(f"Phoenix helper rooms survived restart: {group_rooms[0][0]}, {group_rooms[1][0]}")

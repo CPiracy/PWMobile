@@ -1,19 +1,25 @@
 """Join two private Phoenix Vale rosters alongside their human leaders."""
 
+import argparse
+import os
 import secrets
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
 from socket import SHUT_RDWR
+from threading import Event, Thread
 from time import monotonic, sleep
 
 from loopback_client import LoopbackCase, integer, pending_packets
 
-from pwm.api.local_world import SESSION_SECONDS
+from pwm.api.local_world import SESSION_SECONDS, read_account_file
+from pwm.config.documents import ConfigFiles
+from pwm.config.scenario import resolve_scenario
 from pwm.db.party import members, party_for
 from pwm.game import global_party, global_phoenix
-from pwm.game.global_game import ENTER_SCENE, HEARTBEAT, HEARTBEAT_RESULT
+from pwm.game.global_game import ENTER_SCENE, HEARTBEAT, HEARTBEAT_RESULT, GlobalGameServer
 from pwm.protocol.catalog import command_type
+from pwm.runtime import start_world
 
 ROSTERS = (("local", "second", "third"), ("fourth", "fifth", "sixth"))
 NAMES = {name: f"Phoenix{index}" for index, name in enumerate((*ROSTERS[0], *ROSTERS[1]), 1)}
@@ -170,6 +176,15 @@ def _watch(game, client, lobby, current, visited_scenes, identity, roles):
                 client.send(global_phoenix.ANSWER, global_phoenix.OPEN_PAYLOAD)
 
 
+def _watch_until_stopped(stopping, *args):
+    """Treat local shutdown during a blocked read or write as normal completion."""
+    try:
+        _watch(*args)
+    except (ConnectionError, EOFError):
+        if not stopping.is_set():
+            raise
+
+
 class PhoenixHelpers:
     """Expose the selected role IDs and allow one helper to leave the screen scenario."""
 
@@ -199,7 +214,8 @@ class PhoenixHelpers:
             raise ValueError(f"Not a Phoenix helper account: {account}")
         if (connection := self._connections.pop(account, None)) is None:
             return
-        client, worker, handler = connection
+        client, worker, handler, stopping = connection
+        stopping.set()
         with suppress(OSError):
             client.socket.shutdown(SHUT_RDWR)
         worker.result(timeout=10)
@@ -249,7 +265,153 @@ def phoenix_helpers(game, database, keys):
                 roster = {roles[name] for name in (leader, *peers)}
                 for name in peers:
                     client, current, handler = selected[name]
-                    work = pool.submit(_watch, game, client, lobby, current, scenes, (name, leader, roster), roles)
-                    connections[name] = client, work, handler
+                    stopping = Event()
+                    work = pool.submit(
+                        _watch_until_stopped,
+                        stopping,
+                        game,
+                        client,
+                        lobby,
+                        current,
+                        scenes,
+                        (name, leader, roster),
+                        roles,
+                    )
+                    connections[name] = client, work, handler, stopping
                     workers.callback(group.disconnect, name)
             yield group
+
+
+@contextmanager
+def operator_world(database, accounts_path, *, api_port=8060, game_port=19090):
+    """Use the normal launcher with the operator's profile and existing listeners.
+
+    Args:
+        database: Existing writable copy of the prepared acceptance database.
+        accounts_path: Explicit synthetic accounts file for this run.
+        api_port: Existing diagnostic API port, or zero to allocate a test port.
+        game_port: Existing game port, or zero to allocate a test port.
+
+    Yields:
+        Game server in the process running the local console.
+    """
+    files = ConfigFiles.load(map(Path, os.environ["PWM_ACCEPTANCE_PROFILE"].split(os.pathsep)))
+    if files.model.server.client is not None:
+        raise ValueError("The Phoenix console requires the diagnostic profile")
+    ready = Future()
+
+    def factory(world, **options):
+        """Expose the game object produced by the standard runtime."""
+        game = GlobalGameServer(world, **options)
+        ready.set_result(game)
+        return game
+
+    def launch():
+        """Run the diagnostic listeners and report synchronous startup failures."""
+        try:
+            start_world(
+                ["--accounts-file", str(accounts_path)],
+                database=database,
+                api_port=api_port,
+                game_port=game_port,
+                settings=files.model,
+                scenario=resolve_scenario(files),
+                game_factory=factory,
+            )
+        except BaseException as error:
+            if not ready.done():
+                ready.set_exception(error)
+            else:
+                raise
+
+    worker = Thread(target=launch, daemon=True)
+    worker.start()
+    game = ready.result(timeout=90)
+    deadline = monotonic() + 10
+    while game.world.game is not game:
+        if not worker.is_alive() or monotonic() >= deadline:
+            raise RuntimeError("Phoenix diagnostic listeners did not start")
+        sleep(0.01)
+    try:
+        yield game
+    finally:
+        if worker.is_alive():
+            game.world.shutdown()
+        worker.join(timeout=10)
+        if worker.is_alive():
+            raise TimeoutError("Phoenix diagnostic listeners did not stop")
+
+
+def operator_console(game, database, keys, *, read=input):
+    """Operate the four helpers and the two prepared leaders from local stdin.
+
+    Args:
+        game: Running diagnostic game server.
+        database: Its explicit acceptance copy.
+        keys: Four synthetic helper access keys on this server.
+        read: Command reader, normally the operator's terminal.
+    """
+    _, roles = _validate(game, database, keys)
+    leaders = {roster[0]: roles[roster[0]] for roster in ROSTERS}
+    print("Commands: start, stop, status, drop <helper>, floor <local|fourth>, quit", flush=True)
+    with ExitStack() as stack:
+        helpers = None
+        while True:
+            try:
+                words = read("phoenix> ").split()
+            except (EOFError, KeyboardInterrupt):
+                return
+            match words:
+                case ["start"] if helpers is None:
+                    try:
+                        helpers = stack.enter_context(phoenix_helpers(game, database, keys))
+                    except (ValueError, OSError, AssertionError) as error:
+                        print(f"Helpers unavailable: {error}", flush=True)
+                    else:
+                        print("Four Phoenix helpers connected.", flush=True)
+                case ["stop"] if helpers is not None:
+                    stack.close()
+                    helpers = None
+                case ["drop", name] if helpers is not None and name in HELPERS:
+                    helpers.disconnect(name)
+                case ["floor", name] if name in leaders:
+                    handler = game.active_handler(game.world.configured_accounts[name], leaders[name])
+                    if handler is not None and handler.scene.class_id == global_phoenix.DESTINATION:
+                        if not game.transfer_role(name, leaders[name], 212):
+                            print("The active visit refused this floor transfer.", flush=True)
+                    else:
+                        print("Choose the acknowledged Phoenix leader on map 43.", flush=True)
+                case ["status"]:
+                    for name, role in roles.items():
+                        live = game.active_handler(game.world.configured_accounts[name], role)
+                        print(
+                            f"{NAMES[name]}: {live.scene.class_id}/{live.scene.instance}"
+                            if live
+                            else f"{NAMES[name]}: offline"
+                        )
+                case ["quit"]:
+                    return
+                case _:
+                    print("Command unavailable.", flush=True)
+
+
+def main(argv=None):
+    """Start the local Phoenix acceptance console with an explicit database copy."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--prepared-db", type=Path, required=True)
+    parser.add_argument("--database", type=Path, required=True)
+    parser.add_argument("--accounts-file", type=Path, required=True)
+    parser.add_argument("--api-port", type=int, default=8060)
+    parser.add_argument("--game-port", type=int, default=19090)
+    args = parser.parse_args(argv)
+    if not args.database.is_file() or not args.prepared_db.is_file() or args.database.samefile(args.prepared_db):
+        parser.error("--database must be a separate existing working copy of --prepared-db")
+    keys = read_account_file(args.accounts_file)
+    if keys.keys() != NAMES.keys():
+        parser.error("--accounts-file must define only the six synthetic acceptance accounts")
+    with operator_world(args.database, args.accounts_file, api_port=args.api_port, game_port=args.game_port) as game:
+        operator_console(game, args.database, {name: keys[name] for name in HELPERS})
+
+
+if __name__ == "__main__":
+    main()

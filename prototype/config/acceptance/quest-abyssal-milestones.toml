@@ -1,0 +1,75 @@
+[[copies]]
+class_id = 3501
+native_source = 3501
+exit_to = 4
+exit_position = [237.27, 300.51, 232.9]
+spawn = [348.06, 284.69, 282.15]
+move_speed = 3.6
+abyssal_start = true
+abyssal_ticket_item = 2111
+abyssal_event_id = 114
+abyssal_entry_mission = 2137
+abyssal_starter_keys = 10
+
+[abyssal_roster]
+scene_class = 3501
+floor_count = 50
+target_base = 75630000
+gated_floor = 11
+gated_mission = 2140
+pattern = [
+    {event_id = 114, data_id = 31001, hp = 42, initial_level = 99, position = [350.06, 284.69, 282.15]},
+    {event_id = 115, data_id = 31004, hp = 56, initial_level = 99, position = [351.06, 284.69, 285.15]},
+    {event_id = 116, data_id = 31008, hp = 72, initial_level = 99, position = [348.06, 284.69, 285.15]},
+    {event_id = 117, data_id = 31014, hp = 86, initial_level = 99, position = [345.06, 284.78, 285.15]},
+    {event_id = 118, data_id = 31016, hp = 104, initial_level = 99, position = [352.06, 284.69, 283.15]},
+]
+
+[[missions]]
+mission_id = 2139
+native_logic = 13
+scene_class = 4
+prerequisite_id = 2137
+npc = {json_null = true}
+turn_in_npc = {data_id = 9481, position = [237.27, 300.48, 232.9], radius = 0.8}
+report_at_temporary_contact = 2137
+native_limit = {PreMisIDOr = [2138]}
+fixed_only = true
+
+[missions.action.copy_scene]
+scene_class = 3501
+min_level = 99
+professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+excluded_missions = []
+enroll_on_solo_admission = true
+defeat_targets = [75630010]
+return_position = [237.27, 300.51, 232.9]
+
+[[missions]]
+mission_id = 2140
+native_logic = 13
+scene_class = 4
+prerequisite_id = 2139
+npc = {json_null = true}
+turn_in_npc = {data_id = 9481, position = [237.27, 300.48, 232.9], radius = 0.8}
+report_at_temporary_contact = 2137
+fixed_only = true
+
+[missions.action.copy_scene]
+scene_class = 3501
+min_level = 99
+professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+excluded_missions = []
+enroll_on_solo_admission = true
+defeat_targets = [75630050]
+return_position = [237.27, 300.51, 232.9]
+
+[[approaches]]
+class_id = 3501
+areas = [
+    [350.06, 284.69, 282.15, 0.8],
+    [351.06, 284.69, 285.15, 0.8],
+    [348.06, 284.69, 285.15, 0.8],
+    [345.06, 284.78, 285.15, 0.8],
+    [352.06, 284.69, 283.15, 0.8],
+]

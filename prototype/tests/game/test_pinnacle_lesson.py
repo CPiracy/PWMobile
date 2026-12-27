@@ -6,9 +6,6 @@ from unittest.mock import patch
 import pytest
 import test_global_game as fixture
 from loopback_client import integer
-from test_personal_copy_trials import CONTACT, ENTER_SCENE, PUBLIC, SKILL, START, TARGETS, fields, trial_profiles
-from test_read_message_quest import packets_through_heartbeat, request_result
-
 from pwm.db import missions
 from pwm.game.global_combat import SHOW_DAMAGE, USE_SKILL
 from pwm.game.global_game import ENTER_SCENE_OK
@@ -21,6 +18,8 @@ from pwm.game.global_missions import (
 )
 from pwm.protocol.catalog import command_type
 from pwm.protocol.global_wire import LOGIN_RESULT
+from test_personal_copy_trials import CONTACT, ENTER_SCENE, PUBLIC, SKILL, START, TARGETS, fields, trial_profiles
+from test_read_message_quest import packets_through_heartbeat, request_result
 
 LESSON = 642
 ARENA = 56
@@ -96,7 +95,7 @@ def test_pinnacle_requires_native_challenge_and_fight(tmp_path, win):
         assert not fields(send(client, CHALLENGE, OPPONENT + 1, 1), ENTER_SCENE)
         assert not fields(send(client, CHALLENGE, OPPONENT, 1, 1), ENTER_SCENE)
         (listed,) = [
-            command_type(OPPONENTS).FromString(raw) for opcode, raw in send(client, LIST) if opcode == OPPONENTS
+            command_type(OPPONENTS).FromString(raw) for opcode, raw in send(client, LIST, 0) if opcode == OPPONENTS
         ]
         assert list(listed.f7) == [OPPONENT]
 

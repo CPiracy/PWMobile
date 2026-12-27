@@ -1,4 +1,7 @@
 {
+  "test_activity_matches::test_native_flag_round_credits_contestants_and_requires_the_briefing": {"10308": {"f1": 1, "f2": 103}, "11311": {}, "11400": {"f1": 1}, "12446": {"f1": 1, "f2": 518, "f3": 1, "f4": 1, "f5": 2}},
+  "test_activity_matches::test_void_war_native_lobby_and_ticket_keep_allied_guilds_together": {"10517": {}, "12488": {}, "12707": {}},
+  "test_activity_matches::test_werewolf_native_meeting_resolves_the_living_vote": {"10529": {"f1": 1}, "10830": {}, "11558": {"f1": 1, "f2": 4, "f3": 20}, "12121": {}},
   "test_authored_cultivation::test_trial_completion_promotes_before_the_single_reward_and_survives_restart": {"11637": {"f1": 1, "f2": 1}, "12692": {"f1": 1}},
   "test_authored_guild_alliance::test_authored_guild_list_shows_public_fields_only_to_an_accepted_member": {"12474": {}},
   "test_authored_guild_alliance::test_guild_info_reports_only_one_active_alliance_to_its_members": {"12064": {"f1": {"f1": 41, "f2": 1}, "f2": 1}, "12136": {"f1": 1, "f2": 1}},
@@ -73,7 +76,7 @@
   "test_global_practice::test_native_first_breakthrough_opens_charges_and_restores_its_result": {"10393": {"f1": 1}, "10508": {"f1": 1, "f2": 1}, "12018": {"f1": 1}},
   "test_global_sacred_book_upgrade::test_resolve_first_slot_projects_rank_stats_without_mutating_base": {"12597": {"f1": 1, "f2": 1, "f3": true, "f4": 1}, "12604": {"f1": 1}},
   "test_global_star_shift::test_only_confirmed_star_shift_changes_current_properties_and_survives_restart": {"12411": {"f1": 1, "f2": 1}, "12493": {"f1": 1}, "12905": {"f1": 1}},
-  "test_pinnacle_lesson::test_pinnacle_requires_native_challenge_and_fight": {"11116": {}, "12972": {"f1": 7001, "f2": 1}},
+  "test_pinnacle_lesson::test_pinnacle_requires_native_challenge_and_fight": {"11116": {"f1": 0}, "12972": {"f1": 7001, "f2": 1}},
   "test_growth_circle::test_three_actual_confirmations_create_a_durable_sworn_circle": {"11151": {"f1": "Circle for Trial", "f2": false}, "11202": {"f1": true, "f2": 1, "f3": "Circlelocal"}, "12280": {}, "12677": {}},
   "test_guild_commissions::test_guild_commission_uses_shared_damage_but_individual_payouts": {"11758": {"f1": 1000}},
   "test_guild_supplies::test_daily_delivery_consumes_the_selected_stack_once_and_claims_only_unpaid_tiers": {"11001": {}, "11377": {"f1": 1, "f2": 1}, "11857": {}},

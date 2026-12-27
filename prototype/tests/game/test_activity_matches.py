@@ -7,10 +7,14 @@ from unittest.mock import patch
 
 import test_global_game as fixture
 from loopback_client import integer, position
-from pwm.db import activity_matches, missions, roles
+from pwm.db import activity_matches, guild, missions, roles
+from pwm.game import global_activity_matches as native
+from pwm.game import global_activity_play as play
 from pwm.game.global_game import ENTER_SCENE_OK, LEAVE_COPY_SCENE, MOVE, GlobalGameServer, SceneNpc
 from pwm.game.global_missions import MISSION_ACCEPT, MISSION_ACCEPT_RESULT, MISSION_COMMIT, MISSION_COMMIT_RESULT
+from pwm.protocol.catalog import command_type
 from pwm.protocol.global_wire import LOGIN_RESULT
+from test_growth_circle import ACCOUNTS
 from test_personal_copy_trials import (
     ARRIVAL,
     CONTACT,
@@ -33,6 +37,7 @@ MATCH = 11228
 ENTER = 12446
 FLAG_OP = 10308
 RESULT = 10398
+VOID, WOLF = 8149, 4645
 
 
 def send(client, opcode, *values):
@@ -72,6 +77,19 @@ def arena_profiles():
         },
     }
     return source, arena, [lesson]
+
+
+def enter_players(case, stack, web, game):
+    """Create distinct roles through their own fixtures and acknowledge the public scene."""
+    players = {}
+    for account, credential in ACCOUNTS.items():
+        client = stack.enter_context(case.connect(game, case.ticket(web, credential)[1]))
+        case.take(client, LOGIN_RESULT)
+        role = case.create(client, f"Activity{account}")
+        case.read_scene(client, role)
+        send(client, ENTER_SCENE_OK, 1)
+        players[account] = client, role
+    return players
 
 
 def test_native_flag_round_credits_contestants_and_requires_the_briefing(tmp_path):
@@ -158,3 +176,114 @@ def test_native_flag_round_credits_contestants_and_requires_the_briefing(tmp_pat
             send(client, ENTER_SCENE_OK, 1)
             assert request_result(client, MISSION_COMMIT, LESSON, MISSION_COMMIT_RESULT)[2] == 1
             assert request_result(client, MISSION_COMMIT, LESSON, MISSION_COMMIT_RESULT)[2] == 0
+
+
+def test_void_war_native_lobby_and_ticket_keep_allied_guilds_together(tmp_path):
+    """Bind the native lobby and match tickets to active, opposing coalitions."""
+    case = fixture.GlobalGameTest()
+    case.database = tmp_path / "void-war.sqlite3"
+    source, arena, quests = arena_profiles()
+    lobby = replace(source, class_id=534, npcs=(), exit_to=PUBLIC)
+    quest = quests[0]
+    quest["mission_id"] = VOID
+    rule = quest["action"]["activity_match"]
+    rule.update(kind="void_war", lobby_scene=lobby.class_id)
+    del rule["briefing"]
+    with (
+        case.serve(
+            source,
+            extra_scenes=(arena, lobby),
+            quest=quests,
+            accounts=ACCOUNTS,
+            starting_stats=fixture.LAB_STARTING_STATS,
+            game_factory=partial(GlobalGameServer, scene_players=True),
+        ) as (web, game),
+        ExitStack() as stack,
+    ):
+        web.clock = lambda: 200000
+        players = enter_players(case, stack, web, game)
+        first, ally, rival, _ = players.values()
+        assert not fields(send(first[0], native.VOID_LOBBY), ENTER_SCENE)
+        assert request_result(first[0], MISSION_ACCEPT, VOID, MISSION_ACCEPT_RESULT)[2] == 0
+        with web.transaction(write=True) as db:
+            ids = []
+            for index, (account, (_, role)) in enumerate(players.items(), 1):
+                guild.enroll_leader(db, f"Void Guild {index}", role, account, 200000)
+                ids.append(guild.membership(db, role)["id"])
+            for pair in (ids[:2], ids[2:]):
+                guild.propose(db, pair, pair[0], "pact", "active")
+        for client, _ in (first, ally, rival):
+            assert request_result(client, MISSION_ACCEPT, VOID, MISSION_ACCEPT_RESULT)[2] == 1
+            assert fields(send(client, native.VOID_LOBBY), ENTER_SCENE)[0][1] == lobby.class_id
+            send(client, ENTER_SCENE_OK, 1)
+        assert fields(send(first[0], native.VOID_SIGNUP), native.VOID_SIGNED) == [{1: 0}]
+        assert not fields(send(ally[0], native.VOID_SIGNUP), native.VOID_TICKET)
+        assert not fields(send(first[0], native.VOID_ENTER), ENTER_SCENE)
+        (ticket,) = fields(send(rival[0], native.VOID_SIGNUP), native.VOID_TICKET)
+        (same,) = fields(packets_through_heartbeat(first[0]), native.VOID_TICKET)
+        assert (ticket[1], ticket[2], ticket[3]) == (arena.class_id, same[2], 2)
+        assert same[3] == 1
+        for client, _ in (first, rival):
+            assert fields(send(client, native.VOID_ENTER), ENTER_SCENE)[0][1] == arena.class_id
+            send(client, ENTER_SCENE_OK, 1)
+        assert not fields(send(ally[0], native.VOID_ENTER), ENTER_SCENE)
+        with web.transaction() as db:
+            roster = activity_matches.members(db, same[2])
+            assert {key: member["side"] for key, member in roster.items()} == {first[1]: 1, rival[1]: 2}
+
+
+def test_werewolf_native_meeting_resolves_the_living_vote(tmp_path):
+    """Enter a roster of four, preserve secret roles, and resolve real ballots."""
+    case = fixture.GlobalGameTest()
+    case.database = tmp_path / "mushroom-village.sqlite3"
+    source, arena, quests = arena_profiles()
+    village = replace(arena, class_id=570, npcs=())
+    quest = quests[0]
+    quest["mission_id"] = WOLF
+    quest["action"]["activity_match"] = {
+        "kind": "werewolf",
+        "scene_class": village.class_id,
+        "players": 4,
+        "duration_seconds": 30,
+    }
+    clock = 200000
+    with (
+        patch("pwm.game.global_activity_matches.SystemRandom.choice", side_effect=lambda rows: rows[-1]),
+        case.serve(
+            source,
+            extra_scenes=(village,),
+            quest=quests,
+            accounts=ACCOUNTS,
+            starting_stats=fixture.LAB_STARTING_STATS,
+            game_factory=partial(GlobalGameServer, scene_players=True),
+        ) as (web, game),
+        ExitStack() as stack,
+    ):
+        web.clock = lambda: clock
+        players = list(enter_players(case, stack, web, game).values())
+        transitions = {}
+        for client, role in players:
+            assert request_result(client, MISSION_ACCEPT, WOLF, MISSION_ACCEPT_RESULT)[2] == 1
+            assert fields(send(client, native.WOLF_OPEN, 1, 4, 20), native.WOLF_OPENED)
+            replies = send(client, native.WOLF_SIGNUP)
+            if fields(replies, ENTER_SCENE):
+                transitions[role] = replies
+        for client, role in players:
+            (entry,) = fields(transitions.get(role) or packets_through_heartbeat(client), ENTER_SCENE)
+            assert entry[1] == village.class_id
+            (private,) = [data for opcode, data in send(client, ENTER_SCENE_OK, 1) if opcode == play.WOLF_TYPE]
+            snapshot = command_type(play.WOLF_TYPE).FromString(private)
+            assert list(snapshot.f1) == [role]
+            assert list(snapshot.f2) == [int(role == players[-1][1])]
+        first, second, third, wolf = players
+        clock += 3
+        assert fields(send(first[0], play.START_MEETING), play.MEETING_START)
+        for client, _ in (first, second, third):
+            assert not fields(send(client, play.VOTE, wolf[1]), play.WOLF_RESULT)
+        assert fields(send(wolf[0], play.VOTE, first[1]), play.WOLF_RESULT) == [{1: 0}]
+        for client, _ in (first, second, third):
+            replies = packets_through_heartbeat(client)
+            assert fields(replies, play.MEETING_STOP) == [{}]
+            assert fields(replies, play.WOLF_RESULT) == [{1: 0}]
+        with web.transaction() as db:
+            assert all(missions.mission_stage(db, role, WOLF) == missions.COMPLETED for _, role in players)

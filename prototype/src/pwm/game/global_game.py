@@ -11800,7 +11800,8 @@ class GameHandler(BaseRequestHandler):
         Preserve the ordering of the turn-in result, reward updates, and any
         automatic follow-up. Include Spirit in the existing attribute packet.
         A quest transfer saves the public destination before announcing
-        acceptance and assigning the new scene.
+        acceptance and assigning the new scene. A busy mission writer returns
+        the usual refusal without replaying the request or dropping the session.
 
         Args:
             message: Native request ID for acceptance or turn-in.
@@ -11951,15 +11952,25 @@ class GameHandler(BaseRequestHandler):
                             contact_scene=self.scene if check_scene else None,
                         )
                     except storage_errors.Error as error:
-                        if not (item_hand_in or item_entry or quest.transfers_on_accept):
+                        if write_contention(error, include_locked=False):
+                            reason = "storage_busy"
+                            record(
+                                "game_mission_storage_busy",
+                                role_id=self.role_id,
+                                mission_id=mission_id,
+                                command=message,
+                                reason=type(error).__name__,
+                            )
+                        elif item_hand_in or item_entry or quest.transfers_on_accept:
+                            record(
+                                "game_mission_item_operation_failed"
+                                if item_hand_in or item_entry
+                                else "game_mission_transfer_failed",
+                                role_id=self.role_id,
+                                reason=type(error).__name__,
+                            )
+                        else:
                             raise
-                        record(
-                            "game_mission_item_operation_failed"
-                            if item_hand_in or item_entry
-                            else "game_mission_transfer_failed",
-                            role_id=self.role_id,
-                            reason=type(error).__name__,
-                        )
                 if result is not None:
                     source = {}
                     if client_accept:

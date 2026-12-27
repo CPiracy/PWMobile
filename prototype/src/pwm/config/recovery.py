@@ -90,8 +90,11 @@ def inspect_point(scene, source, *, catalog):
         position = scene.ground.resolve_entry(source, recovery=catalog)
     except ValueError:
         if (
-            catalog or not scene.personal_copy or tuple(source) != tuple(scene.spawn)
-            or not scene.ground.on_surface(source) or scene.ground.in_water(source)
+            catalog
+            or not scene.personal_copy
+            or tuple(source) != tuple(scene.spawn)
+            or not scene.ground.on_surface(source)
+            or scene.ground.in_water(source)
         ):
             raise
         position, exact_surface = tuple(source), True
@@ -104,7 +107,8 @@ def inspect_point(scene, source, *, catalog):
     if restorable and valid:
         corrected_steps = set(exit_directions(scene, position, correction, exact_surface=exact_surface))
         steps = [
-            direction for direction in exit_directions(scene, position, entry, exact_surface=exact_surface)
+            direction
+            for direction in exit_directions(scene, position, entry, exact_surface=exact_surface)
             if direction in corrected_steps
         ]
     return dict(

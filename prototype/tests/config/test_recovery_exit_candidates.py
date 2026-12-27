@@ -147,7 +147,6 @@ def test_personal_group_origin_requires_a_supported_assignment(fallback):
     assert visits.return_point(visit, scene) == fallback
 
 
-
 @pytest.mark.parametrize("personal", [True, False])
 def test_exact_personal_spawn_can_restore_on_a_checked_upper_surface(personal):
     """Use the declared personal spawn only when movement verifies its neighboring floor."""
@@ -157,8 +156,13 @@ def test_exact_personal_spawn_can_restore_on_a_checked_upper_surface(personal):
     grid.region_cells.update(((1, 1), (3, 1)))
     point = (0.25, 2.5, 0.25)
     scene = Scene(
-        19, point, ground=grid, require_ground_contact=True, exit_to=17,
-        safe_point_fallback=point, personal_copy=personal,
+        19,
+        point,
+        ground=grid,
+        require_ground_contact=True,
+        exit_to=17,
+        safe_point_fallback=point,
+        personal_copy=personal,
     )
     if personal:
         (resolved,) = resolve_recovery_points(None, [scene])

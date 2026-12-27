@@ -64,7 +64,6 @@ def test_mounted_movement_requires_jump_or_flight(tmp_path, composed_cases, firs
         role = create_role(case, world, game)
         entry = game.missions[first]
         public, scene = game.scenes[entry.scene_class], game.scenes[entry.arrival_scene or entry.scene_class]
-        flight = scene.practice_flight
         prepare_source(game, world, role, entry, entry.access.min_level)
         with case.connect(game, case.ticket(world, fixture.TEST_KEY)[1]) as client:
             case.take(client, 10003)
@@ -74,13 +73,17 @@ def test_mounted_movement_requires_jump_or_flight(tmp_path, composed_cases, firs
             open_mission(case, client, first)
             if entry.arrival_scene is not None:
                 client.send(11385, integer(1, first))
-                serial = assign(case, client, role, scene.class_id, jump=flight is None, instance=role)
+                serial = assign(
+                    case, client, role, scene.class_id, jump=entry.movement_checkpoint.mode == "jump", instance=role
+                )
             assert mission_stage(world, role, first) == ACCEPTED
             origin = scene.spawn if entry.arrival_scene is not None else entry.npc.area.position
             for key in keys:
                 checkpoint = game.missions[key].movement_checkpoint
                 target = checkpoint.landing.position
-                if flight is not None:
+                if checkpoint.mode == "fly":
+                    flight = scene.practice_flight
+                    assert flight is not None
                     client.send(10285, position(scene.spawn) + integer(4, flight.aircraft_id))
                     assert case.reply(client, 10721)[2] == 1
                     steps = tuple(

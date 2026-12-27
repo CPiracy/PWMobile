@@ -49,7 +49,11 @@ def test_quote_prices_whole_lots_without_funding_the_history(delivery, shop, bag
     }
     report = path_resources([prior, delivery], 1, bag, snapshot=start, purchase_context=shop)
     assert report["first_unfunded_operation"] == {
-        "mission_id": 4233, "kind": "item", "item_id": 2303, "need": 3, "available": 0,
+        "mission_id": 4233,
+        "kind": "item",
+        "item_id": 2303,
+        "need": 3,
+        "available": 0,
     }
     assert report["required_items"] == {2303: 3}
     assert report["fees"] == 0
@@ -66,8 +70,12 @@ def test_quote_prices_whole_lots_without_funding_the_history(delivery, shop, bag
         "near_vendor_at_snapshot": True,
     }
     assert quote["vendor"] == {
-        "shop_id": 8, "offer_index": 7, "scene_class": 11, "npc_data_id": 9042,
-        "radius": 2, "positions": [(10, 4, 8)],
+        "shop_id": 8,
+        "offer_index": 7,
+        "scene_class": 11,
+        "npc_data_id": 9042,
+        "radius": 2,
+        "positions": [(10, 4, 8)],
     }
     assert quote["bound"] is True
 
@@ -81,7 +89,13 @@ def test_quote_prices_whole_lots_without_funding_the_history(delivery, shop, bag
     ],
 )
 def test_quote_distinguishes_known_and_unknown_purchase_conditions(
-    delivery, shop, bag, start_updates, expected_wallet, expected_level, expected_nearby,
+    delivery,
+    shop,
+    bag,
+    start_updates,
+    expected_wallet,
+    expected_level,
+    expected_nearby,
 ):
     """Keep unknown wallet, level and position separate from explicit refusals."""
     report = path_resources([delivery], 1, bag, snapshot={"items": {}, **start_updates}, purchase_context=shop)
@@ -97,8 +111,12 @@ def test_quote_reserves_earlier_fees_and_reports_an_unacknowledged_scene(deliver
     """Use the wallet after required fees and retain a supplied false scene status."""
     earlier = MissionProfile(6, 4232, None, None, None, 1, None, pay_silver=5)
     before = {
-        "items": {2303: 1}, "silver": 15, "level": 20,
-        "scene_class": 11, "position": (10, 4, 8), "scene_acknowledged": False,
+        "items": {2303: 1},
+        "silver": 15,
+        "level": 20,
+        "scene_class": 11,
+        "position": (10, 4, 8),
+        "scene_acknowledged": False,
     }
     estimate = path_resources([earlier, delivery], 1, bag, snapshot=before, purchase_context=shop)
     quote = estimate["purchase_offer"]

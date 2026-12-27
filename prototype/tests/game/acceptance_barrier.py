@@ -37,10 +37,18 @@ def barrier_purchase_quote(career):
     }
     context = PurchaseContext(game.shop, game.scenes, game.world.settings.economy.delivery.get("purchase", "bag"))
     estimate = path_resources(
-        [game.missions[4233]], role["profession"], game.bag, snapshot=snapshot, purchase_context=context,
+        [game.missions[4233]],
+        role["profession"],
+        game.bag,
+        snapshot=snapshot,
+        purchase_context=context,
     )
     assert estimate["first_unfunded_operation"] == {
-        "mission_id": 4233, "kind": "item", "item_id": 2303, "need": 1, "available": 0,
+        "mission_id": 4233,
+        "kind": "item",
+        "item_id": 2303,
+        "need": 1,
+        "available": 0,
     }
     quote = estimate["purchase_offer"]
     assert quote["eligibility"]["near_vendor_at_snapshot"]

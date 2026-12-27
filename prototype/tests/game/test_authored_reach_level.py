@@ -6,6 +6,70 @@ import test_global_game as fixture
 from pwm.db import missions as mission_store
 
 
+def test_scene_sync_only_checks_active_progression_reports(tmp_path):
+    """Keep inactive goals out of the scene writer while restoring live ones.
+
+    Args:
+        tmp_path: Private database directory for the two characters.
+    """
+    from unittest.mock import patch
+
+    from acceptance_starts import wait_for
+    from loopback_client import integer
+
+    case = fixture.GlobalGameTest()
+    case.database = tmp_path / "progression-sync.db"
+    scene = fixture.Scene(41, (0.0, 0.0, 0.0))
+    quests = [
+        dict(
+            fixture.LAB_QUEST,
+            mission_id=key,
+            prerequisite_id=7104 if key == 7105 else None,
+            action={"reach_level": 2},
+            experience=3,
+        )
+        for key in range(7101, 7111)
+    ]
+    progression = {
+        "automatic": {
+            "max_auto_level": 2,
+            "server_level": 2,
+            "levels": {"1": {"exp_required": 7, "stat_increases_by_profession": {"1": {}}}},
+        }
+    }
+    options = dict(quest=quests, progression=progression, starting_stats=fixture.LAB_STARTING_STATS)
+    with case.serve(scene, **options) as (web, game):
+        appearance = {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}
+        role, other = (game.create_role("local", name, appearance, [42, 131])["id"] for name in ("Fern", "Reed"))
+        assert game.grant_experience("local", role, 7)
+        with web.transaction(write=True) as db:
+            assert mission_store.accept(db, role, 7101, mission_store.TURNED_IN, None)
+            assert mission_store.accept(db, role, 7102, mission_store.ACCEPTED, None)
+            assert mission_store.accept(db, role, 7103, mission_store.COMPLETED, None)
+            assert mission_store.accept(db, role, 7105, mission_store.ACCEPTED, None)
+            assert mission_store.accept(db, role, 7108, mission_store.ACCEPTED, None)
+            assert mission_store.accept(db, other, 7104, mission_store.ACCEPTED, None)
+        with case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
+            case.take(client, 10003)
+            client.send(11271, integer(1, role))
+            case.take(client, 12354)
+            case.read_scene(client, role, class_id=scene.class_id, level=2)
+            with patch.object(game, "progression_met", wraps=game.progression_met) as check:
+                client.send(10276, integer(1, 1))
+                client.send(1)
+                wait_for(client, 2)
+            assert [call.args[2].mission_id for call in check.call_args_list] == [7102, 7105, 7108]
+        with web.transaction() as db:
+            assert mission_store.access_stages(db, role, range(7101, 7111)) == {
+                7101: mission_store.TURNED_IN,
+                7102: mission_store.COMPLETED,
+                7103: mission_store.COMPLETED,
+                7105: mission_store.ACCEPTED,
+                7108: mission_store.COMPLETED,
+            }
+            assert mission_store.mission_stage(db, other, 7104) == mission_store.ACCEPTED
+
+
 def test_reach_level_requires_predecessor_and_persists(tmp_path):
     """Advance a level quest using a real award and claim its reward once."""
     case = fixture.GlobalGameTest()

@@ -12459,6 +12459,10 @@ class GameHandler(BaseRequestHandler):
     def sync_missions(self, *, send_list=False, restore_scene_missions=False):
         """Reconcile mission progress and optionally refresh the full quest log.
 
+        Check progression proofs only for accepted objectives. Loading trial
+        histories for the entire catalogue holds the world's sole writer during
+        scene entry and can block other characters' movement and reports.
+
         Args:
             send_list: Include the complete snapshot before updating timer parameters.
             restore_scene_missions: Recover locally eligible records after the scene is acknowledged.
@@ -12482,12 +12486,17 @@ class GameHandler(BaseRequestHandler):
             needs_role = can_update or (send_list and office is not None)
             role = owned_role(database, self.account.id, self.role_id) if needs_role else None
             if role is not None and can_update:
-                levels = tuple(
-                    mission.mission_id
-                    for mission in self.server.progression_missions
-                    if self.server.progression_met(database, role, mission)
-                    and mission.advance(database, self.role_id, ACCEPTED, COMPLETED)
-                )
+                if objectives := self.server.progression_missions:
+                    stages = mission_store.access_stages(
+                        database, self.role_id, [mission.mission_id for mission in objectives]
+                    )
+                    levels = tuple(
+                        mission.mission_id
+                        for mission in objectives
+                        if stages.get(mission.mission_id) == ACCEPTED
+                        and self.server.progression_met(database, role, mission)
+                        and mission.advance(database, self.role_id, ACCEPTED, COMPLETED)
+                    )
                 rank_accepted, rank_completed = sync_rank_objectives(
                     database, role, self.server.life_skill_missions, self.server.craft, now
                 )

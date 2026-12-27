@@ -503,15 +503,33 @@ def first_level_shortfall(
     return None
 
 
-def daily_availability(key, stage, snapshot):
-    """Describe a saved attempt under the current world-day quota."""
+def daily_availability(key, stage, snapshot, *, hunt_pool=()):
+    """Describe a personal or shared daily quota at the saved world day.
+
+    Args:
+        key: Target mission ID.
+        stage: Target's saved stage, if any.
+        snapshot: Current role's stages, payout days and world day.
+        hunt_pool: All hunt IDs sharing this target's quota, if applicable.
+
+    Returns:
+        The eligible action or the saved receipts blocking it.
+    """
     day = snapshot.get("world_day")
-    paid = snapshot.get("daily_payout_days", {}).get(key)
+    payouts = snapshot.get("daily_payout_days", {})
+    paid = payouts.get(key)
     details = {"world_day": day, "last_payout_day": paid}
     if stage in (ACCEPTED, COMPLETED):
         return details | {"kind": "resume"}
+    stages = snapshot.get("stages", {})
+    active = sorted(member for member in hunt_pool if member != key and stages.get(member) in (ACCEPTED, COMPLETED))
+    if active:
+        return details | {"kind": "pool_active", "blocking_mission_ids": active}
     if day is None:
         return details | {"kind": "calendar_unverified"}
+    pool_payouts = sorted(member for member in hunt_pool if member != key and payouts.get(member, -1) >= day)
+    if pool_payouts:
+        return details | {"kind": "pool_paid", "blocking_mission_ids": pool_payouts}
     if key in snapshot.get("daily_attempts", ()) or paid is not None and paid >= day:
         return details | {"kind": "used"}
     if stage == TURNED_IN:
@@ -553,8 +571,10 @@ def target_histories(
     guild = None
     purchase_context = None
     craft = None
+    treasure_hunts = {}
     if mounted is not None:
         settings = mounted[1]
+        treasure_hunts = settings.get("treasure_hunts", {})
         guild = guild_base_route(scenarios[2], missions, scene_players=settings.get("scene_players"))
         economy = settings.get("purchase_economy")
         if economy is None or economy.delivery.get("craft", "bag") == "bag":
@@ -610,8 +630,12 @@ def target_histories(
                 rows[key] = {"reason": "recurring_schedule", "schedule": schedule, "offer": offer}
                 continue
             if snapshot and key in missions and missions[key].repeat_daily:
-                daily = daily_availability(key, stages.get(key), snapshot)
-                if daily["kind"] in {"used", "undated_payout", "attempt_state_unverified"}:
+                daily = daily_availability(
+                    key, stages.get(key), snapshot, hunt_pool=treasure_hunts if key in treasure_hunts else (),
+                )
+                if key in treasure_hunts:
+                    daily["treasure_map_item_id"] = treasure_hunts[key]
+                if daily["kind"] in {"used", "undated_payout", "attempt_state_unverified", "pool_active", "pool_paid"}:
                     rows[key] = {"reason": "daily_" + daily["kind"], "daily": daily}
                     continue
                 if daily["kind"] == "reopen":
@@ -808,7 +832,8 @@ def read_inputs(paths):
         files = ConfigFiles.load(paths)
         _, scene, settings = load_profile(files)
     craft, _ = complete_craft(files.model.craft, settings.get("craft"), settings.get("item_combine"))
-    resolved = settings | {"purchase_economy": files.model.economy, "craft": craft}
+    treasure_hunts = {int(key): site.item_id for site in files.model.game.treasure_maps for key in site.hunts}
+    resolved = settings | {"purchase_economy": files.model.economy, "craft": craft, "treasure_hunts": treasure_hunts}
     return scene, resolved, parse_missions(settings.get("quest") or None)
 
 
@@ -902,6 +927,7 @@ def balance_profile_id(primary, settings):
             "offers": economy.shop if economy is not None else None,
             "delivery": economy.delivery if economy is not None else None,
             "craft": settings.get("craft"),
+            "treasure_hunts": settings.get("treasure_hunts", {}),
             "shared": bool(settings.get("scene_players")),
             "home": home.class_id if home is not None else None,
             "travel": [

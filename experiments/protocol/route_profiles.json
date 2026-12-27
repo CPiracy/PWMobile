@@ -82,6 +82,7 @@
   "test_mission_scene_events::test_native_gesture_requires_location_order_and_exact_arguments": {"12498": {"f1": 6}},
   "test_mission_forge::test_forge_charges_actual_materials_and_credits_the_active_lesson": {"12221": {"f1": 1, "f2": 0, "f3": 1, "f4": 0, "f5": 0, "f6": 1}},
   "test_heavenfall::test_normal_challenge_saves_lower_layer_and_returns_to_class_six": {"12497": {"f1": 1}},
+  "test_heavenfall::test_select_next_floor_after_a_confirmed_victory": {"12593": {"f1": 2}},
   "test_mission_dialogue::test_dialogue_completes_once_before_and_after_reconnection": {"10254": {"f1": 731, "f3": 3, "f4": 123}},
   "test_multi_pet_tcp_lifecycle::test_two_pets_are_captured_selected_and_restored_over_tcp": {"10990": {"f1": true}, "12890": {"f1": 1, "f2": 1}, "12911": {"f1": 1, "f2": 1, "f3": 1}, "13022": {"f1": 1}},
   "test_new_server_gift::test_claim_use_and_reset_after_restart": {"10031": {"f1": 1}, "10948": {"f1": 1}, "11829": {"f1": 1}, "12826": {"f1": 1}},

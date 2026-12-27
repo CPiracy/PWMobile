@@ -171,6 +171,7 @@ REPLIES = {
     12503: (12432, lambda m: m.f5 == 73),
     12537: (10937, lambda m: (m.f2, m.f3) == (2, 900901)),
     12547: (10339, lambda m: m.HasField("f1") and (m.f1, m.f2, m.f3, m.f4, m.f5, m.f6) == (0, 0, 8, 25, 0, 0)),
+    12593: (10437, lambda m: m.f1 == 1),
     12597: (10076, lambda m: list(m.f2) == [1] and list(m.f3) == [False]),
     12604: (12638, lambda m: list(m.f1) == [1] and list(m.f2) == [2]),
     12639: (10152, lambda m: (m.f1, m.f2, m.f4, m.f5) == (4, 1, 8, 23)),
@@ -238,6 +239,7 @@ SCENARIO_REPLIES = {
     10698: (10393, lambda m: [(i.f1, i.f2, i.f3) for i in m.f1] == [(17, True, 2), (19, True, 2)]),
     10705: (12869, lambda m: m.f2 == 34),
     10708: (10579, lambda m: (m.f1, m.f2, m.f3) == (227950, 7, 3)),
+    10761: (12593, lambda m: (m.f1, m.f2, m.f4, m.f6) == (1, 1, 9, 1)),
     10870: (10579, lambda m: (m.f1.f1, m.f1.f2) == (227950, 739502)),
     10889: (
         10371,

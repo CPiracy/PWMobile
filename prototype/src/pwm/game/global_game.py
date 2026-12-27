@@ -4896,8 +4896,8 @@ class GameHandler(BaseRequestHandler):
             ):
                 self.enter_solo_floor(tower, global_heavenfall.MIN_LEVEL, message)
             return
-        if message == global_heavenfall.NEXT_FLOOR and self.scene.heavenfall_bosses:
-            if self.scene_acknowledged and not self.role_selection_pending:
+        if message == global_heavenfall.NEXT_FLOOR:
+            if self.scene_acknowledged and not self.role_selection_pending and self.scene.heavenfall_bosses:
                 self.advance_heavenfall(catalog.only_argument(decoded, payload))
             return
         if message == 12052:
@@ -14673,7 +14673,11 @@ class GameHandler(BaseRequestHandler):
         self.next_heavenfall_reset = global_world_time.next_world_reset(now)
 
     def advance_heavenfall(self, requested):
-        """Admit the next cleared floor on the live role's existing run."""
+        """Admit the next unlocked floor on the current paid attempt.
+
+        Args:
+            requested: One-based floor selected by the client, or None for malformed requests.
+        """
         scene = self.scene
         if requested is None or self.account.game_socket is not self.request:
             return
@@ -14687,8 +14691,8 @@ class GameHandler(BaseRequestHandler):
                 return
             health = self.server.target_health(database, self.role_id, scene)
             admitted = global_heavenfall.advance(database, self.role_id, scene.heavenfall_bosses, health, requested)
-        command = global_heavenfall.NEXT_RESULT
-        self.reply(command, command_type(command)(f1=1 if admitted else 2).SerializeToString())
+        result = command_type(global_heavenfall.NEXT_RESULT)(f1=1 if admitted else 2)
+        self.reply(global_heavenfall.NEXT_RESULT, result.SerializeToString())
         if admitted:
             self.publish_scene_npcs(npc_ids={scene.heavenfall_bosses[requested - 1]})
             self.send_heavenfall_attempts(self.server.world.clock())

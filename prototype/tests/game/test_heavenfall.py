@@ -198,8 +198,16 @@ class HeavenfallEntry(unittest.TestCase):
         self.assertEqual(dict(scalar_fields(packets[12628])), {1: 1, 2: attempts})
         return packets
 
-    def calendar_world(self, *, npcs=()):
-        """Configure an admission objective with optional floor opponents."""
+    def calendar_world(self, *, npcs=(), bosses=()):
+        """Configure an admission objective with optional floor opponents.
+
+        Args:
+            npcs: Actors in the private tower.
+            bosses: Ordered opponents for manual floor selection.
+
+        Returns:
+            Factory for the composed TCP fixture.
+        """
         city = Scene(6, BOOKER, ground=self.ground("Zc_Zulongcheng.poles", 30001), require_ground_contact=True)
         tower = Scene(
             242,
@@ -210,6 +218,7 @@ class HeavenfallEntry(unittest.TestCase):
             exit_to=6,
             heavenfall_start=True,
             npcs=npcs,
+            heavenfall_bosses=bosses,
         )
         return partial(
             self.serve,
@@ -219,6 +228,45 @@ class HeavenfallEntry(unittest.TestCase):
             bag=BAG,
             activeness=CALENDAR,
         )
+
+    def test_select_next_floor_after_a_confirmed_victory(self):
+        """Acknowledge the first win, then admit exactly one request for the next floor."""
+        bosses = (9064, 9077)
+        actors = tuple(SceneNpc(key, key + 10, LOWER_ENTRY, 3, 1) for key in bosses)
+        combat = {
+            "attacks": [
+                {"profession": 1, "skill_id": 9065, "min_level": 1, "damage": 10, "radius": 2.5, "cooldown_ms": 1000}
+            ],
+            "targets": [
+                {"scene_class": 242, "server_id": bosses[0], "hp": 10},
+                {"scene_class": 242, "server_id": bosses[1], "hp": 10, "requires_defeated": [bosses[0]]},
+            ],
+        }
+        serve = self.calendar_world(npcs=actors, bosses=bosses)
+        with serve(combat=combat) as (web, game), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+            web.clock = lambda: RESET + 10
+            self.take(client, 10003)
+            role = self.create(client, "TowerGate")
+            self.read_scene(client, role, class_id=6, config=TOWER_CONFIG)
+            with web.transaction(write=True) as db:
+                roles.save_stats(db, role, level=27)
+            client.send(10276, integer(1, 1))
+            self.assert_tower_window(client, attempts=10)
+            client.send(12497, integer(1, 1))
+            self.assertIn(10954, dict(self.replies(client)))
+            client.send(10276, integer(1, 1))
+            self.assert_tower_window(client, attempts=9)
+            client.send(12593, integer(1, 2))
+            self.assertEqual(dict(scalar_fields(dict(self.replies(client))[10437])), {1: 2})
+            client.send(12890, integer(1, 9065) + integer(2, bosses[0]))
+            packets = dict(self.replies(client))
+            self.assertEqual(dict(scalar_fields(packets[10761])), {1: 1, 2: 1, 4: 9, 6: 1})
+            client.send(12593, integer(1, 2))
+            packets = dict(self.replies(client))
+            self.assertEqual(dict(scalar_fields(packets[10437])), {1: 1})
+            self.assertEqual(dict(scalar_fields(packets[12628])), {1: 2, 2: 9})
+            client.send(12593, integer(1, 2))
+            self.assertEqual(dict(scalar_fields(dict(self.replies(client))[10437])), {1: 2})
 
     @patch("pwm.game.global_game.time", return_value=RESET - 1)
     def test_competing_challenges_recheck_saved_scene_after_first_commit(self, _clock):

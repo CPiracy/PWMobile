@@ -1266,7 +1266,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
         key = scene.class_id, tuple(start), tuple(area.position), area.radius, require_step, pickup
         with route_lock:
             if key not in routes:
-                routes[key] = route_to(scene, start, area, require_step=require_step, pickup=pickup)
+                routes[key] = route_to(scene, start, area, require_step=require_step, pickup=pickup, cooperative=True)
             path = routes[key]
         for index, point in enumerate(path, 1):
             if point == last:
@@ -1792,7 +1792,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
         attack = game.attacks[game.role(account, role)["profession"]]
         area = MissionArea(actor.position, min(0.9, attack.effect.radius))
         try:
-            route_to(scene, saved, area)
+            route_to(scene, saved, area, cooperative=True)
         except AssertionError:
             (portal,) = [item for item in scene.mission_portals if item.mission_id == mission.mission_id]
             walk_area(client, state, scene, saved, portal.entrance)
@@ -1853,7 +1853,7 @@ def test_starter_routes_after_restart(tmp_path, interrupt, monkeypatch):
         script_heartbeat(client)
         (portal,) = [item for item in scene.mission_portals if item.mission_id == mission.mission_id]
         try:
-            route_to(scene, saved, mission.action)
+            route_to(scene, saved, mission.action, cooperative=True)
         except AssertionError:
             walk_area(client, state, scene, saved, portal.entrance)
             client.send(11800, integer(1, portal.portal_id))

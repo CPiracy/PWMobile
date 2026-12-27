@@ -7,6 +7,7 @@ from contextvars import ContextVar
 from dataclasses import replace
 from functools import partial, wraps
 from itertools import pairwise
+from time import sleep
 
 from pwm.game.navigation import wire_height
 
@@ -56,10 +57,14 @@ def _cached_route(search):
     """Reuse a path only for the same checked terrain and current valid contacts."""
 
     @wraps(search)
-    def cached(scene, start, area, *, require_step=False, pickup=False, dry_only=False, max_positions=None):
+    def cached(
+        scene, start, area, *, require_step=False, pickup=False, dry_only=False, max_positions=None, cooperative=False
+    ):
         cache = _ROUTE_CACHE.get()
         limit = MAX_SEARCH_POSITIONS if max_positions is None else min(max_positions, MAX_SEARCH_POSITIONS)
-        options = dict(require_step=require_step, pickup=pickup, dry_only=dry_only, max_positions=limit)
+        options = dict(
+            require_step=require_step, pickup=pickup, dry_only=dry_only, max_positions=limit, cooperative=cooperative
+        )
         if cache is None or scene.ground_profile is None:
             return search(scene, start, area, **options)
         key = (
@@ -92,7 +97,9 @@ def _cached_route(search):
 
 
 @_cached_route
-def route_to(scene, start, area, *, require_step=False, pickup=False, dry_only=False, max_positions=None):
+def route_to(
+    scene, start, area, *, require_step=False, pickup=False, dry_only=False, max_positions=None, cooperative=False
+):
     """Find a bounded walking route ending at the objective.
 
     Use weighted A* to favor a feasible path within the search budget.
@@ -111,6 +118,7 @@ def route_to(scene, start, area, *, require_step=False, pickup=False, dry_only=F
         pickup: Use checked pickup contact within the original radius.
         dry_only: Reject submerged segments during search even on a solid river bed.
         max_positions: Optional smaller search budget for local placement candidates.
+        cooperative: Yield periodically to server threads sharing the test process.
 
     Returns:
         Ordered checked positions, excluding the starting position.
@@ -137,6 +145,7 @@ def route_to(scene, start, area, *, require_step=False, pickup=False, dry_only=F
                 require_step=require_step,
                 pickup=pickup,
                 max_positions=max_positions,
+                cooperative=cooperative,
             )
         except AssertionError:
             dry_path = None
@@ -225,6 +234,8 @@ def route_to(scene, start, area, *, require_step=False, pickup=False, dry_only=F
         if length != distance[point]:
             continue
         expanded.add(point)
+        if cooperative and len(expanded) % 16 == 0:
+            sleep(0.001)
         end = reached(point)
         if end is not None:
             route = [] if end == point else [end]

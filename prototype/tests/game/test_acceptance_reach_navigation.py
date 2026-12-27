@@ -399,6 +399,31 @@ def test_route_cache_scopes_validated_terrain_and_copied_paths(monkeypatch):
         assert len(pops) > before
 
 
+def test_threaded_planning_yields_without_changing_the_verified_path(monkeypatch):
+    """Keep long client searches cooperative while the server handles other roles.
+
+    Compare the same checked route in both modes. Reusing the result should
+    require no more search work, even for an in-process network client.
+
+    Args:
+        monkeypatch: Record scheduling points without depending on wall time.
+    """
+    import acceptance_navigation as navigation
+
+    scene = flat_scene(128)
+    area = MissionArea((63.75, 2.5, 0.25), 0.2)
+    yields = []
+    monkeypatch.setattr(navigation, "sleep", yields.append, raising=False)
+    path = route_to(scene, scene.spawn, area)
+    assert not yields
+    with navigation.cache_route_searches():
+        assert route_to(scene, scene.spawn, area, cooperative=True) == path
+        assert yields and all(0 < delay <= 0.001 for delay in yields)
+        yields.clear()
+        assert route_to(scene, scene.spawn, area, cooperative=True) == path
+        assert not yields
+
+
 @pytest.mark.parametrize("rise", [0, 4], ids=["flat", "uneven"])
 def test_long_diagonal_preserves_the_checked_search_budget(monkeypatch, rise):
     """Plan a long diagonal with axis-only steps, without flooding the whole square."""

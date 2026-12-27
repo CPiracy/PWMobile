@@ -397,3 +397,9 @@ resources = false
 name = "2815-linked"
 tool = "attach_quest_chapter_links"
 pack = "quest-chapter-links.toml"
+
+[[step]]
+name = "2815-connected-safe"
+tool = "attach_quest_recovery_points"
+pack = "quest-recovery-points.toml"
+resources = false

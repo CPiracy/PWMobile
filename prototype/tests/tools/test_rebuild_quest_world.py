@@ -8,8 +8,12 @@ import pytest
 import rebuild_quest_world as replay
 
 
-def test_checked_in_recipe_reaches_the_linked_chapters_with_local_sources(tmp_path):
-    """Check all bundled compiler and policy references in the published recipe."""
+def test_checked_in_recipe_reaches_connected_recovery_points_with_local_sources(tmp_path):
+    """Check all bundled compiler and policy references in the published recipe.
+
+    Args:
+        tmp_path: Isolated destination for the replay plan.
+    """
     data = tomllib.loads(replay.RECIPE.read_text(encoding="utf-8"))
     packs = data.get("combined_packs", {})
     steps = data["step"]
@@ -20,7 +24,7 @@ def test_checked_in_recipe_reaches_the_linked_chapters_with_local_sources(tmp_pa
     required = {step["pack"] for step in steps if "pack" in step} - packs.keys()
     required.update(name for members in packs.values() for name in members)
     assert not [name for name in sorted(required) if not (replay.CONFIG / name).is_file()]
-    assert commands[-1].world.name == "maps-v7-quests-2815-linked.toml"
+    assert commands[-1].world.name == "maps-v7-quests-2815-connected-safe.toml"
     assert commands[-1].combat.name == "lab-missions-v7-quests-2815.toml"
 
 
@@ -250,4 +254,28 @@ def test_chapter_links_require_both_resource_tables_and_the_current_world(tmp_pa
         str(replay.CONFIG / "quest-chapter-links.toml"),
         "--output",
         str(linked.world),
+    )
+
+
+def test_recovery_overlay_keeps_the_chapter_links_and_inherited_combat(tmp_path):
+    """Pass the linked world and its support layers to the recovery compiler.
+
+    Args:
+        tmp_path: Stand-in directory for a new build.
+    """
+    steps = tomllib.loads(replay.RECIPE.read_text(encoding="utf-8"))["step"]
+    support = (tmp_path / "mask.toml", tmp_path / "shop.toml")
+    planned = replay.plan_commands(steps, tmp_path, support, Path("unused.apk"), Path("unused.cs"))
+    linked, safe = planned[-2:]
+    assert linked.name == "2815-linked"
+    assert safe.tool == "attach_quest_recovery_points"
+    assert safe.combat == linked.combat
+    assert safe.outputs == (safe.world,)
+    configs = tuple(value for layer in (linked.world, linked.combat, *support) for value in ("--config", str(layer)))
+    assert safe.args == (
+        *configs,
+        "--pack",
+        str(replay.CONFIG / "quest-recovery-points.toml"),
+        "--output",
+        str(safe.world),
     )

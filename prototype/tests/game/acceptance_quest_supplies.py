@@ -8,6 +8,7 @@ from acceptance_late_progression import Clock, fields, selected
 from acceptance_middle_reports import travel
 from acceptance_navigation import cache_route_searches
 from acceptance_profile import load_profile, serve_profile
+from quest_profile_balance import path_resources
 from test_global_game import ACCOUNTS, TEST_KEY
 
 from pwm.db import missions
@@ -20,6 +21,20 @@ from pwm.game.global_mission_forge import CRAFTSMAN_FORGE, ELIXIR_RESULT, EQUIP_
 from pwm.game.global_missions import MISSION_SPECIAL_OPERATE, MISSION_STATE_REQUEST, MissionArea
 from pwm.game.global_pneuma import SYNC_PNEUMA
 from pwm.game.global_shop import SHOP_BUY, SILVER_COIN
+
+
+def native_receipt_matches_estimate(career, quest, opening, balances, *, accepted=False):
+    """Compare the analysis quote with actual item and currency movements."""
+    items = inventory(career)
+    profession = career.role()["profession"]
+    snapshot = {"items": opening, "silver": balances[1], "stages": {quest.mission_id: missions.ACCEPTED} if accepted else {}}
+    expected = path_resources([quest], profession, career.game.bag, snapshot=snapshot, include_ledger=True)
+    observed = {key: items[key] - opening[key] for key in items.keys() | opening.keys() if items[key] != opening[key]}
+    assert expected["first_unfunded_operation"] is None
+    assert observed == expected["items"]
+    experience, silver, spirit = (actual - before for actual, before in zip(career.holdings(), balances, strict=True))
+    assert (experience, silver, spirit) == (expected["experience"], expected["silver"], quest.skill_soul)
+    print(json.dumps({"mission": quest.mission_id, "receipts": expected["ledger"], "net_items": observed}), flush=True)
 
 
 def trade(career):
@@ -41,6 +56,7 @@ def trade(career):
     assert career.holdings() == before and inventory(career) == opening
     with career.game.world.transaction(write=True) as db:
         save_wallet_balance(db, career.role_id, SILVER_COIN, 1000)
+    before = career.holdings()
     career.walk(MissionArea(tuple(career.scene().spawn), 1.0))
     career.commit(key, False)
     assert inventory(career) == opening
@@ -49,6 +65,7 @@ def trade(career):
     career.commit(key, False)
     assert career.stage(key) == missions.TURNED_IN
     assert career.holdings()[1] == 0 and inventory(career)[1042] == opening[1042] + 1
+    native_receipt_matches_estimate(career, quest, opening, before, accepted=True)
     print(json.dumps({"mission": key, "price": 1000, "item": 1042}), flush=True)
 
 
@@ -64,7 +81,7 @@ def deliver(career):
     career.accept(key)
     career.commit(key, False)
     shop = career.game.shop
-    (slot,) = (key for key, offer in shop.catalogs[shop.shop_id].items() if offer.item_id == fish)
+    ((slot, offer),) = tuple((index, row) for index, row in shop.catalogs[shop.shop_id].items() if row.item_id == fish)
     travel(career, shop.scene_class)
     actor = next(actor for actor in career.scene().npcs if actor.data_id == shop.npc_data_id)
     career.request(MAKE, (1, product), (2, fish), (3, 1))
@@ -76,15 +93,18 @@ def deliver(career):
     career.walk(MissionArea(tuple(actor.position), shop.radius))
     career.request(SHOP_BUY, (1, shop.shop_id), (2, slot), (3, 20))
     assert inventory(career)[fish] == 20
+    assert offer.quantity == 1 and career.holdings()[1] == 240 - offer.buy_price * 20
     for count in range(1, 5):
         career.request(MAKE, (1, product), (2, fish), (3, 1))
         assert inventory(career)[fish] == 20 - 5 * count and inventory(career)[product] == count
     travel(career, quest.scene_class)
     career.walk(quest.turn_in_npc.area)
+    opening, balances = inventory(career), career.holdings()
     career.commit(key)
     career.commit(key, False)
     assert career.stage(key) == missions.TURNED_IN and inventory(career)[product] == 0
-    print(json.dumps({"mission": key, "fresh_fish": 20, "bowls": 4}), flush=True)
+    native_receipt_matches_estimate(career, quest, opening, balances, accepted=True)
+    print(json.dumps({"mission": key, "fresh_fish": 20, "bowls": 4, "price": offer.buy_price * 20}), flush=True)
 
 
 def open_later_chapter(career, quest):
@@ -109,6 +129,7 @@ def assemble_note(career):
     open_later_chapter(career, quest)
     travel(career, quest.scene_class)
     career.walk(quest.npc.area)
+    held, balances = inventory(career), career.holdings()
     career.accept(key)
     career.accept(key, False)
     career.commit(key, False)
@@ -129,6 +150,7 @@ def assemble_note(career):
     career.commit(key, False)
     assert inventory(career)[1164] == 0
     assert inventory(career)[1165] == 1
+    native_receipt_matches_estimate(career, quest, held, balances)
     print(json.dumps({"mission": key, "pages": 4, "product": 1164}), flush=True)
 
 
@@ -145,7 +167,7 @@ def workshop(career, key):
     open_later_chapter(career, quest)
     travel(career, quest.scene_class)
     career.walk(quest.npc.area)
-    opening = inventory(career)
+    opening, balances = inventory(career), career.holdings()
     career.accept(key)
     career.accept(key, False)
     assert inventory(career)[recipe.material] == opening[recipe.material] + recipe.quantity
@@ -164,6 +186,7 @@ def workshop(career, key):
     assert inventory(career)[recipe.product] == opening[recipe.product] + 1
     career.commit(key)
     career.commit(key, False)
+    native_receipt_matches_estimate(career, quest, opening, balances)
     print(json.dumps({"mission": key, "workshop": copy.scene_class, "product": recipe.product}), flush=True)
 
 

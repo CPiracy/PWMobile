@@ -1,0 +1,106 @@
+"""Check exact acceptance, item activity and settlement costs on a single path."""
+
+import pytest
+from quest_profile_balance import daily_availability, path_resources, target_histories
+
+from pwm.config.mission_trade_cycle import TradePrerequisite
+from pwm.config.quests import ItemOperationTarget
+from pwm.db.missions import ACCEPTED, COMPLETED, TURNED_IN
+from pwm.game.global_missions import MissionProfile
+
+
+@pytest.fixture
+def book_delivery():
+    """Represent pages issued at acceptance and combined into a delivered note."""
+    operation = ItemOperationTarget.model_validate({
+        "kind": "deliver",
+        "item_id": 1164,
+        "count": 1,
+        "source_id": 5727,
+        "use_recipe": {
+            "trigger_item": 1160,
+            "materials": [{"item_id": key, "quantity": 1} for key in range(1160, 1164)],
+        },
+    })
+    return MissionProfile(
+        11, 4181, None, None, None, 10, None, item_operation=operation,
+        entry_items=tuple((key, 1) for key in range(1160, 1164)), items=((1165, 1),),
+    )
+
+
+def test_delivery_prices_its_recipe_after_entry_and_before_turn_in(book_delivery):
+    """Cover the product from the recipe without demanding a fifth starting item."""
+    report = path_resources([book_delivery], 1, None, snapshot={"items": {}, "silver": 0}, include_ledger=True)
+    assert report["required_items"] == {}
+    assert report["items"] == {1165: 1}
+    assert report["first_unfunded_operation"] is None
+    (step,) = report["ledger"]
+    assert step["entry_grants"] == dict(book_delivery.entry_items)
+    assert step["event_costs"] == dict(book_delivery.entry_items)
+    assert step["event_grants"] == {1164: 1}
+    assert step["costs"] == {1164: 1}
+    assert step["grants"] == {1165: 1}
+    assert step["experience_before"] == 0 and step["experience"] == 10
+
+
+def test_saved_recipe_does_not_repeat_consumption_but_requires_the_product(book_delivery):
+    """Resume a valid native assembly receipt and still check the saved inventory."""
+    snapshot = {"items": {1164: 1}, "stages": {4181: ACCEPTED}, "item_operation_receipts": [4181]}
+    report = path_resources([book_delivery], 1, None, snapshot=snapshot, include_ledger=True)
+    assert report["first_unfunded_operation"] is None
+    assert report["required_items"] == {1164: 1}
+    assert "entry_grants" not in report["ledger"][0] and "event_costs" not in report["ledger"][0]
+    missing = path_resources([book_delivery], 1, None, snapshot=snapshot | {"items": {}})
+    assert missing["first_unfunded_operation"]["item_id"] == 1164
+
+
+@pytest.mark.parametrize(
+    "stage,paid_day,attempts,expected",
+    [
+        (None, None, [], "start"),
+        (None, None, [5261], "used"),
+        (ACCEPTED, None, [5261], "resume"),
+        (COMPLETED, None, [], "resume"),
+        (TURNED_IN, 100, [5261], "used"),
+        (TURNED_IN, 99, [], "reopen"),
+        (TURNED_IN, None, [], "undated_payout"),
+    ],
+)
+def test_daily_offer_distinguishes_paid_same_day_and_saved_attempt(stage, paid_day, attempts, expected):
+    """Match the native daily quota while allowing an active attempt to resume."""
+    snapshot = {
+        "world_day": 100,
+        "daily_attempts": attempts,
+        "daily_payout_days": {5261: paid_day} if paid_day is not None else {},
+    }
+    assert daily_availability(5261, stage, snapshot)["kind"] == expected
+
+
+def test_paid_recurring_trade_receipt_can_unlock_the_ordinary_mission():
+    """Only the recorded family satisfies its ordinary follow-up, without pricing it twice."""
+    trade = TradePrerequisite(family_id=21, mission_id=2049)
+    target = MissionProfile(11, 3004, None, None, None, 2, None, trade_prerequisite=trade)
+    models = {"1:0": {"quest_xp_bound": {"level": 1}, "experience_thresholds": {1: 0}}}
+
+    def history(family):
+        """Project the same role after one recorded trade payment."""
+        saved = {"1:0": {"stages": {}, "paid_trade_steps": [[family, 2049]]}}
+        return target_histories({3004: target}, models, [3004], saved_states=saved)["models"]["1:0"][3004]
+
+    assert history(20)["unresolved_parents"] == [2049]
+    paid = history(21)
+    assert paid["turn_ins"] == [3004]
+    assert paid["resource_estimate"]["experience"] == 2
+
+
+def test_return_to_a_repeatable_daily_after_the_paid_world_day():
+    """Leave a saved first payout in place until the next eligible attempt."""
+    repeat = MissionProfile(11, 5261, None, None, None, 1, None, repeat_daily=True)
+    models = {"1:0": {"quest_xp_bound": {"level": 1}, "experience_thresholds": {1: 0}}}
+    saved = {"stages": {5261: TURNED_IN}, "world_day": 100, "daily_payout_days": {5261: 100}}
+    today = target_histories({5261: repeat}, models, [5261], saved_states={"1:0": saved})["models"]["1:0"][5261]
+    tomorrow = target_histories(
+        {5261: repeat}, models, [5261], saved_states={"1:0": saved | {"world_day": 101}},
+    )["models"]["1:0"][5261]
+    assert today["reason"] == "daily_used"
+    assert tomorrow["turn_ins"] == [5261] and tomorrow["daily"]["kind"] == "reopen"

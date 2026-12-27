@@ -224,7 +224,7 @@ def requirements(quest, state, *, day=None, daily_attempts=()):
     return result
 
 
-def auto_follow_up(missions, stages, quest, profession, level):
+def auto_follow_up(missions, stages, quest, profession, level, *, paid_trade_steps=()):
     """Apply the supported automatic enrollment gates without granting advancement."""
     following = missions.get(quest.auto_accept_next)
     if following is None or following.mission_id in stages:
@@ -236,7 +236,9 @@ def auto_follow_up(missions, stages, quest, profession, level):
         or following.prerequisites and not any(stages.get(parent) == TURNED_IN for parent in following.prerequisites)
         or any(parent in stages for parent in following.excluded_missions)
         or following.access is not None and following.access.reasons({"profession": profession, "level": level}, stages)
-        or following.trade_prerequisite is not None and stages.get(following.trade_prerequisite.mission_id) != TURNED_IN
+        or (trade := following.trade_prerequisite) is not None
+        and stages.get(trade.mission_id) != TURNED_IN
+        and (trade.family_id, trade.mission_id) not in paid_trade_steps
     ):
         return None
     return following
@@ -244,7 +246,7 @@ def auto_follow_up(missions, stages, quest, profession, level):
 
 def trace_route(
     missions, scenes, steps, origin, initial_stages, *, selections=None, day=None, daily_attempts=(),
-    profession=0, level=1, routes=None, terrain_limit=0, position=None
+    profession=0, level=1, routes=None, terrain_limit=0, position=None, paid_trade_steps=(),
 ):
     """Replay the scene assignments and admission modes without executing external actions."""
     rows, automatic = [], {}
@@ -297,7 +299,7 @@ def trace_route(
         rows.append(row)
         stages[key] = TURNED_IN
         automatic.pop(key, None)
-        if following := auto_follow_up(missions, stages, quest, profession, level):
+        if following := auto_follow_up(missions, stages, quest, profession, level, paid_trade_steps=paid_trade_steps):
             stages[following.mission_id] = COMPLETED if following.complete_on_accept else ACCEPTED
             automatic[following.mission_id] = key
         origin = quest.enter_scene_on_turn_in or report

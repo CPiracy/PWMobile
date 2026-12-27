@@ -152,7 +152,7 @@ def compare_profiles(previous, current):
     }
 
 
-def profile_gates(missions, stages=None, selections=None):
+def profile_gates(missions, stages=None, selections=None, *, paid_trade_steps=()):
     """Project ordinary, optional and saved admission routes independently."""
     gates, alternatives, variants, refused = {}, {}, {}, {}
     stages, selections = stages or {}, selections or {}
@@ -163,8 +163,8 @@ def profile_gates(missions, stages=None, selections=None):
             continue
         access = mission.access or MissionAccess()
         required, excluded = set(access.all_of), set(access.excluded) | set(mission.excluded_missions)
-        if mission.trade_prerequisite is not None:
-            required.add(mission.trade_prerequisite.mission_id)
+        if (trade := mission.trade_prerequisite) is not None and (trade.family_id, trade.mission_id) not in paid_trade_steps:
+            required.add(trade.mission_id)
         if mission.copy_scene is not None:
             excluded.update(mission.copy_scene.excluded_missions)
         gate = MissionAccess(
@@ -219,6 +219,27 @@ def retained_slots(bag, holdings):
     return sum((amount - 1) // bag.items[key].max_stack + 1 for key, amount in holdings.items() if amount > 0)
 
 
+def item_flows(step):
+    """Replay the configured inventory mutation at each stage of the receipt."""
+    return (
+        (step.get("entry_costs", {}), step.get("entry_grants", {})),
+        (step.get("event_costs", {}), step.get("event_grants", {})),
+        (step["costs"], step["grants"]),
+    )
+
+
+def settlement_ledger(steps, silver):
+    """Describe each modeled payout from this starting wallet and its preceding XP."""
+    experience = 0
+    ledger = []
+    for step in steps:
+        ledger.append(step | {"experience_before": experience, "silver_before": silver})
+        experience += step["experience"]
+        if silver is not None:
+            silver += step["silver"] - step["fee"]
+    return ledger
+
+
 def first_resource_shortfall(steps, snapshot, bag):
     """Replay fixed operations before receipt payments from the given wallet and backpack."""
     silver = snapshot.get("silver")
@@ -229,11 +250,7 @@ def first_resource_shortfall(steps, snapshot, bag):
             if silver < step["fee"]:
                 return {"mission_id": key, "kind": "silver", "need": step["fee"], "available": silver}
             silver -= step["fee"]
-        operations = (
-            (step.get("entry_costs", {}), step.get("entry_grants", {})),
-            (step["costs"], step["grants"]),
-        )
-        for costs, grants in operations:
+        for costs, grants in item_flows(step):
             for item, amount in sorted(costs.items()):
                 if inventory[item] < amount:
                     return {"mission_id": key, "kind": "item", "item_id": item, "need": amount, "available": inventory[item]}
@@ -248,16 +265,25 @@ def first_resource_shortfall(steps, snapshot, bag):
     return None
 
 
-def path_resources(path, profession, bag, *, snapshot=None, test_rewards=()):
+def path_resources(path, profession, bag, *, snapshot=None, test_rewards=(), include_ledger=False):
     """Price configured receipts in order and mark actions beyond the fixed quest rule."""
     prices, rules = {}, {}
     unpriced, provenance = {}, {}
     stages = snapshot.get("stages", {}) if snapshot is not None else {}
+    prior_operations = set(snapshot.get("item_operation_receipts", ())) if snapshot is not None else set()
     for mission in path:
         key = mission.mission_id
+        if key in rules:
+            raise ValueError(f"Duplicate fixed receipt {key}")
         action = {}
-        if mission.item_operation is not None:
-            action["item_operation"] = mission.item_operation.model_dump(exclude_none=True)
+        if (operation := mission.item_operation) is not None:
+            action["item_operation"] = operation.model_dump(exclude_none=True)
+            recipe = operation.use_recipe or operation.forge_recipe
+            if recipe and key not in prior_operations and stages.get(key) != COMPLETED:
+                action["event_costs"] = {item.item_id: item.quantity for item in recipe.materials}
+                action["event_grants"] = {operation.item_id: 1}
+                if operation.forge_recipe is not None:
+                    action["event_fee_silver"] = operation.forge_recipe.silver
         if mission.pay_silver is not None:
             action["pay_silver"] = mission.pay_silver
         if mission.refine_gear is not None:
@@ -297,31 +323,25 @@ def path_resources(path, profession, bag, *, snapshot=None, test_rewards=()):
     report = price_history(history, rules, prices, None)
     steps = report.pop("steps")
     report["reward_provenance"] = provenance
+    if include_ledger:
+        report["ledger"] = settlement_ledger(steps, snapshot.get("silver") if snapshot is not None else None)
     if snapshot is not None:
         report["first_unfunded_operation"] = first_resource_shortfall(steps, snapshot, bag)
     unpriced.update(
         {step["mission_id"]: step["unpriced_item_operation"] for step in steps if "unpriced_item_operation" in step}
     )
     if bag is not None:
-        used_items = set().union(
-            *(
-                step["grants"].keys() | step.get("entry_grants", {}).keys() | step["costs"].keys()
-                | step.get("entry_costs", {}).keys()
-                for step in steps
-            )
-        )
+        used_items = {item for step in steps for pair in item_flows(step) for flow in pair for item in flow}
         absent = used_items - bag.items.keys()
         if absent:
             return report | {"unpriced_actions": unpriced, "backpack": {"missing_catalog_items": sorted(absent)}}
         holdings = Counter(report["required_items"])
         peak = retained_slots(bag, holdings)
         for step in steps:
-            holdings.subtract(step.get("entry_costs", {}))
-            holdings.update(step.get("entry_grants", {}))
-            peak = max(peak, retained_slots(bag, holdings))
-            holdings.subtract(step["costs"])
-            holdings.update(step["grants"])
-            peak = max(peak, retained_slots(bag, holdings))
+            for costs, grants in item_flows(step):
+                holdings.subtract(costs)
+                holdings.update(grants)
+                peak = max(peak, retained_slots(bag, holdings))
         report["backpack"] = {"slots": bag.slots, "minimum_peak_slots_if_retained": peak}
     return report | {"unpriced_actions": unpriced}
 
@@ -340,9 +360,27 @@ def first_level_shortfall(steps, gates, thresholds, *, starting_level=1, startin
     return None
 
 
+def daily_availability(key, stage, snapshot):
+    """Describe a saved attempt under the current world-day quota."""
+    day = snapshot.get("world_day")
+    paid = snapshot.get("daily_payout_days", {}).get(key)
+    details = {"world_day": day, "last_payout_day": paid}
+    if stage in (ACCEPTED, COMPLETED):
+        return details | {"kind": "resume"}
+    if day is None:
+        return details | {"kind": "calendar_unverified"}
+    if key in snapshot.get("daily_attempts", ()) or paid is not None and paid >= day:
+        return details | {"kind": "used"}
+    if stage == TURNED_IN:
+        return details | {"kind": "reopen" if paid is not None else "undated_payout"}
+    if paid is not None:
+        return details | {"kind": "attempt_state_unverified"}
+    return details | {"kind": "start"}
+
+
 def target_histories(
     missions, models, targets, bag=None, *, saved_states=None, mounted=None,
-    state_limit=4096, terrain_limit=0, trade_cycle=None
+    state_limit=4096, terrain_limit=0, trade_cycle=None, include_ledger=False,
 ):
     """Trace serial admission witnesses at the modeled level and flag external actions."""
     histories = {}
@@ -357,23 +395,38 @@ def target_histories(
         profession = int(model.split(":")[0])
         bound = state["quest_xp_bound"]
         snapshot = saved_states.get(model)
-        stages = dict(snapshot["stages"]) if snapshot else {
+        model_stages = dict(snapshot["stages"]) if snapshot else {
             key: COMPLETED if quest.complete_on_accept else ACCEPTED
             for key, quest in missions.items() if profession in quest.start_professions
         }
-        if snapshot or stages or projection is None:
-            gates, alternatives, variants, refused = profile_gates(missions, stages, snapshot.get("choices") if snapshot else None)
-            if not snapshot and not stages:
-                projection = gates, alternatives, variants, refused
+        selections = snapshot.get("choices") if snapshot else None
+        paid_trade_steps = {tuple(payment) for payment in snapshot.get("paid_trade_steps", ())} if snapshot else set()
+        if snapshot or model_stages or projection is None:
+            model_projection = profile_gates(missions, model_stages, selections, paid_trade_steps=paid_trade_steps)
+            if not snapshot and not model_stages:
+                projection = model_projection
         else:
-            gates, alternatives, variants, refused = projection
+            model_projection = projection
         histories[model] = rows = {}
         for key in targets:
+            stages = model_stages
+            gates, alternatives, variants, refused = model_projection
+            daily = None
             if key in recurring:
                 schedule = recurring[key]
                 offer = recurring_offer(trade_cycle, schedule, snapshot, bound)
                 rows[key] = {"reason": "recurring_schedule", "schedule": schedule, "offer": offer}
                 continue
+            if snapshot and key in missions and missions[key].repeat_daily:
+                daily = daily_availability(key, stages.get(key), snapshot)
+                if daily["kind"] in {"used", "undated_payout", "attempt_state_unverified"}:
+                    rows[key] = {"reason": "daily_" + daily["kind"], "daily": daily}
+                    continue
+                if daily["kind"] == "reopen":
+                    stages = {saved_key: stage for saved_key, stage in stages.items() if saved_key != key}
+                    gates, alternatives, variants, refused = profile_gates(
+                        missions, stages, selections, paid_trade_steps=paid_trade_steps,
+                    )
             if key not in missions or key in refused or bound is None:
                 reason = (
                     "not_configured"
@@ -409,6 +462,8 @@ def target_histories(
                     ]
                 if unavailable := {parent: refused[parent] for parent in path.missing if parent in refused}:
                     rows[key]["unavailable_predecessors"] = unavailable
+                if trade_paths := {parent: recurring[parent] for parent in path.missing if parent in recurring}:
+                    rows[key]["recurring_predecessors"] = trade_paths
                 continue
             chosen = path.steps
             thresholds = state["experience_thresholds"]
@@ -451,8 +506,12 @@ def target_histories(
                     step.mission_id: step.auto_accept_next for step in steps if step.auto_accept_next
                 },
                 "first_unfunded_level": shortfall,
-                "resource_estimate": path_resources(steps, profession, bag, snapshot=balance, test_rewards=reward_kinds),
+                "resource_estimate": path_resources(
+                    steps, profession, bag, snapshot=balance, test_rewards=reward_kinds, include_ledger=include_ledger,
+                ),
             }
+            if daily is not None:
+                rows[key]["daily"] = daily
             if chosen != path.steps:
                 rows[key]["supporting_turn_ins"] = [step for step in chosen if step not in path.steps]
             if scenarios:
@@ -462,7 +521,7 @@ def target_histories(
                     origin = snapshot.get("scene_class", origin)
                 rows[key]["scene_route"] = trace_route(
                     missions, scenes, chosen, origin, stages, profession=profession, level=level, routes=routes,
-                    selections=snapshot.get("choices") if snapshot else None,
+                    selections=selections, paid_trade_steps=paid_trade_steps,
                     day=snapshot.get("world_day") if snapshot else None,
                     daily_attempts=snapshot.get("daily_attempts", ()) if snapshot else (),
                     terrain_limit=terrain_limit, position=tuple(snapshot["position"]) if snapshot and "position" in snapshot else None,
@@ -587,7 +646,9 @@ def recurring_offer(cycle, schedule, snapshot, bound):
     return result
 
 
-def read_balance(paths, targets=(), *, inputs=None, saved_states=None, state_limit=4096, terrain_limit=0):
+def read_balance(
+    paths, targets=(), *, inputs=None, saved_states=None, state_limit=4096, terrain_limit=0, include_ledger=False,
+):
     """Resolve launch documents exactly as loaded and identify the audited profile."""
     scene, settings, missions = inputs if inputs is not None else read_inputs(paths)
     result = {"profile_id": xp_profile_id(scene, settings), **profile_balance(missions, settings, include_order=bool(targets))}
@@ -595,7 +656,7 @@ def read_balance(paths, targets=(), *, inputs=None, saved_states=None, state_lim
         result["target_histories"] = target_histories(
             missions, result["models"], targets, parse_bag(settings.get("bag")),
             saved_states=saved_states, mounted=(scene, settings), state_limit=state_limit,
-            terrain_limit=terrain_limit, trade_cycle=settings.get("mission_trade"),
+            terrain_limit=terrain_limit, trade_cycle=settings.get("mission_trade"), include_ledger=include_ledger,
         )
     return result
 
@@ -640,7 +701,8 @@ def read_saved_states(path):
     states = read_json_profile(path)
     permitted = {
         "stages", "choices", "level", "scene_class", "position",
-        "experience", "silver", "items", "world_day", "daily_attempts", "trade",
+        "experience", "silver", "items", "world_day", "daily_attempts", "daily_payout_days", "trade", "item_operation_receipts",
+        "paid_trade_steps",
     }
     for model, snapshot in states.items():
         numbers = {"level", "scene_class", "experience", "silver", "world_day"}
@@ -655,7 +717,20 @@ def read_saved_states(path):
             or "trade" in snapshot and not isinstance(snapshot["trade"], dict)
         ):
             raise ValueError(f"Invalid saved role {model}")
-        for field in ("stages", "choices", "items"):
+        payments = snapshot.get("paid_trade_steps", [])
+        if not isinstance(payments, list) or any(
+            not isinstance(pair, list) or len(pair) != 2 or any(type(value) is not int or value < 1 for value in pair)
+            for pair in payments
+        ):
+            raise ValueError(f"Invalid saved Trade receipts for {model}")
+        for field in ("daily_attempts", "item_operation_receipts"):
+            if field in snapshot and (
+                not isinstance(snapshot[field], list)
+                or any(type(key) is not int or key <= 0 for key in snapshot[field])
+                or len(set(snapshot[field])) != len(snapshot[field])
+            ):
+                raise ValueError(f"Invalid saved {field} for {model}")
+        for field in ("stages", "choices", "items", "daily_payout_days"):
             values = snapshot.get(field, {})
             if (
                 not isinstance(values, dict)
@@ -680,6 +755,7 @@ def main(argv=None):
     parser.add_argument("--changed", action="store_true", help="Trace changed mission rules and their dependent routes")
     parser.add_argument("--saved-state", type=Path, help="JSON snapshot by profession and creation model")
     parser.add_argument("--state-limit", type=int, default=4096, help="Search state limit per target and role")
+    parser.add_argument("--ledger", action="store_true", help="Include each fixed receipt and its preceding balance")
     parser.add_argument("--terrain-limit", type=int, default=0, help="Walking search budget per checked contact (zero skips)")
     args = parser.parse_args(argv)
     if any(key <= 0 for key in args.target) or args.state_limit < 1 or args.terrain_limit < 0:
@@ -707,7 +783,7 @@ def main(argv=None):
         saved = read_saved_states(args.saved_state) if args.saved_state else None
         options = {
             "targets": sorted(targets), "saved_states": saved,
-            "state_limit": args.state_limit, "terrain_limit": args.terrain_limit,
+            "state_limit": args.state_limit, "terrain_limit": args.terrain_limit, "include_ledger": args.ledger,
         }
         report = read_balance(args.profile, inputs=current, **options)
         if baseline:

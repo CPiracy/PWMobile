@@ -175,6 +175,14 @@ def _verified_refinement(path, key, upgrade, refinement, proof, inventory, ranke
     return weapon, amount
 
 
+def apply_item_flow(inventory, required, costs, grants):
+    """Debit supplies before adding the output of one transaction."""
+    for item, amount in costs.items():
+        inventory[item] -= amount
+        required[item] = max(required[item], -inventory[item])
+    inventory.update(grants)
+
+
 def price_history(path, rules, prices, refinement):
     """Replay nominal deltas in delivery order with costs before rewards.
 
@@ -212,7 +220,7 @@ def price_history(path, rules, prices, refinement):
         rule = rules[key]
         action = rule["action"]
         operation = ItemOperationTarget.model_validate(action["item_operation"]) if "item_operation" in action else None
-        fee = action.get("pay_silver", 0)
+        fee = action.get("pay_silver", 0) + action.get("event_fee_silver", 0)
         if operation is not None and key not in saved_accepts:
             fee += operation.entry_fee_silver or 0
         silver -= fee
@@ -230,22 +238,23 @@ def price_history(path, rules, prices, refinement):
             entry_costs = Counter(action.get("entry_costs", {}))
             if entry_costs:
                 entry["entry_costs"] = dict(entry_costs)
-                inventory.subtract(entry_costs)
-                for item in entry_costs:
-                    required[item] = max(required[item], -inventory[item])
             entry_grants = Counter(action.get("entry_grants", {}))
             if operation is not None and operation.issue_at_accept:
                 entry_grants[operation.item_id] += operation.count
             if entry_grants:
                 entry["entry_grants"] = dict(entry_grants)
-                inventory.update(entry_grants)
+            apply_item_flow(inventory, required, entry_costs, entry_grants)
+        event_costs, event_grants = action.get("event_costs", {}), action.get("event_grants", {})
+        if event_costs or event_grants:
+            entry["event_costs"], entry["event_grants"] = event_costs, event_grants
+            apply_item_flow(inventory, required, event_costs, event_grants)
         if operation is not None:
             if operation.kind == "deliver":
                 cost[operation.item_id] += operation.count
             elif operation.payment is not None:
                 cost[operation.payment.item_id] += operation.payment.quantity
                 grant[operation.item_id] += operation.count
-            else:
+            elif operation.forge_recipe is None:
                 entry["unpriced_item_operation"] = operation.kind
         if upgrade := action.get("refine_gear"):
             if not refinement or not set(upgrade["item_ids"]) <= set(refinement["item_ids"]):
@@ -270,18 +279,13 @@ def price_history(path, rules, prices, refinement):
             entry["refined_item"] = weapon
             entry["target_rank"] = upgrade["level"]
             cost[refinement["material_id"]] += amount
-        cost.update(action.get("event_costs", {}))
-        grant.update(action.get("event_grants", {}))
-        for item, amount in cost.items():
-            inventory[item] -= amount
-            required[item] = max(required[item], -inventory[item])
         for item in price.get("items", ()):
             grant[item["item_id"]] += item["quantity"]
         if jobs := price.get("profession_items"):
             if str(path["profession"]) not in jobs:
                 raise ValueError(f"Unknown profession award for {key}")
             grant[jobs[str(path["profession"])]] += 1
-        inventory.update(grant)
+        apply_item_flow(inventory, required, cost, grant)
         experience += entry["experience"]
         silver += entry["silver"]
         steps.append(entry | {"grants": dict(grant), "costs": dict(cost)})

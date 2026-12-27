@@ -1,0 +1,55 @@
+[[scene_changes]]
+class_id = 242
+heavenfall_bosses = [9064, 75509077, 75509087]
+
+[[actors]]
+scene_class = 242
+server_id = 75509077
+data_id = 9077
+position = [53, 70.09, 33]
+level = 32
+force = 2
+
+[[actors]]
+scene_class = 242
+server_id = 75509087
+data_id = 9087
+position = [47, 70.09, 33]
+level = 34
+force = 2
+
+[[combat_targets]]
+scene_class = 242
+server_id = 75509077
+hp = 72
+experience = 0
+requires_defeated = [9064]
+
+[[combat_targets]]
+scene_class = 242
+server_id = 75509087
+hp = 108
+experience = 0
+requires_defeated = [75509077]
+
+[[missions]]
+mission_id = 300
+native_logic = 13
+scene_class = 6
+prerequisite_id = 7330
+npc = {json_null = true}
+turn_in_npc = {data_id = 5522, position = [156.49, 300.01, 205], radius = 2}
+fixed_only = true
+
+[missions.action.copy_scene]
+scene_class = 242
+min_level = 32
+professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+excluded_missions = []
+enroll_on_solo_admission = true
+defeat_targets = [9064, 75509077, 75509087]
+return_position = [156.49, 300.01, 205]
+
+[[approaches]]
+class_id = 242
+areas = [[53, 70.09, 33, 0.8], [47, 70.09, 33, 0.8]]

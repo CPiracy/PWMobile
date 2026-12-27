@@ -10,12 +10,14 @@ import tomlkit
 from acceptance_navigation import dry_step, route_to
 from attach_quest_dialogues import load_profile
 from compile_quest_trade_plan import compile_trade_plan
+from pydantic import Field
+from quest_source_spawns import compact_route
+
 from pwm.config.base import Model, read_profile_document
 from pwm.config.mission_trade_cycle import TradeCycle, TradePrerequisite
 from pwm.config.profile_fields import Distance, Id, Point
+from pwm.game.global_game import SceneNpc
 from pwm.game.global_missions import MissionArea, parse_missions
-from pydantic import Field
-from quest_source_spawns import compact_route
 
 
 class TradeRoute(Model):
@@ -50,6 +52,42 @@ def trade_walks(scene, start, contacts):
     return walks
 
 
+def merchant_additions(route, scenes, data_ids):
+    """Reuse only an identical, unambiguous actor already on the trade route.
+
+    Args:
+        route: Public merchant positions in traversal order.
+        scenes: All maps whose actor IDs share the world namespace.
+        data_ids: Expected merchant models in route order.
+
+    Returns:
+        New inline actors to append, excluding verified existing contacts.
+
+    Raises:
+        ValueError: A contact is off the surface or conflicts with another actor.
+    """
+    scene = scenes[route.scene_class]
+    actor_ids = range(route.first_server_id, route.first_server_id + len(data_ids))
+    if len(set(data_ids)) != len(data_ids) or actor_ids.stop > 2**31:
+        raise ValueError("The authored trade contacts need distinct, available actor IDs in their scene")
+    additions = []
+    for server_id, data_id, position in zip(actor_ids, data_ids, route.merchants, strict=True):
+        point = tuple(position)
+        if not scene.accepts_entry_position(point, scene.ground_profile) or scene.ground.in_water(point):
+            raise ValueError(f"Trade contact {data_id} is off the dry public surface")
+        matches = [
+            (city.class_id, npc)
+            for city in scenes.values()
+            for npc in city.npcs
+            if npc.server_id == server_id or (city is scene and npc.data_id == data_id)
+        ]
+        if not matches:
+            additions.append({"server_id": server_id, "data_id": data_id, "position": position, "level": 1, "force": 1})
+        elif matches != [(scene.class_id, SceneNpc(server_id, data_id, point, 1, 1))]:
+            raise ValueError(f"Trade contact {data_id} conflicts with an existing actor")
+    return additions
+
+
 def author_cycle(plan, route, scenes):
     """Place the shared contact circuit and retain the compiled trading rules.
 
@@ -66,20 +104,7 @@ def author_cycle(plan, route, scenes):
     if not scene.supports_public_return or scene.arrival_only or not scene.require_ground_contact or not scene.ground:
         raise ValueError("The authored trade circuit requires accessible public terrain")
     data_ids = [step.giver.npc_id for step in plan.variants[0].steps]
-    actor_ids = tuple(range(route.first_server_id, route.first_server_id + len(data_ids)))
-    if (
-        len(set(data_ids)) != len(data_ids)
-        or max(actor_ids) >= 2**31
-        or set(actor_ids) & {actor.server_id for city in scenes.values() for actor in city.npcs}
-        or set(data_ids) & {actor.data_id for actor in scene.npcs}
-    ):
-        raise ValueError("The authored trade contacts need distinct, available actor IDs in their scene")
-    actors = []
-    for server_id, data_id, position in zip(actor_ids, data_ids, route.merchants, strict=True):
-        point = tuple(position)
-        if not scene.accepts_entry_position(point, scene.ground_profile) or scene.ground.in_water(point):
-            raise ValueError(f"Trade contact {data_id} is off the dry public surface")
-        actors.append({"server_id": server_id, "data_id": data_id, "position": position, "level": 1, "force": 1})
+    actors = merchant_additions(route, scenes, data_ids)
     document = plan.model_dump(include=set(TradeCycle.model_fields), exclude_none=True)
     document["policy"]["calendar"] = "world_day"
     positions = dict(zip(data_ids, route.merchants, strict=True))

@@ -5,6 +5,7 @@ import json
 import os
 from collections import defaultdict
 from contextlib import ExitStack
+from dataclasses import replace
 from pathlib import Path
 
 import tomlkit
@@ -12,17 +13,26 @@ from acceptance_navigation import cache_route_searches, route_to
 from attach_quest_defeats import append_scene_actors, staged_toml
 from attach_quest_dialogues import load_profile, toml_values
 from attach_quest_middle_reports import public_destinations
+from attach_quest_progression_levels import publish_profiles
 from attach_quest_supplies import place_followups
 from audit_mission_limits import load_tables
 from prepare_quest_world import reference, relocate_document
 from pwm.config.base import read_profile_document
 from pwm.config.documents import ConfigFiles
 from pwm.config.homestead import HomeWork
-from pwm.config.mission_catalog import cache_catalog_reads, localized_rows, read_mission_contacts
+from pwm.config.mission_catalog import (
+    cache_catalog_reads,
+    localized_rows,
+    read_mission_contacts,
+)
 from pwm.config.world import read_quest_profile
 from pwm.game.global_game import SceneNpc, validate_home
 from pwm.game.global_inventory import parse_bag
-from pwm.game.global_missions import MissionArea, parse_missions, validate_mission_rewards
+from pwm.game.global_missions import (
+    MissionArea,
+    parse_missions,
+    validate_mission_rewards,
+)
 from pwm.game.global_shop import parse_shop
 from quest_g3_spirit import episode_ground
 
@@ -185,7 +195,71 @@ def verify_native(work, house, apk, schema):
     return rewards
 
 
-def mission_rows(base, pack, rewards, contacts, winter, balance):
+def native_trial_professions(apk, schema, creation_models):
+    """Expand the unrestricted native Homestead trial to the installed professions."""
+    names = ("MisBase", "MisLimit")
+    tables = load_tables(apk, schema.read_text(encoding="utf-8-sig"), names)
+    row = tables["MisBase"][0][5577]
+    gate = tables["MisLimit"][0][row["m_LimitID"]]
+    professions = sorted({job for job, _ in creation_models or ()})
+    if (
+        not professions
+        or (row["m_MisType"], row["m_LogicType"], row["m_IsClientMis"], row["m_AutoAccept"]) != (12, 7, 0, 0)
+        or [value for value in gate["m_PreMisIDOr"] if value > 0] != [5576]
+        or (gate["m_LowLevel"], gate["m_ProfessionID"], gate["m_IsLoop"]) != (79, -1, 0)
+    ):
+        raise ValueError("Unexpected native Homestead trial admission")
+    return professions
+
+
+def broaden_trial(row, professions):
+    """Change only the profession selection on the existing local trial."""
+    copy = row.get("action", {}).get("copy_scene", {})
+    if (
+        row.get("mission_id") != 5577
+        or row.get("prerequisite_id") != 5576
+        or copy.get("scene_class") != 188
+        or "profession" in copy
+        or copy.get("professions") not in ([4, 5, 7, 12], professions)
+    ):
+        raise ValueError("Unexpected local Homestead trial rule")
+    return row | {"action": row["action"] | {"copy_scene": copy | {"professions": professions}}}
+
+
+def verify_trial_patch(before, after, professions):
+    """Ensure the existing trial, targets and earned or pending rewards remain compatible."""
+    expected = replace(before, copy_scene=replace(before.copy_scene, professions=tuple(professions)))
+    if after != expected:
+        raise ValueError("The Homestead trial patch changed another rule")
+
+
+def repair_trial(configs, apk, schema, output):
+    """Rewrite only the Homestead trial admission on an already mounted world."""
+    if output in configs or output.exists():
+        raise ValueError("Choose an unused world path")
+    settings, _, options = load_profile(configs)
+    if output.is_relative_to(Path(settings["game_profession_cdn_root"])):
+        raise ValueError("Write profiles outside the mounted resource tree")
+    before = parse_missions(options["quest"])
+    professions = native_trial_professions(apk, schema, options.get("creation_models"))
+    rows = read_quest_profile(settings["game_quest"])
+    if sum(row["mission_id"] == 5577 for row in rows) != 1:
+        raise ValueError("Use a profile containing one existing local Homestead trial")
+    profiles = relocate_document(configs[0], output.parent, arguments=settings)
+    profiles["scenario"]["profiles"]["quest"] = toml_values(
+        [broaden_trial(row, professions) if row["mission_id"] == 5577 else row for row in rows]
+    )
+    with staged_toml(output, profiles) as staging:
+        _, _, combined = load_profile([staging, *configs[1:]])
+        after = parse_missions(combined["quest"])
+        verify_trial_patch(before[5577], after[5577], professions)
+        if before.keys() != after.keys() or any(after[key] != rule for key, rule in before.items() if key != 5577):
+            raise ValueError("The trial patch altered unrelated missions")
+        publish_profiles(((staging, output),))
+    return {"updated": 5577, "profession_ids": professions, "mission_count": len(after)}
+
+
+def mission_rows(base, pack, rewards, contacts, winter, balance, professions):
     """Restore the native chain and preserve existing paid or accepted mission rows."""
     houses = pack["home"]
     owned = {row["mission_id"]: row for row in base}
@@ -195,7 +269,7 @@ def mission_rows(base, pack, rewards, contacts, winter, balance):
     old = owned[5578]
     if old.get("prerequisite_id") not in (5559, 5577):
         raise ValueError("Unexpected predecessor for the existing Cloud Knot assignment")
-    rewired = {5578: dict(old, prerequisite_id=5577)}
+    rewired = {5577: broaden_trial(owned[5577], professions), 5578: dict(old, prerequisite_id=5577)}
     story = list(STORY)
     additions = []
     for index, key in enumerate(story):
@@ -311,7 +385,8 @@ def assemble(configs, pack, winter, balance, apk, schema, output, bag_output):
     profile = document["scenario"]["profiles"]
     before = parse_missions(options["quest"])
     base = read_quest_profile(settings["game_quest"])
-    rows, added, rewired = mission_rows(base, pack, rewards, contacts, winter, balance)
+    professions = native_trial_professions(apk, schema, options.get("creation_models"))
+    rows, added, rewired = mission_rows(base, pack, rewards, contacts, winter, balance, professions)
     profile["quest"] = toml_values(rows)
     profile["bag"] = reference(bag_output, output.parent)
 
@@ -336,6 +411,7 @@ def assemble(configs, pack, winter, balance, apk, schema, output, bag_output):
         staging = cleanup.enter_context(staged_toml(output, document))
         _, primary, combined = load_profile([staging, *configs[1:]])
         after = parse_missions(combined["quest"])
+        verify_trial_patch(before[5577], after[5577], professions)
         if after.keys() - before.keys() != added or any(
             after.get(key) != row for key, row in before.items() if key not in rewired
         ):
@@ -368,14 +444,24 @@ def main(argv=None):
     parser.add_argument("--config", type=Path, action="append", required=True, help="World owner first, then support")
     parser.add_argument("--pack", type=Path, default=CONFIG / "quest-homestead.toml")
     parser.add_argument("--balance", type=Path, default=CONFIG / "quest-balance.toml")
-    parser.add_argument("--winter", type=Path, required=True, help="Shared winter program containing the offer window")
-    for option in ("apk", "schema", "output", "bag-output"):
+    parser.add_argument("--repair-trial-only", action="store_true", help="Update admission on an existing Home world")
+    parser.add_argument("--winter", type=Path, help="Shared winter program containing the offer window")
+    parser.add_argument("--bag-output", type=Path)
+    for option in ("apk", "schema", "output"):
         parser.add_argument(f"--{option}", type=Path, required=True)
     args = parser.parse_args(argv)
+    configs = [path.resolve() for path in args.config]
+    if args.repair_trial_only:
+        if args.bag_output or args.winter:
+            parser.error("--repair-trial-only uses the mounted bag and winter settings")
+        print(json.dumps(repair_trial(configs, args.apk, args.schema, args.output.resolve())))
+        return
+    if args.winter is None or args.bag_output is None:
+        parser.error("--winter and --bag-output are required when mounting Homestead work")
     print(
         json.dumps(
             assemble(
-                [path.resolve() for path in args.config],
+                configs,
                 read_profile_document(args.pack),
                 read_profile_document(args.winter)["winter"],
                 read_profile_document(args.balance),

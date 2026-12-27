@@ -16,7 +16,7 @@ from pwm.db.roles import save_role_progression
 from pwm.db.wallet import save_wallet_balance
 from pwm.game.global_craft import MAKE
 from pwm.game.global_game import ENTER_SCENE, LEAVE_COPY_SCENE
-from pwm.game.global_inventory import USE_ITEM, load_bag
+from pwm.game.global_inventory import DISCARD_ITEM, USE_ITEM, load_bag
 from pwm.game.global_mission_forge import CRAFTSMAN_FORGE, ELIXIR_RESULT, EQUIP_ELIXIR
 from pwm.game.global_missions import MISSION_SPECIAL_OPERATE, MISSION_STATE_REQUEST, MissionArea
 from pwm.game.global_pneuma import SYNC_PNEUMA
@@ -126,6 +126,18 @@ def open_later_chapter(career, quest):
         save_role_progression(db, dict(career.role(), level=level))
 
 
+def reject_note_discard(career, *items):
+    """Keep irreplaceable notebook pages and their assembled result in the backpack."""
+    opening = inventory(career)
+    with career.game.world.transaction() as db:
+        stacks = [stack for stack in load_bag(db, career.role_id).values() if stack.item_id in items]
+    assert {stack.item_id for stack in stacks} == set(items)
+    for stack in stacks:
+        assert not career.game.bag.items[stack.item_id].discardable
+        career.request(DISCARD_ITEM, (1, stack.guid))
+    assert inventory(career) == opening
+
+
 def assemble_note(career):
     """Spend four distinct pages with the bag action and hand in the result."""
     key = 4181
@@ -142,6 +154,7 @@ def assemble_note(career):
         (guid,) = (stack.guid for stack in load_bag(db, career.role_id).values() if stack.item_id == trigger)
     opening = inventory(career)
     assert all(opening[item] == 1 for item in range(1160, 1164))
+    reject_note_discard(career, *range(1160, 1164))
     career.walk(MissionArea(tuple(career.scene().spawn), 1.0))
     career.request(USE_ITEM, (1, 0), (2, guid), (3, 1))
     assert inventory(career) == opening
@@ -150,6 +163,7 @@ def assemble_note(career):
     career.request(USE_ITEM, (1, 0), (2, guid), (3, 1))
     assert all(inventory(career)[item] == 0 for item in range(1160, 1164))
     assert inventory(career)[1164] == 1
+    reject_note_discard(career, 1164)
     career.commit(key)
     career.commit(key, False)
     assert inventory(career)[1164] == 0
@@ -380,6 +394,68 @@ def test_native_supply_routes_tcp(tmp_path):
             light_artifact(career)
             observe_copy(career, 4727)
             observe_copy(career, 4460)
+
+
+def inspect_and_assemble_note(career):
+    """Complete each preceding inspection and earn the note from its pages."""
+    with career.game.world.transaction(write=True) as db:
+        save_role_progression(db, dict(career.role(), level=career.game.missions[4181].access.min_level))
+    for key in range(4177, 4181):
+        quest = career.game.missions[key]
+        career.walk(quest.npc.area)
+        career.accept(key)
+        timed_action(career, key, 0)
+        assert career.stage(key) == missions.ACCEPTED
+        career.walk(quest.action)
+        timed_action(career, key, 0)
+        assert career.stage(key) == missions.COMPLETED
+        career.walk(quest.turn_in_npc.area)
+        career.commit(key)
+        career.commit(key, False)
+        assert career.stage(key) == missions.TURNED_IN
+    assemble_note(career)
+
+
+def buy_replacement_note(career):
+    """Buy the same timer item at the mounted supplier without completing 4181."""
+    quest = career.game.missions[4726]
+    open_later_chapter(career, quest)
+    with career.game.world.transaction(write=True) as db:
+        save_wallet_balance(db, career.role_id, SILVER_COIN, 1000)
+    shop = career.game.shop
+    travel(career, shop.scene_class)
+    actor = next(actor for actor in career.scene().npcs if actor.data_id == shop.npc_data_id)
+    career.walk(MissionArea(tuple(actor.position), shop.radius))
+    catalog = shop.catalogs[shop.shop_id]
+    ((index, offer),) = tuple((index, row) for index, row in catalog.items() if row.item_id == quest.timer_item)
+    opening = career.holdings()[1]
+    assert inventory(career)[quest.timer_item] == 0
+    career.request(SHOP_BUY, (1, shop.shop_id), (2, index), (3, 1))
+    assert inventory(career)[quest.timer_item] == 1
+    assert opening - career.holdings()[1] == offer.buy_price == 100
+    assert career.stage(4181) is None
+
+
+def test_native_note_sources_tcp(tmp_path):
+    """Complete the Spirit Hall with both an earned note and a purchased replacement."""
+    profile = load_profile()
+    clock = Clock(1_810_000_000.0)
+    with (
+        patch("pwm.game.global_game.time_ns", side_effect=lambda: int(clock.value * 1_000_000_000)),
+        cache_route_searches(),
+        serve_profile(profile, tmp_path / "notebook.sqlite3", ACCOUNTS, clock=clock) as (_, game),
+    ):
+        for name, predecessor, get_note in (
+            ("NoteInspection", 4176, inspect_and_assemble_note),
+            ("NoteReplacement", 4725, buy_replacement_note),
+        ):
+            role = checkpoint(game, name, predecessor)
+            with selected(game, clock, role, account="local", ticket=TEST_KEY) as career:
+                get_note(career)
+                light_artifact(career)
+                observe_copy(career, 4727)
+                assert career.stage(4727) == missions.TURNED_IN
+                assert inventory(career)[game.missions[4726].timer_item] == 0
 
 
 def test_garden_routes_tcp(tmp_path):

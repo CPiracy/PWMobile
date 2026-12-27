@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 from acceptance_late_progression import ACCOUNT, ACCOUNTS, Clock, fields, selected
 from acceptance_profile import load_profile, serve_profile
+
 from pwm.db import missions, roles
 from pwm.game import global_pinnacle as native
 from pwm.game.global_combat import SHOW_DAMAGE, USE_SKILL

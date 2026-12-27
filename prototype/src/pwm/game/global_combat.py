@@ -717,7 +717,7 @@ def copy_victory_gaps(quest, destination, targets, *, scripted_quests=()):
     prefix = f"--game-combat: mission {quest.mission_id} in scene {destination.class_id}"
     gaps = []
     if scripted_quests and quest not in scripted_quests:
-        gaps.append(f"{prefix} shares a scripted template with an unrelated battle")
+        gaps.append(f"{prefix} shares scripted copy with mission {scripted_quests[0].mission_id}")
     if destination.exit_to != quest.copy_source_scene_class:
         gaps.append(f"{prefix} must return to scene {quest.copy_source_scene_class}")
     copy = quest.copy_scene
@@ -1287,7 +1287,7 @@ def apply_attack(
         for npc, hp in targets:
             minimum = int(npc.server_id == leave_alive)
             damage = min(hp - minimum, effect.damage)
-            if damage > 0:
+            if damage > 0 or leave_alive is None:
                 remaining = hp - damage
                 impacts.append((npc, remaining, damage))
                 if remaining > minimum:

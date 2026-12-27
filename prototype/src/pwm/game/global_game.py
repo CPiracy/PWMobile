@@ -20860,7 +20860,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 updated = self.credit_experience(database, role, amount)
                 award = updated, amount, updated["level"] != role["level"]
             progress = []
-            if couple_battle is not None:
+            if couple_battle is not None and any(damage > 0 for _, _, damage in impacts):
                 completed = global_couple_battles.record_hit(
                     self, database, scene, role_id, couple_battle, defeated=defeated
                 )

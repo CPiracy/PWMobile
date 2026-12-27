@@ -1,0 +1,12 @@
+# Select handoffs by destination. Read the new predecessor from the matching
+# admission and successor tables. Keep the saved local receipt as an alternative.
+chapters = [
+    { id = 2394, previous = 2384 }, # Return from following the symbols to Leon.
+    { id = 3316, previous = 3258 }, # Listen to the ancestor after the high priests.
+    { id = 3400, previous = 3395 }, # Leave the private trail for the next report.
+    # The sword used to be delivered before the explanation. Both orders need
+    # one real entrance, through the old workshop or the escape from captivity.
+    { id = 4822, previous = 4823 },
+    { id = 4823, previous = 4545 },
+    { id = 4984, previous = 4469 }, # Reach the seal after defeating the monsters.
+]

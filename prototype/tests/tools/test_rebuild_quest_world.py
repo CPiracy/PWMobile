@@ -8,7 +8,7 @@ import pytest
 import rebuild_quest_world as replay
 
 
-def test_checked_in_recipe_reaches_the_lower_shore_with_local_sources(tmp_path):
+def test_checked_in_recipe_reaches_the_linked_chapters_with_local_sources(tmp_path):
     """Check all bundled compiler and policy references in the published recipe."""
     data = tomllib.loads(replay.RECIPE.read_text(encoding="utf-8"))
     packs = data.get("combined_packs", {})
@@ -20,7 +20,7 @@ def test_checked_in_recipe_reaches_the_lower_shore_with_local_sources(tmp_path):
     required = {step["pack"] for step in steps if "pack" in step} - packs.keys()
     required.update(name for members in packs.values() for name in members)
     assert not [name for name in sorted(required) if not (replay.CONFIG / name).is_file()]
-    assert commands[-1].world.name == "maps-v7-quests-2815-void-lower-shore.toml"
+    assert commands[-1].world.name == "maps-v7-quests-2815-linked.toml"
     assert commands[-1].combat.name == "lab-missions-v7-quests-2815.toml"
 
 
@@ -221,4 +221,33 @@ def test_void_shore_reuses_the_final_combat_and_support_layers(tmp_path):
         str(replay.CONFIG / "quest-void-lower-shore.toml"),
         "--output",
         str(shore.world),
+    )
+
+
+def test_chapter_links_require_both_resource_tables_and_the_current_world(tmp_path):
+    """Reuse the shore and previous combat while resolving the current numeric limits.
+
+    Args:
+        tmp_path: Isolated destination for the replay plan.
+    """
+    steps = tomllib.loads(replay.RECIPE.read_text(encoding="utf-8"))["step"]
+    planned = replay.plan_commands(steps, tmp_path, (), Path("local.apk"), Path("release.cs"))
+    index = next(i for i, stage in enumerate(planned) if stage.name == "2815-void-lower-shore")
+    shore, linked = planned[index : index + 2]
+    assert linked.tool == "attach_quest_chapter_links"
+    assert linked.combat == shore.combat
+    assert linked.outputs == (tmp_path / "profiles/maps-v7-quests-2815-linked.toml",)
+    assert linked.args == (
+        "--config",
+        str(shore.world),
+        "--config",
+        str(shore.combat),
+        "--apk",
+        "local.apk",
+        "--schema",
+        "release.cs",
+        "--pack",
+        str(replay.CONFIG / "quest-chapter-links.toml"),
+        "--output",
+        str(linked.world),
     )

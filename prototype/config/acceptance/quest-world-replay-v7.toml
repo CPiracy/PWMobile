@@ -392,3 +392,8 @@ name = "2815-void-lower-shore"
 tool = "attach_quest_field_maps"
 pack = "quest-void-lower-shore.toml"
 resources = false
+
+[[step]]
+name = "2815-linked"
+tool = "attach_quest_chapter_links"
+pack = "quest-chapter-links.toml"

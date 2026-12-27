@@ -16079,16 +16079,16 @@ class GameHandler(BaseRequestHandler):
         copy_state = None
         if copy_mission_id is not None:
             copy_stage = ACCEPTED
-            if route := self.server.movement_routes.get(scene.class_id):
+            if self.server.missions[copy_mission_id].reports_after_arrival:
+                with self.server.world.transaction() as database:
+                    copy_stage = mission_stage(database, role["id"], copy_mission_id)
+            elif route := self.server.movement_routes.get(scene.class_id):
                 with self.server.world.transaction() as database:
                     pending = route.pending(database, role["id"])
                 if pending is not None:
                     copy_mission_id = pending.mission_id
                 else:
                     copy_stage = None
-            elif self.server.missions[copy_mission_id].reports_after_arrival:
-                with self.server.world.transaction() as database:
-                    copy_stage = mission_stage(database, role["id"], copy_mission_id)
             if copy_stage is not None:
                 copy_state = mission_target_state(copy_mission_id, copy_stage)
                 if scene.class_id not in self.server.copy_event_quests:

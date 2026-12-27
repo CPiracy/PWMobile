@@ -2109,9 +2109,12 @@ def parse_missions(profile):
             previous = missions[mission.prerequisites[0]]
             contact = mission.turn_in_npc
             if (
-                provider is None or not provider.temporary_report
-                or previous is not provider and previous.report_at_temporary_contact != provider.mission_id
-                or (contact.scene_class, contact.data_id, contact.area.position) != (
+                provider is None
+                or not provider.temporary_report
+                or previous is not provider
+                and previous.report_at_temporary_contact != provider.mission_id
+                or (contact.scene_class, contact.data_id, contact.area.position)
+                != (
                     provider.turn_in_npc.scene_class,
                     provider.turn_in_npc.data_id,
                     provider.turn_in_npc.area.position,
@@ -2546,7 +2549,8 @@ def register_copy_route(quest, scenes, scripted_quests, leave_positions):
         npc_ids = {npc.server_id for npc in destination.npcs}
         event_npcs = {npc_id for event in copy.events for npc_id in event.npc_ids}
         if (
-            copy.scene_class in scripted_quests and not destination.personal_copy
+            copy.scene_class in scripted_quests
+            and not destination.personal_copy
             or destination.exit_to != source.class_id
             or destination.environment_id is None
             or event_npcs - npc_ids

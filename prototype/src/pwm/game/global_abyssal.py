@@ -73,7 +73,7 @@ def hidden_bosses(database, role_id, room):
     floor, mission_id = room.abyssal_gate
     if mission_store.mission_stage(database, role_id, mission_id) is not None:
         return set()
-    return {boss for boss, _ in room.abyssal_stages[floor - 1:]}
+    return {boss for boss, _ in room.abyssal_stages[floor - 1 :]}
 
 
 def validate_track(room, targets, missions):
@@ -84,7 +84,8 @@ def validate_track(room, targets, missions):
         floor, mission_id = room.abyssal_gate
         mission = missions.get(mission_id)
         if (
-            mission is None or mission.copy_scene is None
+            mission is None
+            or mission.copy_scene is None
             or mission.copy_scene.scene_class != room.class_id
             or not mission.copy_scene.enroll_on_solo_admission
             or floor > len(room.abyssal_stages)

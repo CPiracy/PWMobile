@@ -11,6 +11,7 @@ from pwm.game.local_rules import RuleError
 from pwm.protocol.catalog import field_values
 
 OPEN_FATE_OPERATIONS = 2136
+OPEN_FATE_RESONANCE = 2140
 CHANGE_SLOT = 10134
 UPGRADE_ITEM = 11331
 FATE_PACK = 11
@@ -84,6 +85,7 @@ class CharmProfile:
     companion_rates: dict[int, int]
     companion_missions: dict[int, int]
     native_wire: bool
+    resonance_items: frozenset[int] = frozenset()
 
     @classmethod
     def parse(cls, config, bag, missions=None, *, quests=None):
@@ -108,7 +110,7 @@ class CharmProfile:
             or not required.issubset(config)
             or config.keys()
             - required
-            - {"slot_missions", "slot_levels", "slot_companions", "companion_rates", "native_wire"}
+            - {"slot_missions", "slot_levels", "slot_companions", "companion_rates", "native_wire", "resonance_items"}
             or not isinstance(config["slots"], dict)
             or not config["slots"]
         ):
@@ -144,6 +146,15 @@ class CharmProfile:
             ):
                 raise ValueError("Invalid Fate charm slot or item")
             slots[int(key)] = frozenset(items)
+        resonance_items = config.get("resonance_items", [])
+        if "resonance_items" in config and (
+            not isinstance(resonance_items, list)
+            or not resonance_items
+            or not all(map(positive_item_integer, resonance_items))
+            or len(set(resonance_items)) != len(resonance_items)
+            or not set(resonance_items) <= set().union(*slots.values())
+        ):
+            raise ValueError("Resonance requires a unique list of compatible Fate charms")
 
         def requirements(field, maximum):
             """Read positive requirements keyed by the profile's own slot names.
@@ -198,6 +209,7 @@ class CharmProfile:
             {int(key): rate for key, rate in rates.items()},
             missions or {},
             native_wire,
+            frozenset(resonance_items),
         )
 
     def _deploy(self, database, role_id, position, guid):
@@ -250,13 +262,14 @@ class CharmProfile:
                 deployed[position] = guid
         return deployed
 
-    def _contribution(self, equipped, upgraded, deployed):
+    def _contribution(self, equipped, upgraded, deployed, resonant_slots):
         """Apply each group's resonance before its companion percentage.
 
         Args:
             equipped: Active slots mapped to owned charm GUIDs.
             upgraded: Equipped charm GUIDs with the upgrade applied.
             deployed: Active companion GUIDs by position.
+            resonant_slots: Occupied slots that qualify for resonance.
 
         Returns:
             The sum of the individual groups' integer strength bonuses.
@@ -269,7 +282,7 @@ class CharmProfile:
                 continue
             amount = len(active) * self.strength
             amount += sum(equipped[slot] in upgraded for slot in active) * self.upgrade_strength
-            if active == group:
+            if group <= resonant_slots:
                 amount += self.resonance_strength
             rate = self.companion_rates[deployed[position]] if position else 100
             total += amount * rate // 100
@@ -429,13 +442,19 @@ class CharmProfile:
                     raise RuleError("fate_slot_unavailable", 409)
             else:
                 raise RuleError("invalid_fate_action", 400)
-        equipped = presets.slots(database, role_id, allowed_slots=allowed_slots)
+        preset = presets.active_preset(database, role_id)
+        equipped = {}
+        resonant_slots = set()
+        for slot, guid, item in presets.compatible_slots(database, role_id, preset, allowed_slots=allowed_slots):
+            equipped[slot] = guid
+            if not self.resonance_items or item in self.resonance_items:
+                resonant_slots.add(slot)
         upgraded = sorted(guid for guid in equipped.values() if presets.upgraded(database, guid))
         state = {
-            "preset": presets.active_preset(database, role_id),
+            "preset": preset,
             "slots": equipped,
             "upgraded": upgraded,
-            "strength_bonus": self._contribution(equipped, upgraded, deployed),
+            "strength_bonus": self._contribution(equipped, upgraded, deployed, resonant_slots),
         }
         if self.slot_companions:
             state["companions"] = deployed

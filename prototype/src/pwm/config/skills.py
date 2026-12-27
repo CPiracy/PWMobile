@@ -297,6 +297,7 @@ class FateCharms(Model):
     slots: dict[IndexKey, list[Id]]
     strength: Id
     resonance_strength: Id
+    resonance_items: list[Id] | None = None
     upgrade: CharmUpgrade
     slot_missions: dict[IndexKey, Id] | None = None
     slot_levels: dict[IndexKey, Id] | None = None

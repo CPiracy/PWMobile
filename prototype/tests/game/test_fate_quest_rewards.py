@@ -461,6 +461,108 @@ class FateQuestRewardTest(unittest.TestCase):
         """Restore a gated item's bonus on the next Stats query and after restart."""
         self.check_gate_mission_reactivation(native=False)
 
+    def test_native_fate_resonance_requires_eligible_items_in_the_same_preset(self):
+        """Count the configured two-piece resonance only in the eligible active group."""
+        lower_color, first, second, dust = 150000, 150040, 150041, 150220
+        profile = {
+            "slots": {str(slot): [lower_color, first, second] for slot in (0, 1)},
+            "strength": 3,
+            "resonance_strength": 5,
+            "resonance_items": [first, second],
+            "native_wire": True,
+            "upgrade": {"item_id": dust, "quantity": 3, "strength": 7},
+        }
+        bag = {
+            "slots": 4,
+            "items": {str(item): {"max_stack": 1, "bound": True} for item in (lower_color, first, second, dust)},
+        }
+        factory = partial(GlobalGameServer, fate_presets=True, fate_min_level=239, fate_charms=profile)
+        serve = partial(
+            self.serve,
+            game_factory=factory,
+            bag=bag,
+            starting_stats=fixture.LAB_STARTING_STATS,
+            settings=Settings(game=Game(fate_pack=True)),
+        )
+
+        def verify_strength(client, expected):
+            """Read the authoritative Strength displayed for the active scheme.
+
+            Args:
+                client: Loopback client for the selected character.
+                expected: Strength expected from its current chart.
+            """
+            client.send(12356)
+            self.assertEqual(dict(scalar_fields(self.take(client, 10333)[1]))[13], expected)
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                role = self.create(client, "ColorResonance")
+                config = self.take(client, 12035)
+                self.assertEqual((config[2135], config[2136]), (1, 1))
+                self.read_scene(client, role, include_config=False)
+                client.send(10276, integer(1, 1))
+                self.replies(client)
+                for item in (lower_color, first, second):
+                    self.assertTrue(game.grant_item("local", role, item, 1))
+                owned = {}
+                for number, body in self.replies(client):
+                    if number == 10408:
+                        fields = dict(scalar_fields(body))
+                        row = dict(scalar_fields(fields[3]))
+                        self.assertEqual((fields[1], row[14]), (11, 0))
+                        owned[row[1]] = row[2]
+
+                def change(item, slot, *, operation=0):
+                    """Submit an equip or remove action in the ordinary group.
+
+                    Args:
+                        item: Catalog ID of the owned test charm.
+                        slot: Zero-based position in the ordinary group.
+                        operation: Native equip or remove selector.
+
+                    Returns:
+                        Game replies keyed by command.
+                    """
+                    client.send(
+                        10134, integer(1, operation) + integer(2, owned[item]) + integer(3, 0) + integer(4, slot)
+                    )
+                    return dict(self.replies(client))
+
+                with closing(web.connect()) as database, database:
+                    database.execute("UPDATE global_role_stats SET level = 238 WHERE character_id = ?", (role,))
+                self.assertNotIn(10408, change(second, 0))
+                verify_strength(client, 7)
+                with closing(web.connect()) as database, database:
+                    database.execute("UPDATE global_role_stats SET level = 239 WHERE character_id = ?", (role,))
+                self.assertIn(10408, change(second, 0))
+                verify_strength(client, 10)
+                self.assertIn(10408, change(lower_color, 1))
+                verify_strength(client, 13)
+                self.assertIn(10408, change(lower_color, 1, operation=1))
+                self.assertIn(10408, change(first, 1))
+                verify_strength(client, 18)
+                client.send(12723, integer(1, 1))
+                self.assertEqual(self.take(client, 10525)[5], 1)
+                self.assertIn(10408, change(second, 0))
+                verify_strength(client, 10)
+                client.send(12723, integer(1, 0))
+                self.assertEqual(self.take(client, 10525)[5], 0)
+                verify_strength(client, 18)
+
+        with serve() as (web, game):
+            _, ticket = self.ticket(web, TEST_KEY)
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, role))
+                self.assertEqual(self.take(client, 12354), {1: 0, 2: role})
+                self.read_scene(client, role, level=239, config={587: 0, 2135: 1, 2136: 1, 2140: 1})
+                client.send(10276, integer(1, 1))
+                self.replies(client)
+                verify_strength(client, 18)
+
     def test_turning_in_gate_mission_refreshes_native_charm_position(self):
         """Publish the restored item position at turn-in without requiring relogin."""
         self.check_gate_mission_reactivation(native=True)

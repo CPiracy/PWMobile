@@ -16350,6 +16350,8 @@ class GameHandler(BaseRequestHandler):
                 options[global_fate_presets.OPEN_FATE_CHART] = 1
             if self.server.native_fate_operations:
                 options[global_fate_charms.OPEN_FATE_OPERATIONS] = 1
+                if self.server.fate_pack_items and self.server.fate_charms.resonance_items:
+                    options[global_fate_charms.OPEN_FATE_RESONANCE] = 1
             if self.server.new_server_gift:
                 options[gifts.OPEN_COMMON_LOGIN_REWARDS] = 1
             if self.server.daily_sign_in:

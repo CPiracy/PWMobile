@@ -65,13 +65,25 @@ def slots(database, role_id, *, allowed_slots):
         A mapping from valid slot IDs to backpack GUIDs.
     """
     preset_id = active_preset(database, role_id)
-    if preset_id is None:
-        return {}
-    return {
-        slot: guid
-        for slot, guid, item in fate.equipped(database, role_id, preset_id)
-        if item in allowed_slots.get(slot, ())
-    }
+    return {slot: guid for slot, guid, _ in compatible_slots(database, role_id, preset_id, allowed_slots=allowed_slots)}
+
+
+def compatible_slots(database, role_id, preset_id, *, allowed_slots):
+    """Yield the owned items that still meet the selected preset's slot rules.
+
+    Args:
+        database: World database in the caller's transaction.
+        role_id: Character who owns the items.
+        preset_id: Preset index, or None when no role was found.
+        allowed_slots: Mapping of slot IDs to compatible item ID collections.
+
+    Yields:
+        The slot ID, backpack GUID and item ID for each compatible item.
+    """
+    if preset_id is not None:
+        for slot, guid, item in fate.equipped(database, role_id, preset_id):
+            if item in allowed_slots.get(slot, ()):
+                yield slot, guid, item
 
 
 def update_slot(database, role_id, preset_id, slot_id, item_guid, *, allowed_slots):

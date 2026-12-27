@@ -159,6 +159,33 @@ def test_public_walk_uses_the_real_landing_floor_and_checked_route_length():
     assert walk_public_path({11: one, 38: two}, (11, 38), one.spawn, distant, 1)["status"] == "walk_search_limited"
 
 
+@pytest.mark.parametrize("bottom", [True, False])
+def test_unswimmable_map_still_requires_a_continuous_floor_under_water(bottom):
+    """Distinguish a submerged walkable floor from a water-only gap.
+
+    Args:
+        bottom: Whether the middle cell contains an actual solid layer.
+    """
+    header = pack("<4sI4fii", b"POLE", 2, 0.5, 2.5, 0.5, 10.0, 5, 1)
+    dry = pack("<IBBHH", 0, 1, 0, 250, 200)
+    submerged = pack("<IBBHHHH", 0, 1, 1, 250, 200, 400, 100)
+    water = pack("<IBBHH", 0, 0, 1, 400, 100)
+    grid = PoleGrid(header + dry + submerged + (submerged if bottom else water) + submerged + dry)
+    start, end = (0.25, 2.5, 0.25), (2.25, 2.5, 0.25)
+    scene = Scene(213, start, ground=grid, require_ground_contact=True)
+    target = MissionArea(end, 0.1)
+    assert not scene.allow_pole_swim
+    proof = walk_public_path({213: scene}, (213,), start, target, 64)
+    if not bottom:
+        assert proof["status"] == "walk_search_limited"
+        return
+    assert proof["status"] == "checked_walk"
+    assert grid.in_water((1.25, 2.5, 0.25))
+    points = [start, *proof["waypoints"]]
+    assert all(scene.accepts_move(a, b) for a, b in zip(points[:-1], points[1:], strict=True))
+    assert scene.reaches_objective(points[-1], target)
+
+
 @pytest.fixture
 def island_routes():
     """Mount a direct northern landing and a southern one reached through a third public map."""

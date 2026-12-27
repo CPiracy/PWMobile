@@ -92,15 +92,26 @@ def public_path(scenes, origin, destination):
 
 
 def walk_to_contact(scene, start, area, limit):
-    """Report one bounded walk from a verified position using mounted movement rules."""
+    """Check a bounded walk using the mounted server movement rules.
+
+    Walking on a supported floor remains possible under water even when
+    swimming is disabled. The scene checks both support and obstacles.
+
+    Args:
+        scene: Mounted scene with its active movement policy.
+        start: Last confirmed coordinates.
+        area: Ground contact to verify.
+        limit: Maximum explored positions for this approach.
+
+    Returns:
+        Evidence of the route, or why this check could not verify one.
+    """
     if scene.ground is None or not scene.require_ground_contact:
         return {"status": "ground_unverified", "scene_class": scene.class_id}
     if not scene.accepts_saved_position(start, scene.ground_profile):
         return {"status": "position_unverified", "scene_class": scene.class_id, "position": list(start)}
     try:
-        steps = route_to(
-            scene, start, area, dry_only=not scene.allow_pole_swim, max_positions=limit,
-        )
+        steps = route_to(scene, start, area, max_positions=limit)
     except (AssertionError, ValueError):
         return {"status": "walk_search_limited", "scene_class": scene.class_id, "target": list(area.position)}
     return {"status": "checked_walk", "scene_class": scene.class_id, "waypoints": steps, "end": steps[-1] if steps else start}

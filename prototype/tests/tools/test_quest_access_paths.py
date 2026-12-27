@@ -1,9 +1,10 @@
 """Verify whole-character histories independently of offer and reward activation."""
 
 import pytest
-from quest_access_paths import analyze_paths, plan_history
+from quest_access_paths import analyze_paths, plan_history, prove
 
 from pwm.config.mission_access import MissionAccess
+from pwm.db.missions import ACCEPTED, COMPLETED, TURNED_IN
 
 
 def assignment(**fields):
@@ -95,3 +96,34 @@ def test_large_branch_family_has_the_same_proof_as_one_route():
             "nominal": {"experience": 0, "silver": 4},
         }
     ]
+
+
+
+@pytest.mark.parametrize("stage", [ACCEPTED, COMPLETED, TURNED_IN])
+def test_saved_exclusion_checks_started_missions_even_outside_new_catalog(stage):
+    """Treat every saved stage of the excluded mission as an actual obstacle."""
+    result = plan_history({2: gate(excluded=(50,))}, 2, 0, 1, initial_stages={50: stage})
+    assert result.reason == "saved_exclusion" and result.missing == (50,)
+
+
+def test_saved_members_only_witness_paid_predecessors_and_resume_active_target():
+    """A paid old route counts once, while an active goal is still eligible to finish."""
+    gates = {2: gate(all_of=(50,)), 3: gate(all_of=(2,))}
+    initial = {50: TURNED_IN, 2: ACCEPTED}
+    witness = plan_history(gates, 3, 0, 1, initial_stages=initial)
+    assert witness.steps == (2, 3)
+    assert prove(gates, witness.steps, 0, initial_stages=initial) == 1
+    assert plan_history(gates, 3, 0, 1, initial_stages={50: ACCEPTED}).missing == (50,)
+    settled = plan_history(gates, 2, 0, 1, initial_stages={2: TURNED_IN})
+    assert settled.reason == "already_turned_in"
+
+
+
+def test_a_chosen_optional_route_keeps_its_own_prerequisites():
+    """Choose one admission variant without requiring the ordinary route as well."""
+    gates = {1: gate(), 2: gate(), 3: gate(all_of=(2,), excluded=(1,))}
+    alternatives = {3: (gates[3], gate(all_of=(1,), excluded=(2,)))}
+    stages = {1: TURNED_IN}
+    witness = plan_history(gates, 3, 0, 1, initial_stages=stages, variants=alternatives)
+    assert witness.steps == (3,)
+    assert prove(gates, witness.steps, 0, initial_stages=stages, variants=alternatives) == 1

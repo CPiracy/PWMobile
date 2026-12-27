@@ -22,6 +22,7 @@ from quest_xp_budget import (
 
 from pwm.config.mission_access import MissionAccess
 from pwm.config.quests import ItemOperationTarget
+from pwm.db.missions import ACCEPTED, COMPLETED, TURNED_IN
 from pwm.game.global_inventory import parse_bag
 from pwm.game.global_missions import MissionClientAccept, MissionCopyScene, MissionProfile
 
@@ -530,3 +531,29 @@ def test_unreferenced_bonus_is_distinct_from_missing_source():
     assert row["source_verified"] and row["reason"] == "bonus_unreferenced" and row["raw_xp"] is None
     summary = summarize({1}, {1: {"planned_xp": 1, "configured_xp": None, "author_once_xp": 1, "reward": row}})
     assert summary["base_sources_verified"] == 1 and summary["raw_unreferenced"] == 1 and summary["raw_unverified"] == 0
+
+
+
+def test_profile_history_uses_saved_route_without_repaying_legacy_predecessor():
+    """A migrated already accepted objective retains its earlier checked route."""
+    missions = {
+        1: MissionProfile(1, 1, None, None, None, 100, None),
+        2: MissionProfile(1, 2, None, None, None, 50, None, start_professions=(1,)),
+        3: MissionProfile(1, 3, None, None, None, 4, 2, legacy_predecessor_id=1),
+    }
+    models = {"2:0": {"quest_xp_bound": {"level": 1}, "experience_thresholds": {1: 0}}}
+    saved = {"2:0": {"stages": {1: TURNED_IN, 3: ACCEPTED}}}
+    rows = target_histories(missions, models, (1, 3), saved_states=saved)["models"]["2:0"]
+    assert rows[1]["reason"] == "already_turned_in"
+    assert rows[3]["turn_ins"] == [3]
+    assert rows[3]["resource_estimate"]["experience"] == 4
+
+
+def test_profile_history_keeps_optional_choice_separate_from_ordinary_route(alternative_choice_missions):
+    """The selected menu route remains open before the old ordinary predecessor."""
+    levels = {"1:0": {"quest_xp_bound": {"level": 1}, "experience_thresholds": {1: 0}}}
+    saved = {"1:0": {"stages": {1: TURNED_IN, 2: TURNED_IN, 4: COMPLETED}, "choices": {2: 4}}}
+    rows = target_histories(alternative_choice_missions, levels, (3, 4, 6), saved_states=saved)["models"]["1:0"]
+    assert rows[3]["reason"] == "choice_selected_other_branch"
+    assert rows[4]["turn_ins"] == [4]
+    assert rows[6]["turn_ins"] == [4, 6]

@@ -22,7 +22,9 @@ class History:
     missing: tuple[int, ...] = ()
 
 
-def plan_history(gates, target, profession, level, *, limit=4096, additional_choices=None):
+def plan_history(
+    gates, target, profession, level, *, limit=4096, additional_choices=None, initial_stages=None, variants=None
+):
     """Find a short feasible order by choosing the last remaining turn-in first.
 
     A suffix forbids its own IDs and everything excluded by its steps. An OR
@@ -36,14 +38,22 @@ def plan_history(gates, target, profession, level, *, limit=4096, additional_cho
         level: Fixed hypothetical character level, without automatic XP gain.
         limit: Maximum distinct search states per target and profession.
         additional_choices: Other independent OR groups keyed by mission ID.
+        initial_stages: Saved starts and hand-ins at the beginning of the witnessed route.
+        variants: Optional complete admission conditions for a mission with independent entry modes.
 
     Returns:
         An ordered witness or the reason the search stopped. An unknown
         predecessor never counts as satisfied, including external starter IDs.
     """
+    initial_stages = initial_stages or {}
+    settled = {key for key, stage in initial_stages.items() if stage == TURNED_IN}
+    if target in settled:
+        return History(reason="already_turned_in")
+    started = {key for key, stage in initial_stages.items() if stage is not None}
     queue = deque([(frozenset({target}), frozenset(), ())])
-    seen, missing, refused = set(), set(), set()
+    seen, missing, refused, saved_conflicts = set(), set(), set(), set()
     additional_choices = additional_choices or {}
+    variants = variants or {}
     while queue:
         required, forbidden, suffix = queue.popleft()
         if not required:
@@ -59,29 +69,33 @@ def plan_history(gates, target, profession, level, *, limit=4096, additional_cho
             missing.update(absent)
             continue
         for key in sorted(required):
-            gate = gates[key]
-            if gate.professions and profession not in gate.professions:
-                refused.add("profession")
-                continue
-            if gate.min_level > level:
-                refused.add("level")
-                continue
-            blocked = forbidden.union(gate.excluded, (key,))
-            parents = (required - {key}).union(gate.all_of)
-            choices = additional_choices.get(key, ())
-            if gate.any_of:
-                choices = (gate.any_of, *choices)
-            for selection in product(*choices):
-                needed = parents.union(selection)
-                if needed & blocked:
-                    refused.add("cycle_or_exclusion")
-                else:
-                    queue.append((needed, blocked, (key, *suffix)))
+            for gate in variants.get(key, (gates[key],)):
+                if gate.professions and profession not in gate.professions:
+                    refused.add("profession")
+                    continue
+                if gate.min_level > level:
+                    refused.add("level")
+                    continue
+                if collision := started.intersection(gate.excluded):
+                    saved_conflicts.update(collision)
+                    refused.add("saved_exclusion")
+                    continue
+                blocked = forbidden.union(gate.excluded, (key,))
+                parents = (required - {key}).union(gate.all_of)
+                choices = additional_choices.get(key, ())
+                if gate.any_of:
+                    choices = (gate.any_of, *choices)
+                for selection in product(*choices):
+                    needed = parents.union(selection).difference(settled)
+                    if needed & blocked:
+                        refused.add("cycle_or_exclusion")
+                    else:
+                        queue.append((needed, blocked, (key, *suffix)))
     reason = "unresolved_parent" if missing else "+".join(sorted(refused))
-    return History(reason=reason, missing=tuple(sorted(missing)))
+    return History(reason=reason, missing=tuple(sorted(missing | saved_conflicts)))
 
 
-def prove(gates, steps, profession, *, additional_choices=None):
+def prove(gates, steps, profession, *, additional_choices=None, initial_stages=None, variants=None):
     """Replay the proposed order through the server condition evaluator.
 
     Args:
@@ -89,6 +103,8 @@ def prove(gates, steps, profession, *, additional_choices=None):
         steps: Unique candidate turn-ins in chronological order.
         profession: One profession throughout the sequence.
         additional_choices: Other independent OR groups keyed by mission ID.
+        initial_stages: Saved starts and hand-ins at the beginning of the witnessed route.
+        variants: Optional complete admission conditions for a mission with independent entry modes.
 
     Returns:
         Highest admission threshold for this particular path.
@@ -96,18 +112,28 @@ def prove(gates, steps, profession, *, additional_choices=None):
     Raises:
         ValueError: A repeated step or a runtime rejection invalidates the plan.
     """
-    role = {"profession": profession, "level": max(gates[key].min_level for key in steps)}
-    history = {}
+    history = dict(initial_stages or {})
     additional_choices = additional_choices or {}
+    variants = variants or {}
+    minimum = 1
     for key in steps:
+        admissible_levels = [
+            gate.min_level
+            for gate in variants.get(key, (gates[key],))
+            if not gate.reasons({"profession": profession, "level": gate.min_level}, history)
+        ]
         if (
-            key in history
-            or gates[key].reasons(role, history)
-            or any(not any(parent in history for parent in choices) for choices in additional_choices.get(key, ()))
+            history.get(key) == TURNED_IN
+            or not admissible_levels
+            or any(
+                not any(history.get(parent) == TURNED_IN for parent in choices)
+                for choices in additional_choices.get(key, ())
+            )
         ):
             raise ValueError(f"Access witness rejected at {key} for profession {profession}")
+        minimum = max(minimum, min(admissible_levels))
         history[key] = TURNED_IN
-    return role["level"]
+    return minimum
 
 
 def analyze_paths(records, prices, *, professions, level, limit=4096):
@@ -157,16 +183,17 @@ def analyze_paths(records, prices, *, professions, level, limit=4096):
                 nominal = {
                     field: sum(prices[key].get(field, 0) for key in witness.steps) for field in ("experience", "silver")
                 }
-                paths[witness.steps] = dict(
-                    steps=list(witness.steps), professions=[], level_required=required, nominal=nominal
-                )
+                paths[witness.steps] = {
+                    "steps": list(witness.steps), "professions": [], "level_required": required, "nominal": nominal
+                }
             paths[witness.steps]["professions"].append(job)
             counts["pairs"] += 1
         counts["proved" if paths else "unresolved"] += 1
-        missions[target] = dict(paths=list(paths.values()), missing=sorted(missing), failures=dict(failures))
-    return dict(
-        mode="conditions_only", level=level, professions=sorted(professions), summary=dict(counts), missions=missions
-    )
+        missions[target] = {"paths": list(paths.values()), "missing": sorted(missing), "failures": dict(failures)}
+    return {
+        "mode": "conditions_only", "level": level, "professions": sorted(professions),
+        "summary": dict(counts), "missions": missions,
+    }
 
 
 def main():

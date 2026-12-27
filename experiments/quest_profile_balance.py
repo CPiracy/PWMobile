@@ -5,11 +5,13 @@ import json
 import sys
 from collections import Counter
 from contextlib import redirect_stdout
+from dataclasses import replace
 from pathlib import Path
 
 from attach_quest_dialogues import load_profile
 from pwm.config.mission_access import MissionAccess
 from pwm.config.mission_catalog import cache_catalog_reads
+from pwm.db.missions import ACCEPTED, COMPLETED, TURNED_IN
 from pwm.game.global_inventory import parse_bag
 from pwm.game.global_missions import parse_missions
 from quest_access_paths import plan_history, prove
@@ -136,13 +138,14 @@ def compare_profiles(previous, current):
     }
 
 
-def profile_gates(missions):
-    """Project mounted history conditions, using the ordinary path for optional choices."""
-    gates, alternatives, conflicts = {}, {}, set()
+def profile_gates(missions, stages=None, selections=None):
+    """Project ordinary, optional and saved admission routes independently."""
+    gates, alternatives, variants, refused = {}, {}, {}, {}
+    stages, selections = stages or {}, selections or {}
     for key, mission in missions.items():
         minimum, jobs = mission_numeric_gate(mission)
         if jobs is not None and not jobs:
-            conflicts.add(key)
+            refused[key] = "profession_conflict"
             continue
         access = mission.access or MissionAccess()
         required, excluded = set(access.all_of), set(access.excluded) | set(mission.excluded_missions)
@@ -150,19 +153,51 @@ def profile_gates(missions):
             required.add(mission.trade_prerequisite.mission_id)
         if mission.copy_scene is not None:
             excluded.update(mission.copy_scene.excluded_missions)
-        if mission.choice_prerequisite is not None and not mission.choice_alternative:
-            required.add(mission.choice_prerequisite)
-            excluded.update(set(missions[mission.choice_prerequisite].choice or ()) - {key})
-        gates[key] = MissionAccess(
+        gate = MissionAccess(
             min_level=minimum,
             professions=tuple(sorted(jobs or ())),
             any_of=mission.prerequisites,
             all_of=tuple(sorted(required)),
             excluded=tuple(sorted(excluded)),
         )
+        saved = stages.get(key) in (ACCEPTED, COMPLETED)
+        if saved and mission.legacy_predecessor_id is not None and stages.get(mission.prerequisite_id) is None:
+            gate = replace(gate, any_of=(mission.legacy_predecessor_id,))
+        if saved and mission.legacy_admission is not None and all(stages.get(parent) != TURNED_IN for parent in gate.any_of):
+            legacy = mission.legacy_admission.prerequisite_id
+            if stages.get(legacy) == TURNED_IN:
+                gate = replace(gate, any_of=(legacy,))
+        if parent := mission.choice_prerequisite:
+            chosen = selections.get(parent)
+            if chosen is not None and chosen != key:
+                refused[key] = "choice_selected_other_branch"
+                continue
+            siblings = set(missions[parent].choice or ()) - {key}
+            chosen_gate = replace(
+                gate,
+                any_of=() if mission.choice_alternative else gate.any_of,
+                all_of=tuple(sorted(required | {parent})),
+                excluded=tuple(sorted(excluded | siblings)),
+            )
+            if mission.choice_alternative and chosen is None:
+                gate = replace(gate, excluded=tuple(sorted(excluded | {parent})))
+                if parent not in stages:
+                    variants[key] = (gate, chosen_gate)
+            elif not saved or chosen == key:
+                gate = chosen_gate
+            else:
+                gate = replace(gate, any_of=())
+        if mission.merge_choices:
+            paid = [parent for parent in gate.any_of if stages.get(parent) == TURNED_IN]
+            if paid and (len(paid) != 1 or selections.get(paid[0]) != key):
+                refused[key] = "merge_choice_not_selected"
+                continue
+            if saved and not paid:
+                gate = replace(gate, any_of=())
+        gates[key] = gate
         if access.any_of:
             alternatives[key] = (access.any_of,)
-    return gates, alternatives, conflicts
+    return gates, alternatives, variants, refused
 
 
 def retained_slots(bag, holdings):
@@ -228,31 +263,48 @@ def first_level_shortfall(steps, gates, thresholds):
     return None
 
 
-def target_histories(missions, models, targets, bag=None):
+def target_histories(missions, models, targets, bag=None, *, saved_states=None):
     """Trace serial admission witnesses at the modeled level and flag external actions."""
-    gates, alternatives, conflicts = profile_gates(missions)
     histories = {}
+    saved_states = saved_states or {}
+    projection = None
     for model, state in models.items():
         profession = int(model.split(":")[0])
         bound = state["quest_xp_bound"]
+        snapshot = saved_states.get(model)
+        stages = dict(snapshot["stages"]) if snapshot else {
+            key: COMPLETED if quest.complete_on_accept else ACCEPTED
+            for key, quest in missions.items() if profession in quest.start_professions
+        }
+        if snapshot or stages or projection is None:
+            gates, alternatives, variants, refused = profile_gates(missions, stages, snapshot.get("choices") if snapshot else None)
+            if not snapshot and not stages:
+                projection = gates, alternatives, variants, refused
+        else:
+            gates, alternatives, variants, refused = projection
         histories[model] = rows = {}
         for key in targets:
-            if key not in missions or key in conflicts or bound is None:
+            if key not in missions or key in refused or bound is None:
                 reason = (
                     "not_configured"
                     if key not in missions
-                    else "profession_conflict"
-                    if key in conflicts
+                    else refused[key]
+                    if key in refused
                     else state["reason"]
                 )
                 rows[key] = {"reason": reason}
                 continue
-            path = plan_history(gates, key, profession, bound["level"], additional_choices=alternatives)
+            path = plan_history(
+                gates, key, profession, bound["level"], additional_choices=alternatives,
+                initial_stages=stages, variants=variants,
+            )
             if path.reason:
                 rows[key] = {"reason": path.reason, "unresolved_parents": list(path.missing)}
                 continue
             steps = [missions[stage] for stage in path.steps]
-            minimum = prove(gates, path.steps, profession, additional_choices=alternatives)
+            minimum = prove(
+                gates, path.steps, profession, additional_choices=alternatives, initial_stages=stages, variants=variants,
+            )
             thresholds = state["experience_thresholds"]
             rows[key] = {
                 "minimum_level": minimum,

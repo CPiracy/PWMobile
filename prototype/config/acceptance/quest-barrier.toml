@@ -1,0 +1,38 @@
+# Soul Hunter shelter. Each signed delivery advances one character's barrier.
+# Keep the release's percentages in quest-balance.toml and the actual payouts in MisBonus.
+victory = 4230
+message = 4232
+improvement = 4234
+onward = [4280, 4281]
+
+# Use the elder's accessible reception desk on the active Archosaur route.
+# The scene, actor and the order of the contracts come from the mounted release.
+radius = 2.0
+
+# Recover the plan, lay the foundation, charge it, bind the seal,
+# ward against wraiths and place the last three keystones.
+contributions = [
+  { id = 4233, material = 2303, count = 1 },
+  { id = 4235, material = 2000, count = 2 },
+  { id = 4236, material = 2026, count = 3 },
+  { id = 4237, material = 2302, count = 1 },
+  { id = 4238, material = 2301, count = 2 },
+  { id = 4239, material = 2000, count = 3 },
+]
+
+# The two normal Etherblade destinations are on the upper terrace.
+# Use the confirmed lower meeting points only if no dry round trip reaches the native position.
+receptions = [
+  { server_id = 75280001, fallback = [110.4, 299.05, 43.19] },
+  { server_id = 75280002, fallback = [118.64, 299.48, 72.14] },
+]
+
+# Single-use, authored S-Pack selection for the first rating lesson.
+# Read the entry level, colour and equipped skill rating from the artifact tables.
+[lesson]
+pack = 2584
+artifact = 13
+requirement = 1
+quality = 1
+base_level = 1
+capacity = 4

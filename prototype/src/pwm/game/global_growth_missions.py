@@ -1,6 +1,6 @@
 """Credit character objectives from the existing action stores."""
 
-from pwm.db import books
+from pwm.db import books, mission_periods, sworn_circles
 from pwm.db import missions as store
 from pwm.db.roles import level, mission_access_role
 from pwm.game import global_class_training, global_eidolons
@@ -20,6 +20,18 @@ def met(game, database, role_id, rule):
         role = mission_access_role(database, role_id)
         classes = game.class_training.get(role["profession"], {}) if role is not None else {}
         return global_class_training.ready(database, role_id, classes, rule.target)
+    if rule.kind == "form_brotherhood":
+        circle = sworn_circles.membership(database, role_id)
+        return circle is not None and len(sworn_circles.members(database, circle["id"])) >= rule.target
+    if rule.kind == "finish_trade_cycle":
+        office = game.trade_office
+        return office is not None and any(
+            len(variant.steps) == rule.target
+            and mission_periods.has_paid_step(
+                database, role_id, office.cycle.statistics_id, variant.steps[-1].mission_id
+            )
+            for variant in office.cycle.variants
+        )
     if rule.kind == "summon_companion":
         guid = global_eidolons.active_guid(database, role_id, game.eidolon_missions, roster=game.eidolon_roster)
         companion = game.eidolon_roster.get(guid)

@@ -41,6 +41,8 @@ from pwm.db import (
     shop,
     standings,
     stars,
+    sworn_circles,
+    sworn_expeditions,
     talismans,
     tames,
     titles,
@@ -154,6 +156,10 @@ def _initialize_progress(server, database):
     ensure_tables(database, titles.Award, titles.Selection)
     if server.chat_frame:
         ensure_tables(database, chat_frames.ChatFrame)
+    if server.brotherhood is not None:
+        ensure_tables(database, sworn_circles.Circle, sworn_circles.Member)
+    if server.sworn_expeditions is not None:
+        ensure_tables(database, sworn_expeditions.Expedition, sworn_expeditions.Participant)
     if server.class_training:
         ensure_tables(database, combat.TrainedClassSkill, combat.SkillRank)
     if server.sacred_books:

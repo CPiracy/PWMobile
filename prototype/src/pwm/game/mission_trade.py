@@ -8,6 +8,7 @@ from pwm.config.mission_trade_cycle import TradeCycle, entry_offer
 from pwm.db import mission_periods, missions
 from pwm.db.roles import owned_role
 from pwm.db.wallet import save_wallet_balance, wallet_balance
+from pwm.game import global_growth_missions
 from pwm.game.global_inventory import Stack, add_items, consume_item_stack, load_bag
 from pwm.game.global_missions import MAX_EXPERIENCE, MissionArea
 from pwm.game.global_shop import MAX_BALANCE, SILVER_COIN
@@ -24,6 +25,7 @@ class TradeReceipt:
     bag_slots: dict[int, Stack | None]
     silver_balance: int | None = None
     advanced: bool = False
+    mission_updates: tuple[tuple[int, int, bool], ...] = ()
 
 
 class TradeOffice:
@@ -313,4 +315,13 @@ class TradeOffice:
                 balance += step.silver
                 save_wallet_balance(database, role_id, SILVER_COIN, balance)
             updated = self.game.credit_experience(database, role, step.experience) if step.experience else role
-            return TradeReceipt(updated, slots, balance if step.silver else None, updated["level"] != role["level"])
+            updates = ()
+            if step.next_mission_id is None:
+                updates = tuple(
+                    global_growth_missions.credit(
+                        self.game, database, role_id, self.game.growth_quests.get("finish_trade_cycle", ())
+                    )
+                )
+            return TradeReceipt(
+                updated, slots, balance if step.silver else None, updated["level"] != role["level"], updates
+            )

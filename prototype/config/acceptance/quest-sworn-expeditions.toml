@@ -1,0 +1,92 @@
+# Global JD sworn circle and localized activity routes.
+# Positions describe the mounted ground. Native values remain checked separately.
+[elder]
+scene = 6
+data_id = 9014
+server_id = 50509002
+level = 1
+position = [165.25, 300.01, 190.25]
+
+[idiom]
+scene = 6
+data_id = 11194
+server_id = 73611194
+position = [152.0, 300.010009765625, 151.89999389648438]
+
+# Exact MisMultiCopyScene[13] route. Local battle HP and actor instance IDs.
+[[expedition]]
+mission_id = 5103
+scene = 295
+copy_id = 239
+native_source = -1
+entry_scene = 6
+entry_actor = 11194
+entry_position = [152.0, 300.01, 151.9]
+spawn = [50.0, 70.06, 30.0]
+rounds = 1
+targets = [
+    {server_id = 72959124, data_id = 9124, hp = 480, position = [50.0, 70.06, 31.5]},
+]
+
+# A local combat round inside a native Path of Five regional encounter.
+[[expedition]]
+mission_id = 5107
+scene = 57
+copy_id = 19
+native_source = 34
+entry_scene = 34
+entry_position = [90, 298.73, 26]
+spawn = [90, 298.73, 26]
+rounds = 3
+targets = [
+    {server_id = 72574609, data_id = 4609, hp = 180, position = [92, 298.73, 26]},
+    {server_id = 72574618, data_id = 4618, hp = 210, position = [90, 298.59, 28]},
+]
+
+# A separate native Monster Massacre phase preserves the routes of maps 16 and 17.
+[[expedition]]
+mission_id = 5109
+scene = 26
+copy_id = 5
+native_source = 6
+entry_scene = 6
+entry_position = [165, 300.01, 246]
+spawn = [165, 300.01, 246]
+rounds = 10
+targets = [
+    {server_id = 72264164, data_id = 4164, hp = 120, position = [167, 300.01, 246]},
+    {server_id = 72264609, data_id = 4609, hp = 150, position = [165, 300.01, 248]},
+]
+
+# Use the level 35 cultivation room. Crypt of Shadows already belongs to party-ready visits.
+[[expedition]]
+mission_id = 5110
+scene = 44
+copy_id = 16
+native_source = -1
+entry_scene = 6
+entry_actor = 11194
+entry_position = [152.0, 300.01, 151.9]
+spawn = [82.79, 300.01, 96.89]
+rounds = 2
+targets = [
+    {server_id = 72444206, data_id = 4206, hp = 180, position = [84.79, 300.01, 96.89]},
+    {server_id = 72444224, data_id = 4224, hp = 230, position = [82.79, 300.01, 101.89]},
+]
+
+# Frostfall: Eventide is an eligible challenge room. The local roster uses
+# the Global Glacial Wraith templates and checked points on the same floor.
+[[expedition]]
+mission_id = 5111
+scene = 36
+copy_id = 9
+native_source = -1
+entry_scene = 6
+entry_actor = 11194
+entry_position = [152.0, 300.01, 151.9]
+spawn = [256, 60.17, 62.5]
+rounds = 1
+targets = [
+    {server_id = 72363378, data_id = 3378, hp = 230, position = [256, 60.17, 64]},
+    {server_id = 72362601, data_id = 2601, hp = 240, position = [254.5, 60.17, 62.5]},
+]

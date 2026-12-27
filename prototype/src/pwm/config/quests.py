@@ -199,6 +199,31 @@ class Copy(Model):
     copy_scene: Instance
 
 
+class SwornExpedition(Model):
+    """Repeat a checked cooperative encounter with a sworn circle."""
+
+    scene_class: Id
+    entry_scene: Id
+    entry: Destination
+    rounds: Annotated[int, Field(ge=1, le=10)]
+    members: Annotated[int, Field(ge=3, le=6)]
+    targets: Annotated[DistinctIds, Field(min_length=1)]
+    duration_seconds: Annotated[int, Field(gt=0, le=3600)] = 600
+
+    @model_validator(mode="after")
+    def check_separate_room(self):
+        """Use a separate room and a contact in the public source."""
+        if self.scene_class == self.entry_scene or self.entry.scene_class not in (None, self.entry_scene):
+            raise ValueError("A sworn expedition requires a separate entrance and room")
+        return self
+
+
+class SwornExpeditionAction(Model):
+    """Complete an authored activity through verified circle participation."""
+
+    sworn_expedition: SwornExpedition
+
+
 class CommissionEncounter(Model):
     """Describe the distinct contacts, roster and entrance of a guild commission."""
 
@@ -840,7 +865,16 @@ class HomeAction(Model):
 class CharacterObjective(Model):
     """Require evidence of a committed character development action."""
 
-    kind: Literal["master_book", "equip_book", "summon_companion", "class_skill_rank", "promotion", "ascension"]
+    kind: Literal[
+        "master_book",
+        "equip_book",
+        "summon_companion",
+        "class_skill_rank",
+        "promotion",
+        "ascension",
+        "form_brotherhood",
+        "finish_trade_cycle",
+    ]
     target: Id
     item_id: Id | None = None
 
@@ -867,6 +901,7 @@ class Quest(Model):
     action: (
         Copy
         | GuildCommission
+        | SwornExpeditionAction
         | GuildCircleAction
         | LifeSkillRankAction
         | MentorResultAction

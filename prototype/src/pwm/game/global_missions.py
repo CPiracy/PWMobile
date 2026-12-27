@@ -23,6 +23,7 @@ from pwm.config.quests import (
     ItemOperationTarget,
     LifeSkillRank,
     MentorResult,
+    SwornExpedition,
 )
 from pwm.db import airbus as airbus_store
 from pwm.db import mission_periods
@@ -853,6 +854,7 @@ class MissionProfile:
     trade_prerequisite: TradePrerequisite | None = None
     airbus_prerequisite: int | None = None
     guild_commission: CommissionEncounter | None = None
+    sworn_expedition: SwornExpedition | None = None
     movement_checkpoint: MovementCheckpoint | None = None
     guild_circle: GuildCircle | None = None
     life_skill_rank: LifeSkillRank | None = None
@@ -3143,6 +3145,7 @@ def parse_mission(profile, previous_mission_id):
     world_chat = False
     copy_scene = None
     guild_commission = None
+    sworn_expedition = None
     guild_circle = None
     mentor_result = None
     fireworks = None
@@ -3384,6 +3387,10 @@ def parse_mission(profile, previous_mission_id):
     elif life_skill_rank is not None:
         if npc is not None or turn_in_npc is not None or repeat_daily or can_abandon or len(prerequisites) != 1:
             raise ValueError("A life skill guide requires one predecessor and personal acceptance")
+    elif action.keys() == {"sworn_expedition"}:
+        sworn_expedition = SwornExpedition.model_validate(action["sworn_expedition"])
+        if npc is None or turn_in_npc is None or repeat_daily or turn_in_on_interaction or start_professions:
+            raise ValueError("A sworn expedition requires a personal acceptance and manual report")
     elif action.keys() == {"guild_circle"}:
         guild_circle = GuildCircle.model_validate(action["guild_circle"])
         if repeat_daily or prerequisites or npc is None or npc.scene_class != scene_class:
@@ -4430,6 +4437,7 @@ def parse_mission(profile, previous_mission_id):
         observe_sequence=observe_sequence,
         personal_level_report=personal_level_report,
         guild_commission=guild_commission,
+        sworn_expedition=sworn_expedition,
         movement_checkpoint=checkpoint,
         guild_circle=guild_circle,
         life_skill_rank=life_skill_rank,

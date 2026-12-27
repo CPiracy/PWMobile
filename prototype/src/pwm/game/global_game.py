@@ -65,6 +65,7 @@ from pwm.game import (
     global_auto_sell,
     global_battle_standings,
     global_bigworld_chat,
+    global_brotherhood,
     global_card_formation,
     global_character_names,
     global_chat_frames,
@@ -111,6 +112,7 @@ from pwm.game import (
     global_solo_floor,
     global_starplate,
     global_study_bag,
+    global_sworn_expeditions,
     global_talismans,
     global_treasure,
     global_world_time,
@@ -5739,6 +5741,15 @@ class GameHandler(BaseRequestHandler):
             ):
                 self.enter_home(payload, decoded=decoded)
             return
+        if message in global_brotherhood.COMMANDS:
+            if (
+                self.server.brotherhood is not None
+                and self.scene_acknowledged
+                and not self.role_selection_pending
+                and self.server.active_handler(self.account, self.role_id) is self
+            ):
+                self.server.brotherhood.handle(self, message, payload, decoded)
+            return
         if message == global_jump.REPORT:
             self.handle_jump_report(payload, decoded=decoded)
             return
@@ -6338,6 +6349,9 @@ class GameHandler(BaseRequestHandler):
         board = self.server.guild_commissions
         if board is not None and self.scene.class_id in board.rooms:
             board.publish_progress(self, player)
+        expeditions = self.server.sworn_expeditions
+        if expeditions is not None and self.scene.class_id in expeditions.rooms:
+            expeditions.publish_progress(self, player)
         if self.scene.copy_progress:
             cleared = shared_defeat_count(state for _, _, state in targets)
             if cleared != self.visible_copy_progress:
@@ -11752,6 +11766,7 @@ class GameHandler(BaseRequestHandler):
                 if receipt.advanced:
                     self.sync_mission_function_unlocks(receipt.role)
             if commit:
+                self.publish_item_mission_progress(receipt.mission_updates)
                 self.sync_missions(send_list=True)
 
     def mission_request(self, message, payload):
@@ -12498,6 +12513,9 @@ class GameHandler(BaseRequestHandler):
             return
         if quest is not None and quest.copy_scene is not None and quest.paired_mission_id is not None:
             global_couple_battles.enter(self, quest)
+            return
+        if quest is not None and quest.sworn_expedition is not None:
+            self.server.sworn_expeditions.enter(self, quest)
             return
         if quest is not None and quest.movement_checkpoint is not None and quest.npc is None:
             route = self.server.movement_routes[quest.scene_class]
@@ -15097,6 +15115,10 @@ class GameHandler(BaseRequestHandler):
             if board.active_connection(self):
                 board.leave(self)
             return
+        expeditions = self.server.sworn_expeditions
+        if expeditions is not None and self.scene.class_id in expeditions.rooms:
+            expeditions.leave(self)
+            return
         role = self.server.role(self.account.id, self.role_id)
         if role is None:
             return
@@ -15677,6 +15699,10 @@ class GameHandler(BaseRequestHandler):
         board = self.server.guild_commissions
         if destination is None and board is not None and board.handles(saved_class):
             role, scene = board.restore(self.account.id, role)
+            saved_class = role["scene_class"]
+        expeditions = self.server.sworn_expeditions
+        if destination is None and expeditions is not None and saved_class in expeditions.rooms:
+            role, scene = expeditions.restore(self.account.id, role)
             saved_class = role["scene_class"]
         if arrival_return is not None:
             scene, entry_position = arrival_return
@@ -16825,6 +16851,8 @@ class GlobalGameServer(ThreadingTCPServer):
         for profile in self.missions.values():
             if rule := profile.character_objective:
                 self.growth_quests.setdefault(rule.kind, []).append(profile)
+        circle_lessons = self.growth_quests.get("form_brotherhood")
+        self.brotherhood = global_brotherhood.Brotherhood(self, circle_lessons) if circle_lessons else None
         self.quest_elixirs = {
             quest_row.item_operation.item_id: quest_row
             for quest_row in self.missions.values()
@@ -18048,6 +18076,11 @@ class GlobalGameServer(ThreadingTCPServer):
         self.guild_supplies = global_guild_supplies.SupplyBoard(self, supplies) if supplies is not None else None
         if self.guild_commissions is not None:
             self.restricted_recovery_maps.update(self.guild_commissions.rooms | {self.guild_commissions.base.class_id})
+        expeditions = [quest for quest in self.missions.values() if quest.sworn_expedition is not None]
+        self.sworn_expeditions = global_sworn_expeditions.ExpeditionBoard(self, expeditions) if expeditions else None
+        if self.sworn_expeditions is not None:
+            self.restricted_recovery_maps.update(self.sworn_expeditions.rooms)
+
         if self.heavenfall_tower is not None:
             global_heavenfall.validate_bosses(self.heavenfall_tower, self.combat_targets)
         abyssal_tickets = {profile.abyssal_ticket_item for profile in profiles} - {None}
@@ -20155,6 +20188,8 @@ class GlobalGameServer(ThreadingTCPServer):
         """
         if self.guild_commissions is not None and self.guild_commissions.handles(scene.class_id):
             return self.guild_commissions.permit(database, role, scene)
+        if self.sworn_expeditions is not None and scene.class_id in self.sworn_expeditions.rooms:
+            return self.sworn_expeditions.context(database, role, scene) is not None
         if scene.arrival_only:
             return scene.instance == role["id"] and self.can_restore_arrival(database, role, scene)
         if scene.class_id in self.couple_rooms:
@@ -20614,12 +20649,22 @@ class GlobalGameServer(ThreadingTCPServer):
         couple_room = scene.class_id in self.couple_rooms
         board = self.guild_commissions
         guild_room = board is not None and scene.class_id in board.rooms
+        expeditions = self.sworn_expeditions
+        expedition_room = expeditions is not None and scene.class_id in expeditions.rooms
         guild_base = board is not None and scene.class_id == board.base.class_id
         personal_story = scene.personal_copy and scene.class_id in self.copy_event_quests
         if (
             target_id == role_id
             or (
-                not (group_room or guild_room or guild_base or couple_room or scene.arrival_only or personal_story)
+                not (
+                    group_room
+                    or guild_room
+                    or guild_base
+                    or expedition_room
+                    or couple_room
+                    or scene.arrival_only
+                    or personal_story
+                )
                 and self.scenes.get(scene.class_id) is not scene
             )
             or personal_story
@@ -20644,6 +20689,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 return None
             commission = board.attack_context(database, role, scene) if guild_room else None
             if guild_room and commission is None:
+                return None
+            expedition = expeditions.context(database, role, scene, active=True) if expedition_room else None
+            if expedition_room and expedition is None:
                 return None
             if group_room:
                 root = self.assigned_copy(database, role)
@@ -20900,6 +20948,8 @@ class GlobalGameServer(ThreadingTCPServer):
             defeated = [actor for actor, hp, _ in impacts if not hp]
             if commission is not None:
                 board.hit(database, scene, commission, defeated)
+            if expedition is not None:
+                expeditions.hit(database, scene, role_id, expedition, defeated)
             remaining_hp = role["hp"]
             buff = None
             if npc not in defeated:

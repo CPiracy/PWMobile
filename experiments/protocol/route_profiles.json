@@ -73,6 +73,7 @@
   "test_global_practice::test_native_first_breakthrough_opens_charges_and_restores_its_result": {"10393": {"f1": 1}, "10508": {"f1": 1, "f2": 1}, "12018": {"f1": 1}},
   "test_global_sacred_book_upgrade::test_resolve_first_slot_projects_rank_stats_without_mutating_base": {"12597": {"f1": 1, "f2": 1, "f3": true, "f4": 1}, "12604": {"f1": 1}},
   "test_global_star_shift::test_only_confirmed_star_shift_changes_current_properties_and_survives_restart": {"12411": {"f1": 1, "f2": 1}, "12493": {"f1": 1}, "12905": {"f1": 1}},
+  "test_growth_circle::test_three_actual_confirmations_create_a_durable_sworn_circle": {"11151": {"f1": "Circle for Trial", "f2": false}, "11202": {"f1": true, "f2": 1, "f3": "Circlelocal"}, "12280": {}, "12677": {}},
   "test_guild_commissions::test_guild_commission_uses_shared_damage_but_individual_payouts": {"11758": {"f1": 1000}},
   "test_guild_supplies::test_daily_delivery_consumes_the_selected_stack_once_and_claims_only_unpaid_tiers": {"11001": {}, "11377": {"f1": 1, "f2": 1}, "11857": {}},
   "test_homestead_work::test_owner_unlock_credits_one_active_home_objective_over_tcp": {"10594": {}, "10701": {"f1": 1}, "10832": {}, "11049": {"f1": 1, "f2": 4}, "11532": {"f1": 1, "f2": 1, "f3": 24503, "f4": 0, "f5": 16100}, "12306": {"f1": 3, "f2": 1}, "13011": {"f1": 1}},

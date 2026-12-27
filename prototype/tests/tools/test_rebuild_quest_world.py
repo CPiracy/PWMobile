@@ -1,0 +1,106 @@
+"""Verify that the quest replay composes real CLI arguments and fails closed."""
+
+from pathlib import Path
+
+import pytest
+import rebuild_quest_world as replay
+
+
+def one_step(name, **options):
+    """Provide one recipe entry with the usual compiler arguments."""
+    return dict(name=name, tool="attach_quest_trade" if options.get("trade") else "attach_test", **options)
+
+
+def test_plan_threads_combat_and_applies_trade_once(tmp_path):
+    """Pass the latest combat layer and switch to the trade command's flag once."""
+    support = (tmp_path / "mask.toml", tmp_path / "vendor.toml")
+    stages = [
+        one_step("2530", bag=True),
+        one_step("2759", combat=True, world_flag="--world-output"),
+        one_step("2759-paperclip", trade=True, resources=False),
+        one_step("2808", combat=True),
+    ]
+    planned = replay.plan_commands(stages, tmp_path, support, tmp_path / "global.apk", tmp_path / "schema.json")
+    first, battle, trade, final = planned
+    assert first.outputs == (tmp_path / "profiles/maps-v7-quests-2530.toml", tmp_path / "profiles/bag-v7-quests-2530.toml")
+    assert "--world-output" in battle.args
+    assert trade.args[:8] == (
+        "--profile", str(battle.outputs[0]), "--profile", str(battle.outputs[-1]),
+        "--profile", str(support[0]), "--profile", str(support[1]),
+    )
+    assert "--apk" not in trade.args
+    assert final.args[:4] == ("--config", str(trade.outputs[0]), "--config", str(battle.outputs[-1]))
+    assert final.outputs[-1] == tmp_path / "profiles/lab-missions-v7-quests-2808.toml"
+
+
+def test_repeated_trade_is_rejected(tmp_path):
+    """Reject an invalid plan before it can modify the workspace."""
+    stages = [one_step("one", trade=True), one_step("two", trade=True)]
+    with pytest.raises(ValueError, match="Trade may be mounted only once"):
+        replay.plan_commands(stages, tmp_path, (), Path("input.apk"), Path("schema"))
+
+
+def test_failed_compiler_does_not_run_later_commands(tmp_path, monkeypatch):
+    """Stop at a failed compiler and preserve existing input files."""
+    source = tmp_path / "seed"
+    source.write_bytes(b"input")
+    build = tmp_path / "build"
+    commands = replay.plan_commands([one_step("one"), one_step("two")], build, (), Path("input.apk"), Path("schema"))
+    replay.prepare_output(build)
+    observed = []
+
+    def fail(stage, _logs):
+        """Record the first attempted command, then reject it."""
+        observed.append(stage.name)
+        raise ValueError("failed command")
+
+    monkeypatch.setattr(replay, "run_stage", fail)
+    with pytest.raises(ValueError, match="failed command"):
+        replay.execute(commands, build, [source])
+    assert observed == ["one"]
+    assert source.read_bytes() == b"input"
+
+
+def test_destination_must_be_empty(tmp_path):
+    """Leave a preexisting destination intact even when a replay is requested."""
+    old = tmp_path / "existing.toml"
+    old.write_bytes(b"prior profile")
+    with pytest.raises(ValueError, match="empty output directory"):
+        replay.prepare_output(tmp_path)
+    assert old.read_bytes() == b"prior profile"
+
+
+
+
+def test_mutated_seed_file_breaks_replay(tmp_path, monkeypatch):
+    """Report a compiler that modified an externally supplied input."""
+    source = tmp_path / "source.toml"
+    source.write_text("value = 1", encoding="utf-8")
+    build = tmp_path / "build"
+    replay.prepare_output(build)
+    commands = replay.plan_commands([one_step("one")], build, (), Path("input.apk"), Path("schema"))
+
+    def mutate(_stage, _logs):
+        """Simulate an accidental write to the original input."""
+        source.write_text("value = 2", encoding="utf-8")
+
+    monkeypatch.setattr(replay, "run_stage", mutate)
+    with pytest.raises(ValueError, match="A source file changed"):
+        replay.execute(commands, build, [source])
+
+
+def test_relocation_changes_only_copied_paths(tmp_path):
+    """Keep the original file and copy amended path prefixes into the workspace."""
+    original = tmp_path / "source.toml"
+    original.write_text('client = "C:/Asset Volume/cache/item.json"\ntext = "Other asset"\n', encoding="utf-8")
+    build = tmp_path / "build"
+    replay.prepare_output(build)
+    replay.stage_seeds(
+        [(original, Path("profiles/source.toml"))],
+        build,
+        [("C:/Asset Volume", "/opt/asset mirror")],
+    )
+    rewritten = (build / "profiles/source.toml").read_text(encoding="utf-8")
+    assert "/opt/asset mirror/cache/item.json" in rewritten
+    assert "Other asset" in rewritten
+    assert "C:/Asset Volume" in original.read_text(encoding="utf-8")

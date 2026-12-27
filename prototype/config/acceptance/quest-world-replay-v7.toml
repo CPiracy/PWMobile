@@ -1,0 +1,382 @@
+
+[combined_packs]
+"x-fields.toml" = ["quest-golden-mask-field.toml", "quest-altar-field.toml", "quest-yosef-field.toml"]
+"x-routes.toml" = ["quest-golden-mask.toml", "quest-altar-defence.toml", "quest-yosef-investigation.toml"]
+
+[[step]]
+name = "2481"
+tool = "attach_quest_ascension"
+pack = "quest-ascension-levels26.toml"
+world_flag = "--world-output"
+flags = ["--readiness-only"]
+
+[[step]]
+name = "2512"
+tool = "attach_guild_commissions"
+pack = "quest-guild-commissions.toml"
+combat = true
+
+[[step]]
+name = "2529"
+tool = "attach_quest_movement_routes"
+pack = "quest-movement-routes.toml"
+world_flag = "--world-output"
+
+[[step]]
+name = "2530"
+tool = "attach_quest_exorcism"
+pack = "quest-exorcism-dust.toml"
+bag = true
+
+[[step]]
+name = "2534"
+tool = "attach_quest_choice_outcomes"
+pack = "quest-calamity-choices.toml"
+combat = true
+flags = ["--battle-config","{config}"]
+
+[[step]]
+name = "2541"
+tool = "attach_quest_travel_passages"
+pack = "quest-travel-passages.toml"
+world_flag = "--world-output"
+
+[[step]]
+name = "2544"
+tool = "attach_guild_circle_mentoring"
+pack = "quest-guild-guide.toml"
+
+[[step]]
+name = "2545-b"
+tool = "attach_guild_supplies"
+pack = "quest-guild-supplies.toml"
+bag = true
+
+[[step]]
+name = "2546"
+tool = "attach_quest_defeat_groups"
+pack = "quest-defeat-groups.toml"
+combat = true
+
+[[step]]
+name = "2564"
+tool = "attach_quest_supplies"
+bag = true
+
+[[step]]
+name = "2582"
+tool = "attach_quest_route_cases"
+pack = "quest-route-cases.toml"
+world_flag = "--world-output"
+bag = true
+combat = true
+
+[[step]]
+name = "2604"
+tool = "attach_quest_route_cases"
+pack = "quest-trail-cases.toml"
+world_flag = "--world-output"
+bag = true
+combat = true
+
+[[step]]
+name = "2607"
+tool = "attach_quest_timed_encounters"
+pack = "quest-timed-encounters.toml"
+combat = true
+
+[[step]]
+name = "2609"
+tool = "attach_quest_survey_encounter"
+pack = "quest-survey-encounter.toml"
+combat = true
+
+[[step]]
+name = "2610"
+tool = "attach_quest_grouped_copies"
+pack = "quest-grouped-copies.toml"
+combat = true
+
+[[step]]
+name = "2623"
+tool = "attach_quest_anniversary"
+pack = "quest-anniversary.toml"
+bag = true
+
+[[step]]
+name = "2625"
+tool = "attach_quest_automatic_battles"
+pack = "quest-frozen-villagers.toml"
+combat = true
+
+[[step]]
+name = "2630"
+tool = "attach_quest_route_cases"
+pack = "quest-gesture-trials.toml"
+world_flag = "--world-output"
+bag = true
+
+[[step]]
+name = "2648"
+tool = "attach_quest_homestead"
+bag = true
+flags = ["--winter","{config}/quest-winter.toml"]
+
+[[step]]
+name = "2650"
+tool = "attach_quest_opening_skirmish"
+pack = "quest-opening-skirmish.toml"
+combat = true
+
+[[step]]
+name = "2651"
+tool = "attach_quest_timed_encounters"
+pack = "quest-snow-lotus-defence.toml"
+combat = true
+
+[[step]]
+name = "2653"
+tool = "attach_quest_route_cases"
+pack = "quest-frost-frontier-battle.toml"
+world_flag = "--world-output"
+bag = true
+combat = true
+
+[[step]]
+name = "2659"
+tool = "attach_quest_route_cases"
+pack = "quest-ordered-copy-trials.toml"
+world_flag = "--world-output"
+bag = true
+combat = true
+
+[[step]]
+name = "2663"
+tool = "attach_quest_route_cases"
+pack = "quest-observation-trials.toml"
+world_flag = "--world-output"
+bag = true
+
+[[step]]
+name = "2665"
+tool = "attach_quest_route_cases"
+pack = "quest-acted-trials.toml"
+world_flag = "--world-output"
+bag = true
+
+[[step]]
+name = "2669"
+tool = "attach_quest_route_cases"
+pack = "quest-arrival-station-trials.toml"
+world_flag = "--world-output"
+bag = true
+
+[[step]]
+name = "2671"
+tool = "attach_quest_route_cases"
+pack = "quest-swim-races.toml"
+world_flag = "--world-output"
+bag = true
+
+[[step]]
+name = "2682"
+tool = "attach_quest_route_cases"
+pack = "quest-void-trials.toml"
+world_flag = "--world-output"
+bag = true
+combat = true
+
+[[step]]
+name = "2700-s"
+tool = "attach_quest_route_cases"
+pack = "quest-bridged-trials.toml"
+world_flag = "--world-output"
+bag = true
+
+[[step]]
+name = "2708-s"
+tool = "attach_quest_winter"
+pack = "quest-winter-trials.toml"
+bag = true
+combat = true
+flags = ["--winter","{config}/quest-winter.toml"]
+
+[[step]]
+name = "2708-yi-s"
+tool = "attach_quest_field_maps"
+pack = "quest-ritual-field.toml"
+resources = false
+
+[[step]]
+name = "2709-s"
+tool = "attach_quest_route_cases"
+pack = "quest-yi-ritual.toml"
+world_flag = "--world-output"
+bag = true
+combat = true
+
+[[step]]
+name = "2709-rabbit-s"
+tool = "attach_quest_field_maps"
+pack = "quest-rabbit-field.toml"
+resources = false
+
+[[step]]
+name = "2710-s"
+tool = "attach_quest_route_cases"
+pack = "quest-rabbit-spirit.toml"
+world_flag = "--world-output"
+
+[[step]]
+name = "2710-sword-s"
+tool = "attach_quest_field_maps"
+pack = "quest-sword-island.toml"
+resources = false
+
+[[step]]
+name = "2711-s"
+tool = "attach_quest_route_cases"
+pack = "quest-tame-swords.toml"
+world_flag = "--world-output"
+bag = true
+
+[[step]]
+name = "2711-pirates-s"
+tool = "attach_quest_field_maps"
+pack = "quest-pirate-shores.toml"
+resources = false
+
+[[step]]
+name = "2712-s"
+tool = "attach_quest_route_cases"
+pack = "quest-rescue-pirates.toml"
+world_flag = "--world-output"
+bag = true
+combat = true
+
+[[step]]
+name = "2713"
+tool = "attach_quest_route_cases"
+pack = "quest-aya-frontier.toml"
+world_flag = "--world-output"
+bag = true
+combat = true
+
+[[step]]
+name = "2714"
+tool = "attach_quest_route_cases"
+pack = "quest-heavenfall-floor-three.toml"
+world_flag = "--world-output"
+bag = true
+combat = true
+
+[[step]]
+name = "2720"
+tool = "attach_quest_route_cases"
+pack = "quest-couple-gestures.toml"
+world_flag = "--world-output"
+
+[[step]]
+name = "2729"
+tool = "attach_quest_route_cases"
+pack = "quest-couple-battles.toml"
+world_flag = "--world-output"
+combat = true
+
+[[step]]
+name = "2730"
+tool = "attach_quest_route_cases"
+pack = "quest-mirage-illusion.toml"
+world_flag = "--world-output"
+bag = true
+combat = true
+
+[[step]]
+name = "2732"
+tool = "attach_quest_route_cases"
+pack = "quest-abyssal-milestones.toml"
+world_flag = "--world-output"
+bag = true
+combat = true
+
+[[step]]
+name = "2745"
+tool = "attach_quest_growth"
+pack = "quest-growth.toml"
+bag = true
+combat = true
+
+[[step]]
+name = "2752"
+tool = "attach_quest_barrier"
+pack = "quest-barrier.toml"
+bag = true
+
+[[step]]
+name = "2753"
+tool = "attach_quest_route_cases"
+pack = "quest-daily-dungeon-clears.toml"
+world_flag = "--world-output"
+bag = true
+combat = true
+
+[[step]]
+name = "2759"
+tool = "attach_quest_sworn"
+bag = true
+combat = true
+
+[[step]]
+name = "2759-paperclip"
+tool = "attach_quest_trade"
+trade = true
+resources = false
+flags = ["--policy-dir","{config}","--route","{config}/quest-trade-v7-route.toml"]
+
+[[step]]
+name = "2760"
+tool = "attach_quest_paperclip_lesson"
+bag = true
+
+[[step]]
+name = "2761"
+tool = "attach_quest_pinnacle"
+combat = true
+
+[[step]]
+name = "2761-f2"
+tool = "attach_quest_field_maps"
+pack = "x-fields.toml"
+resources = false
+
+[[step]]
+name = "2779"
+tool = "attach_quest_route_cases"
+pack = "x-routes.toml"
+world_flag = "--world-output"
+bag = true
+combat = true
+
+[[step]]
+name = "2795"
+tool = "attach_quest_route_cases"
+pack = "quest-panda-valley.toml"
+world_flag = "--world-output"
+bag = true
+
+[[step]]
+name = "2798"
+tool = "attach_quest_activity_matches"
+
+[[step]]
+name = "2799"
+tool = "attach_quest_route_cases"
+pack = "quest-camp-guard.toml"
+world_flag = "--world-output"
+
+[[step]]
+name = "2808"
+tool = "attach_quest_route_cases"
+pack = "quest-crane-fate.toml"
+world_flag = "--world-output"
+combat = true

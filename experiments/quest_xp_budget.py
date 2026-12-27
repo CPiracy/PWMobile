@@ -16,14 +16,6 @@ from audit_mission_limits import (
 from build_global_quest_reward_profile import fixed_rewards
 from compile_quest_access import GatePolicy, compile_gate, load_races
 from compile_quest_balance import BalancePlan
-from quest_progression_routes import level_capacity
-from quest_xp_supply import (
-    level_costs,
-    mission_numeric_gate,
-    read_xp_witnesses,
-    verify_xp_supply,
-)
-
 from pwm.config.base import read_json_profile, read_profile_document
 from pwm.config.documents import ConfigFiles
 from pwm.config.mission_catalog import predecessor_links, read_mission_links
@@ -31,6 +23,13 @@ from pwm.config.scenario import resolve_scenario
 from pwm.config.world import game_options, parse_options
 from pwm.db.missions import TURNED_IN
 from pwm.game.global_missions import parse_missions
+from quest_progression_routes import level_capacity
+from quest_xp_supply import (
+    level_costs,
+    mission_numeric_gate,
+    read_xp_witnesses,
+    verify_xp_supply,
+)
 
 CAPS = (4, 59, 120, 165, 260, 599, 799)
 MAX_QUEST_BRANCH_STATES = 1024
@@ -124,6 +123,10 @@ def settle_budget(eligible, chosen, branches, costs, profession, ceiling, *, pre
         ready, decision = [], None
         for key, (mission, minimum) in eligible.items():
             if key in stages or minimum > level:
+                continue
+            if (boundary := mission.ready_for_ascension) is not None and (
+                level != boundary or boundary + 1 not in costs or experience < costs[boundary + 1]
+            ):
                 continue
             if key in optional_choices and key in chosen and chosen[key] is None:
                 continue

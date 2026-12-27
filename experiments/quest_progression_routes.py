@@ -131,6 +131,7 @@ def _model_capacity(profession, initial, automatic, manual, gate):
     if initial is None:
         return {"maximum": 1, "unconditional_level": 1, "reason": "starting_stats_missing"}
     role = dict(initial, level=1)
+    ascensions = automatic.ascension_gates if automatic else {}
     unconditional, experience = 1, 0
     thresholds = {1: 0}
     reason = "transition_missing"
@@ -159,8 +160,10 @@ def _model_capacity(profession, initial, automatic, manual, gate):
         if conditional:
             reason = "manual_gate_unverified"
             break
-        unconditional = role["level"]
+        if unconditional == level and level not in ascensions:
+            unconditional = role["level"]
     return {
+        **({"ascension_gates": dict(ascensions)} if ascensions else {}),
         "maximum": role["level"],
         "unconditional_level": unconditional,
         "experience_to_maximum": experience,

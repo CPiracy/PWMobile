@@ -349,17 +349,47 @@ def path_resources(path, profession, bag, *, snapshot=None, test_rewards=(), inc
     return report | {"unpriced_actions": unpriced}
 
 
-def first_level_shortfall(steps, gates, thresholds, *, starting_level=1, starting_experience=0):
-    """Find the first level whose cost the preceding modeled rewards cannot cover."""
+def first_level_shortfall(
+    steps, gates, thresholds, *, starting_level=1, starting_experience=0, ascension_gates=None, initial_stages=None,
+):
+    """Find the first missing XP payment or mandatory manual advancement.
+
+    Args:
+        steps: Ordered unclaimed missions for one history.
+        gates: Level requirements by mission.
+        thresholds: Cumulative XP spent to reach each raw level.
+        starting_level: Raw saved level, or one for a fresh career.
+        starting_experience: Unspent XP on that level.
+        ascension_gates: Manual crossings indexed by the locked level.
+        initial_stages: Stored mission receipts before the route.
+
+    Returns:
+        The first unsupported transition or None when this history can cover the costs.
+    """
     earned = thresholds.get(starting_level, 0) + starting_experience
+    ascensions = ascension_gates or {}
+    pending = min((gate for gate in ascensions if gate >= starting_level), default=None)
+    paid = {key for key, stage in (initial_stages or {}).items() if stage == TURNED_IN}
     for step in steps:
         level = gates[step.mission_id].min_level
-        required = thresholds.get(level)
-        if level > starting_level and required is None:
-            return {"mission_id": step.mission_id, "level": level, "reason": "level_cost_unavailable"}
-        if level > starting_level and earned < required:
-            return {"mission_id": step.mission_id, "level": level, "required_xp": required, "preceding_xp": earned}
+        readiness = step.ready_for_ascension
+        details = {"mission_id": step.mission_id, "level": level}
+        if pending is not None and level > pending:
+            gate = ascensions[pending]
+            return details | {
+                "reason": "manual_ascension_required", "boundary": pending,
+                "gate_mission": gate, "gate_paid": gate in paid,
+            }
+        if readiness is not None and (readiness != pending or ascensions[readiness] in paid):
+            return details | {"reason": "ascension_not_pending"}
+        target = readiness + 1 if readiness is not None else level
+        if target > starting_level:
+            if target not in thresholds or starting_level not in thresholds:
+                return details | {"reason": "level_cost_unavailable"}
+            if earned < thresholds[target]:
+                return details | {"required_xp": thresholds[target], "preceding_xp": earned}
         earned += step.experience
+        paid.add(step.mission_id)
     return None
 
 
@@ -477,13 +507,14 @@ def target_histories(
             initial_experience = snapshot.get("experience", 0) if snapshot else 0
             start_xp = {"starting_level": initial_level, "starting_experience": initial_experience}
             steps = [missions[stage] for stage in chosen]
-            shortfall = first_level_shortfall(steps, gates, thresholds, **start_xp)
-            if scenarios and shortfall:
+            ascensions = state.get("ascension_gates", {})
+            history = dict(start_xp, initial_stages=stages, ascension_gates=ascensions)
+            shortfall = first_level_shortfall(steps, gates, thresholds, **history)
+            if scenarios and shortfall and "required_xp" in shortfall:
                 support = bound["ordered_turn_ins"]
-                profile_gates_by_level = (mounted[1].get("progression") or {}).get("ascension_gates", {})
                 ceiling = min(
-                    (int(gate) for gate in profile_gates_by_level if int(gate) >= initial_level),
-                    default=state.get("unconditional_level"),
+                    (gate for gate in ascensions if gate >= initial_level),
+                    default=state.get("maximum" if ascensions else "unconditional_level"),
                 )
                 funded = funded_history(
                     missions, gates, chosen, support,
@@ -493,7 +524,7 @@ def target_histories(
                 if funded:
                     chosen = funded
                     steps = [missions[stage] for stage in funded]
-                    shortfall = first_level_shortfall(steps, gates, thresholds, **start_xp)
+                    shortfall = first_level_shortfall(steps, gates, thresholds, **history)
             minimum = prove(
                 gates, chosen, profession, additional_choices=alternatives, initial_stages=stages, variants=variants,
             )

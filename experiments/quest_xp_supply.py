@@ -4,8 +4,6 @@ import hashlib
 import json
 from dataclasses import asdict
 
-from pydantic import BaseModel
-
 from pwm.db.missions import ACCEPTED, COMPLETED, TURNED_IN, selected_successor, snapshot
 from pwm.game.global_cultivation import CultivationRanks
 from pwm.game.global_game import (
@@ -17,6 +15,7 @@ from pwm.game.global_game import (
     progression_rules,
 )
 from pwm.game.global_missions import parse_missions
+from pydantic import BaseModel
 
 
 def level_costs(level_rows):
@@ -170,7 +169,7 @@ def mission_numeric_gate(mission):
     restrictions, so no profession can satisfy the gate.
     """
     jobs = [mission.start_professions]
-    minimum = mission.reach_level or 1
+    minimum = mission.ready_for_ascension or mission.reach_level or 1
     if mission.access is not None:
         jobs.append(mission.access.professions)
         minimum = max(minimum, mission.access.min_level)
@@ -223,7 +222,7 @@ def _eligible(mission, role, stages, selections, cultivation):
     )
 
 
-def _verify_history(witness, model, initial, missions, rules, cap, cultivation):
+def _verify_history(witness, model, initial, missions, rules, cap, cultivation, ascensions):
     """Replay one ordered role history from level one, crediting only actual mission receipts."""
     role = dict(initial, profession=model[0], level=1, experience=0)
     if not isinstance(witness.get("receipts"), list) or not witness["receipts"]:
@@ -262,12 +261,19 @@ def _verify_history(witness, model, initial, missions, rules, cap, cultivation):
         )
         if already_started or not _eligible(mission, role, prior, selections, cultivation):
             raise ValueError(f"Mission {key} was not admitted by the earned history")
+        if (boundary := mission.ready_for_ascension) is not None and (
+            boundary not in ascensions
+            or role["level"] != boundary
+            or role["experience"] < rules[boundary][0]
+            or prior.get(ascensions[boundary]) == TURNED_IN
+        ):
+            raise ValueError(f"Mission {key} has no funded, pending ascension")
         if choice is not None:
             selections[key] = choice
         role["experience"] += mission.experience
         if role["experience"] > MAX_EXPERIENCE:
             raise ValueError("XP receipt exceeds the saved experience limit")
-        while role["level"] < cap and (rule := rules.get(role["level"])):
+        while role["level"] < cap and role["level"] not in ascensions and (rule := rules.get(role["level"])):
             advanced = grow_role(role, rule)
             if advanced is None:
                 break
@@ -327,7 +333,9 @@ def verify_xp_supply(primary, settings, level_rows, witnesses):
         rules = automatic.rules.get(model[0], {}) if automatic else {}
         if any(level not in costs or level_rows[level]["m_ExpNeed"] != rule[0] for level, rule in rules.items()):
             raise ValueError("Configured automatic progression differs from mounted LevelUp costs")
-        outcome = _verify_history(witness, model, initial[model], missions, rules, cap, cultivation)
+        outcome = _verify_history(
+            witness, model, initial[model], missions, rules, cap, cultivation, automatic.ascension_gates if automatic else {},
+        )
         budget_level = max(level for level, cost in costs.items() if cost <= outcome["mission_xp"])
         outcome["catalog_budget_level"] = budget_level
         outcome["catalog_budget_remainder"] = outcome["mission_xp"] - costs[budget_level]

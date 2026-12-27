@@ -118,11 +118,24 @@ def test_home_visit_moves_the_report_and_automatic_followup_to_the_house():
     """Track the native private entrance when the first visit has a public issuer."""
     house = Scene(87, CITY.spawn, exit_to=11, exit_position=CITY.spawn)
     initial = MissionProfile(
-        11, 5579, MissionNpc(3545, 11, None), None, None, 0, None,
-        home_objective=HomeObjective(operation="visit_self"), auto_accept_next=5558,
+        11,
+        5579,
+        MissionNpc(3545, 11, None),
+        None,
+        None,
+        0,
+        None,
+        home_objective=HomeObjective(operation="visit_self"),
+        auto_accept_next=5558,
     )
     lesson = MissionProfile(
-        87, 5558, None, None, None, 0, 5579,
+        87,
+        5558,
+        None,
+        None,
+        None,
+        0,
+        5579,
         home_objective=HomeObjective(operation="unlock", target=2),
     )
     next_city = MissionProfile(11, 5559, None, None, None, 0, 5558)

@@ -39,6 +39,9 @@ def funded_history(
 
     def eligible(key, level):
         """Check all independent prerequisites under the same settled history."""
+        boundary = missions[key].ready_for_ascension
+        if boundary is not None and (level != boundary or boundary + 1 not in thresholds or earned < thresholds[boundary + 1]):
+            return False
         role = {"profession": profession, "level": level}
         return (
             any(not gate.reasons(role, stages) for gate in variants.get(key, (gates[key],)))

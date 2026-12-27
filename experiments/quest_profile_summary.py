@@ -130,21 +130,169 @@ def audit_summary(report):
             "direct_changes": len(comparison.get("changed_rules", {})),
             "dependent_missions": len(comparison.get("dependent_missions", ())),
             "lost_witnesses": {
-                key: value["lost_witnesses"] for key, value in comparison["route_changes"].items() if value["lost_witnesses"]
+                key: sorted(map(int, value["lost_witnesses"]))
+                for key, value in comparison["route_changes"].items() if value["lost_witnesses"]
             },
         }
     return result
 
 
-def main():
-    """Print counts and per-profession model differences from an existing audit."""
+def profession_summary(directory, manifest, job, name):
+    """Read and reduce a single file before loading the next profession.
+
+    Args:
+        directory: Root of the split report.
+        manifest: Expected current and optional baseline profile identifiers.
+        job: Profession assigned to this file.
+        name: Generated report filename.
+
+    Returns:
+        Compact audit, coverage sets and comparison scope for this profession.
+
+    Raises:
+        ValueError: The file contains mismatched profiles, models or targets.
+        OSError: The report cannot be read.
+    """
+    if not str(job).isdecimal() or name != f"profession-{int(job):02}.json":
+        raise ValueError(f"Unexpected profession file for {job}")
+    with (directory / name).open(encoding="utf-8-sig") as stream:
+        report = json.load(stream)
+    comparison = report.get("comparison", {})
+    if report["profile_id"] != manifest["profile_id"] or (
+        comparison.get("baseline_profile_id") != manifest.get("baseline_profile_id")
+    ):
+        raise ValueError(f"Mismatched profession profile in {name}")
+    histories = {"current": report["target_histories"]}
+    if "baseline_profile_id" in manifest:
+        histories["baseline"] = comparison["baseline_target_histories"]
+    targets = None
+    coverage = {}
+    for side, history in histories.items():
+        ordered, admitted = set(), set()
+        for model, rows in history["models"].items():
+            if model.partition(":")[0] != str(job):
+                raise ValueError(f"Unexpected profession model {model} in {name}")
+            if targets is None:
+                targets = set(rows)
+            if targets != rows.keys():
+                raise ValueError(f"Inconsistent profession targets in {name}")
+            ordered.update(key for key, row in rows.items() if "turn_ins" in row)
+            admitted.update(key for key, row in rows.items() if route_classification(row) == "admission_witness")
+        coverage[side] = (ordered, admitted)
+    if not targets:
+        raise ValueError(f"No targets in profession report {name}")
+    scope = targets, comparison.get("changed_rules", {}), comparison.get("dependent_missions", [])
+    return audit_summary(report), coverage, scope
+
+
+def summarize_matrix(manifest, directory):
+    """Combine the profession files of one audit without retaining their histories.
+
+    Each model contributes one result per target. The union of target IDs across
+    models measures unique coverage. A delayed target can have different first
+    obstacles in two professions, so group it independently under each cause.
+
+    Args:
+        manifest: File list and profile identifiers from the split balance run.
+        directory: Directory passed to the balance command for this file list.
+
+    Returns:
+        Summaries of both available sides, exact failures and unique affected targets.
+
+    Raises:
+        ValueError: A file disagrees with the manifest, target set or comparison.
+        OSError: A listed file cannot be read.
+    """
+    sides = {"current": "profile_id"}
+    if "baseline_profile_id" in manifest:
+        sides["baseline"] = "baseline_profile_id"
+    result = {
+        side: {"profile_id": manifest[field], "by_model": {}, "by_profession": {}}
+        for side, field in sides.items()
+    }
+    ordered = {side: set() for side in sides}
+    admitted = {side: set() for side in sides}
+    scope = None
+    for job, name in manifest["files"].items():
+        summary, coverage, part_scope = profession_summary(directory, manifest, job, name)
+        if scope is not None and part_scope != scope:
+            raise ValueError(f"Inconsistent profession scope in {name}")
+        scope = part_scope
+        for side, (paths, witnesses) in coverage.items():
+            ordered[side].update(paths)
+            admitted[side].update(witnesses)
+            if result[side]["by_model"].keys() & summary[side]["by_model"].keys():
+                raise ValueError(f"Duplicate profession model in {name}")
+            for key in ("by_model", "by_profession"):
+                result[side][key].update(summary[side][key])
+        if "comparison" in summary:
+            combined = result.setdefault("comparison", {})
+            for key, value in summary["comparison"].items():
+                if key.endswith("_witnesses"):
+                    combined.setdefault(key, {}).update(value)
+                else:
+                    combined[key] = value
+    if scope is None:
+        raise ValueError("Empty profession manifest")
+    targets = scope[0]
+    for side in sides:
+        statuses = Counter()
+        for row in result[side]["by_model"].values():
+            statuses.update(row["statuses"])
+        result[side]["totals"] = {
+            "pairs": statuses.total(),
+            "statuses": dict(statuses),
+            "targets": len(targets),
+            "admitted_targets": len(admitted[side]),
+            "ordered_targets": len(ordered[side]),
+            "without_order": sorted(map(int, targets - ordered[side])),
+        }
+    if "comparison" in result:
+        result["comparison"]["deferred_causes"] = deferred_causes(result["comparison"].get("deferred_witnesses", {}))
+    return result
+
+
+def deferred_causes(deferred):
+    """Group each delayed model and goal by its first blocking step.
+
+    Args:
+        deferred: Per-model evidence grouped by reason and blocking mission.
+
+    Returns:
+        Pair counts and distinct target IDs for each reason and step.
+    """
+    grouped = {}
+    for model in deferred.values():
+        for reason, obstacles in model.items():
+            causes = grouped.setdefault(reason, {})
+            for obstacle, ids in obstacles.items():
+                entry = causes.setdefault(obstacle, {"pairs": 0, "targets": set()})
+                entry["pairs"] += len(ids)
+                entry["targets"].update(ids)
+    for causes in grouped.values():
+        for entry in causes.values():
+            entry["targets"] = sorted(entry["targets"])
+    return grouped
+
+
+def main(argv=None):
+    """Print counts and per-profession model differences from an existing audit.
+
+    Args:
+        argv: Optional arguments overriding the command line.
+
+    Raises:
+        SystemExit: The report or the named profession files are invalid.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report", type=Path, required=True, help="JSON from quest_profile_balance.py with selected targets")
-    args = parser.parse_args()
+    parser.add_argument("--by-profession", type=Path, help="Directory of profession files named by the report manifest")
+    args = parser.parse_args(argv)
     try:
         with args.report.open(encoding="utf-8-sig") as stream:
             audit = json.load(stream)
-        print(json.dumps(audit_summary(audit), indent=2, sort_keys=True))
+        result = summarize_matrix(audit, args.by_profession) if args.by_profession else audit_summary(audit)
+        print(json.dumps(result, indent=2, sort_keys=True))
     except (OSError, KeyError, ValueError) as error:
         parser.error(str(error))
 

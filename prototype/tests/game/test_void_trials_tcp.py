@@ -7,7 +7,8 @@ from unittest.mock import patch
 import pytest
 import test_arrival_walk_quests as walk_fixture
 import test_global_game as fixture
-from acceptance_late_progression import Clock
+from acceptance_late_progression import Career, Clock, fields
+from acceptance_navigation import cache_route_searches
 from acceptance_profile import load_profile, serve_profile
 from protocol.fixture_fields import integer
 from test_bridged_trials_tcp import native_state
@@ -18,11 +19,11 @@ from test_ordered_copy_trials_tcp import create, stage
 
 from pwm.config.base import read_profile_document
 from pwm.db import missions, roles
-from pwm.game.global_game import LEAVE_COPY_SCENE
+from pwm.game.global_game import CHANGE_SCENE_FEITIAN, ENTER_SCENE, LEAVE_COPY_SCENE
 from pwm.game.global_missions import MISSION_COMMIT, MissionArea
 
 PACK = Path(__file__).resolve().parents[2] / "config/acceptance/quest-void-trials.toml"
-PHOTOS = ((4222, 11), (4223, 91), (4224, 4), (4225, 349), (4226, 213))
+PHOTOS = ((4222, 11), (4223, 91), (4224, 4))
 
 
 @pytest.mark.parametrize(
@@ -101,7 +102,11 @@ def test_mounted_photo_itinerary_and_both_void_waves(tmp_path, mounted_void):
     """Complete each public photo proof and defeat both separate private waves over TCP."""
     case = walk_fixture.ArrivalWalkTest()
     clock = Clock(2_000_000_000)
-    with serve_profile(mounted_void, tmp_path / "void.sqlite3", fixture.ACCOUNTS, clock=clock) as (web, game):
+    with (
+        cache_route_searches(),
+        patch("pwm.game.global_game.time_ns", side_effect=lambda: int(clock.value * 1_000_000_000)),
+        serve_profile(mounted_void, tmp_path / "void.sqlite3", fixture.ACCOUNTS, clock=clock) as (web, game),
+    ):
         first = game.missions[4222]
         role = create(case, web, game, "VoidLookout")
         prepare_source(game, web, role, first, 239)
@@ -118,7 +123,29 @@ def test_mounted_photo_itinerary_and_both_void_waves(tmp_path, mounted_void):
                 native_state(case, client, key)
                 assert stage(web, role, key) == missions.TURNED_IN
                 assert stage(web, role, key + 1) == missions.ACCEPTED
-        with connect(case, game, web, role, 213) as client:
+        lookout = game.missions[4225]
+        place(web, game, role, lookout.scene_class, lookout.action.position)
+        with connect(case, game, web, role, lookout.scene_class) as client:
+            career = Career(game, client, clock, role, "local")
+            native_state(case, client, lookout.mission_id)
+            assert career.stage(4225) == missions.TURNED_IN
+            for destination in (6, 213):
+                career.transfer(destination)
+            native_state(case, client, 4226)
+            assert career.stage(4226) == missions.ACCEPTED
+            assert not fields(career.request(CHANGE_SCENE_FEITIAN, (1, 11)), ENTER_SCENE)
+            assert career.scene().class_id == 213
+            for destination in (6, 11, 213):
+                career.transfer(destination)
+            landing_npc = game.missions[4228].turn_in_npc
+            assert any(npc.data_id == landing_npc.data_id for npc in career.scene().npcs)
+            assert not fields(career.request(CHANGE_SCENE_FEITIAN, (1, 6)), ENTER_SCENE)
+            native_state(case, client, 4226)
+            assert career.stage(4226) == missions.ACCEPTED
+            career.walk(game.missions[4226].action)
+            native_state(case, client, 4226)
+            assert career.stage(4226) == missions.TURNED_IN
+            assert career.stage(4227) == missions.ACCEPTED
             before = game.missions[4227]
             native_state(case, client, before.mission_id, state=missions.ACCEPTED)
             clock.value += before.interaction_seconds - 1
@@ -134,8 +161,13 @@ def test_mounted_photo_itinerary_and_both_void_waves(tmp_path, mounted_void):
             fight(case, client, game, web, role, entry.arrival_scene, 4229, clock)
             assert stage(web, role, 4230) == missions.ACCEPTED
             fight(case, client, game, web, role, entry.arrival_scene, 4230, clock)
+            career.commit(4230, False)
             client.send(LEAVE_COPY_SCENE)
             assign(case, client, role, 213)
+            for destination in (11, 6):
+                career.transfer(destination)
+            career.finish(4232)
+            assert career.stage(4232) == missions.TURNED_IN
 
 
 def test_mounted_ayan_stations_open_the_eight_enemy_encounter(tmp_path, mounted_void):

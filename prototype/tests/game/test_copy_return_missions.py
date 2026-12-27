@@ -2,6 +2,7 @@
 
 import struct
 from contextlib import ExitStack
+from dataclasses import replace
 from functools import partial
 from unittest.mock import Mock
 
@@ -186,7 +187,7 @@ def test_copy_reward_requires_confirmed_return_and_only_pays_once(tmp_path, rest
             assert mission_stage(database, second, QUEST) is None
 
 
-@pytest.mark.parametrize("problem", ["no_target", "two_targets", "other_npc", "wrong_return", "missing_return"])
+@pytest.mark.parametrize("problem", ["no_target", "other_npc", "wrong_return", "missing_return"])
 def test_return_turn_in_requires_a_simple_copy_and_checked_report(problem):
     """Refuse an unsupported battle profile or inaccessible return contact.
 
@@ -203,14 +204,32 @@ def test_return_turn_in_requires_a_simple_copy_and_checked_report(problem):
         return
     if problem == "no_target":
         copy["defeat_targets"] = []
-    elif problem == "two_targets":
-        copy["defeat_targets"] = [TARGET, TARGET + 1]
     elif problem == "other_npc":
         quest["turn_in_npc"] = quest["npc"] | {"data_id": NPC + 1}
     else:
         del copy["return_position"]
     with pytest.raises(ValueError):
         parse_missions([quest])
+
+
+@pytest.mark.parametrize("private", [False, True])
+def test_multi_target_return_needs_a_private_scene(private):
+    """Check the room owner at route registration, once its roster is available.
+
+    Args:
+        private: Whether the destination is reserved for the individual role.
+    """
+    source, room, quest = profile()
+    other = SceneNpc(TARGET + 1, TARGET + 1, (0.75, 2.5, 0.25), 1, 2)
+    room = replace(room, personal_copy=private, npcs=(*room.npcs, other))
+    quest["action"]["copy_scene"]["defeat_targets"] = [TARGET, TARGET + 1]
+    parsed = parse_missions([quest])[QUEST]
+    scenes = {SOURCE: source, COPY: room}
+    if private:
+        register_copy_route(parsed, scenes, {}, {})
+    else:
+        with pytest.raises(ValueError, match="checked public return"):
+            register_copy_route(parsed, scenes, {}, {})
 
 
 def test_authored_return_flag_survives_profile_resolution():

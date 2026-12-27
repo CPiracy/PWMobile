@@ -183,6 +183,15 @@ def apply_item_flow(inventory, required, costs, grants):
     inventory.update(grants)
 
 
+def apply_pickup_flows(inventory, required, entry, action, field):
+    """Apply each configured client operation once in its recorded order."""
+    flows = action.get(field, ())
+    if flows:
+        entry[field] = flows
+        for flow in flows:
+            apply_item_flow(inventory, required, flow["costs"], flow["grants"])
+
+
 def price_history(path, rules, prices, refinement):
     """Replay nominal deltas in delivery order with costs before rewards.
 
@@ -244,6 +253,7 @@ def price_history(path, rules, prices, refinement):
         }
         if silver_debits:
             entry["silver_debits"] = silver_debits
+        apply_pickup_flows(inventory, required, entry, action, "pickup_before_acceptance")
         if key not in saved_accepts:
             entry_costs = Counter(action.get("entry_costs", {}))
             if entry_costs:
@@ -257,6 +267,7 @@ def price_history(path, rules, prices, refinement):
             if entry_grants:
                 entry["entry_grants"] = dict(entry_grants)
             apply_item_flow(inventory, required, entry_costs, entry_grants)
+        apply_pickup_flows(inventory, required, entry, action, "pickup_at_objective")
         event_costs, event_grants = action.get("event_costs", {}), action.get("event_grants", {})
         if event_costs or event_grants:
             entry["event_costs"], entry["event_grants"] = event_costs, event_grants

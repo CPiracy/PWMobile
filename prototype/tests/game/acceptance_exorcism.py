@@ -9,6 +9,7 @@ from acceptance_late_progression import Clock, fields, selected
 from acceptance_middle_reports import travel
 from acceptance_navigation import cache_route_searches
 from acceptance_profile import load_profile, serve_profile
+from quest_profile_balance import path_resources
 from test_global_game import ACCOUNTS, TEST_KEY
 
 from pwm.db import missions
@@ -131,13 +132,24 @@ def make_dust(career):
     quest = career.game.missions[PRODUCTION]
     recipe = quest.copy_scene.production
     opening = inventory(career)
+    quote = path_resources(
+        [quest],
+        career.role()["profession"],
+        career.game.bag,
+        snapshot={"items": opening, "silver": career.holdings()[1]},
+        include_ledger=True,
+    )
+    assert quote["first_unfunded_operation"] is None
+    (step,) = quote["ledger"]
+    (pickup,) = step["pickup_before_acceptance"]
+    assert pickup["mission_id"] == SAMPLING
     assert receipts(career, SAMPLING) == {502, 503}
     last = quest.pickup_prerequisite.targets[2].objects[0]
     career.walk(last.area, pickup=True)
     timed_action(career, SAMPLING, 2)
     timed_action(career, SAMPLING, 2)
     assert receipts(career, SAMPLING) == {502, 503, 504}
-    assert inventory(career) - opening == Counter({recipe.material: 1})
+    assert inventory(career) - opening == Counter(pickup["grants"]) == Counter({recipe.material: 1})
     career.walk(quest.npc.area)
     career.accept(PRODUCTION)
     career.request(MISSION_STATE_REQUEST, (1, PRODUCTION), (2, 0), (3, missions.COMPLETED))
@@ -154,9 +166,16 @@ def make_dust(career):
     made = career.request(MISSION_STATE_REQUEST, (1, PRODUCTION), (2, 0), (3, missions.COMPLETED))
     career.acknowledge(made, PUBLIC)
     assert career.stage(PRODUCTION) == missions.COMPLETED
-    assert inventory(career) - opening == Counter({recipe.product: 1})
+    assert inventory(career) - opening == Counter(quote["items"]) == Counter({recipe.product: 1})
     print(
-        json.dumps({"collection_receipts": sorted(receipts(career, SAMPLING)), "private_instance": career.role_id}),
+        json.dumps(
+            {
+                "collection_receipts": sorted(receipts(career, SAMPLING)),
+                "private_instance": career.role_id,
+                "quoted_pickup": pickup,
+                "native_output": dict(inventory(career) - opening),
+            }
+        ),
         flush=True,
     )
 
@@ -179,6 +198,18 @@ def report_dust(career):
         quest.silver,
         quest.skill_soul,
     )
+    report = career.game.missions[REPORT]
+    held = inventory(career)
+    quote = path_resources(
+        [report],
+        career.role()["profession"],
+        career.game.bag,
+        snapshot={"items": held, "silver": career.holdings()[1]},
+        include_ledger=True,
+    )
+    assert quote["first_unfunded_operation"] is None
+    (application,) = quote["ledger"][0]["pickup_before_acceptance"]
+    assert application["mission_id"] == APPLICATION
     timed_action(career, APPLICATION, 0)
     assert inventory(career)[product] == 1
     assert career.stage(REPORT) is None
@@ -190,7 +221,7 @@ def report_dust(career):
     timed_action(career, APPLICATION, 0)
     timed_action(career, APPLICATION, 0)
     assert receipts(career, APPLICATION) == {508}
-    assert inventory(career)[product] == 0
+    assert held - inventory(career) == Counter(application["costs"]) == Counter({product: 1})
     assert career.stage(REPORT) == missions.ACCEPTED
     career.finish(REPORT)
 
@@ -224,3 +255,18 @@ def test_mounted_exorcism_route_tcp(tmp_path, monkeypatch):
                 assert career.stage(CONTINUATION) is None
                 assert game.missions[CONTINUATION].prerequisites == (REPORT,)
                 print(json.dumps({"turned_in": [PRIOR, PRODUCTION, REPORT], "application_receipts": [508]}), flush=True)
+
+
+def test_mounted_exorcism_receipt_costs_tcp(tmp_path):
+    """Match the pickup, recipe and application estimates to one current-profile role."""
+    clock = Clock(1_810_000_000.0)
+    with (
+        patch("pwm.game.global_game.time_ns", side_effect=lambda: int(clock.value * 1_000_000_000)),
+        cache_route_searches(),
+        serve_profile(load_profile(), tmp_path / "exorcism-costs.sqlite3", ACCOUNTS, clock=clock) as (_, game),
+    ):
+        role = checkpoint(game, "DustCostTester", LEGACY_PARENT)
+        with selected(game, clock, role, account="local", ticket=TEST_KEY) as career:
+            collect_two(career)
+            make_dust(career)
+            report_dust(career)

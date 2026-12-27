@@ -264,12 +264,15 @@ def train_forge(career):
     arguments = ((1, quest.item_operation.source_id), (2, 0), (3, 1), (4, 0), (5, 0), (6, 1))
     career.accept(647, False)
     for count, key in enumerate((640, 647), 1):
+        supplies, balances = inventory(career), career.holdings()
         career.accept(key)
         career.commit(key, False)
         career.request(CRAFTSMAN_FORGE, *arguments)
         career.request(CRAFTSMAN_FORGE, *arguments)
         assert inventory(career)[product] == opening + count
         career.commit(key)
+        career.commit(key, False)
+        native_receipt_matches_estimate(career, career.game.missions[key], supplies, balances)
         print(json.dumps({"mission": key, "necklace": product}), flush=True)
 
 

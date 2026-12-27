@@ -224,11 +224,14 @@ def retained_slots(bag, holdings):
 
 def item_flows(step):
     """Replay the configured inventory mutation at each stage of the receipt."""
-    return (
-        ("acceptance", step.get("entry_costs", {}), step.get("entry_grants", {})),
-        ("activity", step.get("event_costs", {}), step.get("event_grants", {})),
-        ("turn_in", step["costs"], step["grants"]),
-    )
+    debits = step.get("silver_debits", {})
+    for flow in step.get("pickup_before_acceptance", ()):
+        yield 0, flow["costs"], flow["grants"]
+    yield debits.get("acceptance", 0), step.get("entry_costs", {}), step.get("entry_grants", {})
+    for flow in step.get("pickup_at_objective", ()):
+        yield 0, flow["costs"], flow["grants"]
+    yield debits.get("activity", 0), step.get("event_costs", {}), step.get("event_grants", {})
+    yield debits.get("turn_in", 0), step["costs"], step["grants"]
 
 
 def settlement_ledger(steps, silver):
@@ -249,9 +252,8 @@ def first_resource_shortfall(steps, snapshot, bag):
     inventory = Counter(snapshot.get("items", {}))
     for step in steps:
         key = step["mission_id"]
-        for phase, costs, grants in item_flows(step):
+        for fee, costs, grants in item_flows(step):
             if silver is not None:
-                fee = step.get("silver_debits", {}).get(phase, 0)
                 if silver < fee:
                     return {"mission_id": key, "kind": "silver", "need": fee, "available": silver}
                 silver -= fee
@@ -269,17 +271,38 @@ def first_resource_shortfall(steps, snapshot, bag):
     return None
 
 
+def pickup_flows(mission, stage, receipts):
+    """Describe the configured inventory mutation after each completed pickup stage."""
+    phases = {}
+    for pickup in mission.pickup_steps:
+        owned = mission.owns_pickup_step and pickup.pickup_mission_id == mission.mission_id
+        already_completed = stage == COMPLETED if owned else stage in (ACCEPTED, COMPLETED)
+        if already_completed or pickup.pickup_mission_id in receipts:
+            continue
+        grant, debit = pickup.grant_item, pickup.consume_item
+        if grant is None and debit is None:
+            continue
+        field = "pickup_at_objective" if owned else "pickup_before_acceptance"
+        phases.setdefault(field, []).append({
+            "mission_id": pickup.pickup_mission_id,
+            "costs": {debit.item_id: debit.quantity} if debit is not None and grant is None else {},
+            "grants": {grant.item_id: grant.quantity} if grant is not None else {},
+        })
+    return phases
+
+
 def path_resources(path, profession, bag, *, snapshot=None, test_rewards=(), include_ledger=False):
     """Price configured receipts in order and mark actions beyond the fixed quest rule."""
     prices, rules = {}, {}
     unpriced, provenance = {}, {}
     stages = snapshot.get("stages", {}) if snapshot is not None else {}
     prior_operations = set(snapshot.get("item_operation_receipts", ())) if snapshot is not None else set()
+    prior_pickups = set(snapshot.get("pickup_receipts", ())) if snapshot is not None else set()
     for mission in path:
         key = mission.mission_id
         if key in rules:
             raise ValueError(f"Duplicate fixed receipt {key}")
-        action = {}
+        action = pickup_flows(mission, stages.get(key), prior_pickups)
         if (operation := mission.item_operation) is not None:
             action["item_operation"] = operation.model_dump(exclude_none=True)
             recipe = operation.use_recipe or operation.forge_recipe
@@ -786,7 +809,7 @@ def read_saved_states(path):
     permitted = {
         "stages", "choices", "level", "scene_class", "position",
         "experience", "silver", "items", "world_day", "daily_attempts", "daily_payout_days", "trade", "item_operation_receipts",
-        "paid_trade_steps",
+        "paid_trade_steps", "pickup_receipts",
     }
     for model, snapshot in states.items():
         numbers = {"level", "scene_class", "experience", "silver", "world_day"}
@@ -807,7 +830,7 @@ def read_saved_states(path):
             for pair in payments
         ):
             raise ValueError(f"Invalid saved Trade receipts for {model}")
-        for field in ("daily_attempts", "item_operation_receipts"):
+        for field in ("daily_attempts", "item_operation_receipts", "pickup_receipts"):
             if field in snapshot and (
                 not isinstance(snapshot[field], list)
                 or any(type(key) is not int or key <= 0 for key in snapshot[field])

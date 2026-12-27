@@ -8,7 +8,7 @@ from quest_profile_balance import daily_availability, path_resources, target_his
 from pwm.config.mission_trade_cycle import TradePrerequisite
 from pwm.config.quests import ItemOperationTarget
 from pwm.db.missions import ACCEPTED, COMPLETED, TURNED_IN
-from pwm.game.global_missions import MissionProfile
+from pwm.game.global_missions import MissionProfile, parse_mission
 
 
 @pytest.fixture
@@ -193,3 +193,64 @@ def test_an_acceptance_material_precedes_a_later_forge_debit():
         "available": 0,
     }
     assert report["ledger"][0]["silver_debits"] == {"activity": 10000}
+
+
+@pytest.fixture
+def dust_trial():
+    """Represent the timed gathering prerequisite and the personal room's Dust recipe."""
+    targets = [
+        {"count": 1, "objects": [{"position": point, "radius": 2.0, "object_id": object_id, "seconds": 2}]}
+        for object_id, point in (
+            (502, [144.17, 306.51, 155.15]),
+            (503, [164.79, 307.52, 189.98]),
+            (504, [182.26, 314.09, 231.01]),
+        )
+    ]
+    return parse_mission(
+        {
+            "scene_class": 34,
+            "mission_id": 2310,
+            "prerequisite_id": 2308,
+            "npc": {"position": [180.57, 308.14, 139.78], "radius": 2.0, "data_id": 2723},
+            "action": {
+                "copy_scene": {
+                    "min_level": 1,
+                    "professions": [0],
+                    "scene_class": 84,
+                    "excluded_missions": [],
+                    "return_position": [180.57, 308.14, 139.78],
+                    "enter_on_accept": False,
+                    "events": [
+                        {
+                            "interaction": {"position": [124.93, 305.0, 92.94], "radius": 2.0},
+                            "recipe": {"material": 1030, "quantity": 1, "product": 6997},
+                        }
+                    ],
+                }
+            },
+            "pickup_prerequisite": {
+                "pickup_mission_id": 2309,
+                "scene_class": 34,
+                "confirm_after_contact": True,
+                "targets": targets,
+                "grant_item": {"item_id": 1030, "quantity": 1},
+            },
+        },
+        None,
+    )
+
+
+def test_confirmed_gathering_supplies_its_following_copy_recipe(dust_trial):
+    """Price the complete 2309 receipt before 2310 uses its sole granted kit."""
+    fresh = path_resources([dust_trial], 0, None, snapshot={"items": {}, "silver": 0}, include_ledger=True)
+    assert fresh["first_unfunded_operation"] is None
+    assert fresh["required_items"] == {} and fresh["items"] == {6997: 1}
+    (receipt,) = fresh["ledger"][0]["pickup_before_acceptance"]
+    assert receipt == {"mission_id": 2309, "costs": {}, "grants": {1030: 1}}
+
+
+@pytest.mark.parametrize("saved", [{"stages": {2310: ACCEPTED}}, {"pickup_receipts": [2309]}])
+def test_an_existing_pickup_receipt_does_not_replace_a_missing_kit(dust_trial, saved):
+    """Keep the saved inventory after an earlier issuance of the quest kit."""
+    report = path_resources([dust_trial], 0, None, snapshot={"items": {}, "silver": 0, **saved})
+    assert report["first_unfunded_operation"]["item_id"] == 1030

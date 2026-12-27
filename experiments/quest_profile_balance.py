@@ -39,7 +39,7 @@ from pwm.game.global_craft import parse_craft, starting_skill_levels
 from pwm.game.global_game import starting_routes, valid_position
 from pwm.game.global_inventory import parse_bag
 from pwm.game.global_missions import parse_missions
-from pwm.game.global_shop import parse_shop
+from pwm.game.global_shop import MAX_BALANCE, parse_shop
 
 
 def trade_budget(cycle, models):
@@ -254,7 +254,10 @@ def settlement_ledger(steps, silver):
 
 
 def first_resource_shortfall(steps, snapshot, bag):
-    """Find the first unfunded operation and preserve the stock at that step.
+    """Find the first blocked payment or inventory action and preserve its opening stock.
+
+    Check room for a native silver reward only after earlier debits and before
+    the mission's turn-in inventory mutations.
 
     Args:
         steps: Ordered admission, action and payout records.
@@ -273,6 +276,11 @@ def first_resource_shortfall(steps, snapshot, bag):
                 if silver < fee:
                     return {"mission_id": key, "kind": "silver", "need": fee, "available": silver}, phase, silver, inventory
                 silver -= fee
+                if phase == "turn_in" and step["silver"] > MAX_BALANCE - silver:
+                    return {
+                        "mission_id": key, "kind": "silver_capacity",
+                        "need": step["silver"], "available": MAX_BALANCE - silver,
+                    }, phase, silver, inventory
             for item, amount in sorted(costs.items()):
                 if inventory[item] < amount:
                     return {
@@ -986,6 +994,7 @@ def read_saved_states(path):
             or len(parts := model.split(":")) != 2 or not all(part.isdecimal() for part in parts)
             or not isinstance(snapshot.get("stages"), dict)
             or any(type(snapshot[field]) is not int or snapshot[field] < 0 for field in snapshot.keys() & numbers)
+            or snapshot.get("silver", 0) > MAX_BALANCE
             or any(snapshot.get(field, 1) == 0 for field in ("level", "scene_class"))
             or "position" in snapshot and not valid_position(snapshot["position"])
             or "scene_acknowledged" in snapshot and type(snapshot["scene_acknowledged"]) is not bool

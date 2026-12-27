@@ -1,0 +1,182 @@
+"""Describe the mounted scene transitions and outstanding proofs of a quest history."""
+
+from collections import defaultdict, deque
+
+from pwm.db.missions import ACCEPTED, COMPLETED, TURNED_IN
+
+
+def combat_by_mission(combat):
+    """Read each quest's stable configured roster for profile comparison."""
+    result = defaultdict(list)
+    for target in (combat or {}).get("targets", []):
+        if mission_id := target.get("requires_mission"):
+            result[mission_id].append(target)
+    return {key: sorted(targets, key=lambda row: (row["scene_class"], row["server_id"])) for key, targets in result.items()}
+
+
+def changed_rules(before, after, *, before_targets=None, after_targets=None):
+    """Identify added and removed rules and different effective missions and rosters."""
+    before_targets, after_targets = before_targets or {}, after_targets or {}
+    changes = {}
+    for key in sorted(before.keys() | after.keys()):
+        if key not in before:
+            changes[key] = ["added"]
+        elif key not in after:
+            changes[key] = ["removed"]
+        else:
+            fields = []
+            if before[key] != after[key]:
+                fields.append("mission_rule")
+            if before_targets.get(key) != after_targets.get(key):
+                fields.append("combat")
+            if fields:
+                changes[key] = fields
+    return changes
+
+
+def public_path(scenes, origin, destination):
+    """Find a public Feitian route without assuming an unaudited relocation."""
+    if origin not in scenes or destination not in scenes:
+        return None
+    pending = deque([(origin,)])
+    visited = {origin}
+    while pending:
+        path = pending.popleft()
+        if path[-1] == destination:
+            return path
+        scene = scenes[path[-1]]
+        if not scene.supports_public_return:
+            continue
+        for route in sorted(scene.feitian_routes, key=lambda route: route.destination_scene):
+            neighbor = route.destination_scene
+            if neighbor in scenes and neighbor not in visited and scenes[neighbor].supports_public_return:
+                visited.add(neighbor)
+                pending.append((*path, neighbor))
+    return None
+
+
+def admission(quest, stages, automatic, selections):
+    """Identify whether the step starts now or resumes an existing acceptance."""
+    key = quest.mission_id
+    if source := automatic.get(key):
+        return {"kind": "automatic", "mission_id": source}
+    if stages.get(key) == COMPLETED:
+        return {"kind": "saved_completion"}
+    if stages.get(key) == ACCEPTED:
+        return {"kind": "active"}
+    if quest.client_accept is not None:
+        return {"kind": "client", "logic_id": quest.client_accept.logic_id}
+    if quest.choice_prerequisite is not None and (
+        not quest.choice_alternative or selections.get(quest.choice_prerequisite) == key
+    ):
+        return {"kind": "choice", "mission_id": quest.choice_prerequisite}
+    if quest.npc is not None:
+        return {"kind": "contact", "npc_data_id": quest.npc.data_id}
+    if quest.deliver_on_arrival:
+        return {"kind": "scene_acknowledgement"}
+    return {"kind": "scene_offer"}
+
+
+def requirements(quest, state, *, day=None, daily_attempts=()):
+    """Expose external actions, separately from facts in the selected role's mission history."""
+    result = []
+    if quest.paired_mission_id is not None:
+        result.append({"kind": "other_active_role", "mission_id": quest.paired_mission_id, "stage": ACCEPTED})
+    if quest.guild_commission is not None:
+        result.append({"kind": "guild_membership_and_personal_participation"})
+    if quest.mentor_result is not None:
+        result.append({"kind": "authorized_mentor_participant_and_result"})
+    if getattr(quest, "dungeon_thresholds", ()):
+        result.append({"kind": "daily_group_results"})
+    if quest.airbus_prerequisite is not None:
+        result.append({"kind": "airbus_arrival", "line_id": quest.airbus_prerequisite})
+    if quest.refine_gear is not None or quest.refinement_prerequisite is not None:
+        result.append({"kind": "verified_equipment_refinement"})
+    if quest.area_prerequisite is not None and (state != COMPLETED or not quest.area_after_entry):
+        result.append({"kind": "client_area_receipt", "mission_id": quest.area_prerequisite.area_mission_id})
+    result.extend(
+        {"kind": "ordered_pickup_receipt", "mission_id": step.pickup_mission_id}
+        for step in quest.pickup_steps
+        if state != COMPLETED or not quest.owns_pickup_step
+    )
+    if quest.report_at_temporary_contact is not None:
+        result.append({"kind": "temporary_report", "provider_mission_id": quest.report_at_temporary_contact})
+    if quest.repeat_daily:
+        cycle = {"kind": "daily_attempt", "calendar": "world_day", "starts_per_day": 1}
+        if day is not None:
+            cycle["world_day"] = day
+            cycle["used"] = quest.mission_id in daily_attempts
+        result.append(cycle)
+    if quest.offer_window is not None:
+        result.append({"kind": "offer_window", "start": quest.offer_window.starts_at, "end": quest.offer_window.ends_at})
+    return result
+
+
+def auto_follow_up(missions, stages, quest, profession, level):
+    """Apply the supported automatic enrollment gates without granting advancement."""
+    following = missions.get(quest.auto_accept_next)
+    if following is None or following.mission_id in stages:
+        return None
+    if (
+        following.area_prerequisite is not None
+        or following.entry_items
+        or following.item_operation is not None and following.item_operation.has_entry
+        or following.prerequisites and not any(stages.get(parent) == TURNED_IN for parent in following.prerequisites)
+        or any(parent in stages for parent in following.excluded_missions)
+        or following.access is not None and following.access.reasons({"profession": profession, "level": level}, stages)
+        or following.trade_prerequisite is not None and stages.get(following.trade_prerequisite.mission_id) != TURNED_IN
+    ):
+        return None
+    return following
+
+
+def trace_route(
+    missions, scenes, steps, origin, initial_stages, *, selections=None, day=None, daily_attempts=(),
+    profession=0, level=1, routes=None
+):
+    """Replay the scene assignments and admission modes without executing external actions."""
+    rows, automatic = [], {}
+    unverified = None
+    stages = dict(initial_stages)
+    selections = selections or {}
+    start = origin
+    routes = routes if routes is not None else {}
+    for key in steps:
+        quest = missions[key]
+        accepted = admission(quest, stages, automatic, selections)
+        contact = quest.npc
+        entry = contact.scene_class if contact is not None else quest.scene_class
+        if stages.get(key) == COMPLETED and quest.turn_in_npc is not None:
+            entry = quest.turn_in_npc.scene_class
+        edge = origin, entry
+        if edge not in routes:
+            routes[edge] = public_path(scenes, origin, entry)
+        movement = routes[edge]
+        excluded = set(quest.excluded_missions) | set(quest.access.excluded if quest.access else ())
+        blocked = excluded.intersection(automatic)
+        if blocked and unverified is None:
+            unverified = {"mission_id": key, "reason": "active_automatic_exclusion", "active_missions": sorted(blocked)}
+        if movement is None and unverified is None:
+            unverified = {"mission_id": key, "reason": "public_transfer_unverified", "from_scene": origin, "to_scene": entry}
+        copy = quest.copy_scene
+        objective = (copy.scene_class if copy else quest.arrival_scene) or quest.scene_class
+        report = quest.turn_in_npc.scene_class if quest.turn_in_npc is not None else entry
+        if quest.transfers_on_accept:
+            report = quest.scene_class if quest.turn_in_npc is None else report
+        if not unverified and objective not in scenes and not quest.home_objective:
+            unverified = {"mission_id": key, "reason": "objective_scene_missing", "scene_class": objective}
+        rows.append({
+            "mission_id": key,
+            "admission": accepted,
+            "public_route": list(movement) if movement is not None else None,
+            "objective_scene": objective,
+            "report_scene": report,
+            "requirements": requirements(quest, stages.get(key), day=day, daily_attempts=daily_attempts),
+        })
+        stages[key] = TURNED_IN
+        automatic.pop(key, None)
+        if following := auto_follow_up(missions, stages, quest, profession, level):
+            stages[following.mission_id] = COMPLETED if following.complete_on_accept else ACCEPTED
+            automatic[following.mission_id] = key
+        origin = quest.enter_scene_on_turn_in or report
+    return {"starting_scene": start, "steps": rows, "first_unverified": unverified}

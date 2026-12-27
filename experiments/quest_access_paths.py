@@ -20,6 +20,7 @@ class History:
     steps: tuple[int, ...] = ()
     reason: str | None = None
     missing: tuple[int, ...] = ()
+    level_blockers: tuple[tuple[int, int], ...] = ()
 
 
 def plan_history(
@@ -51,7 +52,7 @@ def plan_history(
         return History(reason="already_turned_in")
     started = {key for key, stage in initial_stages.items() if stage is not None}
     queue = deque([(frozenset({target}), frozenset(), ())])
-    seen, missing, refused, saved_conflicts = set(), set(), set(), set()
+    seen, missing, refused, saved_conflicts, level_blockers = set(), set(), set(), set(), set()
     additional_choices = additional_choices or {}
     variants = variants or {}
     while queue:
@@ -62,7 +63,7 @@ def plan_history(
         if state in seen:
             continue
         if len(seen) >= limit:
-            return History(reason="search_limit", missing=tuple(sorted(missing)))
+            return History(reason="search_limit", missing=tuple(sorted(missing)), level_blockers=tuple(sorted(level_blockers)))
         seen.add(state)
         absent = {key for key in required if key not in gates}
         if absent:
@@ -75,6 +76,7 @@ def plan_history(
                     continue
                 if gate.min_level > level:
                     refused.add("level")
+                    level_blockers.add((key, gate.min_level))
                     continue
                 if collision := started.intersection(gate.excluded):
                     saved_conflicts.update(collision)
@@ -92,7 +94,9 @@ def plan_history(
                     else:
                         queue.append((needed, blocked, (key, *suffix)))
     reason = "unresolved_parent" if missing else "+".join(sorted(refused))
-    return History(reason=reason, missing=tuple(sorted(missing | saved_conflicts)))
+    return History(
+        reason=reason, missing=tuple(sorted(missing | saved_conflicts)), level_blockers=tuple(sorted(level_blockers))
+    )
 
 
 def prove(gates, steps, profession, *, additional_choices=None, initial_stages=None, variants=None):

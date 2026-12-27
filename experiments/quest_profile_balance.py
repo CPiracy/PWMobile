@@ -9,12 +9,16 @@ from dataclasses import replace
 from pathlib import Path
 
 from attach_quest_dialogues import load_profile
+from pwm.config.base import read_json_profile, read_profile_document
 from pwm.config.mission_access import MissionAccess
 from pwm.config.mission_catalog import cache_catalog_reads
 from pwm.db.missions import ACCEPTED, COMPLETED, TURNED_IN
+from pwm.game.global_game import starting_routes
 from pwm.game.global_inventory import parse_bag
 from pwm.game.global_missions import parse_missions
 from quest_access_paths import plan_history, prove
+from quest_profile_funding import funded_history
+from quest_profile_routes import changed_rules, combat_by_mission, trace_route
 from quest_progression_routes import level_capacity
 from quest_reward_replay import price_history
 from quest_xp_budget import live_progression_bound
@@ -84,16 +88,17 @@ def profile_balance(missions, settings):
         settings.get("creation_models"),
         missions,
     )
+    computed = {}
     for model, state in capacity["models"].items():
         state["quest_xp_bound"] = None
         if state["reason"] != "starting_stats_missing":
-            state["quest_xp_bound"] = live_progression_bound(
-                missions,
-                state["experience_thresholds"],
-                int(model.split(":")[0]),
-                state["unconditional_level"],
-                include_candidates=True,
-            )
+            profession = int(model.split(":")[0])
+            thresholds = state["experience_thresholds"]
+            level = state["unconditional_level"]
+            index = profession, level, tuple(thresholds.items())
+            if index not in computed:
+                computed[index] = live_progression_bound(missions, thresholds, profession, level, include_candidates=True)
+            state["quest_xp_bound"] = computed[index]
     result = {
         "scope": "Positive quest conditions and configured level costs. Excludes outside XP, repeated awards, "
         "conditional level changes, inventory, terrain and action availability.",
@@ -205,10 +210,40 @@ def retained_slots(bag, holdings):
     return sum((amount - 1) // bag.items[key].max_stack + 1 for key, amount in holdings.items() if amount > 0)
 
 
-def path_resources(path, profession, bag):
+def first_resource_shortfall(steps, snapshot, bag):
+    """Replay fixed operations before receipt payments from the given wallet and backpack."""
+    silver = snapshot.get("silver")
+    inventory = Counter(snapshot.get("items", {}))
+    for step in steps:
+        key = step["mission_id"]
+        if silver is not None:
+            if silver < step["fee"]:
+                return {"mission_id": key, "kind": "silver", "need": step["fee"], "available": silver}
+            silver -= step["fee"]
+        operations = (
+            (step.get("entry_costs", {}), step.get("entry_grants", {})),
+            (step["costs"], step["grants"]),
+        )
+        for costs, grants in operations:
+            for item, amount in sorted(costs.items()):
+                if inventory[item] < amount:
+                    return {"mission_id": key, "kind": "item", "item_id": item, "need": amount, "available": inventory[item]}
+            inventory.subtract(costs)
+            inventory.update(grants)
+            if bag is not None and not (set(+inventory) - bag.items.keys()):
+                needed = retained_slots(bag, inventory)
+                if needed > bag.slots:
+                    return {"mission_id": key, "kind": "retained_backpack", "need": needed, "available": bag.slots}
+        if silver is not None:
+            silver += step["silver"]
+    return None
+
+
+def path_resources(path, profession, bag, *, snapshot=None, test_rewards=()):
     """Price configured receipts in order and mark actions beyond the fixed quest rule."""
     prices, rules = {}, {}
-    unpriced = {}
+    unpriced, provenance = {}, {}
+    stages = snapshot.get("stages", {}) if snapshot is not None else {}
     for mission in path:
         key = mission.mission_id
         action = {}
@@ -220,6 +255,26 @@ def path_resources(path, profession, bag):
             unpriced[key] = "refinement_requires_operation_evidence"
         if mission.airbus_prerequisite is not None:
             unpriced[key] = "airbus_requires_terminal_receipt"
+        if mission.entry_cost:
+            action["entry_costs"] = dict(mission.entry_cost)
+        if mission.entry_items:
+            action["entry_grants"] = dict(mission.entry_items)
+        if (copy := mission.copy_scene) is not None and stages.get(key) != COMPLETED:
+            if (recipe := copy.production) is not None:
+                action["event_costs"] = dict(recipe.ingredients)
+                action["event_grants"] = {recipe.product: 1}
+            elif copy.events:
+                materials = Counter()
+                for event in copy.events:
+                    if event.consume_item is not None:
+                        materials[event.consume_item.item_id] += event.consume_item.quantity
+                if materials:
+                    action["event_costs"] = dict(materials)
+        has_reward = any((
+            mission.experience, mission.silver, mission.skill_soul, mission.items,
+            mission.profession_items, mission.title_id,
+        ))
+        provenance[key] = ("local_test_policy" if key in test_rewards else "configured") if has_reward else "none"
         rules[key] = {"action": action}
         prices[key] = {
             "experience": mission.experience,
@@ -227,14 +282,24 @@ def path_resources(path, profession, bag):
             "items": [{"item_id": item_id, "quantity": quantity} for item_id, quantity in mission.items],
             "profession_items": mission.profession_items,
         }
-    report = price_history({"steps": list(prices), "profession": profession}, rules, prices, None)
+    history = {"steps": list(prices), "profession": profession}
+    if stages:
+        history["saved_accepts"] = [key for key, stage in stages.items() if stage in (ACCEPTED, COMPLETED) and key in prices]
+    report = price_history(history, rules, prices, None)
     steps = report.pop("steps")
+    report["reward_provenance"] = provenance
+    if snapshot is not None:
+        report["first_unfunded_operation"] = first_resource_shortfall(steps, snapshot, bag)
     unpriced.update(
         {step["mission_id"]: step["unpriced_item_operation"] for step in steps if "unpriced_item_operation" in step}
     )
     if bag is not None:
         used_items = set().union(
-            *(step["grants"].keys() | step.get("entry_grants", {}).keys() | step["costs"].keys() for step in steps)
+            *(
+                step["grants"].keys() | step.get("entry_grants", {}).keys() | step["costs"].keys()
+                | step.get("entry_costs", {}).keys()
+                for step in steps
+            )
         )
         absent = used_items - bag.items.keys()
         if absent:
@@ -242,6 +307,7 @@ def path_resources(path, profession, bag):
         holdings = Counter(report["required_items"])
         peak = retained_slots(bag, holdings)
         for step in steps:
+            holdings.subtract(step.get("entry_costs", {}))
             holdings.update(step.get("entry_grants", {}))
             peak = max(peak, retained_slots(bag, holdings))
             holdings.subtract(step["costs"])
@@ -251,23 +317,32 @@ def path_resources(path, profession, bag):
     return report | {"unpriced_actions": unpriced}
 
 
-def first_level_shortfall(steps, gates, thresholds):
+def first_level_shortfall(steps, gates, thresholds, *, starting_level=1, starting_experience=0):
     """Find the first level whose cost the preceding modeled rewards cannot cover."""
-    earned = 0
+    earned = thresholds.get(starting_level, 0) + starting_experience
     for step in steps:
         level = gates[step.mission_id].min_level
-        required = thresholds[level]
-        if earned < required:
+        required = thresholds.get(level)
+        if level > starting_level and required is None:
+            return {"mission_id": step.mission_id, "level": level, "reason": "level_cost_unavailable"}
+        if level > starting_level and earned < required:
             return {"mission_id": step.mission_id, "level": level, "required_xp": required, "preceding_xp": earned}
         earned += step.experience
     return None
 
 
-def target_histories(missions, models, targets, bag=None, *, saved_states=None):
+def target_histories(
+    missions, models, targets, bag=None, *, saved_states=None, mounted=None, state_limit=4096, recurring=None
+):
     """Trace serial admission witnesses at the modeled level and flag external actions."""
     histories = {}
     saved_states = saved_states or {}
     projection = None
+    scenarios = {} if mounted is None else mounted_scene_context(missions, *mounted)
+    defaults = None if mounted is None else {"silver": starting_silver(mounted[1]), "items": {}}
+    reward_kinds = nominal_reward_matches(missions) if mounted is not None else set()
+    recurring = recurring or {}
+    routes, witnesses = {}, {}
     for model, state in models.items():
         profession = int(model.split(":")[0])
         bound = state["quest_xp_bound"]
@@ -284,6 +359,9 @@ def target_histories(missions, models, targets, bag=None, *, saved_states=None):
             gates, alternatives, variants, refused = projection
         histories[model] = rows = {}
         for key in targets:
+            if key in recurring:
+                rows[key] = {"reason": "recurring_schedule", "schedule": recurring[key]}
+                continue
             if key not in missions or key in refused or bound is None:
                 reason = (
                     "not_configured"
@@ -294,22 +372,58 @@ def target_histories(missions, models, targets, bag=None, *, saved_states=None):
                 )
                 rows[key] = {"reason": reason}
                 continue
-            path = plan_history(
-                gates, key, profession, bound["level"], additional_choices=alternatives,
-                initial_stages=stages, variants=variants,
-            )
+            level = max(bound["level"], snapshot.get("level", 1) if snapshot else 1)
+            search_level = max(level, state.get("maximum", level)) if scenarios else level
+            witness_key = key, profession, search_level
+            path = witnesses.get(witness_key) if snapshot is None else None
+            if path is None:
+                path = plan_history(
+                    gates, key, profession, search_level, additional_choices=alternatives,
+                    initial_stages=stages, variants=variants, limit=state_limit,
+                )
+                if snapshot is None:
+                    witnesses[witness_key] = path
             if path.reason:
                 rows[key] = {"reason": path.reason, "unresolved_parents": list(path.missing)}
+                if path.level_blockers:
+                    rows[key]["level_blockers"] = [
+                        {"mission_id": mission_id, "minimum_level": minimum, "search_level": search_level}
+                        for mission_id, minimum in path.level_blockers
+                    ]
                 continue
-            steps = [missions[stage] for stage in path.steps]
-            minimum = prove(
-                gates, path.steps, profession, additional_choices=alternatives, initial_stages=stages, variants=variants,
-            )
+            chosen = path.steps
             thresholds = state["experience_thresholds"]
+            balance = defaults if snapshot is None else snapshot
+            if defaults is not None or snapshot is not None:
+                balance = {**(defaults or {}), **(snapshot or {}), "stages": stages}
+            initial_level = snapshot.get("level", 1) if snapshot else 1
+            initial_experience = snapshot.get("experience", 0) if snapshot else 0
+            start_xp = {"starting_level": initial_level, "starting_experience": initial_experience}
+            steps = [missions[stage] for stage in chosen]
+            shortfall = first_level_shortfall(steps, gates, thresholds, **start_xp)
+            if scenarios and shortfall:
+                support = bound.get("ordered_turn_ins")
+                profile_gates_by_level = mounted[1].get("progression", {}).get("ascension_gates", {})
+                ceiling = min(
+                    (int(gate) for gate in profile_gates_by_level if int(gate) >= initial_level),
+                    default=state.get("unconditional_level"),
+                )
+                funded = funded_history(
+                    missions, gates, chosen, support if support is not None else bound.get("missions", ()),
+                    profession, thresholds, initial_stages=stages, alternatives=alternatives,
+                    variants=variants, level_ceiling=ceiling, follow_support_order=support is not None, **start_xp,
+                )
+                if funded:
+                    chosen = funded
+                    steps = [missions[stage] for stage in funded]
+                    shortfall = first_level_shortfall(steps, gates, thresholds, **start_xp)
+            minimum = prove(
+                gates, chosen, profession, additional_choices=alternatives, initial_stages=stages, variants=variants,
+            )
             rows[key] = {
                 "minimum_level": minimum,
-                "experience_threshold": thresholds[minimum],
-                "turn_ins": list(path.steps),
+                "experience_threshold": thresholds.get(minimum),
+                "turn_ins": list(chosen),
                 "scene_classes": [step.scene_class for step in steps],
                 "client_accepts": {
                     step.mission_id: step.client_accept.logic_id for step in steps if step.client_accept
@@ -317,9 +431,22 @@ def target_histories(missions, models, targets, bag=None, *, saved_states=None):
                 "automatic_follow_ups": {
                     step.mission_id: step.auto_accept_next for step in steps if step.auto_accept_next
                 },
-                "first_unfunded_level": first_level_shortfall(steps, gates, thresholds),
-                "resource_estimate": path_resources(steps, profession, bag),
+                "first_unfunded_level": shortfall,
+                "resource_estimate": path_resources(steps, profession, bag, snapshot=balance, test_rewards=reward_kinds),
             }
+            if chosen != path.steps:
+                rows[key]["supporting_turn_ins"] = [step for step in chosen if step not in path.steps]
+            if scenarios:
+                scene, starts, scenes = scenarios
+                origin = starts.get(profession, scene).class_id
+                if snapshot:
+                    origin = snapshot.get("scene_class", origin)
+                rows[key]["scene_route"] = trace_route(
+                    missions, scenes, chosen, origin, stages, profession=profession, level=level, routes=routes,
+                    selections=snapshot.get("choices") if snapshot else None,
+                    day=snapshot.get("world_day") if snapshot else None,
+                    daily_attempts=snapshot.get("daily_attempts", ()) if snapshot else (),
+                )
     return {
         "scope": "Serial admission conditions at the optimistic level and fixed quest payouts. Real actions, XP, "
         "external costs, item binding and inventory state need independent evidence.",
@@ -327,17 +454,153 @@ def target_histories(missions, models, targets, bag=None, *, saved_states=None):
     }
 
 
-def read_balance(paths, targets=()):
-    """Resolve launch documents exactly as loaded and identify the audited profile."""
+def starting_silver(settings):
+    """Read the authored initial silver amount from the mounted wallet providers."""
+    sources = (
+        (settings.get("shop") or {}).get("starting_balances", {}).get("0"),
+        (settings.get("common_limit_shop") or {}).get("starting_silver"),
+        (settings.get("market") or {}).get("starting_balances", {}).get("0"),
+        (settings.get("auction") or {}).get("starting_silver"),
+    )
+    amounts = {value for value in sources if value is not None}
+    if len(amounts) > 1:
+        raise ValueError(f"Conflicting starting silver amounts: {sorted(amounts)}")
+    return next(iter(amounts), 0)
+
+
+def nominal_reward_matches(missions):
+    """Identify exact matches to authored local payout tiers without changing rewards."""
+    policy = read_profile_document(Path(__file__).resolve().parents[1] / "prototype/config/acceptance/quest-balance.toml")
+    result = set()
+    for goal in policy["goals"]:
+        payout = policy["payouts"][goal["pay"]]
+        for key in goal["ids"]:
+            mission = missions.get(key)
+            if mission is None:
+                continue
+            authored = {
+                "experience": mission.experience, "silver": mission.silver, "skill_soul": mission.skill_soul,
+                "items": [{"item_id": item, "quantity": quantity} for item, quantity in mission.items],
+                "profession_items": mission.profession_items,
+            }
+            if {field: value for field, value in authored.items() if value} == {
+                field: value for field, value in payout.items() if value
+            }:
+                result.add(key)
+    return result
+
+
+def mounted_scene_context(missions, primary, settings):
+    """Use the same per-profession start selection as the mounted server."""
+    scenes = {scene.class_id: scene for scene in (primary, *settings.get("extra_scenes", ()))}
+    starts = starting_routes(primary, scenes, missions, home_scene=settings.get("home_scene"))
+    return primary, starts, scenes
+
+
+def read_inputs(paths):
+    """Load one physical profile once for all model and route comparisons."""
     with redirect_stdout(sys.stderr):
         _, scene, settings = load_profile(paths)
-    missions = parse_missions(settings.get("quest") or None)
+    return scene, settings, parse_missions(settings.get("quest") or None)
+
+
+def recurring_paths(cycle):
+    """Preserve the steps, unlock level and quota of each recurring trade path."""
+    if cycle is None:
+        return {}
+    result = {}
+    for variant in cycle.variants:
+        path = [step.mission_id for step in variant.steps]
+        for index, key in enumerate(path):
+            result[key] = {
+                "family_id": cycle.statistics_id,
+                "variant_root": variant.root_mission_id,
+                "turn_ins": path[:index + 1],
+                "minimum_level": cycle.activity.minimum_level,
+                "calendar": cycle.policy.calendar,
+                "max_daily_starts": cycle.policy.max_daily_starts,
+            }
+    return result
+
+
+def read_balance(paths, targets=(), *, inputs=None, saved_states=None, state_limit=4096):
+    """Resolve launch documents exactly as loaded and identify the audited profile."""
+    scene, settings, missions = inputs if inputs is not None else read_inputs(paths)
     result = {"profile_id": xp_profile_id(scene, settings), **profile_balance(missions, settings)}
     if targets:
         result["target_histories"] = target_histories(
-            missions, result["models"], targets, parse_bag(settings.get("bag"))
+            missions, result["models"], targets, parse_bag(settings.get("bag")),
+            saved_states=saved_states, mounted=(scene, settings), state_limit=state_limit,
+            recurring=recurring_paths(settings.get("mission_trade")),
         )
     return result
+
+
+def route_classification(row):
+    """Distinguish a missing configuration from a projection without enough evidence."""
+    if not row:
+        return "model_unavailable"
+    if reason := row.get("reason"):
+        return reason
+    if row.get("first_unfunded_level") is not None:
+        return "example_needs_experience"
+    if row.get("scene_route", {}).get("first_unverified") is not None:
+        return "scene_route_unverified"
+    if row.get("resource_estimate", {}).get("first_unfunded_operation") is not None:
+        return "example_needs_resources"
+    return "admission_witness"
+
+
+def compare_histories(before, after):
+    """Compare only witnessed routes, leaving partial searches and external actions open."""
+    result = {}
+    old, new = before["models"], after["models"]
+    for model in sorted(old.keys() | new.keys()):
+        previous, current = old.get(model, {}), new.get(model, {})
+        changes, lost = {}, []
+        for key in previous.keys() | current.keys():
+            prior, found = previous.get(key, {}), current.get(key, {})
+            old_status, new_status = route_classification(prior), route_classification(found)
+            if old_status != new_status or prior.get("turn_ins") != found.get("turn_ins"):
+                changes[key] = {"before": old_status, "after": new_status}
+            if model in old and model in new and old_status == "admission_witness" and new_status in (
+                "not_configured", "profession", "profession_conflict", "choice_selected_other_branch", "saved_exclusion",
+            ):
+                lost.append(key)
+        result[model] = {"changed_paths": changes, "lost_witnesses": sorted(lost)}
+    return result
+
+
+def read_saved_states(path):
+    """Read independent numeric role snapshots keyed by creation model."""
+    states = read_json_profile(path)
+    permitted = {
+        "stages", "choices", "level", "scene_class", "position",
+        "experience", "silver", "items", "world_day", "daily_attempts",
+    }
+    for model, snapshot in states.items():
+        numbers = {"level", "scene_class", "experience", "silver", "world_day"}
+        if (
+            not isinstance(snapshot, dict)
+            or snapshot.keys() - permitted
+            or len(parts := model.split(":")) != 2 or not all(part.isdecimal() for part in parts)
+            or not isinstance(snapshot.get("stages"), dict)
+            or any(type(snapshot[field]) is not int or snapshot[field] < 0 for field in snapshot.keys() & numbers)
+        ):
+            raise ValueError(f"Invalid saved role {model}")
+        for field in ("stages", "choices", "items"):
+            values = snapshot.get(field, {})
+            if (
+                not isinstance(values, dict)
+                or any(not key.isdecimal() or int(key) <= 0 or type(value) is not int or value < 0 for key, value in values.items())
+            ):
+                raise ValueError(f"Invalid saved {field} for {model}")
+            snapshot[field] = {int(key): value for key, value in values.items()}
+        if set(snapshot["stages"].values()) - {ACCEPTED, COMPLETED, TURNED_IN} or any(
+            snapshot["stages"].get(parent) != TURNED_IN or choice <= 0 for parent, choice in snapshot["choices"].items()
+        ):
+            raise ValueError(f"Invalid saved mission stage or selected branch for {model}")
+    return states
 
 
 @cache_catalog_reads()
@@ -347,16 +610,42 @@ def main(argv=None):
     parser.add_argument("--profile", type=Path, action="append", required=True, help="Current launch document in order")
     parser.add_argument("--baseline-profile", type=Path, action="append", help="Previous launch document in order")
     parser.add_argument("--target", type=int, action="append", default=[], help="Quest ID for an admission witness")
+    parser.add_argument("--changed", action="store_true", help="Trace every changed mission or combat roster")
+    parser.add_argument("--saved-state", type=Path, help="JSON snapshot by profession and creation model")
+    parser.add_argument("--state-limit", type=int, default=4096, help="Search state limit per target and role")
     args = parser.parse_args(argv)
-    if any(key <= 0 for key in args.target):
-        parser.error("--target requires a positive quest ID")
+    if any(key <= 0 for key in args.target) or args.state_limit < 1:
+        parser.error("Quest IDs and the search limit must be positive")
+    if args.changed and not args.baseline_profile:
+        parser.error("--changed requires a --baseline-profile")
     try:
-        report = read_balance(args.profile, args.target)
-        if args.baseline_profile:
-            baseline = read_balance(args.baseline_profile, args.target)
-            report["comparison"] = {"baseline_profile_id": baseline["profile_id"], **compare_profiles(baseline, report)}
-            if args.target:
-                report["comparison"]["baseline_target_histories"] = baseline["target_histories"]
+        current = read_inputs(args.profile)
+        baseline = read_inputs(args.baseline_profile) if args.baseline_profile else None
+        targets = set(args.target)
+        changes = {}
+        if args.changed:
+            changes = changed_rules(
+                baseline[2], current[2], before_targets=combat_by_mission(baseline[1].get("combat")),
+                after_targets=combat_by_mission(current[1].get("combat")),
+            )
+            previous_trade = recurring_paths(baseline[1].get("mission_trade"))
+            current_trade = recurring_paths(current[1].get("mission_trade"))
+            for key in previous_trade.keys() | current_trade.keys():
+                if previous_trade.get(key) != current_trade.get(key):
+                    changes.setdefault(key, []).append("recurring_schedule")
+            targets.update(changes)
+        saved = read_saved_states(args.saved_state) if args.saved_state else None
+        options = {"targets": sorted(targets), "saved_states": saved, "state_limit": args.state_limit}
+        report = read_balance(args.profile, inputs=current, **options)
+        if baseline:
+            preceding = read_balance(args.baseline_profile, inputs=baseline, **options)
+            report["comparison"] = {"baseline_profile_id": preceding["profile_id"], **compare_profiles(preceding, report)}
+            if args.changed:
+                report["comparison"]["changed_rules"] = changes
+            if targets:
+                old, new = preceding["target_histories"], report["target_histories"]
+                report["comparison"]["baseline_target_histories"] = old
+                report["comparison"]["route_changes"] = compare_histories(old, new)
     except (OSError, ValueError, KeyError) as error:
         parser.error(str(error))
     print(json.dumps(report, indent=2))

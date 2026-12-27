@@ -7,11 +7,10 @@ from collections import Counter
 from pathlib import Path
 
 from compile_quest_balance import compile_balance
-from quest_access_replay import REFINEMENT_EVENT, REFINEMENT_FIELDS, observations
-from quest_batch_report import read_package
-
 from pwm.config.base import read_json_profile, read_profile_document
 from pwm.config.quests import ItemOperationTarget
+from quest_access_replay import REFINEMENT_EVENT, REFINEMENT_FIELDS, observations
+from quest_batch_report import read_package
 
 
 def file_id(path):
@@ -117,7 +116,7 @@ def observed_paths(logs, rules, held):
         if reused.intersection(history):
             raise ValueError(f"Unstable character identity in scenario {scenario}")
         paths.extend(
-            dict(scenario=scenario, role=role, profession=roles[role], steps=steps)
+            {"scenario": scenario, "role": role, "profession": roles[role], "steps": steps}
             | ({"refinement_evidence": refinements[role]} if role in refinements else {})
             for role, steps in sorted(history.items())
         )
@@ -205,6 +204,7 @@ def price_history(path, rules, prices, refinement):
         or any("refine_gear" not in rules.get(key, {}).get("action", {}) for key in evidence)
     ):
         raise ValueError("Unmatched refinement operation evidence in reward history")
+    saved_accepts = set(path.get("saved_accepts", ()))
     for key in path["steps"]:
         if key not in prices:
             raise ValueError(f"No authored price for {key}")
@@ -213,23 +213,33 @@ def price_history(path, rules, prices, refinement):
         action = rule["action"]
         operation = ItemOperationTarget.model_validate(action["item_operation"]) if "item_operation" in action else None
         fee = action.get("pay_silver", 0)
-        if operation is not None:
+        if operation is not None and key not in saved_accepts:
             fee += operation.entry_fee_silver or 0
         silver -= fee
         fees += fee
         required_silver = max(required_silver, -silver)
         cost, grant = Counter(), Counter()
-        entry = dict(
-            mission_id=key,
-            client_steps=rule.get("client_steps", []),
-            fee=fee,
-            experience=price["experience"],
-            silver=price["silver"],
-        )
+        entry = {
+            "mission_id": key,
+            "client_steps": rule.get("client_steps", []),
+            "fee": fee,
+            "experience": price["experience"],
+            "silver": price["silver"],
+        }
+        if key not in saved_accepts:
+            entry_costs = Counter(action.get("entry_costs", {}))
+            if entry_costs:
+                entry["entry_costs"] = dict(entry_costs)
+                inventory.subtract(entry_costs)
+                for item in entry_costs:
+                    required[item] = max(required[item], -inventory[item])
+            entry_grants = Counter(action.get("entry_grants", {}))
+            if operation is not None and operation.issue_at_accept:
+                entry_grants[operation.item_id] += operation.count
+            if entry_grants:
+                entry["entry_grants"] = dict(entry_grants)
+                inventory.update(entry_grants)
         if operation is not None:
-            if operation.issue_at_accept:
-                entry["entry_grants"] = {operation.item_id: operation.count}
-                inventory.update(entry["entry_grants"])
             if operation.kind == "deliver":
                 cost[operation.item_id] += operation.count
             elif operation.payment is not None:
@@ -260,6 +270,8 @@ def price_history(path, rules, prices, refinement):
             entry["refined_item"] = weapon
             entry["target_rank"] = upgrade["level"]
             cost[refinement["material_id"]] += amount
+        cost.update(action.get("event_costs", {}))
+        grant.update(action.get("event_grants", {}))
         for item, amount in cost.items():
             inventory[item] -= amount
             required[item] = max(required[item], -inventory[item])
@@ -272,16 +284,16 @@ def price_history(path, rules, prices, refinement):
         inventory.update(grant)
         experience += entry["experience"]
         silver += entry["silver"]
-        steps.append(entry | dict(grants=dict(grant), costs=dict(cost)))
-    return path | dict(
-        steps=steps,
-        experience=experience,
-        silver=silver,
-        fees=fees,
-        required_silver=required_silver,
-        items={k: v for k, v in inventory.items() if v},
-        required_items=dict(+required),
-    )
+        steps.append(entry | {"grants": dict(grant), "costs": dict(cost)})
+    return path | {
+        "steps": steps,
+        "experience": experience,
+        "silver": silver,
+        "fees": fees,
+        "required_silver": required_silver,
+        "items": {k: v for k, v in inventory.items() if v},
+        "required_items": dict(+required),
+    }
 
 
 def price_changes(paths, rules, old, current, refinement):
@@ -312,22 +324,22 @@ def price_changes(paths, rules, old, current, refinement):
         raise ValueError("Selective update disagrees with full replay")
     histories = [
         original
-        | dict(
-            delta={
+        | {
+            "delta": {
                 k: new[k] - original[k]
                 for k in ("experience", "silver", "required_silver")
                 if k != "required_silver" or new[k] != original[k]
             }
-        )
+        }
         for original, new in zip(before, after, strict=True)
     ]
-    return dict(
-        mode="fixed_receipts",
-        changed_ids=sorted(changed),
-        recalculated=len(affected),
-        verified_full=True,
-        histories=histories,
-    )
+    return {
+        "mode": "fixed_receipts",
+        "changed_ids": sorted(changed),
+        "recalculated": len(affected),
+        "verified_full": True,
+        "histories": histories,
+    }
 
 
 def evaluate(directory, baseline, logs, changes):
@@ -381,14 +393,14 @@ def evaluate(directory, baseline, logs, changes):
     if any("refine_gear" in rule["action"] for rule in rules.values()):
         refinement = read_profile_document(directory / "training-bag.toml")["refinement"]
     result = price_changes(paths, rules, previous, prices, refinement)
-    return result | dict(
-        log_sha256=log_ids,
-        profile_sha256=receipt_profile_ids(directory),
-        prices=changes,
-        loaded=len(covered),
-        receipts=sum(len(h["steps"]) for h in paths),
-        changed_loaded=sorted(covered.intersection(result["changed_ids"])),
-    )
+    return result | {
+        "log_sha256": log_ids,
+        "profile_sha256": receipt_profile_ids(directory),
+        "prices": changes,
+        "loaded": len(covered),
+        "receipts": sum(len(h["steps"]) for h in paths),
+        "changed_loaded": sorted(covered.intersection(result["changed_ids"])),
+    }
 
 
 def main():

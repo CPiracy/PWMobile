@@ -91,10 +91,12 @@ $sessionOptions = $sessionLayers | ForEach-Object { '--config'; $_ }
 pwm @sessionOptions --database "$run/check-session.sqlite3" --api-port 0 --game-port 0 --check-acceptance-profile
 if ($LASTEXITCODE) { throw 'Session validation failed' }
 $workDb = Join-Path $run 'play-session.sqlite3'
+if (Test-Path -LiteralPath $workDb) { throw 'Resume with the existing play database' }
+Copy-Item -LiteralPath $preparedDb -Destination $workDb
 [DateTimeOffset]::FromUnixTimeSeconds($session.deadline)
 ```
 
-Для [сеанса Phoenix с двумя ведущими](phoenix-visit-acceptance.md#два-окна-клиента-и-четыре-тестовых-участника) укажите в `$accounts` ровно шесть аккаунтов. Консоль сама создаёт `$workDb` из `$preparedDb`. Вариант с седьмым аккаунтом и входом по паролю для этого режима не подходит. Для обычного сервера скопируйте подготовленную базу в новый рабочий файл и используйте `@sessionOptions`. В начале следующего независимого сценария восстановите `$env:PWM_ACCEPTANCE_PROFILE` из `$layers`.
+Для [сеанса Phoenix с двумя ведущими](phoenix-visit-acceptance.md#два-окна-клиента-и-четыре-тестовых-участника) укажите в `$accounts` ровно шесть аккаунтов. Консоль проверяет, что `$workDb` и `$preparedDb` существуют и указывают на разные файлы. Для обычного сервера используйте `@sessionOptions` и `$workDb`. При перезапуске сохраните рабочую копию. Седьмой аккаунт и парольный вход используют отдельный режим. Перед ним восстановите `$env:PWM_ACCEPTANCE_PROFILE` из `$layers`.
 
 На девяти слоях после перезапуска отдельно проверены доступность трёх карт, исходные квоты и пять позиций в сумке. Два ведущих и четыре помощника вошли в комнаты 37 и 38, один участник отключился до подтверждения сцены. Оба прохождения восстановились, переход одной группы на этаж 212 сохранил вторую в исходной комнате. Номера относятся к этой чистой базе.
 

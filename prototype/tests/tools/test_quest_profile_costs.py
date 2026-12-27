@@ -12,19 +12,29 @@ from pwm.game.global_missions import MissionProfile
 @pytest.fixture
 def book_delivery():
     """Represent pages issued at acceptance and combined into a delivered note."""
-    operation = ItemOperationTarget.model_validate({
-        "kind": "deliver",
-        "item_id": 1164,
-        "count": 1,
-        "source_id": 5727,
-        "use_recipe": {
-            "trigger_item": 1160,
-            "materials": [{"item_id": key, "quantity": 1} for key in range(1160, 1164)],
-        },
-    })
+    operation = ItemOperationTarget.model_validate(
+        {
+            "kind": "deliver",
+            "item_id": 1164,
+            "count": 1,
+            "source_id": 5727,
+            "use_recipe": {
+                "trigger_item": 1160,
+                "materials": [{"item_id": key, "quantity": 1} for key in range(1160, 1164)],
+            },
+        }
+    )
     return MissionProfile(
-        11, 4181, None, None, None, 10, None, item_operation=operation,
-        entry_items=tuple((key, 1) for key in range(1160, 1164)), items=((1165, 1),),
+        11,
+        4181,
+        None,
+        None,
+        None,
+        10,
+        None,
+        item_operation=operation,
+        entry_items=tuple((key, 1) for key in range(1160, 1164)),
+        items=((1165, 1),),
     )
 
 
@@ -100,7 +110,10 @@ def test_return_to_a_repeatable_daily_after_the_paid_world_day():
     saved = {"stages": {5261: TURNED_IN}, "world_day": 100, "daily_payout_days": {5261: 100}}
     today = target_histories({5261: repeat}, models, [5261], saved_states={"1:0": saved})["models"]["1:0"][5261]
     tomorrow = target_histories(
-        {5261: repeat}, models, [5261], saved_states={"1:0": saved | {"world_day": 101}},
+        {5261: repeat},
+        models,
+        [5261],
+        saved_states={"1:0": saved | {"world_day": 101}},
     )["models"]["1:0"][5261]
     assert today["reason"] == "daily_used"
     assert tomorrow["turn_ins"] == [5261] and tomorrow["daily"]["kind"] == "reopen"

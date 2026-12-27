@@ -533,7 +533,6 @@ def test_unreferenced_bonus_is_distinct_from_missing_source():
     assert summary["base_sources_verified"] == 1 and summary["raw_unreferenced"] == 1 and summary["raw_unverified"] == 0
 
 
-
 def test_profile_history_uses_saved_route_without_repaying_legacy_predecessor():
     """A migrated already accepted objective retains its earlier checked route."""
     missions = {
@@ -559,12 +558,15 @@ def test_profile_history_keeps_optional_choice_separate_from_ordinary_route(alte
     assert rows[6]["turn_ins"] == [4, 6]
 
 
-
 def test_a_saved_acceptance_never_reissues_its_paid_entry_or_inventory():
     """Flag the exact missing material without paying the entry fee a second time."""
     carry = ItemOperationTarget(kind="deliver", item_id=17, count=2, source_id=1, issue_at_accept=True)
     exchange = ItemOperationTarget(
-        kind="exchange", item_id=32, count=1, source_id=1, entry_fee_silver=7,
+        kind="exchange",
+        item_id=32,
+        count=1,
+        source_id=1,
+        entry_fee_silver=7,
         payment={"item_id": 31, "quantity": 2},
     )
     quest = MissionProfile(1, 23, None, None, None, 4, None, item_operation=carry, silver=5)
@@ -574,7 +576,11 @@ def test_a_saved_acceptance_never_reissues_its_paid_entry_or_inventory():
     assert report["fees"] == 0
     assert report["required_items"] == {17: 2, 31: 2}
     assert report["first_unfunded_operation"] == {
-        "mission_id": 23, "kind": "item", "item_id": 17, "need": 2, "available": 1,
+        "mission_id": 23,
+        "kind": "item",
+        "item_id": 17,
+        "need": 2,
+        "available": 1,
     }
 
 

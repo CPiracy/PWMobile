@@ -22,11 +22,20 @@ def test_plan_threads_combat_and_applies_trade_once(tmp_path):
     ]
     planned = replay.plan_commands(stages, tmp_path, support, tmp_path / "global.apk", tmp_path / "schema.json")
     first, battle, trade, final = planned
-    assert first.outputs == (tmp_path / "profiles/maps-v7-quests-2530.toml", tmp_path / "profiles/bag-v7-quests-2530.toml")
+    assert first.outputs == (
+        tmp_path / "profiles/maps-v7-quests-2530.toml",
+        tmp_path / "profiles/bag-v7-quests-2530.toml",
+    )
     assert "--world-output" in battle.args
     assert trade.args[:8] == (
-        "--profile", str(battle.outputs[0]), "--profile", str(battle.outputs[-1]),
-        "--profile", str(support[0]), "--profile", str(support[1]),
+        "--profile",
+        str(battle.outputs[0]),
+        "--profile",
+        str(battle.outputs[-1]),
+        "--profile",
+        str(support[0]),
+        "--profile",
+        str(support[1]),
     )
     assert "--apk" not in trade.args
     assert final.args[:4] == ("--config", str(trade.outputs[0]), "--config", str(battle.outputs[-1]))
@@ -68,8 +77,6 @@ def test_destination_must_be_empty(tmp_path):
     with pytest.raises(ValueError, match="empty output directory"):
         replay.prepare_output(tmp_path)
     assert old.read_bytes() == b"prior profile"
-
-
 
 
 def test_mutated_seed_file_breaks_replay(tmp_path, monkeypatch):

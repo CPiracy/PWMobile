@@ -27,7 +27,11 @@ def native_receipt_matches_estimate(career, quest, opening, balances, *, accepte
     """Compare the analysis quote with actual item and currency movements."""
     items = inventory(career)
     profession = career.role()["profession"]
-    snapshot = {"items": opening, "silver": balances[1], "stages": {quest.mission_id: missions.ACCEPTED} if accepted else {}}
+    snapshot = {
+        "items": opening,
+        "silver": balances[1],
+        "stages": {quest.mission_id: missions.ACCEPTED} if accepted else {},
+    }
     expected = path_resources([quest], profession, career.game.bag, snapshot=snapshot, include_ledger=True)
     observed = {key: items[key] - opening[key] for key in items.keys() | opening.keys() if items[key] != opening[key]}
     assert expected["first_unfunded_operation"] is None

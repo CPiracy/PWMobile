@@ -100,7 +100,6 @@ def test_large_branch_family_has_the_same_proof_as_one_route():
     ]
 
 
-
 @pytest.mark.parametrize("stage", [ACCEPTED, COMPLETED, TURNED_IN])
 def test_saved_exclusion_checks_started_missions_even_outside_new_catalog(stage):
     """Treat every saved stage of the excluded mission as an actual obstacle."""
@@ -118,7 +117,6 @@ def test_saved_members_only_witness_paid_predecessors_and_resume_active_target()
     assert plan_history(gates, 3, 0, 1, initial_stages={50: ACCEPTED}).missing == (50,)
     settled = plan_history(gates, 2, 0, 1, initial_stages={2: TURNED_IN})
     assert settled.reason == "already_turned_in"
-
 
 
 def test_a_chosen_optional_route_keeps_its_own_prerequisites():

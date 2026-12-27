@@ -20,7 +20,15 @@ END = 103 * DAY_SECONDS + 6 * 3600
 def history():
     """Mount a seasonal daily, its successor and an unrelated ordinary quest."""
     seasonal = MissionProfile(
-        11, 171, None, None, None, 2, None, repeat_daily=True, offer_window=Window(starts_at=START, ends_at=END),
+        11,
+        171,
+        None,
+        None,
+        None,
+        2,
+        None,
+        repeat_daily=True,
+        offer_window=Window(starts_at=START, ends_at=END),
     )
     quests = {
         171: seasonal,
@@ -34,16 +42,25 @@ def history():
         """Read a single row from the mounted analysis of this saved role."""
         states = None if snapshot is None else {"4:0": snapshot}
         return target_histories(
-            quests, models, [target], saved_states=states, mounted=mounted,
+            quests,
+            models,
+            [target],
+            saved_states=states,
+            mounted=mounted,
         )["models"]["4:0"][target]
 
     return report
 
 
-@pytest.mark.parametrize("now,kind,day", [
-    (START - 1, "not_open_yet", 100), (START, "open", 100),
-    (END - 1, "open", 103), (END, "closed", 103),
-])
+@pytest.mark.parametrize(
+    "now,kind,day",
+    [
+        (START - 1, "not_open_yet", 100),
+        (START, "open", 100),
+        (END - 1, "open", 103),
+        (END, "closed", 103),
+    ],
+)
 def test_season_uses_inclusive_open_and_exclusive_close(history, now, kind, day):
     """Match the native endpoint rules and derive today's quota from the timestamp."""
     row = history({"stages": {}, "world_time": now})
@@ -56,10 +73,16 @@ def test_season_uses_inclusive_open_and_exclusive_close(history, now, kind, day)
         assert row["reason"] == "offer_" + kind
 
 
-@pytest.mark.parametrize("day,kind", [
-    (99, "not_open_yet"), (100, "time_unverified"), (101, "open"),
-    (103, "time_unverified"), (104, "closed"),
-])
+@pytest.mark.parametrize(
+    "day,kind",
+    [
+        (99, "not_open_yet"),
+        (100, "time_unverified"),
+        (101, "open"),
+        (103, "time_unverified"),
+        (104, "closed"),
+    ],
+)
 def test_world_day_only_exposes_uncertainty_when_it_crosses_an_offer_edge(history, day, kind):
     """Use a whole day as evidence where every second has the same result."""
     row = history({"stages": {}, "world_day": day})
@@ -115,7 +138,6 @@ def test_invalid_saved_world_time_is_rejected(tmp_path, timestamp):
     path.write_text(json.dumps({"4:0": {"stages": {}, "world_time": timestamp}}), encoding="utf-8")
     with pytest.raises(ValueError, match="Invalid saved role 4:0"):
         read_saved_states(path)
-
 
 
 def test_known_daily_payout_remains_decisive_on_an_unknown_season_edge(history):

@@ -76,7 +76,11 @@ def test_partial_story_still_prices_pending_material(jade_search):
     report = path_resources([quest], 0, None, snapshot=snapshot)
     assert report["required_items"] == {4015: 2}
     assert report["first_unfunded_operation"] == {
-        "mission_id": 4460, "kind": "item", "item_id": 4015, "need": 2, "available": 0,
+        "mission_id": 4460,
+        "kind": "item",
+        "item_id": 4015,
+        "need": 2,
+        "available": 0,
     }
 
 
@@ -98,18 +102,21 @@ def test_price_paid_story_phase_while_waiting_for_a_battle(jade_search):
     assert report["required_items"] == {}
 
 
-@pytest.mark.parametrize("fields", [
-    {"copy_event_phases": []},
-    {"copy_event_phases": {"0": 1}},
-    {"copy_event_phases": {"jade": 1}},
-    {"copy_event_phases": {"04460": 1, "4460": 0}},
-    {"copy_event_phases": {"4460": True}},
-    {"copy_event_phases": {"4460": -1}},
-    {"copy_event_phases": {"4460": 0.5}},
-    {"copy_event_phases": {"4460": 1}, "stages": {}},
-    {"copy_event_phases": {"4460": 1}, "stages": {"4460": COMPLETED}},
-    {"copy_event_phases": {"4460": 1}, "stages": {"4460": TURNED_IN}},
-])
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"copy_event_phases": []},
+        {"copy_event_phases": {"0": 1}},
+        {"copy_event_phases": {"jade": 1}},
+        {"copy_event_phases": {"04460": 1, "4460": 0}},
+        {"copy_event_phases": {"4460": True}},
+        {"copy_event_phases": {"4460": -1}},
+        {"copy_event_phases": {"4460": 0.5}},
+        {"copy_event_phases": {"4460": 1}, "stages": {}},
+        {"copy_event_phases": {"4460": 1}, "stages": {"4460": COMPLETED}},
+        {"copy_event_phases": {"4460": 1}, "stages": {"4460": TURNED_IN}},
+    ],
+)
 def test_invalid_saved_copy_receipt_is_rejected(tmp_path, fields):
     """Reject malformed receipts and receipts outside an active acceptance."""
     state = tmp_path / "saved.json"

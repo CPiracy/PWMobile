@@ -619,7 +619,6 @@ def test_external_readiness_and_character_operation_have_independent_evidence():
     ]
 
 
-
 @pytest.fixture
 def jade_room(arrival_rooms):
     """Provide two distinct story stations and a separate return contact."""
@@ -630,7 +629,13 @@ def jade_room(arrival_rooms):
         for point in (source.spawn, room.spawn)
     )
     copy = MissionCopyScene(
-        545, 1, None, (), events=(first, second), return_position=source.spawn, enter_on_accept=False,
+        545,
+        1,
+        None,
+        (),
+        events=(first, second),
+        return_position=source.spawn,
+        enter_on_accept=False,
     )
     npc = MissionNpc(8792, 11, MissionArea((0.75, 2.5, 0.25), 0.18))
     quest = MissionProfile(11, 4460, npc, npc, None, 0, None, copy_scene=copy)
@@ -643,15 +648,24 @@ def test_saved_script_walks_only_pending_stations_before_return(jade_room):
     follow_up = MissionProfile(11, 4461, quest.npc, quest.npc, None, 0, 4460)
     saved = (1.25, 2.5, 0.25)
     trace = trace_route(
-        {4460: quest, 4461: follow_up}, scenes, [4460, 4461], 545, {4460: ACCEPTED},
-        terrain_limit=32, position=saved, copy_event_phases={4460: 1},
+        {4460: quest, 4461: follow_up},
+        scenes,
+        [4460, 4461],
+        545,
+        {4460: ACCEPTED},
+        terrain_limit=32,
+        position=saved,
+        copy_event_phases={4460: 1},
     )
     assert trace["first_unverified"] is None
     step, next_step = trace["steps"]
     assert step["public_route"] is None
     assert step["entry"] == {
-        "kind": "saved_scripted_copy", "scene_class": 545, "phase": 1,
-        "return_scene": 11, "return_position": scenes[11].spawn,
+        "kind": "saved_scripted_copy",
+        "scene_class": 545,
+        "phase": 1,
+        "return_scene": 11,
+        "return_position": scenes[11].spawn,
     }
     assert step["terrain"]["entrance"]["end"] == saved
     (remaining,) = step["terrain"]["copy_stations"]
@@ -665,8 +679,13 @@ def test_scripted_room_resume_ignores_another_room_acceptance(jade_room):
     quest, scenes = jade_room
     other = replace(quest, mission_id=4461, copy_scene=replace(quest.copy_scene, scene_class=546))
     trace = trace_route(
-        {4460: quest, 4461: other}, scenes, [4460], 545, {4460: ACCEPTED, 4461: ACCEPTED},
-        position=(1.25, 2.5, 0.25), copy_event_phases={4460: 1},
+        {4460: quest, 4461: other},
+        scenes,
+        [4460],
+        545,
+        {4460: ACCEPTED, 4461: ACCEPTED},
+        position=(1.25, 2.5, 0.25),
+        copy_event_phases={4460: 1},
     )
     assert trace["first_unverified"] is None
     (step,) = trace["steps"]
@@ -709,8 +728,13 @@ def test_some_other_story_receipt_is_not_a_private_passage(jade_room):
     quest, scenes = jade_room
     other = replace(quest, mission_id=4461)
     trace = trace_route(
-        {4460: quest, 4461: other}, scenes, [4460], 545, {4461: ACCEPTED},
-        position=(1.25, 2.5, 0.25), copy_event_phases={4461: 1},
+        {4460: quest, 4461: other},
+        scenes,
+        [4460],
+        545,
+        {4461: ACCEPTED},
+        position=(1.25, 2.5, 0.25),
+        copy_event_phases={4461: 1},
     )
     assert trace["first_unverified"]["reason"] == "public_transfer_unverified"
     assert "entry" not in trace["steps"][0]

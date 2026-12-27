@@ -634,7 +634,6 @@ def test_recurring_route_retains_the_exact_paid_prefix_on_resume(cycle):
     assert recurring_offer(cycle, schedule, snapshot, None) == {"kind": "daily_limit"}
 
 
-
 @pytest.mark.parametrize("calendar_name,variant_index", [("utc_midnight", 0), ("world_day", -1)])
 def test_trade_calendar_resolves_midnight_independently_of_the_world_reset(cycle, calendar_name, variant_index):
     """Distinguish two rotations in the hours between UTC midnight and world reset."""
@@ -654,7 +653,6 @@ def test_trade_calendar_resolves_midnight_independently_of_the_world_reset(cycle
     )
 
 
-
 def test_older_open_utc_trade_is_certain_without_a_clock_on_the_current_day(cycle):
     """Continue an active receipt when both possible calendar dates accept it."""
     cycle.policy.calendar = "utc_midnight"
@@ -664,9 +662,17 @@ def test_older_open_utc_trade_is_certain_without_a_clock_on_the_current_day(cycl
     variant = cycle.variants[-1]
     root = variant.root_mission_id
     schedule = recurring_paths(cycle)[root]
-    snapshot = {"world_day": world_day, "trade": {
-        "start_day": receipt_day.isoformat(), "root_mission_id": root, "next_mission_id": root,
-    }}
+    snapshot = {
+        "world_day": world_day,
+        "trade": {
+            "start_day": receipt_day.isoformat(),
+            "root_mission_id": root,
+            "next_mission_id": root,
+        },
+    }
     assert recurring_offer(cycle, schedule, snapshot, None, reset_offset=4 * 3600) == {
-        "kind": "resume", "root_mission_id": root, "next_mission_id": root, "remaining_turn_ins": [root],
+        "kind": "resume",
+        "root_mission_id": root,
+        "next_mission_id": root,
+        "remaining_turn_ins": [root],
     }

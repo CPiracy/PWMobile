@@ -11,23 +11,23 @@ from pwm.game.global_missions import MissionProfile
 @pytest.fixture
 def two_mounted_maps():
     """Place two hunt variants on distinct maps in the common server quota."""
-    quests = {
-        key: MissionProfile(11, key, None, None, None, 2, None, repeat_daily=True)
-        for key in (3502, 3503, 5261)
-    }
+    quests = {key: MissionProfile(11, key, None, None, None, 2, None, repeat_daily=True) for key in (3502, 3503, 5261)}
     models = {"4:0": {"quest_xp_bound": {"level": 1}, "experience_thresholds": {1: 0}}}
     mounted = Scene(11, (0.25, 2.5, 0.25)), {"treasure_hunts": {3502: 25603, 3503: 25602}}
     return quests, models, mounted
 
 
-@pytest.mark.parametrize("stage,paid,day,kind", [
-    (ACCEPTED, None, 100, "pool_active"),
-    (COMPLETED, None, 101, "pool_active"),
-    (ACCEPTED, None, None, "pool_active"),
-    (TURNED_IN, 100, 99, "pool_paid"),
-    (TURNED_IN, 100, 100, "pool_paid"),
-    (TURNED_IN, 100, 101, "start"),
-])
+@pytest.mark.parametrize(
+    "stage,paid,day,kind",
+    [
+        (ACCEPTED, None, 100, "pool_active"),
+        (COMPLETED, None, 101, "pool_active"),
+        (ACCEPTED, None, None, "pool_active"),
+        (TURNED_IN, 100, 99, "pool_paid"),
+        (TURNED_IN, 100, 100, "pool_paid"),
+        (TURNED_IN, 100, 101, "start"),
+    ],
+)
 def test_shared_hunt_quota_crosses_maps_but_not_ordinary_dailies(two_mounted_maps, stage, paid, day, kind):
     """Match saved active and paid siblings while retaining a normal daily offer."""
     quests, models, mounted = two_mounted_maps
@@ -35,7 +35,11 @@ def test_shared_hunt_quota_crosses_maps_but_not_ordinary_dailies(two_mounted_map
     if day is not None:
         saved["world_day"] = day
     targets = target_histories(
-        quests, models, [3503, 5261], saved_states={"4:0": saved}, mounted=mounted,
+        quests,
+        models,
+        [3503, 5261],
+        saved_states={"4:0": saved},
+        mounted=mounted,
     )["models"]["4:0"]
     treasure, daily = targets[3503], targets[5261]
     assert treasure["daily"]["kind"] == kind
@@ -55,7 +59,11 @@ def test_accepted_hunt_remains_resumable_after_world_reset(two_mounted_maps):
     quests, models, mounted = two_mounted_maps
     snapshot = {"stages": {3502: ACCEPTED}, "world_day": 101}
     rows = target_histories(
-        quests, models, [3502, 3503], saved_states={"4:0": snapshot}, mounted=mounted,
+        quests,
+        models,
+        [3502, 3503],
+        saved_states={"4:0": snapshot},
+        mounted=mounted,
     )["models"]["4:0"]
     assert rows[3502]["daily"]["kind"] == "resume"
     assert rows[3502]["turn_ins"] == [3502]

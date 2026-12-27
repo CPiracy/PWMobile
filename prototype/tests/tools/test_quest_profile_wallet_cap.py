@@ -22,13 +22,23 @@ def test_payout_at_wallet_capacity(opening, overflow):
 
 def test_forge_debit_opens_room_in_the_same_wallet_before_its_reward():
     """Let 647 pay its reward only after the actual recipe can consume supplies."""
-    operation = ItemOperationTarget.model_validate({
-        "kind": "craft", "item_id": 35350, "count": 1, "source_id": 1, "count_by": "operations",
-        "forge_recipe": {"silver": 10000, "materials": [
-            {"item_id": 8802, "quantity": 1}, {"item_id": 8600, "quantity": 1},
-            {"item_id": 8500, "quantity": 10},
-        ]},
-    })
+    operation = ItemOperationTarget.model_validate(
+        {
+            "kind": "craft",
+            "item_id": 35350,
+            "count": 1,
+            "source_id": 1,
+            "count_by": "operations",
+            "forge_recipe": {
+                "silver": 10000,
+                "materials": [
+                    {"item_id": 8802, "quantity": 1},
+                    {"item_id": 8600, "quantity": 1},
+                    {"item_id": 8500, "quantity": 10},
+                ],
+            },
+        }
+    )
     forge = MissionProfile(6, 647, None, None, None, 0, None, silver=100, item_operation=operation)
     snapshot = {"stages": {}, "silver": MAX_BALANCE, "items": {8802: 1, 8600: 1, 8500: 10}}
     report = path_resources([forge], 0, None, snapshot=snapshot)
@@ -37,7 +47,10 @@ def test_forge_debit_opens_room_in_the_same_wallet_before_its_reward():
     paid = path_resources([forge], 0, None, snapshot={"stages": {647: COMPLETED}, "silver": MAX_BALANCE - 99})
     assert paid["fees"] == 0
     assert paid["first_unfunded_operation"] == {
-        "mission_id": 647, "kind": "silver_capacity", "need": 100, "available": 99,
+        "mission_id": 647,
+        "kind": "silver_capacity",
+        "need": 100,
+        "available": 99,
     }
 
 

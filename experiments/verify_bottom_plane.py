@@ -12,12 +12,11 @@ from functools import partial
 from pathlib import Path
 
 from protocol.fixture_fields import integer, scalar_fields
-from sqlalchemy import update
-
 from pwm.db.query import execute
 from pwm.db.roles import Stats
 from pwm.game.global_game import Scene
 from pwm.game.navigation import PoleGrid
+from sqlalchemy import update
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "prototype/tests/game"))
 import test_global_game as fixture
@@ -44,6 +43,7 @@ class BottomPlaneReplay(unittest.TestCase):
     create = fixture.GlobalGameTest.create
     replies = practice.GlobalPracticeTest.replies
     terrain: Path
+    trace = TRACE
 
     def assert_point(self, actual, expected):
         """Compare a position after the wire float conversion."""
@@ -151,7 +151,7 @@ class BottomPlaneReplay(unittest.TestCase):
             mission: Copy mission under test.
             automatic: Whether turning in the predecessor grants the mission directly.
         """
-        records = [json.loads(line) for line in TRACE.read_text(encoding="utf-8").splitlines()]
+        records = [json.loads(line) for line in self.trace.read_text(encoding="utf-8").splitlines()]
         (start,) = [
             tuple(row["position"])
             for row in records
@@ -275,5 +275,8 @@ class BottomPlaneReplay(unittest.TestCase):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--terrain", type=Path, required=True, help="Local Map directory containing the POLE files")
-    BottomPlaneReplay.terrain = parser.parse_args().terrain
+    parser.add_argument("--trace", type=Path, default=TRACE, help="Archived Bottom Plane walk trace")
+    args = parser.parse_args()
+    BottomPlaneReplay.terrain = args.terrain
+    BottomPlaneReplay.trace = args.trace
     unittest.main(argv=[__file__], verbosity=2)

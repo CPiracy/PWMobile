@@ -1,0 +1,82 @@
+[[actors]]
+scene_class = 359
+server_id = 75712660
+data_id = 12660
+position = [94.87, 103.61, 158.39]
+level = 175
+force = 1
+
+[[actors]]
+scene_class = 359
+server_id = 75715187
+data_id = 15187
+position = [91.87, 103.63, 161.39]
+level = 175
+force = 1
+
+[[actors]]
+scene_class = 359
+server_id = 75714282
+data_id = 4282
+position = [88.87, 103.61, 158.39]
+level = 175
+force = 1
+
+[[actors]]
+scene_class = 359
+server_id = 75714283
+data_id = 4283
+position = [97.87, 103.63, 158.39]
+level = 175
+force = 1
+
+[[actors]]
+scene_class = 359
+server_id = 75716547
+data_id = 6547
+position = [85.87, 103.63, 158.39]
+level = 175
+force = 3
+
+[[combat_targets]]
+scene_class = 359
+server_id = 75716547
+hp = 132
+experience = 0
+requires_mission = 3308
+
+[[missions]]
+mission_id = 3308
+native_logic = 13
+scene_class = 4
+prerequisite_id = 3374
+npc = {data_id = 9032, position = [223.83, 301.05, 133.71], radius = 1}
+access = {min_level = 175}
+fixed_only = true
+
+[missions.action.copy_scene]
+scene_class = 359
+min_level = 175
+professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+excluded_missions = []
+enter_on_accept = false
+defeat_targets = [75716547]
+return_position = [223.83, 301.05, 133.71]
+
+[[missions.action.copy_scene.events]]
+interaction = {position = [94.87, 103.61, 158.39], radius = 0.6}
+npcs = [75712660]
+
+[[missions.action.copy_scene.events]]
+interaction = {position = [91.87, 103.63, 161.39], radius = 0.6}
+npcs = [75715187, 75714282, 75714283]
+
+[[approaches]]
+class_id = 359
+areas = [
+    [94.87, 103.61, 158.39, 0.6],
+    [91.87, 103.63, 161.39, 0.6],
+    [88.87, 103.61, 158.39, 0.6],
+    [97.87, 103.63, 158.39, 0.6],
+    [85.87, 103.63, 158.39, 0.8],
+]

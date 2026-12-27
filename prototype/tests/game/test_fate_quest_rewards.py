@@ -9,6 +9,7 @@ import test_global_practice as practice
 from protocol.fixture_fields import integer, scalar_fields
 from test_local_world import TEST_KEY, request
 
+from pwm.config.models import Game, Settings
 from pwm.game.global_eidolons import OPEN_SKILL_FIELD
 from pwm.game.global_game import GlobalGameServer
 from pwm.game.global_inventory import item_message
@@ -250,14 +251,22 @@ class FateQuestRewardTest(unittest.TestCase):
 
     def test_native_fate_actions_require_level_and_spend_the_selected_material_stack(self):
         """Apply client operations only when the role, slot and exact material match."""
-        self.check_companion_preset(preset=0, rate=80, expected_strength=19)
+        self.check_companion_preset(preset=0, rate=80, expected_strength=19, fate_pack=11)
 
     def test_second_preset_restores_companion_charm_at_displayed_rate(self):
         """Compare the second preset with an empty chart after restarting the world."""
-        self.check_companion_preset(preset=1, rate=60, expected_strength=16)
+        self.check_companion_preset(preset=1, rate=60, expected_strength=16, fate_pack=0)
 
-    def check_companion_preset(self, *, preset, rate, expected_strength):
-        charm, dust, mission, companion = 150000, 150220, 7115, 9201
+    def check_companion_preset(self, *, preset, rate, expected_strength, fate_pack):
+        """Exercise native operations with or without the dedicated client pack.
+
+        Args:
+            preset: Active preset to populate with the upgraded item.
+            rate: Percentage of the companion group's bonus applied to the role.
+            expected_strength: Strength with the upgraded charm and the companion.
+            fate_pack: Expected packet destination for both native Fate items.
+        """
+        charm, dust, filler, mission, companion = 150000, 150220, 6000, 7115, 9201
         profile = {
             "slots": {"0": [charm], "8": [charm]},
             "strength": 3,
@@ -269,7 +278,11 @@ class FateQuestRewardTest(unittest.TestCase):
         }
         bag = {
             "slots": 4,
-            "items": {str(charm): {"max_stack": 1, "bound": True}, str(dust): {"max_stack": 3, "bound": True}},
+            "items": {
+                str(charm): {"max_stack": 1, "bound": True},
+                str(dust): {"max_stack": 3, "bound": True},
+                str(filler): {"max_stack": 3, "bound": True},
+            },
         }
         quest = {
             "mission_id": mission,
@@ -294,8 +307,33 @@ class FateQuestRewardTest(unittest.TestCase):
             self.assertEqual(fields[0], (1, 0))
             return [value for field, value in fields if field == 2]
 
+        def slot_updates(packets):
+            """Read slot updates and require each item to stay in its expected pack.
+
+            Args:
+                packets: Native replies from the completed game operation.
+
+            Returns:
+                Decoded item fields keyed by physical slot.
+            """
+            changed = {}
+            for opcode, body in packets:
+                if opcode != 10408:
+                    continue
+                pack = dict(scalar_fields(body))
+                item = dict(scalar_fields(pack[3]))
+                self.assertEqual(pack[1], 0 if item[1] == filler else fate_pack)
+                self.assertNotIn(pack[2], changed)
+                changed[pack[2]] = item
+            return changed
+
         serve = partial(
-            self.serve, game_factory=factory, quest=quest, bag=bag, starting_stats=fixture.LAB_STARTING_STATS
+            self.serve,
+            game_factory=factory,
+            quest=quest,
+            bag=bag,
+            starting_stats=fixture.LAB_STARTING_STATS,
+            settings=Settings(game=Game(fate_pack=fate_pack == 11)),
         )
         with serve() as (web, game):
             token, ticket = self.ticket(web, TEST_KEY)
@@ -308,7 +346,8 @@ class FateQuestRewardTest(unittest.TestCase):
                 client.send(11257, integer(1, mission))
                 self.assertIn(10482, dict(self.replies(client)))
                 client.send(12895, integer(1, mission))
-                self.assertEqual(sum(opcode == 10408 for opcode, _ in self.replies(client)), 3)
+                granted = slot_updates(self.replies(client))
+                self.assertEqual([(item[1], item[4]) for item in granted.values()], [(charm, 1), (dust, 3), (dust, 3)])
                 with closing(web.connect()) as database:
                     rows = database.execute(
                         "SELECT slot, guid FROM global_bag WHERE character_id = ? ORDER BY slot", (role,)
@@ -320,12 +359,8 @@ class FateQuestRewardTest(unittest.TestCase):
                     return integer(1, kind) + integer(2, item) + integer(3, group) + integer(4, slot)
 
                 def changed():
-                    """Read ordinary bag updates keyed by bag slot."""
-                    return {
-                        dict(scalar_fields(body))[2]: dict(scalar_fields(dict(scalar_fields(body))[3]))
-                        for opcode, body in self.replies(client)
-                        if opcode == 10408
-                    }
+                    """Read the slot changes already sent for this request."""
+                    return slot_updates(self.replies(client))
 
                 client.send(10134, operation(0, guid, -1))
                 self.assertEqual(changed(), {})
@@ -352,6 +387,8 @@ class FateQuestRewardTest(unittest.TestCase):
                 self.assertNotIn(left, updates)
                 client.send(11331, upgrade)
                 self.assertEqual(changed(), {})
+                self.assertTrue(game.grant_item("local", role, filler, 1))
+                self.assertEqual(changed()[right][1], filler)
 
                 client.send(10134, operation(1, guid, 0))
                 self.assertEqual(changed()[0][6 + preset], 0)
@@ -391,8 +428,12 @@ class FateQuestRewardTest(unittest.TestCase):
                 self.assertLess(codes.index(11652), codes.index(10306))
                 self.assertEqual(formation_slots(dict(packets)[10306]), [companion, empty, empty])
                 self.assertEqual(dict(scalar_fields(dict(packets)[10525]))[5], preset)
-                items = [dict(scalar_fields(dict(scalar_fields(body))[3])) for op, body in packets if op == 10408]
-                (restored,) = [item for item in items if item[2] == guid]
+                items = slot_updates(packets)
+                self.assertEqual(set(items), {0, left, right})
+                self.assertEqual((items[left][2], items[left][4]), (first, 3))
+                self.assertEqual(items[right][1], filler)
+                restored = items[0]
+                self.assertEqual(restored[2], guid)
                 self.assertEqual([restored[k] for k in (6, 7, 8)], [101 if k == preset else 0 for k in range(3)])
                 self.assertEqual(restored[14], 1)
                 for choice, strength in ((1 - preset, 7), (preset, expected_strength)):
@@ -403,6 +444,18 @@ class FateQuestRewardTest(unittest.TestCase):
                 self.assertEqual(request(web.server_port, "POST", path, token, deploy | {"guid": None})[0], 200)
                 self.assertEqual(formation_slots(self.take_body(client, 10306)), [empty, empty, empty])
                 self.assertEqual(changed()[0][6 + preset], 0)
+                client.send(10562, integer(1, 0) + integer(2, 1) + integer(4, 0))
+                sorted_slots = []
+                for opcode, payload in self.replies(client):
+                    if opcode == 10408:
+                        pack = dict(scalar_fields(payload))
+                        item = dict(scalar_fields(pack[3]))
+                        sorted_slots.append((pack[1], pack[2], item[1]))
+                expected = [(0, 0, filler), (fate_pack, 1, charm), (fate_pack, 2, dust)]
+                if fate_pack:
+                    expected.insert(0, (fate_pack, 0, empty))
+                    expected.insert(3, (0, 2, empty))
+                self.assertEqual(sorted_slots, expected)
 
     def test_turning_in_gate_mission_reactivates_saved_active_charm(self):
         """Restore a gated item's bonus on the next Stats query and after restart."""

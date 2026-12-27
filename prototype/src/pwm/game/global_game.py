@@ -3583,7 +3583,7 @@ class GameHandler(BaseRequestHandler):
         self.next_mission_deadline = None
         self.copy_victory = None
         self.next_practice_counter_buff_deadline = None
-        self.bag_slots = set()
+        self.bag_slots = {}
         self.entry_bag_updates = None
         self.bag_capacity = 0
         self.kitbag_slots = set()
@@ -9165,7 +9165,7 @@ class GameHandler(BaseRequestHandler):
         self.reply(RESIZE_BAG, resize_message(capacity))
         if kitbag is not None:
             self.reply(RESIZE_BAG, resize_message(KITBAG_SLOTS, pack_type=KITBAG))
-        slots.update(dict.fromkeys(self.bag_slots - slots.keys()))
+        slots.update(dict.fromkeys(self.bag_slots.keys() - slots.keys()))
         self.publish_bag_slots(slots, refinement_levels=refinement_levels, fate_items=fate_items)
         if kitbag is not None:
             kitbag.update(dict.fromkeys(self.kitbag_slots - kitbag.keys()))
@@ -9308,28 +9308,51 @@ class GameHandler(BaseRequestHandler):
                 if fate_items is None:
                     fate_items = {} if kitbag else self.fate_bag_items(slots.values())
             recast_attributes = {} if kitbag else self.recast_attributes(slots.values())
-            occupied = self.kitbag_slots if kitbag else self.bag_slots
             offset = self.bag_capacity if kitbag else 0
-            for slot, stack in sorted(slots.items()):
-                level = refinement_levels.get(stack.guid) if stack is not None else None
-                positions = None
-                if stack is not None and stack.guid in fate_items:
-                    positions, level = fate_items[stack.guid]
-                body = item_message(
-                    offset + slot,
-                    stack,
-                    refinement_level=level,
-                    fate_positions=positions,
-                    recast_attribute=recast_attributes.get(stack.guid) if stack else None,
-                )
-                if recipient_id is None:
-                    self.reply(UPDATE_ITEM, body)
-                else:
+            with self.send_lock if recipient_id is None else nullcontext():
+                for slot, stack in sorted(slots.items()):
+                    level = refinement_levels.get(stack.guid) if stack is not None else None
+                    positions = None
+                    if stack is not None and stack.guid in fate_items:
+                        positions, level = fate_items[stack.guid]
+                    pack = BACKPACK if kitbag else self.backpack_wire_pack(slot, stack, player)
+                    body = item_message(
+                        offset + slot,
+                        stack,
+                        pack_type=pack,
+                        refinement_level=level,
+                        fate_positions=positions,
+                        recast_attribute=recast_attributes.get(stack.guid) if stack else None,
+                    )
                     self.write_reply(UPDATE_ITEM, body, expected_player=player)
-                if stack is None:
-                    occupied.discard(slot)
-                else:
-                    occupied.add(slot)
+                    if kitbag:
+                        if stack is None:
+                            self.kitbag_slots.discard(slot)
+                        else:
+                            self.kitbag_slots.add(slot)
+
+    def backpack_wire_pack(self, slot, stack, player):
+        """Keep the published pack address in sync with the physical backpack slot.
+
+        The caller holds the send lock so a replacement clears the former
+        client container before publishing the new stack.
+
+        Args:
+            slot: Physical backpack slot shared by both client containers.
+            stack: Current stack or None after deletion.
+            player: Scene entry that must still own the published update.
+
+        Returns:
+            Client pack to update or clear at this slot.
+        """
+        if stack is None:
+            return self.bag_slots.pop(slot, BACKPACK)
+        pack = global_fate_charms.FATE_PACK if stack.item_id in self.server.fate_pack_items else BACKPACK
+        previous = self.bag_slots.get(slot, pack)
+        if previous != pack:
+            self.write_reply(UPDATE_ITEM, item_message(slot, None, pack_type=previous), expected_player=player)
+        self.bag_slots[slot] = pack
+        return pack
 
     def native_kit_pack_rule(self):
         """Return the container rule when native KitPack exchange is enabled."""
@@ -17241,6 +17264,11 @@ class GlobalGameServer(ThreadingTCPServer):
             and self.fate_charms.native_wire
             and (self.fate_min_level or 0) >= global_fate_charms.GLOBAL_FATE_LEVEL
         )
+        self.fate_pack_items = frozenset()
+        if world.settings.game.fate_pack:
+            if not self.native_fate_operations or self.bag.slots > global_fate_charms.FATE_PACK_SLOTS:
+                raise ValueError("The native Fate pack requires native operations and at most 400 backpack slots")
+            self.fate_pack_items = frozenset({self.fate_charms.material_id}).union(*self.fate_charms.slots.values())
         self.native_fate_deployments = bool(
             self.native_fate_operations
             and self.fate_charms.companion_rates

@@ -61,6 +61,43 @@ pwm @options --database $play --api-port 0 --game-port 0 --no-allow-registration
 
 Для APK используйте [проверенный запуск стенда](self-hosted-acceptance.md) со своими портами, сертификатами, списком миров и ресурсами. Сохраните порядок восьми слоёв, путь к рабочей базе и соответствие имён аккаунтов. Каждому новому входу нужен свежий билет. Время истечения двух учебных лотов и комнат задаётся абсолютным `deadline` при сборке профиля. Здесь окно шесть часов. После истечения соберите новый набор перед следующим сеансом. Проверку самого истечения выполните [на управляемых часах](../prototype/tests/game/acceptance_phoenix_visits.py).
 
+## Одно окно проверки на 17 ролях
+
+Для совместного прогона используйте [расширенный сценарий](../prototype/tests/game/acceptance_session.py). Он оставляет без изменений исходные восемь слоёв и базу с 15 персонажами. В отдельную копию добавляются три свитка активации, непривязанный предмет и правила строя. Шесть аккаунтов остаются теми же.
+
+| Тикет | Аккаунт и роль | Что проверить до расходования предметов |
+|---|---|---|
+| [#347](pneuma-formation-preflight-20261227.md) | `third` → PneumaReady | Три открытые карты 1, 3 и 18 вне строя. Перед размещением HP 342/342. Назначить пару, проверить сочетание, заменить и снять карту, перезайти. |
+| [#141](limit-shop-operator.md) | `fourth` → LimitShopReady | Уровень 99. В Limited Shop остатки 3, 1, 1. В Pavilion одна покупка за весь срок. Это значения лабораторного профиля. |
+| [#111](discard-card-acceptance-20261227.md) | `sixth` → DiscardReady | К четырём привязанным стопкам добавлено три предмета 300120 без привязки. Сравнить карточки перед подтверждением действия. |
+
+Выполните после первой сборки с действующим сроком Phoenix. Сохраните каталог целиком. В манифесте абсолютные пути к картам и новому файлу предметов. Копии базы без этих файлов недостаточно.
+
+```powershell
+$sessionRun = Join-Path $run 'session-check'
+if (Test-Path -LiteralPath $sessionRun) { throw 'Choose a new session directory' }
+$env:PWM_ACCEPTANCE_PROFILE = $layers -join [IO.Path]::PathSeparator
+python -m pytest -q -s --basetemp $sessionRun prototype/tests/game/acceptance_session.py
+if ($LASTEXITCODE) { throw 'Session preparation failed' }
+$dbs = @(Get-ChildItem -LiteralPath $sessionRun -Recurse -File -Filter 'session.sqlite3')
+if ($dbs.Count -ne 1) { throw 'Expected one prepared session' }
+$preparedDb = $dbs[0].FullName
+$manifest = Join-Path $dbs[0].DirectoryName 'profile.json'
+$session = Get-Content -Raw -Encoding utf8 -LiteralPath $manifest | ConvertFrom-Json
+$sessionLayers = @($session.world, $session.combat) + @($session.support)
+if ($sessionLayers.Count -ne 9) { throw 'Expected nine session layers' }
+$env:PWM_ACCEPTANCE_PROFILE = $sessionLayers -join [IO.Path]::PathSeparator
+$sessionOptions = $sessionLayers | ForEach-Object { '--config'; $_ }
+pwm @sessionOptions --database "$run/check-session.sqlite3" --api-port 0 --game-port 0 --check-acceptance-profile
+if ($LASTEXITCODE) { throw 'Session validation failed' }
+$workDb = Join-Path $run 'play-session.sqlite3'
+[DateTimeOffset]::FromUnixTimeSeconds($session.deadline)
+```
+
+Для [сеанса Phoenix с двумя ведущими](phoenix-visit-acceptance.md#два-окна-клиента-и-четыре-тестовых-участника) укажите в `$accounts` ровно шесть аккаунтов. Консоль сама создаёт `$workDb` из `$preparedDb`. Вариант с седьмым аккаунтом и входом по паролю для этого режима не подходит. Для обычного сервера скопируйте подготовленную базу в новый рабочий файл и используйте `@sessionOptions`. В начале следующего независимого сценария восстановите `$env:PWM_ACCEPTANCE_PROFILE` из `$layers`.
+
+На девяти слоях после перезапуска отдельно проверены доступность трёх карт, исходные квоты и пять позиций в сумке. Два ведущих и четыре помощника вошли в комнаты 37 и 38, один участник отключился до подтверждения сцены. Оба прохождения восстановились, переход одной группы на этаж 212 сохранил вторую в исходной комнате. Номера относятся к этой чистой базе.
+
 ## Подготовка входа по паролю
 
 У специализированного [HTTPS-интерфейса](../prototype/config/client.md) имя `local` зарезервировано. Для этого варианта первый владелец называется `first`, остальные имена из таблицы сохраняются. Дополнительный `newcomer` имеет пустой список персонажей. [Подготовительный тест](../prototype/tests/game/acceptance_client_roster.py) регистрирует всех семерых до создания персонажей в новой базе. Регистрацию поверх уже существующих ролей сервер отклоняет. Экземпляры с ключами и с паролями запускайте раздельно.

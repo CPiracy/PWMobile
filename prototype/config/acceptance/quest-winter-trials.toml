@@ -1,0 +1,61 @@
+# The calendar and the coordinator are shared with winter visits in quest-winter.toml.
+# Admission and all target counts come from the mounted release. Local tuning uses
+# the existing aircraft and the same attack tiers as other city assignments.
+actor_base = 74200000
+aircraft = 100
+air_hp = 24
+arena_hp = 36
+
+# Both native markers point outside the current flight envelope. Stay two metres
+# above a checked takeoff point. Move the second marker past the edge of a roof.
+[[hunts]]
+id = 7737
+offset = [0.0, 0.0]
+
+[[hunts]]
+id = 7757
+offset = [0.0, 2.0]
+
+# Each trial uses the actual entry, room and terrain of the native copy.
+# Transform the friendly thief into its hostile counterpart in the private room.
+# The festival host 20542 is shared by the two rabbit hunts.
+[[episodes]]
+id = 7739
+scene = 6
+room = 1262
+arena = [154.26, 300.01, 273.39]
+enemy = 20545
+
+[[episodes]]
+id = 7745
+scene = 6
+room = 1263
+arena = [184.45, 299.92, 45.26]
+enemy = 20547
+
+[[episodes]]
+id = 7756
+scene = 6
+room = 1264
+arena = [255.86, 300.01, 90.84]
+enemy = 20549
+
+[[episodes]]
+id = 7751
+scene = 6
+room = 419
+arena = [281.23, 300.01, 286.67]
+enemy = 20543
+
+[[episodes]]
+id = 7758
+scene = 6
+room = 420
+arena = [299.64, 300.01, 103.12]
+enemy = 20543
+
+# Reuse the checked treasure site, map and admission level from the local daily hunt.
+# Only real successful digs increment either counter.
+[dig]
+id = 7792
+source = 5240

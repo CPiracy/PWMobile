@@ -1,4 +1,4 @@
-"""Exercise the four starter refinement grants and lessons on the mounted world."""
+"""Exercise the starter refinement grants and lessons on the mounted world."""
 
 import json
 import os
@@ -10,9 +10,13 @@ from acceptance_exorcism import inventory, timed_action
 from acceptance_growth_quests import pay, role_at
 from acceptance_guild_commissions import ACCOUNTS, selected
 from acceptance_late_progression import Clock, fields
+from acceptance_late_progression import selected as select_local
 from acceptance_navigation import cache_route_searches
 from acceptance_profile import load_profile, serve_profile
+from acceptance_rank_ladder import private_fight
 from acceptance_ring_refinement import STONE, supplies
+from test_global_game import ACCOUNTS as RANK_ACCOUNTS
+from test_mission_movement_route import prepare_source
 
 from pwm.db import missions, refinement
 from pwm.game.global_game import ENTER_SCENE
@@ -23,7 +27,7 @@ from pwm.game.lab_refinement import REFINE_EQUIPMENT, REFINE_RESULT
 
 @pytest.fixture(scope="module")
 def refinement_world():
-    """Mount the selected profile once for the four independent lessons."""
+    """Mount the selected profile once for the independent lessons."""
     paths = os.environ.get("PWM_PUBLIC_REFINEMENT_PROFILE")
     if paths is None:
         pytest.skip("composed public refinement profile was not selected")
@@ -154,6 +158,86 @@ def test_mounted_public_refinement_grant(tmp_path, refinement_world, grant_id, l
                         "scene": lesson.scene_class,
                         "configured_workshop": game.bag.refinement.npc_data_id,
                         "mentor_lessons": authority,
+                    }
+                ),
+                flush=True,
+            )
+
+
+@pytest.mark.parametrize(("grant_id", "lesson_id", "profession"), ((358, 1957, 0), (377, 1958, 2), (338, 1959, 4)))
+def test_mounted_rank_refinement_resumes_before_and_after_debit(
+    tmp_path, refinement_world, grant_id, lesson_id, profession
+):
+    """Earn the rank kit, resume the unspent grant and recover the unpaid refinement."""
+    database = tmp_path / "rank-refinement.sqlite3"
+    clock = Clock(2_000_000_000)
+    account = "local"
+    with patch("pwm.game.global_game.time_ns", side_effect=lambda: int(clock.value * 1_000_000_000)):
+        with serve_profile(refinement_world, database, RANK_ACCOUNTS, clock=clock) as (world, game):
+            grant, lesson = game.missions[grant_id], game.missions[lesson_id]
+            weapon_id = grant.profession_items[str(profession)]
+            assert lesson.refine_gear.grant_mission_id == grant_id
+            role = game.create_role(
+                account, f"RankRefine{lesson_id}", {2: 0, 3: profession, 4: 17, 5: 23, 6: 31}, [42, 131]
+            )["id"]
+            prepare_source(game, world, role, grant, 4)
+            with select_local(game, clock, role, account=account) as career:
+                assert career.stage(grant_id) is None and career.stage(lesson_id) is None
+                assert inventory(career)[weapon_id] == inventory(career)[STONE] == 0
+                private_fight(career, grant_id)
+                assert career.stage(lesson_id) == missions.ACCEPTED
+                with world.transaction() as connection:
+                    grant_guid = missions.issued_item(connection, role, grant_id)
+                    assert not refinement.refinement_levels(connection, role, weapon_id)
+                (weapon,) = (stack for stack in supplies(career) if stack.item_id == weapon_id)
+                (stone,) = (stack for stack in supplies(career) if stack.item_id == STONE)
+                assert weapon.bound and weapon.guid == grant_guid and weapon.quantity == stone.quantity == 1
+
+        with (
+            serve_profile(refinement_world, database, RANK_ACCOUNTS, clock=clock) as (world, game),
+            select_local(game, clock, role, account=account) as career,
+        ):
+            lesson = game.missions[lesson_id]
+            assert career.stage(grant_id) == missions.TURNED_IN
+            assert career.stage(lesson_id) == missions.ACCEPTED
+            assert weapon in supplies(career) and stone in supplies(career)
+            career.walk(lesson.turn_in_npc.area)
+            career.commit(lesson_id, False)
+            mentor = refine_issued_weapon(career, lesson, weapon, stone)
+            assert career.stage(lesson_id) == missions.COMPLETED
+            unpaid = career.holdings()
+
+        with (
+            serve_profile(refinement_world, database, RANK_ACCOUNTS, clock=clock) as (world, game),
+            select_local(game, clock, role, account=account) as career,
+        ):
+            lesson, grant = game.missions[lesson_id], game.missions[grant_id]
+            assert career.stage(lesson_id) == missions.COMPLETED
+            assert career.holdings() == unpaid
+            with world.transaction() as connection:
+                assert missions.issued_item(connection, role, grant_id) == weapon.guid
+                assert refinement.refinement_levels(connection, role, weapon_id) == {weapon.guid: 1}
+            assert weapon in supplies(career) and inventory(career)[STONE] == 0
+            career.walk(lesson.turn_in_npc.area)
+            pay(career, lesson_id)
+            career.walk(grant.npc.area)
+            career.commit(grant_id, False)
+            assert not fields(career.request(MISSION_SPECIAL_OPERATE, (1, grant_id)), ENTER_SCENE)
+            paid = tuple(after - before for before, after in zip(unpaid, career.holdings(), strict=True))
+            assert paid == (lesson.experience, lesson.silver, lesson.skill_soul)
+            assert inventory(career)[weapon_id] == 1 and inventory(career)[STONE] == 0
+            print(
+                json.dumps(
+                    {
+                        "grant": grant_id,
+                        "lesson": lesson_id,
+                        "gear": weapon_id,
+                        "guid": weapon.guid,
+                        "mentor": mentor,
+                        "stone": STONE,
+                        "debited": 1,
+                        "resumed": ["accepted", "completed"],
+                        "award": paid,
                     }
                 ),
                 flush=True,

@@ -123,10 +123,10 @@ class SceneProfile(Model):
     abyssal_start: bool | None = None
     abyssal_ticket_item: int | NullMarker | None = None
     abyssal_event_id: int | NullMarker | None = None
-    abyssal_entry_mission: PositiveInt | None = None
-    abyssal_starter_keys: PositiveInt | None = None
+    abyssal_entry_mission: PositiveInt | NullMarker | None = None
+    abyssal_starter_keys: PositiveInt | NullMarker | None = None
     abyssal_stages: list[list[PositiveInt]] | None = None
-    abyssal_gate: list[PositiveInt] | None = None
+    abyssal_gate: list[PositiveInt] | NullMarker | None = None
     heavenfall_start: bool | None = None
     heavenfall_bosses: list[PositiveInt] | None = None
     abyssal_start_scene: int | NullMarker | None = None

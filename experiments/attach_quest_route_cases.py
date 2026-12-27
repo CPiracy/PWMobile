@@ -15,7 +15,9 @@ from attach_quest_movement_routes import SCENE_FIELDS, rebase_owner_paths
 from attach_quest_progression_levels import publish_profiles
 from audit_mission_limits import limit_fields, load_tables
 from build_global_quest_reward_profile import fixed_rewards
+from compile_quest_balance import BalancePlan
 from prepare_quest_level_nine import order_quests
+
 from pwm.config.base import read_profile_document
 from pwm.config.documents import ConfigFiles
 from pwm.config.mission_catalog import (
@@ -74,6 +76,11 @@ REWARD_FIELDS = {
 def authored_missions(rows, references, links, tables, limits=None):
     """Bind each authored action to its release, exact prerequisites and awards."""
     result = []
+    payouts = {}
+    if any("local_payout" in row for row in rows):
+        policy = Path(__file__).resolve().parents[1] / "prototype/config/acceptance/quest-balance.toml"
+        plan = BalancePlan.model_validate(read_profile_document(policy))
+        payouts = {key: (goal.pay, plan.payouts[goal.pay]) for goal in plan.goals for key in goal.ids}
     for row in rows:
         key = row["mission_id"]
         reference = references[key]
@@ -125,6 +132,7 @@ def authored_missions(rows, references, links, tables, limits=None):
                 "profession_awards",
                 "empty_tool_slot",
                 "experience_override",
+                "local_payout",
             }
         }
         parent = row.get("prerequisite_id")
@@ -186,6 +194,13 @@ def authored_missions(rows, references, links, tables, limits=None):
             if type(value) is not int or not 0 <= value <= reward.get("experience", 0):
                 raise ValueError(f"Mission {key} has an invalid experience adjustment")
             reward["experience"] = value
+        if "local_payout" in row:
+            if (
+                reward or row.get("fixed_only") or "experience_override" in row
+                or key not in payouts or row["local_payout"] != payouts[key][0]
+            ):
+                raise ValueError(f"Mission {key} cannot use this local payout")
+            reward = payouts[key][1].model_dump(exclude_none=True)
         result.append(mission | reward)
     return result
 
@@ -288,6 +303,41 @@ def verify_client_bridges(root, rows, links, references, tables):
             )
         if not valid:
             raise ValueError(f"Client mission {key} lacks a checked native bridge")
+
+
+def verify_defeats(root, rows, actors, references, tables):
+    """Check each released kill quota and model against the actual mission action.
+
+    Args:
+        root: Mounted resource directory.
+        rows: Author declarations before installation.
+        actors: Actors for staged private battles.
+        references: Release base records indexed by mission.
+        tables: Decoded native logic tables.
+
+    Raises:
+        ValueError: A quota, live target model or source row disagrees.
+    """
+    defeats = {row["mission_id"]: row for row in rows if "native_defeat_count" in row}
+    if not defeats:
+        return
+    counts = progress_counts(root, defeats.keys())
+    for key, row in defeats.items():
+        expected = row["native_defeat_count"]
+        action = row["action"]
+        targets = action.get("copy_scene", {}).get("defeat_targets", [])
+        loot = action.get("loot", {})
+        actual = len(targets) if targets else loot.get("count")
+        if counts.get(key) != [expected] or actual != expected:
+            raise ValueError(f"Mission {key} has a different native defeat count")
+        if model := row.get("native_defeat_model"):
+            native = tables["MisKillMonster"][int(references[key]["LogicID0"])]
+            roster = (
+                {actor["data_id"] for actor in actors if actor["server_id"] in targets}
+                if targets else {loot.get("npc_data_id"), *loot.get("additional_npc_data_ids", [])}
+            )
+            if native["m_MonsterDataID"] != model or roster != {model}:
+                raise ValueError(f"Mission {key} has a different native enemy")
 
 
 def verify_native_pickups(root, rows, references, links, tables):
@@ -723,24 +773,7 @@ def attach(configs, pack, apk, schema, outputs):
     verify_client_actions(root, pack["missions"], links, references, tables)
     verify_client_bridges(root, pack["missions"], links, references, tables)
     verify_native_pickups(root, pack["missions"], references, links, tables)
-    defeats = {
-        row["mission_id"]: row
-        for row in pack["missions"]
-        if "native_defeat_count" in row
-    }
-    if defeats:
-        counts = progress_counts(root, defeats.keys())
-        for key, row in defeats.items():
-            expected = row["native_defeat_count"]
-            action = row["action"]
-            actual = len(action["copy_scene"]["defeat_targets"]) if "copy_scene" in action else action.get("loot", {}).get("count")
-            if counts.get(key) != [expected] or actual != expected:
-                raise ValueError(f"Mission {key} has a different native defeat count")
-            if model := row.get("native_defeat_model"):
-                native = tables["MisKillMonster"][int(references[key]["LogicID0"])]
-                roster = {actor["data_id"] for actor in pack["actors"] if actor["server_id"] in action["copy_scene"]["defeat_targets"]}
-                if native["m_MonsterDataID"] != model or roster != {model}:
-                    raise ValueError(f"Mission {key} has a different native enemy")
+    verify_defeats(root, pack["missions"], pack.get("actors", []), references, tables)
     rows = authored_missions(pack["missions"], references, links, tables)
     previous = parse_missions(options["quest"])
     added = {row["mission_id"] for row in rows}

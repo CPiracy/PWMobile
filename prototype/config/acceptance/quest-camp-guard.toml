@@ -1,0 +1,36 @@
+# Restore the camp contact while preserving paid receipts and the old dialogue award.
+[[replacements]]
+mission_id = 2141
+scene_class = 11
+prerequisites = []
+
+# The release uses a closed 9999 gate. Match the level of the local coastal hunt.
+[[missions]]
+mission_id = 2141
+native_logic = 3
+native_limit = { LowLevel = 9999 }
+prerequisite_id = { json_null = true }
+scene_class = 34
+access = { min_level = 55 }
+npc = { data_id = 6130, position = [140.83, 305.11, 103.48], radius = 0.8 }
+action = { speak = true }
+auto_accept_next = 2142
+
+# Count real respawns of Buccaneer Bones in the Alliance Camp patrol.
+# The same guard offers recovery to characters who previously finished the request.
+[[missions]]
+mission_id = 2142
+native_logic = 2
+native_limit = { LowLevel = 9999 }
+prerequisite_id = 2141
+scene_class = 34
+npc = { data_id = 6130, position = [140.83, 305.11, 103.48], radius = 0.8 }
+native_defeat_count = 500
+native_defeat_model = 6227
+local_payout = "marathon"
+
+[missions.action.loot]
+npc_data_id = 6227
+count = 500
+per_defeat = 1
+auto_report = true

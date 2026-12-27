@@ -61,6 +61,37 @@ pwm @options --database $play --api-port 0 --game-port 0 --no-allow-registration
 
 Для APK используйте [проверенный запуск стенда](self-hosted-acceptance.md) со своими портами, сертификатами, списком миров и ресурсами. Сохраните порядок восьми слоёв, путь к рабочей базе и соответствие имён аккаунтов. Каждому новому входу нужен свежий билет. Время истечения двух учебных лотов и комнат задаётся абсолютным `deadline` при сборке профиля. Здесь окно шесть часов. После истечения соберите новый набор перед следующим сеансом. Проверку самого истечения выполните [на управляемых часах](../prototype/tests/game/acceptance_phoenix_visits.py).
 
+## Подготовка входа по паролю
+
+У специализированного [HTTPS-интерфейса](../prototype/config/client.md) имя `local` зарезервировано. Для этого варианта первый владелец называется `first`, остальные имена из таблицы сохраняются. Дополнительный `newcomer` имеет пустой список персонажей. [Подготовительный тест](../prototype/tests/game/acceptance_client_roster.py) регистрирует всех семерых до создания персонажей в новой базе. Регистрацию поверх уже существующих ролей сервер отклоняет. Экземпляры с ключами и с паролями запускайте раздельно.
+
+После сборки слоёв в предыдущем разделе укажите в `$clientPasswords` путь к новому JSON в закрытой папке оператора вне Git и CDN. Команда генерирует случайные пароли для этого запуска. Для теста нужен OpenSSL в PATH. Сертификат для проверки создаётся на один день без изменения доверенных корней системы.
+
+```powershell
+$env:PWM_ROSTER_PASSWORDS = $clientPasswords
+python -c "import json,os,secrets; names='first second third fourth fifth sixth newcomer'.split(); f=open(os.environ['PWM_ROSTER_PASSWORDS'],'x',encoding='utf-8'); json.dump({name:secrets.token_urlsafe(32) for name in names},f); f.close()"
+if ($LASTEXITCODE) { throw 'Private password file was not created' }
+$checkClient = Join-Path $run 'client-check'
+if (Test-Path -LiteralPath "$run/client-ready.sqlite3") { throw 'Keep the earlier client database' }
+if (Test-Path -LiteralPath $checkClient) { throw 'Choose a new client check directory' }
+python -m pytest -q -s --basetemp $checkClient prototype/tests/game/acceptance_client_roster.py
+if ($LASTEXITCODE) { throw 'Client account setup failed' }
+$db = @(Get-ChildItem -LiteralPath $checkClient -File -Recurse -Filter 'v01-client.sqlite3')
+if ($db.Count -ne 1) { throw 'Expected one verified client database' }
+Copy-Item -LiteralPath $db[0].FullName -Destination "$run/client-ready.sqlite3"
+```
+
+Сервер использует только SQLite и слой подключения. Файл паролей нужен оператору. Для проверки входа укажите в `$clientLayer` путь к локальному TOML с `[server.client]` и двумя путями к сертификату и ключу из `[scenario.inputs]`. Для подключения устройства укажите порты стенда. Здесь для локального контроля обе службы запрашивают свободные порты.
+
+```powershell
+$clientPlay = Join-Path $run 'client-play.sqlite3'
+if (Test-Path -LiteralPath $clientPlay) { throw 'Reuse the current client database to resume' }
+Copy-Item -LiteralPath "$run/client-ready.sqlite3" -Destination $clientPlay
+pwm @options --config $clientLayer --database $clientPlay --api-port 0 --game-port 0 --no-allow-registration
+```
+
+На Windows тест открыл отдельную копию базы, проверил по HTTPS вход каждого владельца, по TCP точный список имён и отказ при повторном использовании каждого билета. У `newcomer` было ноль ролей. В режиме клиентского API диагностический `/bootstrap` закрыт. В подготовленной базе нет сессий этого прогона. Для ручного входа потребуется клиент с поддержкой этого интерфейса.
+
 ## Условия и границы
 
 В `UnlockNewFunction_JD` шести языков ASTC 3715 совпали уровни для аукциона (24 → 1), гильдии (5 → 17), лиги (45 → 55), Riverside (193 → 199), Phoenix Vale (17 → 15) и прорыва (130 → 179 с заданием 4212). В `ActivityInfo_JD` соответствуют строки 15, 161, 2015, 2056, 2076 и 2078. Поэтому приёмка торгов использует уровень 199, хотя для проверки прямой ставки по TCP хватало первого. Тестовые уровни, входные координаты, зачёт предшественников практики (338, 1959, 2002), срок членства в гильдии, запасы и цены относятся к стенду. Участники вступили больше суток назад по тестовым часам, лоты прошли минуту показа и не имеют ставок.

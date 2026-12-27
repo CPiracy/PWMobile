@@ -8,11 +8,10 @@ from pathlib import Path
 import pytest
 import test_arrival_walk_quests as walk_fixture
 import test_global_game as fixture
-from acceptance_profile import load_profile, serve_profile
+from acceptance_profile import game_ticket, load_profile, serve_profile
 from bottom_plane import recorded_walk
 from prepare_bottom_plane_lab import prepare_lab
 from protocol.fixture_fields import integer, scalar_fields
-from test_local_world import request
 
 from pwm.db import missions
 from pwm.game.global_game import CREATE_NPC, LEAVE_COPY_SCENE
@@ -63,12 +62,8 @@ def select(case, web, game, role):
     Yields:
         The approved game connection before the first scene assignment.
     """
-    port = web.server_port
-    status, session = request(port, "POST", "/session", body={"account_id": ACCOUNT, "password": PASSWORD})
-    assert status == 201
-    status, ticket = request(port, "POST", "/game/tickets", session["token"], {})
-    assert status == 201
-    with case.connect(game, ticket["ticket"]) as client:
+    _, ticket = game_ticket(web, {"account_id": ACCOUNT, "password": PASSWORD})
+    with case.connect(game, ticket) as client:
         case.take(client, 10003)
         client.send(11271, integer(1, role))
         case.reply(client, 12354)

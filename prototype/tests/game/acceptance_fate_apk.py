@@ -1,7 +1,7 @@
 """Prepare an unspent Fate Chart role for a separate client acceptance run."""
 
 import test_fate_quest_rewards as fixture
-from acceptance_profile import load_profile, serve_profile
+from acceptance_profile import game_ticket, load_profile, serve_profile
 from acceptance_trade import exchange, rows
 from protocol.fixture_fields import integer, scalar_fields
 from test_local_world import TEST_KEY, request
@@ -9,19 +9,23 @@ from test_local_world import TEST_KEY, request
 from pwm.db import roles
 
 
-def prepare_fate_account(profile, database, accounts):
-    """Create and verify an unspent Fate role under the synthetic local account.
+def prepare_fate_account(profile, database, accounts, *, owner="local", login=None):
+    """Create and verify an unspent Fate role for its synthetic owner.
 
     Args:
         profile: Composed launch profile with the dedicated Fate pack.
         database: Disposable database shared by the two server launches.
-        accounts: Temporary account keys including the local account.
+        accounts: Temporary account keys or None for registered users.
+        owner: Name of the role's owner in the diagnostic or HTTPS roster.
+        login: Owner credentials if the account requires password sign-in.
 
     Returns:
         Character ID of the restored role with its companion deployed.
     """
     assert profile[0].model.game.fate_pack, "Mount prototype/config/acceptance/fate-pack.toml"
     case = fixture.FateQuestRewardTest()
+    if login is None:
+        login = accounts[owner]
 
     def select(client):
         """Enter Etherblade and return the native entry replies.
@@ -40,12 +44,12 @@ def prepare_fate_account(profile, database, accounts):
 
     with serve_profile(profile, database, accounts) as (web, game):
         assert not game.recharge_catalog and game.test_recharges is None
-        role = game.create_role("local", "FateReady", {2: 0, 3: 1}, [])["id"]
+        role = game.create_role(owner, "FateReady", {2: 0, 3: 1}, [])["id"]
         scene, contact = game.scenes[11], game.missions[7115].turn_in_npc
         with web.transaction(write=True) as db:
             roles.save_stats(db, role, level=259)
-            assert roles.update_role_position(db, "local", role, contact.area.position, scene, scene.ground_profile)
-        token, ticket = case.ticket(web, accounts["local"])
+            assert roles.update_role_position(db, owner, role, contact.area.position, scene, scene.ground_profile)
+        token, ticket = game_ticket(web, login)
         with case.connect(game, ticket) as client:
             select(client)
             objective = integer(1, 7115)
@@ -59,7 +63,7 @@ def prepare_fate_account(profile, database, accounts):
             assert state["preset"] == 0 and not state["slots"] and not state["upgraded"]
 
     with serve_profile(profile, database, accounts) as (web, game):
-        _, ticket = case.ticket(web, accounts["local"])
+        _, ticket = game_ticket(web, login)
         with case.connect(game, ticket) as client:
             packets = select(client)
             (preset,) = rows(packets, 10525)
@@ -76,7 +80,7 @@ def prepare_fate_account(profile, database, accounts):
             assert rows(exchange(client, 10792), 10289) == [{1: 0}]
             (stats,) = rows(exchange(client, 12356), 10333)
             strength = dict(scalar_fields(stats[1]))[13]
-    print(f"FateReady account=local role={role} level=259 base_strength={strength} database={database}")
+    print(f"FateReady account={owner} role={role} level=259 base_strength={strength} database={database}")
     return role
 
 

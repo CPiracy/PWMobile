@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from functools import partial
 
 import test_global_game as fixture
-from acceptance_profile import load_profile, serve_profile
+from acceptance_profile import game_ticket, load_profile, serve_profile
 from loopback_client import integer, pending_packets, text
 from protocol.fixture_fields import scalar_fields
 
@@ -58,14 +58,14 @@ def enter(case, web, game, key, role, scene):
         case: Loopback test fixture.
         web: Test world issuing synthetic login tickets.
         game: Configured TCP listener.
-        key: Test account key.
+        key: Temporary key or login details for the test account.
         role: Character selected for this connection.
         scene: Configured scene expected at entry.
 
     Yields:
         Connected client and its initial scene packets.
     """
-    with case.connect(game, case.ticket(web, key)[1]) as client:
+    with case.connect(game, game_ticket(web, key)[1]) as client:
         for number, _ in pending_packets(client, 10003):
             if number == 10003:
                 break

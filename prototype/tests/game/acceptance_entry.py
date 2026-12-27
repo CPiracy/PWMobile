@@ -5,7 +5,7 @@ from struct import pack, unpack
 
 import pytest
 import test_tcp_instance_signal as tcp
-from acceptance_profile import load_profile, serve_profile
+from acceptance_profile import game_ticket, load_profile, serve_profile
 from acceptance_starts import acceptance_connection
 from loopback_client import position, text
 from protocol.fixture_fields import integer, scalar_fields
@@ -13,23 +13,6 @@ from test_local_world import request
 from test_read_message_quest import packets_through_heartbeat
 
 CASE = tcp.TcpInstanceSignalTest()
-
-
-def ticket(web, credentials):
-    """Issue a one-use game ticket from a registered account's new session.
-
-    Args:
-        web: Test world with the local account API.
-        credentials: Test account name and password.
-
-    Returns:
-        The API session token and the game ticket for the next socket.
-    """
-    status, session = request(web.server_port, "POST", "/session", body=credentials)
-    assert status == 201
-    status, entry = request(web.server_port, "POST", "/game/tickets", session["token"], {})
-    assert status == 201
-    return session["token"], entry["ticket"]
 
 
 def assigned(client, scene, model, expected):
@@ -95,7 +78,7 @@ def test_clean_registered_accounts_create_and_reenter_each_supported_model(tmp_p
             if (profession, sex) == (0, 0):
                 bad = credentials | {"password": "incorrect-entry-check-password"}
                 assert request(web.server_port, "POST", "/session", body=bad)[0] == 401
-            previous, permit = ticket(web, credentials)
+            previous, permit = game_ticket(web, credentials)
             assert request(web.server_port, "GET", "/characters", previous) == (200, {"characters": []})
             with acceptance_connection(CASE, game, permit) as client:
                 assert CASE.take(client, 10003) == {1: 0, 38: 1}
@@ -125,7 +108,7 @@ def test_clean_registered_accounts_create_and_reenter_each_supported_model(tmp_p
     with serve_profile(profile, database, None) as (web, game):
         for credentials, previous, role, name, scene, model, step in saved:
             assert request(web.server_port, "GET", "/characters", previous)[0] == 401
-            current, permit = ticket(web, credentials)
+            current, permit = game_ticket(web, credentials)
             assert request(web.server_port, "GET", "/characters", current) == (
                 200,
                 {"characters": [{"id": role, "name": name}]},

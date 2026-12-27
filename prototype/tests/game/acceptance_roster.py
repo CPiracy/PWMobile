@@ -8,6 +8,7 @@ from acceptance_profile import load_profile, serve_profile
 from acceptance_trade import bag_stack, enter, exchange, rows
 from protocol.fixture_fields import integer, scalar_fields
 
+from pwm.api.local_world import LocalWorldServer
 from pwm.db import missions, practice, roles
 from pwm.game import global_auction as auction
 from pwm.game import global_heavenfall as tower
@@ -47,12 +48,13 @@ def place(game, account, name, profession, level, scene, point):
     return role
 
 
-def prepare_tower(game, key):
+def prepare_tower(game, owner, key):
     """Keep one unaccepted tower quest and one ready to enter the first floor.
 
     Args:
         game: Game listener configured with the Ascend chain.
-        key: Temporary key for the local account.
+        owner: Account of the role with the accepted mission.
+        key: Temporary key for that account.
 
     Returns:
         Characters waiting at the initial dialogue and first floor entrance.
@@ -60,13 +62,13 @@ def prepare_tower(game, key):
     city = game.scenes[game.scenes[tower.SCENE].exit_to]
     level = max(game.activeness.minimum_level, tower.MIN_LEVEL)
     start = place(game, "fifth", "AscendStart", 1, level, city, city.spawn)
-    role = place(game, "local", "AscendReady", 1, level, city, city.spawn)
+    role = place(game, owner, "AscendReady", 1, level, city, city.spawn)
     with enter(fixture.GlobalGameTest(), game.world, game, key, role, city.class_id) as (client, _):
         assert rows(exchange(client, 11257, integer(1, 299)), 10482)
     return start, role
 
 
-def check_tower(game, accounts, start, ready):
+def check_tower(game, accounts, start, ready, primary):
     """Verify both sides of the Ascend dialogue after reopening the world.
 
     Args:
@@ -74,9 +76,10 @@ def check_tower(game, accounts, start, ready):
         accounts: Temporary keys on the restarted server.
         start: Role with no acceptance record.
         ready: Role admitted to the tower with its first attempt unspent.
+        primary: Owner of the role ready for the first floor.
     """
     city = game.scenes[tower.SCENE].exit_to
-    for owner, role in (("fifth", start), ("local", ready)):
+    for owner, role in (("fifth", start), (primary, ready)):
         with enter(fixture.GlobalGameTest(), game.world, game, accounts[owner], role, city) as (_, entry):
             assert rows(entry, tower.SYNC) == [{1: tower.FIRST_FLOOR, 2: tower.DAILY_ATTEMPTS}]
             listing = MissionSyncList.FromString(dict(entry)[MISSION_LIST])
@@ -227,42 +230,63 @@ def check_bids(game, accounts, bids):
             assert wallet_balance(db, participant, ledger.BID_CREDIT_CURRENCY, game.test_bid_credits) == 100
 
 
-def test_prepare_roster(tmp_path):
-    """Leave an isolated roster ready to select after a complete server restart.
+def prepare_roster(profile, database, *, passwords=None):
+    """Build and recheck all fifteen roles before choosing a sign-in method.
+
+    The diagnostic default name is reserved by the password API. Choose the
+    permanent first owner before creating any role so no ownership migrates.
 
     Args:
-        tmp_path: Private directory for the new integration database.
+        profile: The eight-layer acceptance world.
+        database: New SQLite path in the disposable test directory.
+        passwords: Optional HTTPS owners and their private lab passwords.
+
+    Raises:
+        FileExistsError: The destination already exists.
+        ValueError: A new client account cannot be registered.
     """
-    profile = load_profile()
+    if database.exists():
+        raise FileExistsError(database)
     assert profile[3]["test_guild_auction_membership_24h"] and profile[3]["test_guild_auction"]
-    database = tmp_path / "v01-playable.sqlite3"
-    accounts = {name: secrets.token_urlsafe(32) for name in ACCOUNTS}
-    with serve_profile(profile, database, accounts) as (_, game):
+    primary = "local" if passwords is None else "first"
+    owners = (primary, *ACCOUNTS[1:])
+    if passwords is None:
+        accounts = keys = {name: secrets.token_urlsafe(32) for name in owners}
+    else:
+        keys = None
+        accounts = {name: {"account_id": name, "password": secret} for name, secret in passwords.items()}
+        with LocalWorldServer(database, port=0, allow_registration=True) as web:
+            for name, secret in passwords.items():
+                if not web.create_account(name, secret):
+                    raise ValueError(f"Could not register the disposable account {name}")
+
+    with serve_profile(profile, database, keys) as (_, game):
         assert not game.recharge_catalog and game.test_recharges is None
         deadline = game.scenes[phoenix.DESTINATION].copy_deadline
         bids = prepare_bids(game, deadline)
-        start, ready = prepare_tower(game, accounts["local"])
-        first = prepare_practice(game, "local", accounts["local"], advanced=False)
+        start, ready = prepare_tower(game, primary, accounts[primary])
+        first = prepare_practice(game, primary, accounts[primary], advanced=False)
         charge = prepare_practice(game, "second", accounts["second"], advanced=True)
         source = game.scenes[phoenix.SOURCE]
         origins = {}
-        for index, account in enumerate(ACCOUNTS, 1):
+        for index, account in enumerate(owners, 1):
             point = (round(source.spawn[0] + index * 0.25, 2), *source.spawn[1:])
             role = place(game, account, f"Phoenix{index}", 4, 15, source, point)
             origins[account] = role, point
         discard = game.create_role("sixth", "DiscardReady", {2: 0, 3: 9}, [])["id"]
         for item, quantity in DISCARD_CONTROLS.items():
             assert game.grant_item("sixth", discard, item, quantity)
-    fate = prepare_fate_account(profile, database, accounts)
+    fate = prepare_fate_account(profile, database, keys, owner=primary, login=accounts[primary])
 
-    accounts = {name: secrets.token_urlsafe(32) for name in ACCOUNTS}
+    if keys is not None:
+        accounts = keys = {name: secrets.token_urlsafe(32) for name in owners}
     case = fixture.GlobalGameTest()
-    with serve_profile(profile, database, accounts) as (web, game):
-        check_tower(game, accounts, start, ready)
-        for account, role in (("local", first), ("second", charge)):
+    with serve_profile(profile, database, keys) as (web, game):
+        check_tower(game, accounts, start, ready, primary)
+        for account, role in ((primary, first), ("second", charge)):
             with enter(case, web, game, accounts[account], role, 11):
                 check_practice(game, role, advanced=role == charge)
-        with enter(case, web, game, accounts["local"], fate, 11) as (_, entry):
+        with enter(case, web, game, accounts[primary], fate, 11) as (_, entry):
             assert rows(entry, 10525)[0][5] == 0
         with enter(case, web, game, accounts["sixth"], discard, 592):
             for item, quantity in DISCARD_CONTROLS.items():
@@ -276,3 +300,12 @@ def test_prepare_roster(tmp_path):
         check_bids(game, accounts, bids)
         assert deadline > web.clock()
     print(f"Restored integration database={database} expires={deadline}")
+
+
+def test_prepare_roster(tmp_path):
+    """Leave an isolated roster ready for diagnostic loopback sessions.
+
+    Args:
+        tmp_path: Private directory for the new integration database.
+    """
+    prepare_roster(load_profile(), tmp_path / "v01-playable.sqlite3")

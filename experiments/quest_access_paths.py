@@ -7,10 +7,11 @@ from dataclasses import dataclass
 from itertools import product
 from pathlib import Path
 
+from quest_batch_report import read_package
+
 from pwm.config.base import read_json_profile
 from pwm.config.mission_access import MissionAccess
 from pwm.db.missions import TURNED_IN
-from quest_batch_report import read_package
 
 
 @dataclass(frozen=True)
@@ -31,7 +32,10 @@ def plan_history(
 
     A suffix forbids its own IDs and everything excluded by its steps. An OR
     selects one predecessor. All mandatory siblings remain in the same history.
-    Search each fully specified order before trying its siblings.
+    Search each fully specified order before trying its siblings. Because the
+    stack expands the suffix first, visit consumers before their required
+    receipts. Prefer an already paid or required alternative without pruning
+    any other permissible order.
 
     Args:
         gates: Conditions indexed by prepared server mission ID.
@@ -76,7 +80,12 @@ def plan_history(
         if absent:
             missing.update(absent)
             continue
-        for key in sorted(required):
+        preferred = required | settled
+        ordered = sorted(
+            required,
+            key=lambda key: (not required.isdisjoint(gates[key].any_of + gates[key].all_of), key),
+        )
+        for key in ordered:
             for gate in reversed(variants.get(key, (gates[key],))):
                 if gate.professions and profession not in gate.professions:
                     refused.add("profession")
@@ -95,7 +104,8 @@ def plan_history(
                 choices = additional_choices.get(key, ())
                 if gate.any_of:
                     choices = (gate.any_of, *choices)
-                for selection in product(*(reversed(options) for options in choices)):
+                groups = (sorted(reversed(options), key=preferred.__contains__) for options in choices)
+                for selection in product(*groups):
                     needed = parents.union(selection).difference(settled)
                     if needed & blocked:
                         refused.add("cycle_or_exclusion")
@@ -199,15 +209,21 @@ def analyze_paths(records, prices, *, professions, level, limit=4096):
                     field: sum(prices[key].get(field, 0) for key in witness.steps) for field in ("experience", "silver")
                 }
                 paths[witness.steps] = {
-                    "steps": list(witness.steps), "professions": [], "level_required": required, "nominal": nominal
+                    "steps": list(witness.steps),
+                    "professions": [],
+                    "level_required": required,
+                    "nominal": nominal,
                 }
             paths[witness.steps]["professions"].append(job)
             counts["pairs"] += 1
         counts["proved" if paths else "unresolved"] += 1
         missions[target] = {"paths": list(paths.values()), "missing": sorted(missing), "failures": dict(failures)}
     return {
-        "mode": "conditions_only", "level": level, "professions": sorted(professions),
-        "summary": dict(counts), "missions": missions,
+        "mode": "conditions_only",
+        "level": level,
+        "professions": sorted(professions),
+        "summary": dict(counts),
+        "missions": missions,
     }
 
 

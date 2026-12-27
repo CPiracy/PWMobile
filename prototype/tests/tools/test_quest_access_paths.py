@@ -129,6 +129,24 @@ def test_a_chosen_optional_route_keeps_its_own_prerequisites():
     assert prove(gates, witness.steps, 0, initial_stages=stages, variants=alternatives) == 1
 
 
+@pytest.mark.parametrize(("dialogue", "battle"), [(200, 100), (100, 200)])
+def test_interleaved_dialogues_reuse_the_already_required_battle_receipt(dialogue, battle):
+    """Keep the former dialogue entrance without expanding every skip before its required fight."""
+    gates = {1: gate(), 2: gate(any_of=(1,))}
+    order = [1, 2]
+    for index in range(20):
+        talk, fight = dialogue + index, battle + index
+        gates[talk] = gate(any_of=tuple(order[-2:]))
+        gates[fight] = gate(any_of=(talk,), all_of=(order[-1],))
+        order.extend((talk, fight))
+
+    history = plan_history(gates, order[-1], 0, 1, limit=64)
+
+    assert history.reason is None
+    assert history.steps == tuple(order)
+    assert prove(gates, history.steps, 0) == 1
+
+
 def test_independent_prerequisites_fit_a_small_history_search_budget():
     """Find one valid order without enumerating all permutations of independent payments."""
     gates = {key: gate() for key in range(1, 13)}

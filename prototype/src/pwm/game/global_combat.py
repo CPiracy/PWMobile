@@ -723,6 +723,10 @@ def copy_victory_gaps(quest, destination, targets, *, scripted_quest=None):
     copy = quest.copy_scene
     for enemy in copy.defeat_targets:
         target = targets.get((destination.class_id, enemy))
+        if quest.paired_mission_id is not None:
+            if target is None or target.shared_respawn_ms is None or target.requires_mission is not None:
+                gaps.append(f"{prefix} requires shared couple target {enemy}")
+            continue
         independent_floor_target = (
             target is not None
             and destination.heavenfall_start
@@ -1247,6 +1251,7 @@ def apply_attack(
     shared_now=None,
     practice_target=None,
     persistent_ids=(),
+    leave_alive=None,
 ):
     """Spend a cooldown and persist attacks as one transaction.
 
@@ -1264,6 +1269,7 @@ def apply_attack(
         shared_now: Optional wall clock in milliseconds for shared respawns.
         practice_target: Target ID whose HP the match caller persists separately.
         persistent_ids: Personal open targets whose health is independent of the public line.
+        leave_alive: Optional shared actor awaiting the other participant's first hit.
 
     Returns:
         Impacts containing each actor, remaining HP and damage.
@@ -1279,11 +1285,13 @@ def apply_attack(
     for _ in range(effect.hits):
         survivors = []
         for npc, hp in targets:
-            damage = min(hp, effect.damage)
-            remaining = hp - damage
-            impacts.append((npc, remaining, damage))
-            if remaining:
-                survivors.append((npc, remaining))
+            minimum = int(npc.server_id == leave_alive)
+            damage = min(hp - minimum, effect.damage)
+            if damage > 0:
+                remaining = hp - damage
+                impacts.append((npc, remaining, damage))
+                if remaining > minimum:
+                    survivors.append((npc, remaining))
         if not survivors:
             break
         targets = survivors

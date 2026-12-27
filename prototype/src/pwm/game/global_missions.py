@@ -1939,7 +1939,14 @@ def parse_missions(profile):
         if mission.paired_mission_id is not None:
             peer = missions.get(mission.paired_mission_id)
             if peer is None or peer.paired_mission_id != mission.mission_id or peer.scene_class != mission.scene_class:
-                raise ValueError("Paired gestures must refer to reciprocal missions in the same scene")
+                raise ValueError("Paired gestures and battles must refer to reciprocal missions in the same scene")
+            copy = mission.copy_scene
+            if (copy is None) != (peer.copy_scene is None):
+                raise ValueError("Paired missions require the same kind of proof")
+            if copy is not None and (
+                copy.scene_class != peer.copy_scene.scene_class or copy.defeat_targets != peer.copy_scene.defeat_targets
+            ):
+                raise ValueError("Paired battles require one shared scene and roster")
         references = set(mission.prerequisites)
         if mission.legacy_predecessor_id is not None:
             references.add(mission.legacy_predecessor_id)
@@ -2496,7 +2503,7 @@ def register_copy_route(quest, scenes, scripted_quests, leave_positions):
         raise ValueError("A solo challenge cannot start a scripted mission copy")
     if destination.extra_lines or destination.arrival_only:
         raise ValueError("A mission copy cannot have public lines or use a private arrival scene")
-    if quest.repeat_daily and not destination.personal_copy:
+    if quest.repeat_daily and quest.paired_mission_id is None and not destination.personal_copy:
         raise ValueError("A daily copy objective requires a personal instance")
     if copy.production is not None and not destination.personal_copy:
         raise ValueError("Mission production requires a personal copy")
@@ -4215,17 +4222,20 @@ def parse_mission(profile, previous_mission_id):
         )
     ):
         raise ValueError("A daily mission requires an independent objective with manual local acceptance and delivery")
-    if paired_mission_id is not None and (
-        not repeat_daily
-        or prerequisites
-        or not requires_interaction
-        or len(gestures) != 1
-        or paired_mission_id == mission_id
-        or copy_scene is not None
-        or pickup is not None
-        or item_operation is not None
-    ):
-        raise ValueError("A paired gesture requires two daily missions with a single native gesture each")
+    if paired_mission_id is not None:
+        if not repeat_daily or prerequisites or pickup is not None or item_operation is not None:
+            raise ValueError("A paired mission requires an independent recurring objective")
+        if copy_scene is None and (not requires_interaction or len(gestures) != 1 or paired_mission_id == mission_id):
+            raise ValueError("A paired gesture requires two daily missions with a single native gesture each")
+        if copy_scene is not None and (
+            not copy_scene.defeat_targets
+            or copy_scene.return_position is None
+            or copy_scene.entry_area is not None
+            or copy_scene.events
+            or copy_scene.encounter is not None
+            or copy_scene.victory_exit_seconds is not None
+        ):
+            raise ValueError("A paired battle requires a shared roster with a checked manual return")
     return MissionProfile(
         scene_class,
         mission_id,

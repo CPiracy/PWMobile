@@ -1,0 +1,438 @@
+[[approaches]]
+class_id = 4
+areas = [[149.25, 300.62, 243.75, 1.5]]
+
+[[approaches]]
+class_id = 301
+areas = [[148.75, 300.71, 243.25, 1.25]]
+
+[[copies]]
+class_id = 301
+native_source = 4
+spawn = [149.25, 300.57, 244.25]
+exit_to = 4
+exit_position = [149.25, 300.62, 243.75]
+
+[[actors]]
+scene_class = 4
+server_id = 30103495
+data_id = 3495
+position = [149.25, 300.62, 243.75]
+level = 40
+force = 1
+
+[[actors]]
+scene_class = 301
+server_id = 30103491
+data_id = 3491
+position = [148.75, 300.71, 243.25]
+level = 40
+force = 2
+
+[[combat_targets]]
+scene_class = 301
+server_id = 30103491
+hp = 1200
+shared_respawn_ms = 81600000
+
+[[missions]]
+mission_id = 7759
+scene_class = 4
+native_logic = 15
+native_limit = {IsLoop = 1}
+native_copy_table = "MisMultiCopyScene"
+native_copy = [4, 3495, 301]
+prerequisite_id = {json_null = true}
+paired_mission_id = 7761
+repeat_daily = true
+can_abandon = true
+npc = {data_id = 3495, position = [149.25, 300.62, 243.75], radius = 1.5}
+
+[missions.action.copy_scene]
+scene_class = 301
+min_level = 1
+professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+excluded_missions = []
+return_position = [149.25, 300.62, 243.75]
+defeat_targets = [30103491]
+
+[[missions]]
+mission_id = 7761
+scene_class = 4
+native_logic = 15
+native_limit = {IsLoop = 1}
+native_copy_table = "MisMultiCopyScene"
+native_copy = [4, 3495, 301]
+prerequisite_id = {json_null = true}
+paired_mission_id = 7759
+repeat_daily = true
+can_abandon = true
+npc = {data_id = 3495, position = [149.25, 300.62, 243.75], radius = 1.5}
+
+[missions.action.copy_scene]
+scene_class = 301
+min_level = 1
+professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+excluded_missions = []
+return_position = [149.25, 300.62, 243.75]
+defeat_targets = [30103491]
+
+[[approaches]]
+class_id = 93
+areas = [[90.25, 295.23, 99.25, 1.5]]
+
+[[approaches]]
+class_id = 302
+areas = [[93.25, 254.31, 228.25, 1.25]]
+
+[[copies]]
+class_id = 302
+native_source = 93
+spawn = [92.25, 254.31, 228.75]
+exit_to = 93
+exit_position = [90.25, 295.23, 99.25]
+
+[[actors]]
+scene_class = 93
+server_id = 30203495
+data_id = 3495
+position = [90.25, 295.23, 99.25]
+level = 40
+force = 1
+
+[[actors]]
+scene_class = 302
+server_id = 30203491
+data_id = 3491
+position = [93.25, 254.31, 228.25]
+level = 40
+force = 2
+
+[[combat_targets]]
+scene_class = 302
+server_id = 30203491
+hp = 1200
+shared_respawn_ms = 81600000
+
+[[missions]]
+mission_id = 7786
+scene_class = 93
+native_logic = 15
+native_limit = {IsLoop = 1}
+native_copy_table = "MisMultiCopyScene"
+native_copy = [93, 3495, 302]
+prerequisite_id = {json_null = true}
+paired_mission_id = 7786
+repeat_daily = true
+can_abandon = true
+npc = {data_id = 3495, position = [90.25, 295.23, 99.25], radius = 1.5}
+
+[missions.action.copy_scene]
+scene_class = 302
+min_level = 1
+professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+excluded_missions = []
+return_position = [90.25, 295.23, 99.25]
+defeat_targets = [30203491]
+
+[[approaches]]
+class_id = 38
+areas = [[109, 305.0, 237, 1.5]]
+
+[[approaches]]
+class_id = 303
+areas = [[108.75, 305.0, 237.25, 1.25]]
+
+[[copies]]
+class_id = 303
+native_source = 38
+spawn = [108, 305.0, 238]
+exit_to = 38
+exit_position = [109, 305.0, 237]
+
+[[actors]]
+scene_class = 38
+server_id = 30303496
+data_id = 3496
+position = [109, 305.0, 237]
+level = 40
+force = 1
+
+[[actors]]
+scene_class = 303
+server_id = 30303492
+data_id = 3492
+position = [108.75, 305.0, 237.25]
+level = 40
+force = 2
+
+[[combat_targets]]
+scene_class = 303
+server_id = 30303492
+hp = 1600
+shared_respawn_ms = 81600000
+
+[[missions]]
+mission_id = 7787
+scene_class = 38
+native_logic = 15
+native_limit = {IsLoop = 1}
+native_copy_table = "MisMultiCopyScene"
+native_copy = [38, 3496, 303]
+prerequisite_id = {json_null = true}
+paired_mission_id = 7787
+repeat_daily = true
+can_abandon = true
+npc = {data_id = 3496, position = [109, 305.0, 237], radius = 1.5}
+
+[missions.action.copy_scene]
+scene_class = 303
+min_level = 1
+professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+excluded_missions = []
+return_position = [109, 305.0, 237]
+defeat_targets = [30303492]
+
+[[approaches]]
+class_id = 11
+areas = [[213, 301.14, 118, 1.5]]
+
+[[approaches]]
+class_id = 304
+areas = [[213.75, 301.14, 117.75, 1.25]]
+
+[[copies]]
+class_id = 304
+native_source = 11
+spawn = [214, 301.14, 117]
+exit_to = 11
+exit_position = [213, 301.14, 118]
+
+[[actors]]
+scene_class = 11
+server_id = 30403496
+data_id = 3496
+position = [213, 301.14, 118]
+level = 40
+force = 1
+
+[[actors]]
+scene_class = 304
+server_id = 30403492
+data_id = 3492
+position = [213.75, 301.14, 117.75]
+level = 40
+force = 2
+
+[[combat_targets]]
+scene_class = 304
+server_id = 30403492
+hp = 1600
+shared_respawn_ms = 81600000
+
+[[missions]]
+mission_id = 7762
+scene_class = 11
+native_logic = 15
+native_limit = {IsLoop = 1}
+native_copy_table = "MisMultiCopyScene"
+native_copy = [11, 3496, 304]
+prerequisite_id = {json_null = true}
+paired_mission_id = 7764
+repeat_daily = true
+can_abandon = true
+npc = {data_id = 3496, position = [213, 301.14, 118], radius = 1.5}
+
+[missions.action.copy_scene]
+scene_class = 304
+min_level = 1
+professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+excluded_missions = []
+return_position = [213, 301.14, 118]
+defeat_targets = [30403492]
+
+[[missions]]
+mission_id = 7764
+scene_class = 11
+native_logic = 15
+native_limit = {IsLoop = 1}
+native_copy_table = "MisMultiCopyScene"
+native_copy = [11, 3496, 304]
+prerequisite_id = {json_null = true}
+paired_mission_id = 7762
+repeat_daily = true
+can_abandon = true
+npc = {data_id = 3496, position = [213, 301.14, 118], radius = 1.5}
+
+[missions.action.copy_scene]
+scene_class = 304
+min_level = 1
+professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+excluded_missions = []
+return_position = [213, 301.14, 118]
+defeat_targets = [30403492]
+
+[[approaches]]
+class_id = 91
+areas = [[135.97, 335.1, 221.98, 1.5]]
+
+[[approaches]]
+class_id = 305
+areas = [[136.25, 335.09, 221.25, 1.25], [136.75, 335.09, 222.25, 1.25]]
+
+[[copies]]
+class_id = 305
+native_source = 91
+spawn = [137, 335.04, 221]
+exit_to = 91
+exit_position = [135.97, 335.1, 221.98]
+
+[[actors]]
+scene_class = 91
+server_id = 30503497
+data_id = 3497
+position = [135.97, 335.1, 221.98]
+level = 40
+force = 1
+
+[[actors]]
+scene_class = 305
+server_id = 30503493
+data_id = 3493
+position = [136.25, 335.09, 221.25]
+level = 40
+force = 2
+
+[[combat_targets]]
+scene_class = 305
+server_id = 30503493
+hp = 900
+shared_respawn_ms = 81600000
+
+[[actors]]
+scene_class = 305
+server_id = 30503494
+data_id = 3494
+position = [136.75, 335.09, 222.25]
+level = 40
+force = 2
+
+[[combat_targets]]
+scene_class = 305
+server_id = 30503494
+hp = 900
+shared_respawn_ms = 81600000
+
+[[missions]]
+mission_id = 7760
+scene_class = 91
+native_logic = 15
+native_limit = {IsLoop = 1}
+native_copy_table = "MisMultiCopyScene"
+native_copy = [91, 3497, 305]
+prerequisite_id = {json_null = true}
+paired_mission_id = 7763
+repeat_daily = true
+can_abandon = true
+npc = {data_id = 3497, position = [135.97, 335.1, 221.98], radius = 1.5}
+
+[missions.action.copy_scene]
+scene_class = 305
+min_level = 1
+professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+excluded_missions = []
+return_position = [135.97, 335.1, 221.98]
+defeat_targets = [30503493, 30503494]
+
+[[missions]]
+mission_id = 7763
+scene_class = 91
+native_logic = 15
+native_limit = {IsLoop = 1}
+native_copy_table = "MisMultiCopyScene"
+native_copy = [91, 3497, 305]
+prerequisite_id = {json_null = true}
+paired_mission_id = 7760
+repeat_daily = true
+can_abandon = true
+npc = {data_id = 3497, position = [135.97, 335.1, 221.98], radius = 1.5}
+
+[missions.action.copy_scene]
+scene_class = 305
+min_level = 1
+professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+excluded_missions = []
+return_position = [135.97, 335.1, 221.98]
+defeat_targets = [30503493, 30503494]
+
+[[approaches]]
+class_id = 6
+areas = [[163.25, 300.54, 346.25, 1.5]]
+
+[[approaches]]
+class_id = 306
+areas = [[163.25, 300.47, 346.75, 1.25], [164.25, 300.51, 346.25, 1.25]]
+
+[[copies]]
+class_id = 306
+native_source = 6
+spawn = [164, 300.38, 347]
+exit_to = 6
+exit_position = [163.25, 300.54, 346.25]
+
+[[actors]]
+scene_class = 6
+server_id = 30603497
+data_id = 3497
+position = [163.25, 300.54, 346.25]
+level = 40
+force = 1
+
+[[actors]]
+scene_class = 306
+server_id = 30603493
+data_id = 3493
+position = [163.25, 300.47, 346.75]
+level = 40
+force = 2
+
+[[combat_targets]]
+scene_class = 306
+server_id = 30603493
+hp = 900
+shared_respawn_ms = 81600000
+
+[[actors]]
+scene_class = 306
+server_id = 30603494
+data_id = 3494
+position = [164.25, 300.51, 346.25]
+level = 40
+force = 2
+
+[[combat_targets]]
+scene_class = 306
+server_id = 30603494
+hp = 900
+shared_respawn_ms = 81600000
+
+[[missions]]
+mission_id = 7788
+scene_class = 6
+native_logic = 15
+native_limit = {IsLoop = 1}
+native_copy_table = "MisMultiCopyScene"
+native_copy = [6, 3497, 306]
+prerequisite_id = {json_null = true}
+paired_mission_id = 7788
+repeat_daily = true
+can_abandon = true
+npc = {data_id = 3497, position = [163.25, 300.54, 346.25], radius = 1.5}
+
+[missions.action.copy_scene]
+scene_class = 306
+min_level = 1
+professions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+excluded_missions = []
+return_position = [163.25, 300.54, 346.25]
+defeat_targets = [30603493, 30603494]

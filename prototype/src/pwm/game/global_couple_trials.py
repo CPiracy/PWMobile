@@ -48,7 +48,7 @@ def reserve(database, partnership, role_id, quest):
     current = _assignment(database, partnership, day, quest)
     if current is None or not current.includes(role_id, quest.mission_id):
         raise IntegrityError("Could not reserve the accepted couple mission")
-    couple_trials.participation(database, current, role_id, joined=True)
+    couple_trials.accept(database, current, role_id)
 
 
 def previous_assignment(database, role_id, quest):
@@ -82,7 +82,7 @@ def abandon(database, account_id, role_id, quest, *, current):
     if not missions.discard_unpaid_daily_attempt(database, account_id, role_id, quest.mission_id):
         return False
     if current is not None:
-        couple_trials.participation(database, current, role_id, joined=False)
+        couple_trials.restart(database, current, role_id)
     return True
 
 
@@ -98,7 +98,7 @@ def _role_ready(handler, database, quest):
     )
 
 
-def _pending(database, role_id, mission_id, day):
+def pending(database, role_id, mission_id, day):
     """Verify this role still has the matching accepted daily attempt."""
     return (
         missions.mission_stage(database, role_id, mission_id) == missions.ACCEPTED
@@ -106,7 +106,7 @@ def _pending(database, role_id, mission_id, day):
     )
 
 
-def _peer_handler(game, role_id):
+def active_peer(game, role_id):
     """Find the peer connection for verification in the same world transaction."""
     with game.connections_lock:
         return next(
@@ -125,7 +125,7 @@ def perform_gesture(handler, quest):
     now = game.world.clock()
     day = global_world_time.world_day(now)
     with game.world.transaction(write=True) as database:
-        if not _role_ready(handler, database, quest) or not _pending(database, role_id, quest.mission_id, day):
+        if not _role_ready(handler, database, quest) or not pending(database, role_id, quest.mission_id, day):
             return False
         partnership = partners.accepted(database, role_id)
         current = _assignment(database, partnership, day, quest) if partnership is not None else None
@@ -137,12 +137,12 @@ def perform_gesture(handler, quest):
         ):
             return False
         peer_id, peer_mission_id = current.peer(role_id)
-        peer = _peer_handler(game, peer_id)
+        peer = active_peer(game, peer_id)
         peer_quest = game.missions[peer_mission_id]
         if (
             peer is None
             or peer.scene is not handler.scene
-            or not _pending(database, peer_id, peer_mission_id, day)
+            or not pending(database, peer_id, peer_mission_id, day)
             or not _role_ready(peer, database, peer_quest)
         ):
             return False

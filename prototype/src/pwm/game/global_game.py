@@ -69,6 +69,7 @@ from pwm.game import (
     global_chat_frames,
     global_constellation,
     global_costumes,
+    global_couple_battles,
     global_couple_trials,
     global_currency_exchange,
     global_daily_sign_in,
@@ -7091,6 +7092,8 @@ class GameHandler(BaseRequestHandler):
                 self.reply(MISSION_PARAM, mission_parameter(mission_id, mission_count, target_index=target_index))
             if stage == COMPLETED:
                 self.publish_completed_mission(mission_id, target_index=target_index)
+                if self.scene.class_id in self.server.couple_rooms:
+                    global_couple_battles.publish_peer_win(self)
             elif target_completed:
                 self.reply(MISSION_STATE, mission_target_state(mission_id, COMPLETED, target_index=target_index))
 
@@ -12297,6 +12300,9 @@ class GameHandler(BaseRequestHandler):
         if quest is not None and quest.guild_commission is not None:
             self.server.guild_commissions.enter(self, quest)
             return
+        if quest is not None and quest.copy_scene is not None and quest.paired_mission_id is not None:
+            global_couple_battles.enter(self, quest)
+            return
         if quest is not None and quest.movement_checkpoint is not None and quest.npc is None:
             route = self.server.movement_routes[quest.scene_class]
             with self.server.world.transaction() as database:
@@ -13290,9 +13296,13 @@ class GameHandler(BaseRequestHandler):
             diagnose_request(self.server, message, "mission_not_available")
         return updated
 
-    def publish_completed_mission(self, mission_id, *, target_index=0):
+    def publish_completed_mission(self, mission_id, *, target_index=0, expected_player=None):
+        """Publish committed progress to the current or explicitly matched scene player."""
+        if expected_player is not None and not self.owns_scene_player(expected_player):
+            return
         record("game_mission_completed", role_id=self.role_id, mission_id=mission_id)
-        self.reply(MISSION_STATE, mission_target_state(mission_id, COMPLETED, target_index=target_index))
+        options = {"expected_player": expected_player} if expected_player is not None else {}
+        self.reply(MISSION_STATE, mission_target_state(mission_id, COMPLETED, target_index=target_index), **options)
         if any(bar.unlock_mission == mission_id for bar in self.server.skill_bars.values()):
             role = self.server.role(self.account.id, self.role_id)
             profile = self.server.skill_bars.get(role["profession"]) if role is not None else None
@@ -15417,6 +15427,14 @@ class GameHandler(BaseRequestHandler):
         home_guid = None
         home_can_settle = False
         scene = destination or self.server.scenes.get(saved_class, self.server.scene)
+        if destination is None and saved_class in self.server.couple_rooms:
+            with self.server.world.transaction() as database:
+                room = global_couple_battles.restore(self.server, database, role, scene)
+            if room is None:
+                entry_position = self.server.copy_leave_positions[scene.class_id]
+                scene = self.server.scenes[scene.exit_to]
+            else:
+                scene = room
         board = self.server.guild_commissions
         if destination is None and board is not None and board.handles(saved_class):
             role, scene = board.restore(self.account.id, role)
@@ -17714,6 +17732,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 if item is None or item.pickup_bound is None or drop.quantity > item.max_stack:
                     raise ValueError("A victory drop requires a pickup-enabled bag item and a valid stack size")
             self.shared_targets.setdefault(scene_class, {})[actor_id] = target
+        self.couple_rooms = global_couple_battles.register_rooms(self)
         commissions = [quest for quest in self.missions.values() if quest.guild_commission is not None]
         if not commissions and any(quest.guild_circle is not None for quest in self.missions.values()):
             raise ValueError("A guild circle requires its commissioned board")
@@ -19820,6 +19839,8 @@ class GlobalGameServer(ThreadingTCPServer):
             return self.guild_commissions.permit(database, role, scene)
         if scene.arrival_only:
             return scene.instance == role["id"] and self.can_restore_arrival(database, role, scene)
+        if scene.class_id in self.couple_rooms:
+            return global_couple_battles.permits_action(self, database, role, scene)
         if not self.group_admission or scene.class_id not in self.visit_maps:
             return True
         root = self.assigned_copy(database, role)
@@ -20256,11 +20277,15 @@ class GlobalGameServer(ThreadingTCPServer):
         """
         seen = visible_shared or {}
         group_room = self.group_admission and scene.class_id in self.visit_maps
+        couple_room = scene.class_id in self.couple_rooms
         board = self.guild_commissions
         guild_room = board is not None and scene.class_id in board.rooms
         if (
             target_id == role_id
-            or (not (group_room or guild_room or scene.arrival_only) and self.scenes.get(scene.class_id) is not scene)
+            or (
+                not (group_room or guild_room or couple_room or scene.arrival_only)
+                and self.scenes.get(scene.class_id) is not scene
+            )
             or (target_id not in seen and (scene.class_id, target_id) not in self.combat_targets)
         ):
             return None
@@ -20270,6 +20295,9 @@ class GlobalGameServer(ThreadingTCPServer):
             if role is None or not role["hp"] or (role["scene_class"] or self.scene.class_id) != scene.class_id:
                 return None
             if scene.arrival_only and not self.permits_room_action(database, role, scene):
+                return None
+            couple_battle = global_couple_battles.attack_context(self, database, role, scene) if couple_room else None
+            if couple_room and couple_battle is None:
                 return None
             commission = board.attack_context(database, role, scene) if guild_room else None
             if guild_room and commission is None:
@@ -20356,6 +20384,7 @@ class GlobalGameServer(ThreadingTCPServer):
             shared_wire_ids = {}
             primary_actor_id = target_id
             shared_now = None
+            pair_target = None
             if scene.copy_deadline is not None or shared:
                 now = self.world.clock()
                 if scene.copy_deadline is not None and now >= scene.copy_deadline:
@@ -20372,6 +20401,8 @@ class GlobalGameServer(ThreadingTCPServer):
                         and peer.owns_scene_player(player)
                     } | {role_id}
                 current = load_shared_spawns(database, scene.class_id, scene.instance)
+                if couple_battle is not None:
+                    pair_target = global_couple_battles.last_joint_target(*couple_battle, role_id, current)
                 for actor_id, entry in shared.items():
                     state = current.get(actor_id, SharedSpawn(entry.hp, 1, None, entry.hp))
                     wire_id = entry.wire_id(actor_id, state.generation)
@@ -20423,7 +20454,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 return self.combat_target_hp(database, role_id, scene, actor, health)
 
             hp = available_health(npc)
-            if not hp:
+            if hp <= int(primary_actor_id == pair_target):
                 return None
             target = self.combat_targets[scene.class_id, primary_actor_id]
             next_phase = None
@@ -20475,6 +20506,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 shared_now=shared_now,
                 practice_target=practice_target,
                 persistent_ids=self.open_defeat_actors.get(scene.class_id, ()),
+                leave_alive=pair_target,
             )
             if not impacts:
                 return None
@@ -20553,6 +20585,12 @@ class GlobalGameServer(ThreadingTCPServer):
                 updated = self.credit_experience(database, role, amount)
                 award = updated, amount, updated["level"] != role["level"]
             progress = []
+            if couple_battle is not None:
+                completed = global_couple_battles.record_hit(
+                    self, database, scene, role_id, couple_battle, defeated=defeated
+                )
+                if completed is not None:
+                    progress.append((completed, None, COMPLETED, (0, False)))
             turn_ins = []
             activeness = None
             activity = self.activeness
@@ -20660,6 +20698,7 @@ class GlobalGameServer(ThreadingTCPServer):
                         copy is not None
                         and copy.scene_class == scene.class_id
                         and copy.encounter is None
+                        and quest.paired_mission_id is None
                         and defeated_ids.intersection(copy.defeat_targets)
                         and all(health.get(actor) == 0 for actor in copy.defeat_targets)
                         and mission_stage(database, role_id, quest.mission_id) == ACCEPTED
@@ -21232,6 +21271,7 @@ class GlobalGameServer(ThreadingTCPServer):
         if (
             position is None
             and not scene.arrival_only
+            and scene.class_id not in self.couple_rooms
             and not clear_flight
             and not clear_maze_phase
             and reset_story is None
@@ -21257,6 +21297,10 @@ class GlobalGameServer(ThreadingTCPServer):
                 expected = None if current is None else self.removed_arrival_return(database, current)
                 if expected is None or (scene, tuple(position)) != expected:
                     raise storage_errors.IntegrityError("Removed arrival return changed before scene entry")
+            if scene.class_id in self.couple_rooms:
+                current = owned_role(database, account_id, role["id"])
+                if not global_couple_battles.authorize_entry(self, database, current, scene):
+                    return PRACTICE_ADMISSION_DENIED
             if scene.arrival_only:
                 current = owned_role(database, account_id, role["id"])
                 if not self.arrival_entry_allowed(database, current, scene, arrival_mission_id):
@@ -25707,7 +25751,12 @@ class GlobalGameServer(ThreadingTCPServer):
                         and target.landing.contains(position)
                     ):
                         route_checkpoint = pending
-            if scene.arrival_only or self.group_admission and scene.class_id in self.visit_maps:
+            if (
+                scene.arrival_only
+                or scene.class_id in self.couple_rooms
+                or self.group_admission
+                and scene.class_id in self.visit_maps
+            ):
                 role = owned_role(database, account_id, role_id)
                 if role is None or not self.permits_room_action(database, role, scene):
                     return None

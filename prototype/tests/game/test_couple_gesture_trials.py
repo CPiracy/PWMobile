@@ -12,6 +12,7 @@ from acceptance_profile import load_profile, serve_profile
 from protocol.fixture_fields import integer
 from test_g2_activity_routes_tcp import accept, move, report
 from test_gesture_trials_tcp import connect
+from test_mission_movement_route import assign
 from test_mission_scene_events import CONTACT, POINT, SCENE, SOURCE
 
 from pwm.db import missions, partners, roles
@@ -132,13 +133,13 @@ def test_gesture_trial_requires_reciprocal_assignment(key):
 
 
 @contextmanager
-def connect_partner(case, web, game, role, scene, *, ticket_key):
+def connect_partner(case, web, game, role, scene, *, ticket_key, instance=None):
     """Acknowledge this participant's native scene assignment."""
     with case.connect(game, case.ticket(web, ticket_key)[1]) as client:
         case.take(client, 10003)
         client.send(11271, integer(1, role))
         case.reply(client, 12354)
-        case.assignment(client, role, scene)
+        assign(case, client, role, scene, instance=instance)
         yield client
 
 
@@ -176,6 +177,7 @@ def test_mounted_pair_keeps_assignments_but_drops_unfinished_gestures_after_rest
     clock = Clock(2_000_000_000)
 
     def create_role(game, account, name):
+        """Set up each participant in the disposable test world."""
         return game.create_role(account, name, {2: 0, 3: 1, 4: 17, 5: 23, 6: 31}, [42, 131])["id"]
 
     with serve_profile(couple_world, database, fixture.ACCOUNTS) as (web, game):

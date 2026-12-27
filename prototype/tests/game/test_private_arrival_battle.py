@@ -51,7 +51,11 @@ class PrivateArrivalBattleTest(unittest.TestCase):
         """Keep same-kind private defeat counts for the existing profiles."""
         self.assert_private_battle(7001)
 
-    def assert_private_battle(self, second_kind):
+    def test_private_hunt_waits_for_the_local_report_after_the_last_defeat(self):
+        """Keep private progress through a public detour and deliver at the assigned contact."""
+        self.assert_private_battle(7001, report=True)
+
+    def assert_private_battle(self, second_kind, *, report=False):
         """Use an accepted-stage portal, defeat actual actors, resume and reward once."""
         floor = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
         ground = PoleGrid(struct.pack("<4sI4fii", b"POLE", 2, 0.5, 4.0, 0.5, 0.0, 8, 1) + floor * 8)
@@ -127,6 +131,13 @@ class PrivateArrivalBattleTest(unittest.TestCase):
                 "silver": 17,
             },
         ]
+        if report:
+            quests[1]["revisit_arrival"] = True
+            fight = quests[2]
+            del fight["turn_in_on_defeat"]
+            fight["prerequisite_id"] = ARRIVAL
+            fight["arrival_route"] = ARRIVAL
+            fight["turn_in_npc"] = {"data_id": 7003, "position": REPORT_POINT, "radius": 0.2}
         combat = {
             "attacks": [
                 {"profession": 1, "skill_id": SKILL, "min_level": 1, "damage": 10, "radius": 1, "cooldown_ms": 1}
@@ -187,6 +198,25 @@ class PrivateArrivalBattleTest(unittest.TestCase):
                 self.assertNotIn(BOSS, self.state(game, first)[0])
                 client.send(12890, integer(1, SKILL) + integer(2, 602))
                 self.barrier(client)
+                if report:
+                    self.assertEqual(self.state(game, first)[0][FIGHT], (COMPLETED, 2))
+                    self.assertEqual(self.state(game, first)[1], 11)
+                    self.assertNotIn(BOSS, self.state(game, first)[0])
+                    client.send(12895, integer(1, FIGHT))
+                    self.assertEqual(self.reply(client, 12550), {1: FIGHT, 2: 0})
+                    client.send(LEAVE_COPY_SCENE)
+                    self.assignment(client, first, SOURCE)
+                    client.send(12895, integer(1, FIGHT))
+                    self.assertEqual(self.reply(client, 12550), {1: FIGHT, 2: 0})
+                    client.send(11385, integer(1, FIGHT))
+                    self.assignment(client, first, PRIVATE)
+                    client.send(11800, integer(1, PORTAL))
+                    self.reply(client, 12856)
+                    client.send(13032, position(REPORT_POINT))
+                    self.barrier(client)
+                    for result in (1, 0):
+                        client.send(12895, integer(1, FIGHT))
+                        self.assertEqual(self.reply(client, 12550), {1: FIGHT, 2: result})
                 self.assertEqual(self.state(game, first)[0][FIGHT], (TURNED_IN, 2))
                 self.assertEqual(self.state(game, first)[0][BOSS], (ACCEPTED, 0))
                 self.assertEqual(self.state(game, first)[1], 18)

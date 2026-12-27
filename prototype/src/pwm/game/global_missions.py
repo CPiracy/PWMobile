@@ -938,6 +938,13 @@ class MissionProfile:
         )
 
     @property
+    def private_report(self):
+        """Keep a completed walk or hunt open until its private contact accepts the report."""
+        return (self.arrival_report and not self.remote_arrival_report) or (
+            self.private_hunt and not self.turn_in_on_defeat
+        )
+
+    @property
     def private_walk_scene(self):
         """Return the private scene where checked walking pays this objective."""
         return (self.arrival_scene or self.scene_class) if self.turn_in_on_move else None
@@ -963,6 +970,11 @@ class MissionProfile:
     def copy_source_scene_class(self):
         """Return the copy's source scene from its entrance NPC or mission scene."""
         return self.npc.scene_class if self.npc is not None else self.scene_class
+
+    @property
+    def private_hunt(self):
+        """Return whether the mission owns combat targets in a private arrival scene."""
+        return self.turn_in_on_defeat or (self.arrival_route is not None and self.loot is not None)
 
     @property
     def personal_defeat(self):
@@ -1002,11 +1014,7 @@ class MissionProfile:
             destination = self.scene_class
         if (
             destination is not None
-            and (
-                state == ACCEPTED
-                or state == COMPLETED
-                and (self.arrival_dialogue or self.arrival_report and not self.remote_arrival_report)
-            )
+            and (state == ACCEPTED or state == COMPLETED and (self.arrival_dialogue or self.private_report))
             and destination != scene_class
         ):
             state = WAIT_ENTER_COPY_SCENE
@@ -2348,6 +2356,24 @@ def validate_arrival_scene(quest, scenes):
             raise ValueError("Arrival return requires its grounded public contact at the destination's exit")
 
 
+def validate_private_contact(quest, scene):
+    """Require the assigned private recipient on the report's walkable floor.
+
+    Args:
+        quest: Parsed objective with an explicit arrival route.
+        scene: Verified private destination.
+
+    Raises:
+        ValueError: No matching, reachable non-hostile contact exists.
+    """
+    contact = quest.turn_in_npc
+    if not any(
+        npc.data_id == contact.data_id and npc.force in (0, 1) and scene.reaches_objective(npc.position, contact.area)
+        for npc in scene.npcs
+    ):
+        raise ValueError(f"Mission {quest.mission_id} lacks its private report contact")
+
+
 def validate_arrival_walk(quest, scenes):
     """Require a grounded objective in a private arrival scene.
 
@@ -2369,6 +2395,8 @@ def validate_arrival_walk(quest, scenes):
         and scene.reaches_objective(scene.spawn, quest.action)
     ):
         raise ValueError("A private walking mission requires an arrival-only scene with checked ground")
+    if quest.arrival_route is not None and quest.private_report:
+        validate_private_contact(quest, scene)
     if quest.remote_arrival_report:
         contact = quest.turn_in_npc
         destination = scenes.get(contact.scene_class)
@@ -2448,6 +2476,8 @@ def validate_arrival_defeat(quest, scenes):
     scene = scenes.get(quest.scene_class)
     if scene is None or not scene.arrival_only:
         raise ValueError("A private defeat mission requires an arrival-only scene")
+    if quest.private_report:
+        validate_private_contact(quest, scene)
 
 
 def validate_pickup_scene(quest, scenes):
@@ -4015,7 +4045,7 @@ def parse_mission(profile, previous_mission_id):
         or (
             (not accept_in_arrival or "area_prerequisite" not in profile)
             if remote_arrival_report
-            else area.position != turn_in_npc.area.position
+            else area.position != turn_in_npc.area.position and profile.get("arrival_route") is None
         )
         or not prerequisites
         or can_abandon
@@ -4488,6 +4518,22 @@ def parse_mission(profile, previous_mission_id):
         destination_on_arrival is not None or copy_scene is not None or not prerequisites or repeat_daily
     ):
         raise ValueError("A local private objective requires one established arrival route")
+    if (
+        arrival_route is not None
+        and loot is not None
+        and not turn_in_on_defeat
+        and (
+            loot.per_defeat != 1
+            or loot.auto_report
+            or loot.personal_targets
+            or can_abandon
+            or turn_in_npc is None
+            or turn_in_npc.scene_class != scene_class
+            or npc is not None
+            and npc.scene_class != scene_class
+        )
+    ):
+        raise ValueError("A private hunt must report to a local contact after individual defeats")
     if (exclusive_arrival is not None or revisit_arrival) and (
         destination_on_arrival is None or npc is None or turn_in_on_return or turn_in_on_move
     ):

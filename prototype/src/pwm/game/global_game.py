@@ -12203,7 +12203,7 @@ class GameHandler(BaseRequestHandler):
             self.refresh_recipient(quest)
         if (
             quest is not None
-            and (quest.turn_in_on_defeat or quest.personal_defeat)
+            and (quest.private_hunt or quest.personal_defeat)
             and self.scene_acknowledged
             and scene.class_id == quest.scene_class
         ):
@@ -15256,7 +15256,14 @@ class GameHandler(BaseRequestHandler):
             and mission.copy_scene.scene_class == self.scene.class_id
             and mission.copy_source_scene_class == destination.class_id
         ]
-        report_missions = self.server.arrival_report_quests.get(self.scene.class_id, ())
+        report_missions = (
+            *self.server.arrival_report_quests.get(self.scene.class_id, ()),
+            *(
+                quest
+                for quest in self.server.arrival_defeat_quests.get(self.scene.class_id, ())
+                if quest.private_report
+            ),
+        )
         waiting_missions = ()
         if copy_missions or report_missions:
             with self.server.world.transaction() as database:
@@ -15367,7 +15374,7 @@ class GameHandler(BaseRequestHandler):
                     or mission_stage(database, role_id, portal.mission_id)
                     not in (
                         (ACCEPTED, COMPLETED)
-                        if portal_quest is not None and portal_quest.arrival_report
+                        if portal_quest is not None and portal_quest.private_report
                         else (ACCEPTED,)
                     )
                 ):
@@ -16066,7 +16073,7 @@ class GameHandler(BaseRequestHandler):
                     copy_mission_id = pending.mission_id
                 else:
                     copy_stage = None
-            elif self.server.missions[copy_mission_id].arrival_report:
+            elif self.server.missions[copy_mission_id].private_report:
                 with self.server.world.transaction() as database:
                     copy_stage = mission_stage(database, role["id"], copy_mission_id)
             if copy_stage is not None:
@@ -17939,7 +17946,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     ):
                         raise ValueError("A remote arrival report requires an ordinary public recipient")
                 self.arrival_report_quests.setdefault(quest.scene_class, []).append(quest)
-            if quest.turn_in_on_defeat:
+            if quest.private_hunt:
                 validate_arrival_defeat(quest, self.scenes)
                 self.arrival_defeat_quests.setdefault(quest.scene_class, []).append(quest)
             if quest.enter_scene_on_turn_in is not None:
@@ -17954,7 +17961,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     or quest.speak
                     and destination.class_id not in self.arrival_transfers
                 ):
-                    raise ValueError("An interaction destination must return to the mission scene")
+                    raise ValueError("Interaction destination must return to the mission scene")
             register_copy_route(quest, self.scenes, self.copy_event_quests, self.copy_leave_positions)
             if quest.turn_in_on_return:
                 visited_scene = quest.arrival_scene if quest.copy_scene is None else quest.copy_scene.scene_class
@@ -18212,7 +18219,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     target.shared_respawn_ms is not None
                     or quest is None
                     or not (
-                        quest.turn_in_on_defeat
+                        quest.private_hunt
                         and quest.scene_class == scene_class
                         and actor.data_id in quest.loot.target_kinds
                         or quest.defeat_groups
@@ -18360,7 +18367,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     {actor_id: quest.mission_id for _, actor_id in targets}
                 )
                 self.copy_battle_missions.setdefault(scene.class_id, set()).add(quest.mission_id)
-            if quest.turn_in_on_defeat:
+            if quest.private_hunt:
                 scene = self.scenes[quest.scene_class]
                 actors = [
                     actor
@@ -21241,7 +21248,7 @@ class GlobalGameServer(ThreadingTCPServer):
                         and (not mission.loot.personal_targets or owner_quest == mission.mission_id)
                         and (shared_target is not None or not mission.loot.auto_report or mission.loot.personal_targets)
                         and (
-                            not mission.turn_in_on_defeat
+                            not mission.private_hunt
                             or self.combat_targets[scene.class_id, actor.server_id].requires_mission
                             == mission.mission_id
                         )
@@ -21664,6 +21671,7 @@ class GlobalGameServer(ThreadingTCPServer):
             in (
                 (ACCEPTED, COMPLETED, TURNED_IN)
                 if quest.arrival_report
+                or quest.private_hunt
                 or quest.arrival_dialogue
                 or quest.manual_arrival_report
                 or quest.captures_actors
@@ -21713,7 +21721,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 and quest.prerequisite_met(database, role["id"])
                 and (
                     stage == ACCEPTED
-                    or quest.arrival_report
+                    or quest.private_report
                     and stage == COMPLETED
                     or quest.accept_in_arrival
                     and stage is None
@@ -22056,7 +22064,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     selection = tuple(
                         quest.mission_id
                         for quest in self.arrival_quests.get(role["scene_class"], ())
-                        if quest.exclusive_arrival is not None
+                        if quest.exclusive_arrival is not None or quest.revisit_arrival
                     )
                     mission_store.clear_arrivals(database, role["id"], role["scene_class"], retain_selection=selection)
                 battle_store.clear_entry(database, role["id"], role["scene_class"])

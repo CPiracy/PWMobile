@@ -616,7 +616,7 @@ def verify_geometry(routes, missions, added, options, scenes):
             validate_arrival_scene(quest, scenes)
         if quest.turn_in_on_move or quest.arrival_report:
             validate_arrival_walk(quest, scenes)
-        if quest.turn_in_on_defeat:
+        if quest.private_hunt:
             validate_arrival_defeat(quest, scenes)
         if quest.copy_scene is not None:
             register_copy_route(quest, scenes, scripted, returns)

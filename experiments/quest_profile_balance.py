@@ -12,6 +12,7 @@ from pathlib import Path
 from acceptance_navigation import cache_route_searches
 from attach_quest_dialogues import load_profile
 from quest_access_paths import plan_history, prove
+from quest_craft_quote import quote_craft
 from quest_profile_funding import funded_history
 from quest_profile_routes import (
     changed_rules,
@@ -28,11 +29,13 @@ from quest_xp_budget import live_progression_bound
 from quest_xp_supply import mission_numeric_gate, xp_profile_id
 
 from pwm.config.base import read_json_profile, read_profile_document
+from pwm.config.craft import complete_craft
 from pwm.config.documents import ConfigFiles
 from pwm.config.mission_access import MissionAccess
 from pwm.config.mission_catalog import cache_catalog_reads
 from pwm.config.mission_trade_cycle import TradeHistory, entry_offer
 from pwm.db.missions import ACCEPTED, COMPLETED, TURNED_IN
+from pwm.game.global_craft import parse_craft, starting_skill_levels
 from pwm.game.global_game import starting_routes, valid_position
 from pwm.game.global_inventory import parse_bag
 from pwm.game.global_missions import parse_missions
@@ -251,7 +254,16 @@ def settlement_ledger(steps, silver):
 
 
 def first_resource_shortfall(steps, snapshot, bag):
-    """Find the first unfunded debit, its phase and silver after earlier obligations."""
+    """Find the first unfunded operation and preserve the stock at that step.
+
+    Args:
+        steps: Ordered admission, action and payout records.
+        snapshot: Initial items and optional silver balance.
+        bag: Optional catalog for stack capacity checks.
+
+    Returns:
+        Deficit and phase, both None on success, plus remaining silver and stock.
+    """
     silver = snapshot.get("silver")
     inventory = Counter(snapshot.get("items", {}))
     for step in steps:
@@ -259,22 +271,22 @@ def first_resource_shortfall(steps, snapshot, bag):
         for phase, fee, costs, grants in item_flows(step):
             if silver is not None:
                 if silver < fee:
-                    return {"mission_id": key, "kind": "silver", "need": fee, "available": silver}, phase, silver
+                    return {"mission_id": key, "kind": "silver", "need": fee, "available": silver}, phase, silver, inventory
                 silver -= fee
             for item, amount in sorted(costs.items()):
                 if inventory[item] < amount:
                     return {
                         "mission_id": key, "kind": "item", "item_id": item, "need": amount, "available": inventory[item],
-                    }, phase, silver
+                    }, phase, silver, inventory
             inventory.subtract(costs)
             inventory.update(grants)
             if bag is not None and not (set(+inventory) - bag.items.keys()):
                 needed = retained_slots(bag, inventory)
                 if needed > bag.slots:
-                    return {"mission_id": key, "kind": "retained_backpack", "need": needed, "available": bag.slots}, phase, silver
+                    return {"mission_id": key, "kind": "retained_backpack", "need": needed, "available": bag.slots}, phase, silver, inventory
         if silver is not None:
             silver += step["silver"]
-    return None, None, silver
+    return None, None, silver, inventory
 
 
 def pickup_flows(mission, stage, receipts):
@@ -298,9 +310,28 @@ def pickup_flows(mission, stage, receipts):
 
 
 def path_resources(
-    path, profession, bag, *, snapshot=None, test_rewards=(), include_ledger=False, purchase_context=None,
+    path, profession, bag, *, snapshot=None, test_rewards=(), include_ledger=False, purchase_context=None, craft=None,
 ):
-    """Price configured receipts in order and mark actions beyond the fixed quest rule."""
+    """Price configured receipts and keep external supply options separate.
+
+    Manual actions can explain a shortfall but cannot pay it without a receipt.
+
+    Args:
+        path: Distinct ordinary mission profiles in expected settlement order.
+        profession: Character profession for rewards and merchant restrictions.
+        bag: Optional item catalog and slot budget.
+        snapshot: Initial balances, completed actions and saved stages.
+        test_rewards: Missions with locally authored test amounts.
+        include_ledger: Include the ordered debits and credits in the result.
+        purchase_context: Optional supplier for manual silver purchases.
+        craft: Optional validated gathering and production profile.
+
+    Returns:
+        Cost and reward estimates, first shortfall and applicable manual alternatives.
+
+    Raises:
+        ValueError: The path repeats a fixed receipt.
+    """
     prices, rules = {}, {}
     unpriced, provenance = {}, {}
     stages = snapshot.get("stages", {}) if snapshot is not None else {}
@@ -361,20 +392,24 @@ def path_resources(
     if include_ledger:
         report["ledger"] = settlement_ledger(steps, snapshot.get("silver") if snapshot is not None else None)
     if snapshot is not None:
-        deficit, phase, silver = first_resource_shortfall(steps, snapshot, bag)
+        deficit, phase, silver, inventory = first_resource_shortfall(steps, snapshot, bag)
         report["first_unfunded_operation"] = deficit
         if (
-            purchase_context is not None
-            and phase == "turn_in"
+            phase == "turn_in"
             and deficit["kind"] == "item"
             and (operation := rules[deficit["mission_id"]]["action"].get("item_operation"))
             and operation["kind"] == "deliver"
             and operation["item_id"] == deficit["item_id"]
             and not any(operation.get(field) for field in ("payment", "use_recipe", "forge_recipe"))
         ):
-            offer = quote_purchase(purchase_context, bag, deficit, profession, snapshot, silver)
-            if offer is not None:
-                report["purchase_offer"] = offer
+            if purchase_context is not None:
+                offer = quote_purchase(purchase_context, bag, deficit, profession, snapshot, silver)
+                if offer is not None:
+                    report["purchase_offer"] = offer
+            if craft is not None:
+                production = quote_craft(craft, bag, deficit, inventory, profession, snapshot, silver, purchase_context)
+                if production is not None:
+                    report["craft_offer"] = production
     unpriced.update(
         {step["mission_id"]: step["unpriced_item_operation"] for step in steps if "unpriced_item_operation" in step}
     )
@@ -489,10 +524,13 @@ def target_histories(
     defaults = None if mounted is None else {"silver": starting_silver(mounted[1]), "items": {}, "level": 1}
     guild = None
     purchase_context = None
+    craft = None
     if mounted is not None:
         settings = mounted[1]
         guild = guild_base_route(scenarios[2], missions, scene_players=settings.get("scene_players"))
         economy = settings.get("purchase_economy")
+        if economy is None or economy.delivery.get("craft", "bag") == "bag":
+            craft = parse_craft(settings.get("craft"), bag)
         shop = parse_shop(settings.get("shop"), bag, offers=economy.shop if economy is not None else None)
         if shop is not None:
             shop.validate_vendor(scenarios[2])
@@ -601,6 +639,8 @@ def target_histories(
             balance = defaults if snapshot is None else snapshot
             if defaults is not None or snapshot is not None:
                 balance = {**(defaults or {}), **(snapshot or {}), "stages": stages}
+                if snapshot is None and craft is not None:
+                    balance.update(vigor=craft.starting_vigor, made=0, gathered=0, life_skill_ranks=starting_skill_levels(craft))
                 if purchase_context is not None and snapshot is not None and "silver" not in snapshot:
                     balance["purchase_starting_silver"] = None
             initial_level = snapshot.get("level", 1) if snapshot else 1
@@ -642,7 +682,7 @@ def target_histories(
                 "first_unfunded_level": shortfall,
                 "resource_estimate": path_resources(
                     steps, profession, bag, snapshot=balance, test_rewards=reward_kinds, include_ledger=include_ledger,
-                    purchase_context=purchase_context,
+                    purchase_context=purchase_context, craft=craft,
                 ),
             }
             if daily is not None:
@@ -717,11 +757,25 @@ def mounted_scene_context(missions, primary, settings):
 
 
 def read_inputs(paths):
-    """Load one physical profile once for all model and route comparisons."""
+    """Load one physical profile once for all model and route comparisons.
+
+    Resolve life skill outputs from the same optional supplements as the server.
+
+    Args:
+        paths: Ordered inputs to the server configuration loader.
+
+    Returns:
+        The primary scene, resolved settings and ordinary mission profiles.
+
+    Raises:
+        ValueError: The configuration or its supplemental outputs are inconsistent.
+    """
     with redirect_stdout(sys.stderr):
         files = ConfigFiles.load(paths)
         _, scene, settings = load_profile(files)
-    return scene, settings | {"purchase_economy": files.model.economy}, parse_missions(settings.get("quest") or None)
+    craft, _ = complete_craft(files.model.craft, settings.get("craft"), settings.get("item_combine"))
+    resolved = settings | {"purchase_economy": files.model.economy, "craft": craft}
+    return scene, resolved, parse_missions(settings.get("quest") or None)
 
 
 def recurring_paths(cycle):
@@ -841,15 +895,28 @@ def compare_histories(before, after):
 
 
 def read_saved_states(path):
-    """Read independent numeric role snapshots keyed by creation model."""
+    """Read independent numeric role snapshots keyed by creation model.
+
+    Optional life skill ranks, energy and action counters describe the current
+    role. Missing balances stay unknown for manual production estimates.
+
+    Args:
+        path: JSON document containing role states by profession and gender.
+
+    Returns:
+        Validated snapshots with integer IDs for keyed balances and receipts.
+
+    Raises:
+        ValueError: A role or a saved action is malformed.
+    """
     states = read_json_profile(path)
     permitted = {
         "stages", "choices", "level", "scene_class", "position", "scene_acknowledged",
         "experience", "silver", "items", "world_day", "daily_attempts", "daily_payout_days", "trade", "item_operation_receipts",
-        "paid_trade_steps", "pickup_receipts",
+        "paid_trade_steps", "pickup_receipts", "vigor", "made", "gathered", "life_skill_ranks",
     }
     for model, snapshot in states.items():
-        numbers = {"level", "scene_class", "experience", "silver", "world_day"}
+        numbers = {"level", "scene_class", "experience", "silver", "world_day", "vigor", "made", "gathered"}
         if (
             not isinstance(snapshot, dict)
             or snapshot.keys() - permitted
@@ -875,7 +942,7 @@ def read_saved_states(path):
                 or len(set(snapshot[field])) != len(snapshot[field])
             ):
                 raise ValueError(f"Invalid saved {field} for {model}")
-        for field in ("stages", "choices", "items", "daily_payout_days"):
+        for field in ("stages", "choices", "items", "daily_payout_days", "life_skill_ranks"):
             values = snapshot.get(field, {})
             if (
                 not isinstance(values, dict)

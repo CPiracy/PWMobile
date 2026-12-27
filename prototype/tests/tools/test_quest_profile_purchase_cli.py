@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from quest_profile_balance import main, route_classification
+from quest_profile_balance import main, read_saved_states, route_classification
 
 BASE = """
 [scenario.inputs]
@@ -114,3 +114,86 @@ def test_cli_prices_only_the_loaded_shop_and_preserves_a_missing_delivery(tmp_pa
     assert quote["total_price"] == 11 and now["fees"] == 5
     assert route_classification(current) == "example_needs_resources"
     assert "purchase_offer" not in preceding["resource_estimate"]
+
+
+LIFE_SKILLS = """
+[scenario.profiles.craft]
+starting_vigor = 40
+min_role_level = 1
+gather_level = 20
+cooking_level = 20
+gather_limit = 2
+make_limit = 4
+source = {scene_class = 11, pos_id = 22, index = 0, position = [10, 4, 8], radius = 3, vigor = 10, skill_level = 20, respawn_seconds = 3}
+recipe = {item_id = 2303, material_id = 7102, material_quantity = 5, vigor = 5, skill_level = 20}
+
+[craft.gather.22]
+items = [{id = 7102, quantity = 10}]
+[craft.produce.2303]
+items = [{id = 2303, quantity = 5}]
+"""
+
+
+@pytest.mark.parametrize(
+    ("saved", "expected"),
+    [
+        (None, (True, True, True, True)),
+        ({"stages": {}, "silver": 15}, (None, None, None, None)),
+        (
+            {
+                "stages": {},
+                "silver": 15,
+                "life_skill_ranks": {"2": 18, "11": 21},
+                "vigor": 39,
+                "made": 1,
+                "gathered": 0,
+            },
+            (False, True, False, False),
+        ),
+    ],
+)
+def test_cli_prices_supplemental_skill_outputs_without_inventing_saved_balances(tmp_path, capsys, saved, expected):
+    """Compare independent skill, quota and energy checks at a real delivery shortfall."""
+    profile = tmp_path / "main.toml"
+    (tmp_path / "mask.bin").write_bytes(b"\x00")
+    profile.write_text(
+        BASE.replace("slots = 6", "slots = 6\nitems.7102 = {bound = false, max_stack = 50}").replace(
+            "count = 1,", "count = 20,"
+        )
+        + SHOP
+        + LIFE_SKILLS,
+        encoding="utf-8",
+    )
+    flags = ["--profile", str(profile), "--target", "4233", "--model", "1:0"]
+    if saved is not None:
+        role = tmp_path / "saved.json"
+        role.write_text(json.dumps({"1:0": saved}), encoding="utf-8")
+        flags.extend(["--saved-state", str(role)])
+    main(flags)
+    row = json.loads(capsys.readouterr().out)["target_histories"]["models"]["1:0"]["4233"]
+    costs = row["resource_estimate"]
+    assert costs["first_unfunded_operation"]["need"] == 20
+    assert costs["purchase_offer"]["total_price"] == 220
+    production = costs["craft_offer"]
+    assert production["units_received"] == 20 and production["batches"] == 4
+    (node,) = production["gathering"]
+    assert node["minimum_wait_seconds"] == 3 and node["actions"] == 2 and node["total_vigor"] == 40
+    assert (
+        node["skill"]["rank_sufficient"],
+        production["skill"]["rank_sufficient"],
+        node["vigor_sufficient"],
+        production["quota_sufficient"],
+    ) == expected
+    assert route_classification(row) == "example_needs_resources"
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{"vigor": True}, {"made": -1}, {"gathered": 1.5}, {"life_skill_ranks": {"11": -1}}, {"life_skill_ranks": []}],
+)
+def test_reject_inconsistent_saved_life_skills(tmp_path, fields):
+    """Reject invalid action counters or ranks before projecting a saved role."""
+    role = tmp_path / "saved.json"
+    role.write_text(json.dumps({"1:0": {"stages": {}, **fields}}), encoding="utf-8")
+    with pytest.raises(ValueError, match="Invalid saved"):
+        read_saved_states(role)

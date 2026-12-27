@@ -66,9 +66,9 @@ def test_all_packaged_fields_match_wire_boundaries_and_fixtures():
     }
     assert PACKETS["12445"]["message"] == "PneumaOperation"
     comparison = compare_package(schema, commands, PACKETS | extra, message_type)
-    assert comparison["fixture_commands"] == 113
-    assert comparison["type_pairs"] == 146
-    assert comparison["compared"] == 981
+    assert comparison["fixture_commands"] == 114
+    assert comparison["type_pairs"] == 147
+    assert comparison["compared"] == 984
     assert comparison["differences"] == []
     assert comparison["required_differences"] == [
         f"pwmobile.global17990.PneumaOperation.{field}" for field in ("card_id", "operation", "param0", "param1")
@@ -142,12 +142,25 @@ def test_observed_fixture_fields_have_named_sources():
         sources.add(key)
         for field in observed_fields(model):
             evidence[field].add(key)
-    assert len(sources) == 241
+    assert len(sources) == 247
     assert linked <= sources
     assert ("12933", "challenge") in evidence["pwm.wire.CG_12933.f1"]
-    assert len(evidence) == 400
-    assert sum(map(len, evidence.values())) == 959
-    assert evidence["pwm.wire.CG_12445.f3"] == evidence["pwm.wire.CG_12445.f5"] == {("12445", "snowfox_star_up")}
+    assert len(evidence) == 405
+    assert sum(map(len, evidence.values())) == 990
+    assert (
+        evidence["pwm.wire.CG_12445.f3"]
+        == evidence["pwm.wire.CG_12445.f5"]
+        == {
+            ("12445", "snowfox_star_up"),
+            ("12445", "equip_pneuma"),
+            ("12445", "unequip_pneuma"),
+            ("12445", "unequip_pneuma_by_slot"),
+        }
+    )
+    assert evidence["pwm.wire.GC_11109.f2"] == evidence["pwm.wire.GC_11109.f4"] == {("11109", "snowfox_assigned")}
+    active = ("10769", "snowfox_euphoria_active")
+    assert evidence["pwm.wire.GC_10769.f1"] == evidence["pwm.wire.GC_10769.f2"] == {active}
+    assert evidence["pwm.wire.GC_10769.f3"] == {active, ("10769", "formation_without_combinations")}
     assert ("12933", "challenge") not in evidence["pwm.wire.CG_12933.f2"]
     assert (len(linked), len({n for n, _ in linked})) == (36, 27)
     assert sum(bool(sources & linked) for sources in evidence.values()) == 47
@@ -174,7 +187,7 @@ def test_classify_every_fixture_wire_change():
             assert [(tag, wire) for tag, wire, _ in field_occurrences(body) if tag == 2] == [(2, 2)]
             assert [wire for tag, wire, _ in field_occurrences(expected) if tag == 2] == [0] * len(model.f2)
             packed.add((case, tuple(model.f2), len(body), len(expected)))
-    assert outcomes == {"exact": 230, "field_order": 8, "normalised": 3}
+    assert outcomes == {"exact": 236, "field_order": 8, "normalised": 3}
     assert reordered == {
         ("10005", "created"),
         ("10137", "reverse_decline"),

@@ -6,7 +6,6 @@ from contextlib import nullcontext
 from dataclasses import replace
 
 import pytest
-
 from pwm.api.local_world import LocalWorldServer
 from pwm.config.acceptance import acceptance_gaps
 from pwm.game.global_game import GlobalGameServer, Scene, SceneNpc
@@ -153,3 +152,54 @@ def test_cultivation_requires_a_configured_trial_copy(trial, entrypoint, tmp_pat
         GlobalGameServer(web, 0, source, send_mask=b"fixture", **options),
     ):
         pass
+
+
+@pytest.mark.parametrize("recipient_on_ground", [True, False])
+def test_arrival_dialogue_checks_the_recipient_on_the_assigned_copy(recipient_on_ground):
+    """Check the recipient in its own copy when the public ground differs.
+
+    Args:
+        recipient_on_ground: Whether the copy contains the recipient on usable ground.
+    """
+    source_point = (0.25, 2.5, 0.25)
+    copy_point = (0.25, 7.5, 0.25)
+    recipient = copy_point if recipient_on_ground else (0.25, 8.5, 0.25)
+    header = struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.5, 0.5, 10.0, 3, 1)
+    source_cell = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+    copy_cell = struct.pack("<IBBHH", 0, 1, 0, 750, 700)
+    source = Scene(11, source_point, ground=PoleGrid(header + source_cell * 3), require_ground_contact=True)
+    destination = Scene(
+        22,
+        copy_point,
+        ground=PoleGrid(header + copy_cell * 3),
+        require_ground_contact=True,
+        exit_to=11,
+        exit_position=source_point,
+        arrival_only=True,
+        npcs=(SceneNpc(7001, 2001, recipient, 1, 1),),
+    )
+    quest = {
+        "mission_id": 901,
+        "prerequisite_id": 900,
+        "scene_class": 11,
+        "npc": {"data_id": 2000, "position": list(source_point), "radius": 0.5},
+        "action": {"arrival_scene": 22, "arrival_dialogue": True},
+        "turn_in_npc": {"data_id": 2001, "scene_class": 22, "position": list(recipient), "radius": 0.5},
+    }
+    prerequisite = {
+        "mission_id": 900,
+        "scene_class": 11,
+        "npc": quest["npc"],
+        "action": {"complete_on_accept": True},
+    }
+    diagnostics = [
+        gap
+        for gap in acceptance_gaps(source, {"quest": [prerequisite, quest], "extra_scenes": (destination,)})
+        if gap.startswith("Mission 901:")
+    ]
+    if recipient_on_ground:
+        assert diagnostics == []
+    else:
+        assert "Mission 901: Arrival dialogue requires its grounded recipient in the assigned copy" in diagnostics
+        assert "Mission 901: unsupported objective center in scene 22" in diagnostics
+        assert "Mission 901: unsupported objective center in scene 11" not in diagnostics

@@ -31,3 +31,5 @@ python experiments/attach_quest_route_cases.py \
 ```
 
 Set `PWM_CRANE_FATE_PROFILE` to the new world, new combat and the four support layers, separated by the platform path separator. Use the usual prototype and experiment import paths. Run `pytest prototype/tests/game/test_crane_fate_route.py`. The loopback tests use temporary role databases. They cover ordered movement, authentic combat actions, timed contact, interrupted scene persistence, replay, and older paid records. The installed client UI is outside this loopback check.
+
+For 2171, the public entrance uses scene 38 and the recipient uses private scene 734. Strict startup checks the action center on the same POLE surface that the live dialogue uses. Classic's `OnTaskCheckAward` checks the NPC finish mode before awarding a dialogue, and `OnTaskReachSite` checks the world's tag before spatial credit. Here the mobile mission placement and the assigned personal copy determine the recipient and its scene. Run `pwm --check-acceptance-profile` again with the same mounted files after updating the server. Existing exported profiles already include both scenes and the recipient coordinates.

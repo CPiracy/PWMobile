@@ -66,6 +66,9 @@ def quote_purchase(context, bag, deficit, profession, snapshot, silver):
         return None
     price = lots * offer.buy_price
     level = snapshot.get("level")
+    starting_silver = snapshot.get("purchase_starting_silver", snapshot.get("silver"))
+    if starting_silver is None:
+        silver = None
     return {
         "mission_id": deficit["mission_id"],
         "item_id": key,
@@ -82,7 +85,7 @@ def quote_purchase(context, bag, deficit, profession, snapshot, silver):
             "npc_data_id": shop.npc_data_id, "radius": shop.radius, "positions": positions,
         },
         "wallet": {
-            "at_snapshot": snapshot.get("silver"),
+            "at_snapshot": starting_silver,
             "at_modeled_shortfall": silver,
             "covers_price": silver >= price if silver is not None else None,
         },

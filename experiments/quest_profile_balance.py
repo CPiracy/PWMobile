@@ -22,12 +22,13 @@ from quest_profile_routes import (
     trace_route,
 )
 from quest_progression_routes import level_capacity
-from quest_purchase_quote import quote_purchase
+from quest_purchase_quote import PurchaseContext, quote_purchase
 from quest_reward_replay import price_history
 from quest_xp_budget import live_progression_bound
 from quest_xp_supply import mission_numeric_gate, xp_profile_id
 
 from pwm.config.base import read_json_profile, read_profile_document
+from pwm.config.documents import ConfigFiles
 from pwm.config.mission_access import MissionAccess
 from pwm.config.mission_catalog import cache_catalog_reads
 from pwm.config.mission_trade_cycle import TradeHistory, entry_offer
@@ -35,7 +36,7 @@ from pwm.db.missions import ACCEPTED, COMPLETED, TURNED_IN
 from pwm.game.global_game import starting_routes, valid_position
 from pwm.game.global_inventory import parse_bag
 from pwm.game.global_missions import parse_missions
-
+from pwm.game.global_shop import parse_shop
 
 
 def trade_budget(cycle, models):
@@ -485,8 +486,18 @@ def target_histories(
     saved_states = saved_states or {}
     projection = None
     scenarios = {} if mounted is None else mounted_scene_context(missions, *mounted)
-    guild = guild_base_route(scenarios[2], missions, scene_players=mounted[1].get("scene_players")) if scenarios else None
-    defaults = None if mounted is None else {"silver": starting_silver(mounted[1]), "items": {}}
+    defaults = None if mounted is None else {"silver": starting_silver(mounted[1]), "items": {}, "level": 1}
+    guild = None
+    purchase_context = None
+    if mounted is not None:
+        settings = mounted[1]
+        guild = guild_base_route(scenarios[2], missions, scene_players=settings.get("scene_players"))
+        economy = settings.get("purchase_economy")
+        shop = parse_shop(settings.get("shop"), bag, offers=economy.shop if economy is not None else None)
+        if shop is not None:
+            shop.validate_vendor(scenarios[2])
+            delivery = economy.delivery.get("purchase", "bag") if economy is not None else "bag"
+            purchase_context = PurchaseContext(shop, scenarios[2], delivery)
     reward_kinds = nominal_reward_matches(missions) if mounted is not None else set()
     recurring = recurring_paths(trade_cycle)
     scheduled_parents = {
@@ -590,6 +601,8 @@ def target_histories(
             balance = defaults if snapshot is None else snapshot
             if defaults is not None or snapshot is not None:
                 balance = {**(defaults or {}), **(snapshot or {}), "stages": stages}
+                if purchase_context is not None and snapshot is not None and "silver" not in snapshot:
+                    balance["purchase_starting_silver"] = None
             initial_level = snapshot.get("level", 1) if snapshot else 1
             initial_experience = snapshot.get("experience", 0) if snapshot else 0
             start_xp = {"starting_level": initial_level, "starting_experience": initial_experience}
@@ -629,6 +642,7 @@ def target_histories(
                 "first_unfunded_level": shortfall,
                 "resource_estimate": path_resources(
                     steps, profession, bag, snapshot=balance, test_rewards=reward_kinds, include_ledger=include_ledger,
+                    purchase_context=purchase_context,
                 ),
             }
             if daily is not None:
@@ -704,8 +718,9 @@ def mounted_scene_context(missions, primary, settings):
 def read_inputs(paths):
     """Load one physical profile once for all model and route comparisons."""
     with redirect_stdout(sys.stderr):
-        _, scene, settings = load_profile(paths)
-    return scene, settings, parse_missions(settings.get("quest") or None)
+        files = ConfigFiles.load(paths)
+        _, scene, settings = load_profile(files)
+    return scene, settings | {"purchase_economy": files.model.economy}, parse_missions(settings.get("quest") or None)
 
 
 def recurring_paths(cycle):
@@ -828,7 +843,7 @@ def read_saved_states(path):
     """Read independent numeric role snapshots keyed by creation model."""
     states = read_json_profile(path)
     permitted = {
-        "stages", "choices", "level", "scene_class", "position",
+        "stages", "choices", "level", "scene_class", "position", "scene_acknowledged",
         "experience", "silver", "items", "world_day", "daily_attempts", "daily_payout_days", "trade", "item_operation_receipts",
         "paid_trade_steps", "pickup_receipts",
     }
@@ -842,6 +857,7 @@ def read_saved_states(path):
             or any(type(snapshot[field]) is not int or snapshot[field] < 0 for field in snapshot.keys() & numbers)
             or any(snapshot.get(field, 1) == 0 for field in ("level", "scene_class"))
             or "position" in snapshot and not valid_position(snapshot["position"])
+            or "scene_acknowledged" in snapshot and type(snapshot["scene_acknowledged"]) is not bool
             or "trade" in snapshot and not isinstance(snapshot["trade"], dict)
         ):
             raise ValueError(f"Invalid saved role {model}")

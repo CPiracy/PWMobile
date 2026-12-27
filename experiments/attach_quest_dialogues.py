@@ -19,8 +19,9 @@ from pwm.game.global_missions import MissionArea, parse_mission, parse_missions
 
 
 def load_profile(config):
-    """Resolve launch options and terrain without opening the configured database."""
-    settings = resolve_scenario(ConfigFiles.load(config))
+    """Resolve launch options and terrain from paths or loaded documents without opening the database."""
+    files = config if isinstance(config, ConfigFiles) else ConfigFiles.load(config)
+    settings = resolve_scenario(files)
     _, launch = parse_options(
         [],
         database=Path("unused.db"),

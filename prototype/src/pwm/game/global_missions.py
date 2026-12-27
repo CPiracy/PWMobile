@@ -9,6 +9,7 @@ from pwm.config.mission_access import MissionAccess
 from pwm.config.mission_trade_cycle import TradePrerequisite
 from pwm.config.profile_fields import ItemAmount, Window
 from pwm.config.quests import (
+    ActivityMatch,
     CaptureGroup,
     CharacterObjective,
     ChoiceBranches,
@@ -864,6 +865,7 @@ class MissionProfile:
     airbus_prerequisite: int | None = None
     guild_commission: CommissionEncounter | None = None
     sworn_expedition: SwornExpedition | None = None
+    activity_match: ActivityMatch | None = None
     movement_checkpoint: MovementCheckpoint | None = None
     guild_circle: GuildCircle | None = None
     life_skill_rank: LifeSkillRank | None = None
@@ -3207,6 +3209,7 @@ def parse_mission(profile, previous_mission_id):
     copy_scene = None
     guild_commission = None
     sworn_expedition = None
+    activity_match = None
     guild_circle = None
     mentor_result = None
     fireworks = None
@@ -3458,6 +3461,10 @@ def parse_mission(profile, previous_mission_id):
         sworn_expedition = SwornExpedition.model_validate(action["sworn_expedition"])
         if npc is None or turn_in_npc is None or repeat_daily or turn_in_on_interaction or start_professions:
             raise ValueError("A sworn expedition requires a personal acceptance and manual report")
+    elif action.keys() == {"activity_match"}:
+        activity_match = ActivityMatch.model_validate(action["activity_match"])
+        if npc is None or turn_in_npc is None or repeat_daily or turn_in_on_interaction or start_professions:
+            raise ValueError("An activity match requires a public contact and ordinary report")
     elif action.keys() == {"guild_circle"}:
         guild_circle = GuildCircle.model_validate(action["guild_circle"])
         if repeat_daily or prerequisites or npc is None or npc.scene_class != scene_class:
@@ -4527,6 +4534,7 @@ def parse_mission(profile, previous_mission_id):
         personal_level_report=personal_level_report,
         guild_commission=guild_commission,
         sworn_expedition=sworn_expedition,
+        activity_match=activity_match,
         movement_checkpoint=checkpoint,
         guild_circle=guild_circle,
         life_skill_rank=life_skill_rank,

@@ -230,6 +230,45 @@ class SwornExpeditionAction(Model):
     sworn_expedition: SwornExpedition
 
 
+class ActivityMatch(Model):
+    """Describe a matched group and the objective of its native room."""
+
+    kind: Literal["heavenfall_war", "void_war", "werewolf"]
+    scene_class: Id
+    players: Annotated[int, Field(ge=2, le=12)]
+    duration_seconds: Annotated[int, Field(ge=20, le=1800)]
+    briefing: MissionId | None = None
+    lobby_scene: Id | None = None
+    flag_actor: Id | None = None
+    capture_seconds: Annotated[int, Field(ge=1, le=15)] = 3
+    target_score: Annotated[int, Field(ge=2, le=12)] = 2
+    meeting_seconds: Annotated[int, Field(ge=5, le=90)] = 20
+    strike_radius: Annotated[float, Field(gt=0, le=8)] = 2.5
+    spawn_points: list[Point] | None = None
+
+    @model_validator(mode="after")
+    def validate_match(self):
+        """Check the minimum meaningful population and mode-specific location."""
+        if self.kind == "werewolf":
+            if self.players < 4 or self.flag_actor is not None or self.briefing is not None or self.lobby_scene:
+                raise ValueError("A Werewolf round needs four or more distinct players")
+        elif self.players % 2 or self.flag_actor is None:
+            raise ValueError("A battlefield needs two equal sides and a mounted flag")
+        if (self.kind == "heavenfall_war") != (self.briefing is not None):
+            raise ValueError("Only Heavenfall War uses a required activity introduction")
+        if (self.kind == "void_war") != (self.lobby_scene is not None):
+            raise ValueError("Only Void War uses a separate guild-alliance lobby")
+        if self.spawn_points is not None and len(self.spawn_points) != (self.players if self.kind == "werewolf" else 2):
+            raise ValueError("Use one spawn per team or per Werewolf player")
+        return self
+
+
+class ActivityMatchAction(Model):
+    """Require a server-settled multiplayer event."""
+
+    activity_match: ActivityMatch
+
+
 class CommissionEncounter(Model):
     """Describe the distinct contacts, roster and entrance of a guild commission."""
 
@@ -908,6 +947,7 @@ class Quest(Model):
         Copy
         | GuildCommission
         | SwornExpeditionAction
+        | ActivityMatchAction
         | GuildCircleAction
         | LifeSkillRankAction
         | MentorResultAction

@@ -1,0 +1,48 @@
+# Local shortened matches in the verified Global activity rooms.
+# All offers share the public report of 8158 at actor 5657 in scene 11.
+report_parent = 8158
+report_actor = 5657
+
+[battlefield]
+scene = 518
+copy_id = 437
+catalog_id = 1
+spawn = [152.64, 304.75, 149.47]
+# Grounded local team bases and one capture point, using Global War Banner 15138.
+spawn_points = [[148.64, 304.77, 149.47], [156.64, 304.71, 149.47]]
+flag_id = 73615138
+flag_actor = 15138
+flag_position = [152.64, 304.74, 152.47]
+duration_seconds = 180
+capture_seconds = 3
+target_score = 2
+strike_radius = 2.5
+
+[heavenfall_war]
+mission_id = 8161
+briefing = 8160
+players = 2
+
+[void_war]
+mission_id = 8149
+alliance_intro = 8148
+lobby_scene = 534
+lobby_spawn = [49.17, 59.07, 129.26]
+players = 2
+
+[werewolf]
+mission_id = 4645
+scene = 570
+copy_id = 496
+spawn = [148.22, 325.26, 111.55]
+# One secret wolf and three villagers make it possible to play on a small world.
+players = 4
+spawn_points = [
+    [146.72, 325.26, 111.55],
+    [149.72, 325.26, 111.55],
+    [148.22, 325.26, 110.05],
+    [148.22, 325.26, 113.05],
+]
+duration_seconds = 220
+meeting_seconds = 25
+strike_radius = 2.5

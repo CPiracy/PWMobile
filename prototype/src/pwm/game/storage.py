@@ -3,6 +3,7 @@
 from pwm.db import (
     achievements,
     activeness,
+    activity_matches,
     auto_sell,
     books,
     chat_energy,
@@ -160,6 +161,8 @@ def _initialize_progress(server, database):
         ensure_tables(database, sworn_circles.Circle, sworn_circles.Member)
     if server.sworn_expeditions is not None:
         ensure_tables(database, sworn_expeditions.Expedition, sworn_expeditions.Participant)
+    if server.activity_matches is not None:
+        ensure_tables(database, activity_matches.Match, activity_matches.Member, activity_matches.Briefing)
     if server.class_training:
         ensure_tables(database, combat.TrainedClassSkill, combat.SkillRank)
     if server.sacred_books:

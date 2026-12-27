@@ -61,6 +61,8 @@ from pwm.events import RequestDiagnostics, record
 from pwm.game import (
     global_abyssal,
     global_achievements,
+    global_activity_matches,
+    global_activity_play,
     global_auction,
     global_auto_sell,
     global_battle_standings,
@@ -3535,6 +3537,7 @@ class GameHandler(BaseRequestHandler):
         self.visible_copy_progress = None
         self.story_deadline = None
         self.active_mission_trial = None
+        self.activity_match_snapshot = None
         self.copy_result_sent = False
         self.scene_update_condition = Condition()
         self.scene_updates_closed = False
@@ -4723,6 +4726,8 @@ class GameHandler(BaseRequestHandler):
             releasing the account lock, or None.
         """
         if message == HEARTBEAT:
+            if self.server.activity_matches is not None:
+                self.server.activity_matches.tick(self)
             if self.observation_attempts or self.copy_event_attempt:
                 try:
                     if self.observation_attempts:
@@ -5334,6 +5339,8 @@ class GameHandler(BaseRequestHandler):
             return
         if message in global_pinnacle.REQUESTS and self.server.pinnacle_quest is not None:
             return global_pinnacle.handle(self, message, decoded, self.server.pinnacle_quest)
+        if message in global_activity_matches.REQUESTS and self.server.activity_matches is not None:
+            return self.server.activity_matches.handle(self, message, payload, decoded)
         if message == REQUEST_CHAT_PLAYER_INFO and self.server.world_chat_cooldown is not None:
             self.send_chat_player_info(payload, decoded=decoded)
             return
@@ -5829,6 +5836,9 @@ class GameHandler(BaseRequestHandler):
                         self.entry_bag_updates = set()
                 record("game_scene_acknowledged", role_id=self.role_id, scene=self.scene.class_id)
                 if first_ack:
+                    activities = self.server.activity_matches
+                    if activities is not None and self.scene.class_id in activities.rooms:
+                        activities.acknowledge(self)
                     self.begin_pickup_contact()
                     if self.restore_birth_intro_flag:
                         self.reply(
@@ -6816,6 +6826,10 @@ class GameHandler(BaseRequestHandler):
         if (arguments := attack_arguments(values)) is None:
             return
         skill_id, target_id = arguments
+        activities = self.server.activity_matches
+        if activities is not None and self.scene.class_id in activities.rooms:
+            global_activity_play.strike(activities, self, skill_id, target_id)
+            return
         if (
             skill_id == PRACTICE_TAME_SKILL
             and (pet := self.scene.practice_pet) is not None
@@ -11918,6 +11932,7 @@ class GameHandler(BaseRequestHandler):
                         or item_hand_in
                         or item_entry
                         or checked_report
+                        or quest.activity_match is not None
                         or commit
                         and quest.manual_arrival_report
                     )
@@ -15170,6 +15185,10 @@ class GameHandler(BaseRequestHandler):
         if expeditions is not None and self.scene.class_id in expeditions.rooms:
             expeditions.leave(self)
             return
+        activities = self.server.activity_matches
+        if activities is not None and self.scene.class_id in activities.rooms:
+            activities.leave(self)
+            return
         role = self.server.role(self.account.id, self.role_id)
         if role is None:
             return
@@ -15755,6 +15774,10 @@ class GameHandler(BaseRequestHandler):
         if destination is None and expeditions is not None and saved_class in expeditions.rooms:
             role, scene = expeditions.restore(self.account.id, role)
             saved_class = role["scene_class"]
+        activities = self.server.activity_matches
+        if destination is None and activities is not None and saved_class in activities.rooms:
+            role, scene = activities.restore(self.account.id, role)
+            saved_class = role["scene_class"]
         if arrival_return is not None:
             scene, entry_position = arrival_return
         scripted_copy = self.server.scripted_quest(scene.class_id, role["id"], requested=copy_mission_id)
@@ -15940,6 +15963,7 @@ class GameHandler(BaseRequestHandler):
             self.visible_copy_progress = None
             self.story_deadline = None
             self.active_mission_trial = None
+            self.activity_match_snapshot = None
             self.copy_result_sent = False
             self.clear_visible_practice_pet()
             with self.scene_update_condition:
@@ -18163,6 +18187,12 @@ class GlobalGameServer(ThreadingTCPServer):
         self.sworn_expeditions = global_sworn_expeditions.ExpeditionBoard(self, expeditions) if expeditions else None
         if self.sworn_expeditions is not None:
             self.restricted_recovery_maps.update(self.sworn_expeditions.rooms)
+        activity_quests = [quest for quest in self.missions.values() if quest.activity_match is not None]
+        self.activity_matches = (
+            global_activity_matches.ActivityBoard(self, activity_quests) if activity_quests else None
+        )
+        if self.activity_matches is not None:
+            self.restricted_recovery_maps.update(self.activity_matches.rooms)
 
         if self.heavenfall_tower is not None:
             global_heavenfall.validate_bosses(self.heavenfall_tower, self.combat_targets)
@@ -20273,6 +20303,8 @@ class GlobalGameServer(ThreadingTCPServer):
             return self.guild_commissions.permit(database, role, scene)
         if self.sworn_expeditions is not None and scene.class_id in self.sworn_expeditions.rooms:
             return self.sworn_expeditions.context(database, role, scene) is not None
+        if self.activity_matches is not None and scene.class_id in self.activity_matches.rooms:
+            return self.activity_matches.context(database, role, scene) is not None
         if scene.arrival_only:
             return scene.instance == role["id"] and self.can_restore_arrival(database, role, scene)
         if scene.class_id in self.couple_rooms:
@@ -23735,6 +23767,15 @@ class GlobalGameServer(ThreadingTCPServer):
                 database, account_id, role, quest, contact_scene, commit=commit
             ):
                 return None
+            if quest.activity_match is not None and (
+                contact_scene is None
+                or not self.saved_mission_contact_reached(
+                    database, role, contact_scene, quest.turn_in_npc if commit else quest.npc
+                )
+                or not commit
+                and not self.activity_matches.can_accept(database, role_id, quest)
+            ):
+                return None
             if quest.home_objective is not None or quest.character_objective is not None:
                 account = self.world.account_for_session(account_id)
                 handler = self.active_handler(account, role_id) if account is not None else None
@@ -26566,6 +26607,12 @@ class GlobalGameServer(ThreadingTCPServer):
                     )
                     walking_quests += tuple(quest for quest in finished if not quest.trail.manual_report)
                     quests += tuple(quest for quest in finished if quest.trail.manual_report)
+            if self.activity_matches is not None and scene.class_id in self.activity_matches.rooms:
+                role = owned_role(database, account_id, role_id)
+                if not self.permits_room_action(database, role, scene):
+                    return None
+                if move_from is not None:
+                    global_activity_play.move(self.activity_matches, database, role, scene, position)
             updated = role_store.update_role_position(database, account_id, role_id, position, scene, ground_profile)
             if updated != 1:
                 raise storage_errors.IntegrityError("Could not save role position")

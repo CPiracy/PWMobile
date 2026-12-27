@@ -23,6 +23,7 @@ from google.protobuf.message import Message
 from google.protobuf.wrappers_pb2 import UInt64Value
 
 from pwm.config.base import read_json_profile
+from pwm.config.class_training import ClassTraining
 from pwm.config.craft import complete_craft
 from pwm.config.homestead import HomeWork
 from pwm.config.progress import ChatEnergy
@@ -67,6 +68,7 @@ from pwm.game import (
     global_card_formation,
     global_character_names,
     global_chat_frames,
+    global_class_training,
     global_constellation,
     global_costumes,
     global_couple_battles,
@@ -81,6 +83,7 @@ from pwm.game import (
     global_fate_charms,
     global_fate_presets,
     global_fireworks,
+    global_growth_missions,
     global_guild_commissions,
     global_guild_signup,
     global_guild_supplies,
@@ -5571,8 +5574,11 @@ class GameHandler(BaseRequestHandler):
             ):
                 self.apply_starplate_action(payload, decoded=decoded)
             return
-        if message == PRACTICE_SKILL_UPGRADE and self.server.has_practice_upgrades and self.scene_acknowledged:
-            self.upgrade_practice_skill(payload, decoded=decoded)
+        if message == PRACTICE_SKILL_UPGRADE and self.scene_acknowledged:
+            if self.server.class_training and self.upgrade_class_skill(payload, decoded=decoded):
+                return
+            if self.server.has_practice_upgrades:
+                self.upgrade_practice_skill(payload, decoded=decoded)
             return
         if message == RESET_PRACTICE_SKILLS and self.server.has_practice_upgrades:
             if (
@@ -6112,8 +6118,14 @@ class GameHandler(BaseRequestHandler):
                 self.sync_fate_level(role)
                 self.sync_attributes(role)
                 self.sync_mission_function_unlocks(role)
-                if self.server.level_gate is not None or self.server.ascension_gates:
+                if (
+                    self.server.level_gate is not None
+                    or self.server.ascension_gates
+                    or self.server.growth_quests.get("promotion")
+                ):
                     self.send_role_view(role)
+                if self.server.growth_quests.get("promotion"):
+                    self.sync_missions()
         elif message == MOVE and self.role_id is not None and (self.scene_acknowledged or len(self.server.scenes) == 1):
             self.move(payload, decoded=decoded)
         elif message in (MISSION_ACCEPT, MISSION_COMMIT):
@@ -6430,27 +6442,77 @@ class GameHandler(BaseRequestHandler):
         attack = self.server.basic_attack_for(role)
         profile = self.server.skill_bars.get(role["profession"])
         basic_skill = attack.skill_id if attack is not None else -1
+        trained = {}
+        classes = self.server.class_training.get(role["profession"])
+        if classes:
+            with self.server.world.transaction() as database:
+                trained = global_class_training.known_levels(database, self.role_id, classes)
         if profile is not None:
             with self.server.world.transaction() as database:
                 if profile.unlocked(database, self.role_id):
                     ranks = load_practice_skill_ranks(database, self.role_id, profile)
-                    active_ids = profile.active_skill_ids(ranks)
+                    active_ids = global_class_training.active_ids_for(trained, profile.active_skill_ids(ranks))
                     bar = skill_bar_slots(database, self.role_id, profile, basic_skill, active_ids.values())
                     levels = profile.known_skills | ranks
                 else:
                     profile = None
-        if profile is None:
+        if profile is None and not trained:
             if attack is not None:
                 self.reply(SYNC_SKILLS, known_skill_message(attack.skill_id, 0))
                 self.reply(SYNC_SKILL_BAR, command_type(SYNC_SKILL_BAR)(f1=[attack.skill_id]))
             return
-        known_skills = ((basic_skill, 1),) if basic_skill > 0 else ()
-        known_skills += tuple((profile.skill_id_at_rank(skill, level), level) for skill, level in levels.items())
+        known = {basic_skill: 1} if basic_skill > 0 else {}
+        if profile is not None:
+            training_bases = {skill // NORMAL_SKILL_ID_RADIX for skill in trained}
+            known.update(
+                (profile.skill_id_at_rank(skill, level), level)
+                for skill, level in levels.items()
+                if skill // NORMAL_SKILL_ID_RADIX not in training_bases
+            )
+        known.update(trained)
         self.reply(
             SYNC_SKILLS,
-            b"".join(known_skill_message(skill, index, level) for index, (skill, level) in enumerate(known_skills)),
+            b"".join(known_skill_message(skill, index, level) for index, (skill, level) in enumerate(known.items())),
         )
-        self.reply(SYNC_SKILL_BAR, skill_bar_message(bar, active_ids))
+        if profile is not None:
+            self.reply(SYNC_SKILL_BAR, skill_bar_message(bar, active_ids))
+        elif attack is not None:
+            self.reply(SYNC_SKILL_BAR, command_type(SYNC_SKILL_BAR)(f1=[attack.skill_id]))
+
+    def upgrade_class_skill(self, payload, *, decoded=None):
+        """Apply one native class rank to the currently selected owner."""
+        if self.role_selection_pending or self.server.active_handler(self.account, self.role_id) is not self:
+            return True
+        with self.server.world.transaction(write=True) as database:
+            role = owned_role(database, self.account.id, self.role_id)
+            if role is None or not role["hp"]:
+                return True
+            classes = self.server.class_training.get(role["profession"], {})
+            skill = global_class_training.requested_class(classes, payload, decoded=decoded)
+            if skill is None:
+                return False
+            balances = global_class_training.upgrade(
+                database, role, classes, skill, self.server.wallet_defaults.get(SILVER_COIN, 0)
+            )
+            if balances is None:
+                return True
+            updates = global_growth_missions.credit(
+                self.server, database, self.role_id, self.server.growth_quests.get("class_skill_rank", ())
+            )
+        self.sync_combat_skills(role)
+        self.reply(global_class_training.LEVEL_UPDATED, global_class_training.update_message(skill.class_id))
+        self.reply(
+            SYNC_ATTRIBUTES,
+            encode_attributes(
+                {
+                    1: self.role_id,
+                    WALLET_FIELDS[SILVER_COIN]: balances[0],
+                    SKILL_SOUL_FIELD: balances[1],
+                }
+            ),
+        )
+        self.publish_item_mission_progress(updates)
+        return True
 
     def upgrade_practice_skill(self, payload, *, decoded=None):
         """Learn or upgrade an explicitly configured local skill.
@@ -6590,6 +6652,9 @@ class GameHandler(BaseRequestHandler):
             if not profile.unlocked(database, self.role_id):
                 return
             active_ids = profile.active_skill_ids(load_practice_skill_ranks(database, self.role_id, profile))
+            if classes := self.server.class_training.get(role["profession"]):
+                trained = global_class_training.known_levels(database, self.role_id, classes)
+                active_ids = global_class_training.active_ids_for(trained, active_ids)
             if restore_defaults:
                 combat_store.reset_bar(database, self.role_id)
             else:
@@ -9905,16 +9970,27 @@ class GameHandler(BaseRequestHandler):
             payload: Choice received from this role or None at scene entry.
             decoded: Optional request model from the dispatcher.
         """
+        updates = ()
         try:
             with self.server.world.transaction(write=payload is not None) as database:
                 snapshot = global_eidolons.selection(
-                    database, self.role_id, self.server.eidolon_missions, payload, decoded=decoded
+                    database,
+                    self.role_id,
+                    self.server.eidolon_missions,
+                    payload,
+                    roster=self.server.eidolon_roster,
+                    decoded=decoded,
                 )
+                if payload is not None and snapshot is not None:
+                    updates = global_growth_missions.credit(
+                        self.server, database, self.role_id, self.server.growth_quests.get("summon_companion", ())
+                    )
         except storage_errors.Error as error:
             record("game_eidolon_sync_failed", role_id=self.role_id, reason=type(error).__name__)
             return
         if snapshot is not None:
             self.reply(global_eidolons.SYNC, snapshot)
+        self.publish_item_mission_progress(updates)
 
     def sync_fate_level(self, role, *, snapshot=False, refresh_items=True):
         """Publish Fate state at entry and when a level threshold is crossed.
@@ -11114,6 +11190,9 @@ class GameHandler(BaseRequestHandler):
                 if global_sacred_books.apply_master_health(database, self.role_id, book_id, book, rank):
                     role = owned_role(database, self.account.id, self.role_id)
                 books = global_sacred_books.active_books(database, self.role_id, self.server.sacred_books)
+                updates = global_growth_missions.credit(
+                    self.server, database, self.role_id, self.server.growth_quests.get("master_book", ())
+                )
         except storage_errors.IntegrityError:
             record("game_sacred_book_write_rejected", role_id=self.role_id, book_id=book_id)
             return
@@ -11125,6 +11204,7 @@ class GameHandler(BaseRequestHandler):
         if silver is not None:
             self.publish_wallet({SILVER_COIN: silver})
         self.sync_attributes(role)
+        self.publish_item_mission_progress(updates)
 
     def change_sacred_book_first_slot(self, payload, *, decoded=None):
         """Commit a first-slot update and return the persisted Unformed board."""
@@ -11139,12 +11219,16 @@ class GameHandler(BaseRequestHandler):
                 if not global_sacred_books.set_first_slot(database, self.role_id, book_id):
                     return
                 snapshot = global_sacred_books.first_slot_snapshot(database, self.role_id, self.server.sacred_books)
+                updates = global_growth_missions.credit(
+                    self.server, database, self.role_id, self.server.growth_quests.get("equip_book", ())
+                )
         except storage_errors.IntegrityError:
             record("game_sacred_book_slot_write_rejected", role_id=self.role_id)
             return
         self.reply(global_sacred_books.BOARD_SETUP, snapshot)
         if self.server.resolve_equip_bonus and role["profession"] == global_sacred_books.BLADEMASTER:
             self.sync_attributes(role)
+        self.publish_item_mission_progress(updates)
 
     def pickup_item(self, payload, *, decoded=None):
         """Claim a ground item for the selected role if pickup is available.
@@ -11446,6 +11530,20 @@ class GameHandler(BaseRequestHandler):
         if result is None:
             return
         role, slots, item, balances = result
+        if "eidolon_egg" in role.keys():
+            self.publish_bag_slots(slots)
+            self.sync_eidolon_pack()
+            return
+        if "quest_ascension" in role.keys():
+            self.publish_bag_slots(slots)
+            if role["quest_ascension"]:
+                self.publish_level(role)
+                self.sync_fate_level(role)
+                self.sync_attributes(role)
+                self.sync_mission_function_unlocks(role)
+                self.send_role_view(role)
+            self.publish_item_mission_progress(role["item_mission_progress"])
+            return
         if "quest_item_timer" in role.keys():
             self.publish_bag_slots(slots)
             self.sync_missions()
@@ -11651,6 +11749,7 @@ class GameHandler(BaseRequestHandler):
             or quest.guild_commission is not None
             or quest.legacy_admission is not None
             or quest.home_objective is not None
+            or quest.character_objective is not None
         )
         operation = quest.item_operation if quest is not None else None
         item_hand_in = (
@@ -11722,7 +11821,21 @@ class GameHandler(BaseRequestHandler):
                 and self.scene.class_id == self.server.home_scene.class_id
                 and self.scene.instance == self.role_id
             )
-            if near_npc or client_accept or starter or arrival_accept or personal_commit or at_own_home:
+            at_character_report = (
+                quest.character_objective is not None
+                and npc is None
+                and self.scene.class_id == quest.scene_class
+                and self.scene.supports_public_return
+            )
+            if (
+                near_npc
+                or client_accept
+                or starter
+                or arrival_accept
+                or personal_commit
+                or at_own_home
+                or at_character_report
+            ):
                 if commit and quest.timed_objective and self.mission_timer_due(self.server.world.clock()):
                     self.sync_missions()
                 if personal_commit:
@@ -11812,6 +11925,13 @@ class GameHandler(BaseRequestHandler):
                 )
                 return
             self.publish_mission_acceptance(quest if result is not None else None)
+            if (
+                result is not None
+                and quest.character_objective is not None
+                and quest.character_objective.kind == "promotion"
+            ):
+                if role := self.server.role(self.account.id, self.role_id):
+                    self.send_role_view(role)
             if isinstance(result, MissionItemEntry):
                 self.publish_bag_slots(result.bag_slots)
                 if result.silver_balance is not None:
@@ -12031,7 +12151,11 @@ class GameHandler(BaseRequestHandler):
             self.reply(MISSION_STATE, mission_target_state(quest.mission_id, WAIT_ENTER_COPY_SCENE))
         elif quest is not None and quest.complete_on_accept:
             self.publish_completed_mission(quest.mission_id)
-        elif quest is not None and (quest.timed_objective or quest.progression_objective) and self.scene_acknowledged:
+        elif (
+            quest is not None
+            and (quest.timed_objective or quest.progression_objective or quest.character_objective is not None)
+            and self.scene_acknowledged
+        ):
             self.sync_missions()
 
     def mission_timer_due(self, now):
@@ -12504,6 +12628,9 @@ class GameHandler(BaseRequestHandler):
         if progress is None:
             return
         phase, role, slots, rewards = progress
+        if role is not None and role.get("makeover_outfit") is not None:
+            fashion = role["makeover_outfit"]
+            self.reply(FASHION_ADD, command_type(FASHION_ADD)(f1=global_costumes.costume_entry(fashion)))
         if slots:
             self.publish_bag_slots(slots)
         copy = quest.copy_scene
@@ -16489,6 +16616,7 @@ class GlobalGameServer(ThreadingTCPServer):
         starplate=None,
         practice=None,
         sacred_books=None,
+        class_training=None,
         sacred_book_first_slot_level=None,
         meridians=None,
         home_scene=None,
@@ -16660,6 +16788,10 @@ class GlobalGameServer(ThreadingTCPServer):
         self.starting_stats = parse_starting_stats(starting_stats)
         self.title_luck_bonuses = parse_title_luck_bonuses(title_luck_bonuses, MAX_STAT)
         self.missions = parse_missions(quest)
+        self.growth_quests = {}
+        for profile in self.missions.values():
+            if rule := profile.character_objective:
+                self.growth_quests.setdefault(rule.kind, []).append(profile)
         self.quest_elixirs = {
             quest_row.item_operation.item_id: quest_row
             for quest_row in self.missions.values()
@@ -16762,6 +16894,16 @@ class GlobalGameServer(ThreadingTCPServer):
         self.has_title_rewards = any(mission.title_id is not None for mission in self.missions.values())
         self.level_gate = ManualLevelGate.parse(level_gate, self.progression, self.missions)
         self.ascension_gates = self.automatic_progression.ascension_gates if self.automatic_progression else {}
+        self.quest_ascension_items = {}
+        for profile in self.growth_quests.get("ascension", ()):
+            rule = profile.character_objective
+            if (
+                rule.item_id in self.quest_ascension_items
+                or rule.target - 1 not in self.ascension_gates
+                or profile.npc is None
+            ):
+                raise ValueError("An ascension stone requires a unique mission, a level boundary and a contact")
+            self.quest_ascension_items[rule.item_id] = profile
         if self.ascension_gates and (
             self.level_gate is not None
             or self.ascension_gates.keys() & self.progression.keys()
@@ -16784,6 +16926,13 @@ class GlobalGameServer(ThreadingTCPServer):
         ):
             raise ValueError("BigWorld chat and progression must use the same server level")
         self.bag = parse_bag(bag)
+        self.eidolon_eggs = {}
+        for guid, companion in self.eidolon_roster.items():
+            item = companion.egg_item
+            if item is not None:
+                if item in self.eidolon_eggs or self.bag is None or item not in self.bag.items:
+                    raise ValueError("An Eidolon egg requires a unique item in the mounted backpack")
+                self.eidolon_eggs[item] = self.eidolon_missions[guid]
         self.engraving = global_engraving.validate_rules(world.settings.game.engraving, self.bag)
         self.recast = global_recast.validate_rules(world.settings.game.recast, self.bag)
         self.refinement_missions = tuple(
@@ -16866,6 +17015,15 @@ class GlobalGameServer(ThreadingTCPServer):
             item.costume for item in self.bag.items.values() if item.costume is not None
         }:
             raise ValueError("An authored costume profile requires a visual ID for every costume")
+        for quest_row in self.missions.values():
+            if quest_row.copy_scene is not None:
+                for event in quest_row.copy_scene.events:
+                    for fashion, visual in event.wardrobe:
+                        if self.bag is None:
+                            raise ValueError("A quest makeover requires an initialized wardrobe")
+                        if self.costume_visuals.setdefault(fashion, visual) != visual:
+                            raise ValueError("The makeover conflicts with an existing wardrobe visual")
+                        self.costumes_enabled = True
         self.has_charming_youth = (
             self.costume_visuals.get(global_costumes.CHARMING_YOUTH) == global_costumes.CHARMING_YOUTH_VISUAL
         )
@@ -16939,6 +17097,9 @@ class GlobalGameServer(ThreadingTCPServer):
         self.item_combine = parse_item_combine(item_combine, self.bag)
         self.decomposition = global_decompose.resolve_decomposition(self.bag, world.settings.craft.decompose)
         self.sacred_books = global_sacred_books.parse_sacred_books(sacred_books, self.bag)
+        self.class_training = global_class_training.by_profession(
+            ClassTraining.model_validate(class_training) if class_training is not None else None
+        )
         if sacred_book_first_slot_level is not None and (
             not self.sacred_books or not positive_item_integer(sacred_book_first_slot_level)
         ):
@@ -17893,8 +18054,13 @@ class GlobalGameServer(ThreadingTCPServer):
                     if quest.defeat_groups
                     else {quest.loot.npc_data_id: quest.loot.count}
                 )
+                guild_base = self.guild_commissions is not None and self.guild_commissions.base is scene
                 if (
-                    not (scene.arrival_only if quest.arrival_scene is not None else scene.supports_public_return)
+                    not (
+                        scene.arrival_only
+                        if quest.arrival_scene is not None
+                        else scene.supports_public_return or guild_base
+                    )
                     or Counter(actor_data.get(actor_id) for _, actor_id in targets) != expected
                     or any(
                         scene_class != scene.class_id or target.shared_respawn_ms is not None or target.experience
@@ -20373,11 +20539,12 @@ class GlobalGameServer(ThreadingTCPServer):
         couple_room = scene.class_id in self.couple_rooms
         board = self.guild_commissions
         guild_room = board is not None and scene.class_id in board.rooms
+        guild_base = board is not None and scene.class_id == board.base.class_id
         personal_story = scene.personal_copy and scene.class_id in self.copy_event_quests
         if (
             target_id == role_id
             or (
-                not (group_room or guild_room or couple_room or scene.arrival_only or personal_story)
+                not (group_room or guild_room or guild_base or couple_room or scene.arrival_only or personal_story)
                 and self.scenes.get(scene.class_id) is not scene
             )
             or personal_story
@@ -20390,7 +20557,12 @@ class GlobalGameServer(ThreadingTCPServer):
             role = owned_role(database, account_id, role_id)
             if role is None or not role["hp"] or (role["scene_class"] or self.scene.class_id) != scene.class_id:
                 return None
-            if (scene.arrival_only or scene.abyssal_stages) and not self.permits_room_action(database, role, scene):
+            if (
+                (scene.arrival_only or scene.abyssal_stages)
+                and not self.permits_room_action(database, role, scene)
+                or guild_base
+                and not board.in_base(database, role, scene)
+            ):
                 return None
             couple_battle = global_couple_battles.attack_context(self, database, role, scene) if couple_room else None
             if couple_room and couple_battle is None:
@@ -20441,7 +20613,11 @@ class GlobalGameServer(ThreadingTCPServer):
                 if bar is None or not bar.unlocked(database, role_id):
                     return None
                 ranks = load_practice_skill_ranks(database, role_id, bar)
-                canonical_id = bar.active_skill_ids(ranks).get(skill_id)
+                active_ids = bar.active_skill_ids(ranks)
+                if classes := self.class_training.get(role["profession"]):
+                    trained = global_class_training.known_levels(database, role_id, classes)
+                    active_ids = global_class_training.active_ids_for(trained, active_ids)
+                canonical_id = active_ids.get(skill_id)
                 if (effect := bar.attack_skills.get(canonical_id)) is None:
                     return None
                 if ranks.get(canonical_id) == 2:
@@ -21974,6 +22150,11 @@ class GlobalGameServer(ThreadingTCPServer):
                 attributes.update(gate.view_fields(database, role["id"]))
         elif (limits := self.level_limits) is not None:
             attributes.update({35: limits.server_level, 37: limits.server_level, 112: limits.max_auto_level})
+            if self.growth_quests.get("promotion"):
+                with self.world.transaction() as database:
+                    if global_growth_missions.active_promotion(self, database, role):
+                        personal = ManualLevelGate(role["level"], limits.server_level, role["level"] + 1, 0, None)
+                        attributes.update(personal.view_fields(database, role["id"]))
         return attributes
 
     def role_level_gate(self, role):
@@ -23287,7 +23468,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 database, account_id, role, quest, contact_scene, commit=commit
             ):
                 return None
-            if quest.home_objective is not None:
+            if quest.home_objective is not None or quest.character_objective is not None:
                 account = self.world.account_for_session(account_id)
                 handler = self.active_handler(account, role_id) if account is not None else None
                 contact = quest.turn_in_npc if commit else quest.npc
@@ -23301,6 +23482,12 @@ class GlobalGameServer(ThreadingTCPServer):
                     return None
                 if contact is not None:
                     if not self.saved_mission_contact_reached(database, role, contact_scene, contact):
+                        return None
+                elif quest.character_objective is not None:
+                    if (
+                        contact_scene.class_id != quest.scene_class
+                        or self.saved_public_scene(database, role) != contact_scene
+                    ):
                         return None
                 elif (
                     contact_scene.class_id != self.home_scene.class_id
@@ -23718,6 +23905,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 if quest.transfers_on_accept:
                     return self.save_copy_position(database, account_id, role, self.scenes[quest.scene_class])
                 return True
+            if quest.character_objective is not None:
+                global_growth_missions.credit(self, database, role_id, (quest,))
             items = quest.items
             if quest.profession_items:
                 item_id = quest.profession_items.get(str(role["profession"]))
@@ -24026,6 +24215,8 @@ class GlobalGameServer(ThreadingTCPServer):
             raise ValueError("Experience would exceed the storage limit")
         updated = dict(role, experience=experience)
         while (rule := self.automatic_level_rule(updated)) is not None:
+            if global_growth_missions.active_promotion(self, database, updated) is not None:
+                break
             advanced = grow_role(updated, rule, restore=True)
             if advanced is None:
                 break
@@ -24458,6 +24649,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 slots = spend_material(database, role_id, item.item_id, item.quantity)
                 if slots is None:
                     return None
+            wardrobe = copy.events[phase].wardrobe
+            outfit = global_costumes.change_look(database, role_id, wardrobe) if wardrobe else None
             if phase + 1 == len(copy.events) and not copy.defeat_targets:
                 if not quest.advance(database, role_id, ACCEPTED, COMPLETED):
                     database.rollback()
@@ -24476,6 +24669,8 @@ class GlobalGameServer(ThreadingTCPServer):
                         database.rollback()
                         return None
                     returned = rewards[0]
+                if outfit is not None:
+                    returned = dict(returned, makeover_outfit=outfit)
                 return phase, returned, slots, rewards
             mission_store.save_event(database, role_id, quest.mission_id, phase + 1)
             return phase, None, slots, None
@@ -24490,7 +24685,7 @@ class GlobalGameServer(ThreadingTCPServer):
         Returns:
             The updated character, or None if an advancement is unavailable.
         """
-        if not self.progression and not self.ascension_gates:
+        if not self.progression and not self.ascension_gates and not self.growth_quests.get("promotion"):
             return None
         with self.world.transaction(write=True) as database:
             role = owned_role(database, account_id, role_id)
@@ -24499,6 +24694,10 @@ class GlobalGameServer(ThreadingTCPServer):
             gate = self.level_gate
             level = role["level"]
             rule = self.progression.get(level)
+            promotion = global_growth_missions.active_promotion(self, database, role)
+            automatic = self.automatic_level_rule(role)
+            if promotion is not None and gate is None and automatic is not None:
+                rule = automatic
             if level in self.ascension_gates:
                 gate = self.role_level_gate(role)
                 rule = self.automatic_progression.rules.get(role["profession"], {}).get(level)
@@ -24512,11 +24711,13 @@ class GlobalGameServer(ThreadingTCPServer):
                 )
             ):
                 return None
-            if self.automatic_level_rule(role) is not None:
+            if automatic is not None and promotion is None:
                 return None
             updated = grow_role(role, rule)
             if updated is not None:
                 role_store.save_role_progression(database, updated)
+                if promotion is not None:
+                    global_growth_missions.credit(self, database, role_id, (promotion,))
             return updated
 
     def grant_experience(self, account_id, role_id, amount):
@@ -25423,6 +25624,30 @@ class GlobalGameServer(ThreadingTCPServer):
             return None
         return slots
 
+    def use_ascension_stone(self, database, role, quest, scene, slot, stack):
+        """Spend a verified stone and complete its alternate ascension at the assigned contact."""
+        role_id = role["id"]
+        rule = quest.character_objective
+        if (
+            mission_store.mission_stage(database, role_id, quest.mission_id) != ACCEPTED
+            or not quest.prerequisite_met(database, role_id)
+            or not self.saved_mission_contact_reached(database, role, scene, quest.npc)
+            or role["level"] < rule.target - 1
+        ):
+            return None
+        advanced = role["level"] == rule.target - 1
+        if advanced:
+            curve = self.automatic_progression.rules.get(role["profession"], {}).get(role["level"])
+            if curve is None or role["experience"] is None or (role := grow_role(role, curve)) is None:
+                return None
+        if not mission_store.record_item_operation(database, role_id, "ascend", str(rule.item_id)):
+            return None
+        if advanced:
+            role_store.save_role_progression(database, role)
+        slots = consume_item_stack(database, role_id, slot, stack, 1)
+        updates = global_growth_missions.credit(self, database, role_id, (quest,))
+        return dict(role, quest_ascension=advanced, item_mission_progress=updates), slots
+
     def use_inventory_item(self, account_id, role_id, guid, count=1, *, scene=None):
         """Commit a consumable's effect, stack and any cooldown together.
 
@@ -25464,12 +25689,24 @@ class GlobalGameServer(ThreadingTCPServer):
                 count,
                 additional_item_ids=additional_items
                 | self.mission_use_recipes.keys()
-                | self.item_timer_missions.keys(),
+                | self.item_timer_missions.keys()
+                | self.quest_ascension_items.keys()
+                | self.eidolon_eggs.keys(),
                 batch_item_id=page,
             )
             if prepared is None:
                 return None
             slot, stack, item = prepared
+            if (source := self.eidolon_eggs.get(stack.item_id)) is not None:
+                if not mission_is_turned_in(database, role_id, source) or not mission_store.record_item_operation(
+                    database, role_id, "eidolon_egg", str(stack.item_id)
+                ):
+                    return None
+                slots = consume_item_stack(database, role_id, slot, stack, 1)
+                return dict(role, eidolon_egg=True), slots, item, {}
+            if (quest := self.quest_ascension_items.get(stack.item_id)) is not None:
+                result = self.use_ascension_stone(database, role, quest, scene, slot, stack)
+                return (*result, item, {}) if result is not None else None
             if (timer := self.item_timer_missions.get(stack.item_id)) is not None:
                 if (
                     not self.saved_mission_contact_reached(database, role, scene, timer.npc)

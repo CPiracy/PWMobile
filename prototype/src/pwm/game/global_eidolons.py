@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from pwm.db import eidolons as store
+from pwm.db import missions as mission_store
 from pwm.db.eidolons import SCHEMA as SCHEMA
 from pwm.db.eidolons import SKILL_SCHEMA as SKILL_SCHEMA
 from pwm.db.roles import level
@@ -31,6 +32,7 @@ class Companion:
     data_id: int
     mutant: bool = False
     variant_level: int | None = None
+    egg_item: int | None = None
 
 
 def parse(profile, missions):
@@ -55,16 +57,19 @@ def parse(profile, missions):
         if isinstance(mission, dict):
             mutant = mission.get("mutant", False)
             variant_level = mission.get("variant_level")
+            egg_item = mission.get("egg_item")
             if (
-                mission.keys() - {"mutant", "variant_level"} != {"mission_id", "data_id"}
+                mission.keys() - {"mutant", "variant_level", "egg_item"} != {"mission_id", "data_id"}
                 or type(mutant) is not bool
                 or type(mission["data_id"]) is not int
                 or not 0 <= mission["data_id"] < 2**31
+                or "egg_item" in mission
+                and not positive_item_integer(egg_item)
             ):
                 raise ValueError("Expected a mission ID and nonnegative Eidolon data ID")
             if "variant_level" in mission and (not mutant or not positive_item_integer(variant_level)):
                 raise ValueError("Expected a positive Eidolon variant level for a mutant companion")
-            companion = Companion(mission["data_id"], mutant, variant_level)
+            companion = Companion(mission["data_id"], mutant, variant_level, egg_item)
             mission = mission["mission_id"]
         if (
             not isinstance(key, str)
@@ -101,6 +106,15 @@ def fate_formation(deployed):
     return command_type(SYNC_FORMATION)(f1=0, f2=[{"f1": 0, "f2": positions}]).SerializeToString()
 
 
+def eligible(database, role_id, mission, companion):
+    """Require the completed source and any configured item opening."""
+    return mission_is_turned_in(database, role_id, mission) and (
+        companion is None
+        or companion.egg_item is None
+        or mission_store.has_item_operation(database, role_id, "eidolon_egg", str(companion.egg_item))
+    )
+
+
 def pack(database, role_id, missions, roster, *, open_ui=False):
     """Build the parallel lists of earned slots and companions for one role.
 
@@ -117,9 +131,9 @@ def pack(database, role_id, missions, roster, *, open_ui=False):
     packet = command_type(SYNC_PACK)(f1=len(roster), f4=open_ui)
     for slot, guid in enumerate(sorted(roster)):
         mission = missions[guid]
-        if not mission_is_turned_in(database, role_id, mission):
-            continue
         companion = roster[guid]
+        if not eligible(database, role_id, mission, companion):
+            continue
         packet.f2.append(slot)
         entry = packet.f3.add(f1=guid, f2=companion.data_id, f6=1, f7=companion.variant_level)
         for skill in store.skills(database, role_id, guid, mission):
@@ -129,13 +143,14 @@ def pack(database, role_id, missions, roster, *, open_ui=False):
         return packet.SerializeToString()
 
 
-def active_guid(database, role_id, missions):
+def active_guid(database, role_id, missions, *, roster=None):
     """Return the selected GUID only while the matching quest is complete.
 
     Args:
         database: World database connection.
         role_id: Current character.
         missions: Current GUID to mission mapping.
+        roster: Optional data and egg requirements by GUID.
 
     Returns:
         The selected companion GUID or None.
@@ -144,11 +159,11 @@ def active_guid(database, role_id, missions):
     if row is None:
         return None
     guid, mission = int(row[0]), row[1]
-    if missions.get(guid) == mission and mission_is_turned_in(database, role_id, mission):
+    if missions.get(guid) == mission and eligible(database, role_id, mission, (roster or {}).get(guid)):
         return guid
 
 
-def selection(database, role_id, missions, payload=None, *, decoded=None):
+def selection(database, role_id, missions, payload=None, *, roster=None, decoded=None):
     """Restore or select a companion whose quest this role has turned in.
 
     The caller holds a transaction. SQLite uses signed integers, so the saved
@@ -159,20 +174,21 @@ def selection(database, role_id, missions, payload=None, *, decoded=None):
         role_id: Current role.
         missions: Validated GUID to quest mapping.
         payload: Single GUID field, or None to restore the previous selection.
+        roster: Optional data and egg requirements by GUID.
         decoded: Optional request model from the dispatcher.
 
     Returns:
         Active GUID sync body, or None if no valid selection exists.
     """
     if payload is None:
-        guid = active_guid(database, role_id, missions)
+        guid = active_guid(database, role_id, missions, roster=roster)
         return None if guid is None else command_type(SYNC)(f1=0, f2=guid).SerializeToString()
     values = single_values(SELECT, payload, decoded=decoded)
     if not values or values.keys() != {1}:
         return None
     guid = values[1]
     mission = missions.get(guid)
-    if mission is None or not mission_is_turned_in(database, role_id, mission):
+    if mission is None or not eligible(database, role_id, mission, (roster or {}).get(guid)):
         return None
     store.choose(database, role_id, guid, mission)
     return command_type(SYNC)(f1=0, f2=guid).SerializeToString()
@@ -198,7 +214,7 @@ def learn(database, role_id, missions, roster, payload, *, decoded=None):
     guid, skill, kind = values[1], values[2], values[3]
     book = SKILL_BOOKS.get((skill, kind))
     companion = roster.get(guid)
-    if book is None or companion is None or active_guid(database, role_id, missions) != guid:
+    if book is None or companion is None or active_guid(database, role_id, missions, roster=roster) != guid:
         return None
     if skill == MOON_SHIFT and companion.data_id != MOON_DEITY:
         return None

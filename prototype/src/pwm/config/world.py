@@ -101,6 +101,7 @@ def option_parser(*, database=None, api_port=8060, game_port=None, allow_registr
         "--game-meridians", type=Path, help="JSON profile for meridian node activation and manual upgrades"
     )
     parser.add_argument("--game-sacred-books", type=Path, help="JSON profile for authored Sacred Book activations")
+    parser.add_argument("--game-class-training", type=Path, help="Class skill ranks and their training costs")
     parser.add_argument(
         "--game-sacred-book-first-slot-level",
         type=int,
@@ -541,6 +542,7 @@ def game_options(args, *, report_recovery=False):
     meridians = load_object(args.game_meridians, "--game-meridians", encoding="utf-8-sig")
     item_combine = load_object(args.game_item_combine, "--game-item-combine", encoding="utf-8-sig")
     sacred_books = load_object(args.game_sacred_books, "--game-sacred-books", encoding="utf-8-sig")
+    class_training = load_object(args.game_class_training, "--game-class-training", encoding="utf-8-sig")
     shop = None
     if args.game_shop is not None:
         shop = read_profile(args.game_shop, encoding="utf-8")
@@ -691,6 +693,7 @@ def game_options(args, *, report_recovery=False):
         **({"item_combine": item_combine} if item_combine is not None else {}),
         **({"meridians": meridians} if meridians is not None else {}),
         **({"sacred_books": sacred_books} if sacred_books is not None else {}),
+        **({"class_training": class_training} if class_training is not None else {}),
         **(
             {"sacred_book_first_slot_level": args.game_sacred_book_first_slot_level}
             if args.game_sacred_book_first_slot_level is not None

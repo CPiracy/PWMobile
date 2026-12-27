@@ -158,6 +158,16 @@ class SkillRank(Base):
     rank: Mapped[int] = mapped_column(CheckConstraint("rank = 2"))
 
 
+class TrainedClassSkill(Base):
+    """Persist the class rank separately from opt-in practice alterations."""
+
+    __tablename__ = "global_trained_class_skills"
+
+    character_id: Mapped[int] = mapped_column(ForeignKey(Role.character_id, ondelete="CASCADE"), primary_key=True)
+    class_id: Mapped[int] = mapped_column(CheckConstraint("class_id BETWEEN 1 AND 2147483647"), primary_key=True)
+    rank: Mapped[int] = mapped_column(CheckConstraint("rank BETWEEN 1 AND 99"))
+
+
 class LearnedSkill(Base):
     """First rank retained after a reset."""
 
@@ -173,6 +183,30 @@ GROUPED_COMBAT_COOLDOWN_SCHEMA = create_table(GroupCooldown)
 SKILL_BAR_SCHEMA = create_table(SkillSlot)
 PRACTICE_SKILL_RANK_SCHEMA = create_table(SkillRank)
 PRACTICE_SKILL_LEARN_SCHEMA = create_table(LearnedSkill)
+
+
+def trained_class_skills(database, role_id):
+    """Read durable class ranks owned by a character."""
+    return dict(
+        execute(
+            database,
+            select(TrainedClassSkill.class_id, TrainedClassSkill.rank).where(TrainedClassSkill.character_id == role_id),
+        ).all()
+    )
+
+
+def train_class_skill(database, role_id, class_id, rank):
+    """Record an earned rank in the caller's currency transaction."""
+    row = upsert(database, TrainedClassSkill.__table__).values(character_id=role_id, class_id=class_id, rank=rank)
+    change_one(
+        database,
+        row.on_conflict_do_update(
+            index_elements=[TrainedClassSkill.character_id, TrainedClassSkill.class_id],
+            set_={"rank": rank},
+            where=TrainedClassSkill.rank < rank,
+        ),
+        "Could not save an increased class rank",
+    )
 
 
 def learned_skills(database, role_id):

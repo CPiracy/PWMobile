@@ -155,6 +155,13 @@ class Trigger(Event):
     trigger: Annotated[list[Id], Field(min_length=2, max_length=2)]
 
 
+class MakeoverOutfit(Model):
+    """Wardrobe entry and its verified in-world visual."""
+
+    fashion_id: Id
+    visual_id: Id
+
+
 class Interaction(Event):
     """Interaction area for the current event."""
 
@@ -162,6 +169,7 @@ class Interaction(Event):
     gesture: Id | None = None
     recipe: Combine | None = None
     consume_item: ItemAmount | None = None
+    wardrobe: Annotated[list[MakeoverOutfit], Field(min_length=2, max_length=2)] | None = None
 
 
 class Instance(ProfessionAdmission):
@@ -816,6 +824,27 @@ class HomeAction(Model):
     home_objective: HomeObjective
 
 
+class CharacterObjective(Model):
+    """Require evidence of a committed character development action."""
+
+    kind: Literal["master_book", "equip_book", "summon_companion", "class_skill_rank", "promotion", "ascension"]
+    target: Id
+    item_id: Id | None = None
+
+    @model_validator(mode="after")
+    def validate_monument_item(self):
+        """Require one stone only when the objective performs an Ascension."""
+        if (self.kind == "ascension") != (self.item_id is not None):
+            raise ValueError("An ascension objective requires a specific consumable stone")
+        return self
+
+
+class CharacterAction(Model):
+    """A quest completed from authoritative character state."""
+
+    character_objective: CharacterObjective
+
+
 class Quest(Model):
     """Preserve the authored acceptance, objective, delivery and reward fields."""
 
@@ -851,6 +880,7 @@ class Quest(Model):
         | RefineGear
         | IncreaseRating
         | HomeAction
+        | CharacterAction
         | ChooseBranch
     )
     experience: Balance | None = None

@@ -93,7 +93,7 @@ class Book(Model):
     """Sacred book bonuses and optional recipes."""
 
     item_id: Id
-    luck_bonus: Id
+    luck_bonus: Count
     upgrade: BookUpgrade | NullMarker | None = None
     compose: BookRecipe | None = None
     max_hp_bonus: Id | None = None
@@ -279,6 +279,7 @@ class Companion(Model):
     data_id: Count
     mutant: bool | None = None
     variant_level: Id | None = None
+    egg_item: Id | None = None
 
 
 Companions = dict[GuidKey, Id | Companion]

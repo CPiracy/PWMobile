@@ -6,6 +6,7 @@ from pydantic import Field, NonNegativeInt, PositiveInt, field_validator, model_
 
 from pwm.config import scenes, skills, trade
 from pwm.config.base import Model, Name, resolve_configured_path
+from pwm.config.class_training import ClassTraining
 from pwm.config.combat import Combat
 from pwm.config.homestead import HomeWork
 from pwm.config.inventory import Bag
@@ -172,6 +173,7 @@ class Profiles(Model):
     item_combine: skills.ItemCombine | Name | None = None
     meridians: skills.Meridians | Name | None = None
     sacred_books: dict[IdKey, skills.Book] | Name | None = None
+    class_training: ClassTraining | Name | None = None
     shop: trade.Shop | Name | None = None
     mall: trade.Mall | Name | None = None
     exchange: trade.Exchange | Name | None = None

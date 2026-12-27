@@ -150,6 +150,8 @@ def _initialize_progress(server, database):
     ensure_tables(database, titles.Award, titles.Selection)
     if server.chat_frame:
         ensure_tables(database, chat_frames.ChatFrame)
+    if server.class_training:
+        ensure_tables(database, combat.TrainedClassSkill, combat.SkillRank)
     if server.sacred_books:
         global_sacred_books.initialize_books(
             database,
@@ -256,7 +258,7 @@ def _initialize_advancement(server, database):
 
 def _initialize_limits(server, database):
     """Allocate balances, unlocks and redemption counters for active policies."""
-    if server.wallet_defaults or server.test_bid_credits is not None:
+    if server.wallet_defaults or server.class_training or server.test_bid_credits is not None:
         initialize_wallet(database, server.wallet_defaults)
     if server.common_limit_shop is not None:
         ensure_tables(database, limit_shop.CommonPurchase)

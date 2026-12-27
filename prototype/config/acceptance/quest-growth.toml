@@ -1,0 +1,132 @@
+# Global JD growth quests. NPC instance IDs and fallback placement are local.
+# Class skill prices retain both currencies and all native cross-class rank thresholds.
+# Round each positive native price up after scaling for the independent world's economy.
+[training]
+silver_divisor = 5000
+spirit_divisor = 50000
+fallback_unlock = 1995
+max_rank = 35
+
+# No Luck property is present in TianshuAttr[81].
+[book]
+id = 8
+item_id = 8007
+min_level = 55
+first_slot_level = 55
+source_mission = 1956
+luck_bonus = 0
+
+[companion]
+guid = 51011303
+species = 8
+egg_item = 11303
+min_level = 30
+
+[promotion]
+scene = 6
+target = 60
+
+[recovery]
+stone = 1126
+target = 121
+# Use the actual MisAction[8120] sequence before obtaining the stone.
+position = [320.6199951171875, 341.3800048828125, 199.27000427246094]
+radius = 2
+seconds = 6
+action_id = 142
+grounded_position = [167, 300.25, 191]
+# A different server-side source already grants the same Follow-up after 1879.
+alternate_predecessor = 1879
+
+[actors.elder]
+scene = 6
+data_id = 9014
+server_id = 50509002
+level = 1
+# Local starter-book claim uses the existing grounded Elder instance.
+position = [165.25, 300.01, 190.25]
+
+[actors.merchant]
+scene = 6
+data_id = 2647
+server_id = 73602647
+scene_npc_id = 695
+position = [244.2899932861328, 300.010009765625, 52.880001068115234]
+
+[actors.zephyr]
+scene = 6
+data_id = 5595
+server_id = 2005595
+scene_npc_id = 690
+position = [148.57000732421875, 302.04998779296875, 63.27000045776367]
+grounded_position = [148.57, 302.05, 63.27]
+
+[actors.priest]
+scene = 6
+data_id = 6586
+server_id = 73606586
+position = [321.84, 341.38, 202.88]
+grounded_position = [169, 300.25, 191]
+dictionary_mission = 813
+dictionary_prefix = "Acept"
+
+[actors.realm]
+scene = 4
+data_id = 9015
+server_id = 73409015
+scene_npc_id = 181
+# Global 3377 has no named contact. Use the existing public spawn of the
+# Realm Traveler from both preceding quest lines.
+position = [194.6699981689453, 301.2099914550781, 121.13999938964844]
+
+[actors.dahlia]
+scene = 6
+data_id = 6411
+server_id = 73606411
+position = [253.47, 300.01, 108.55]
+dictionary_mission = 3246
+dictionary_prefix = "Acept"
+
+[actors.makeup]
+scene = 6
+data_id = 6420
+server_id = 73606420
+position = [296.1600036621094, 300.3500061035156, 135.69000244140625]
+grounded_position = [295, 300.35, 135]
+
+[actors.sigil]
+scene = 1000
+data_id = 3396
+server_id = 73103396
+scene_npc_id = 2756
+position = [111.69999694824219, 99.66999816894531, 131.69000244140625]
+
+# The native makeup sequence names no particular style. The local artist
+# applies a supported inclusive native wardrobe look distinct from the current one.
+[makeover]
+copy_class = 329
+copy_id = 248
+spawn = [165, 300.01, 246]
+artist_position = [168, 300.01, 245]
+artist_server_id = 73326420
+wardrobe = [{fashion_id = 4, visual_id = 131}, {fashion_id = 1, visual_id = 124}]
+
+# Global does not expose a Battle Will earning formula in MisBase. Each
+# verified defeat of a separate native training dummy earns one point.
+[sigil]
+dummy_id = 4294
+first_server_id = 73504294
+hp = 60
+points_per_defeat = 1
+positions = [
+    [109, 99.37, 131],
+    [109, 99.37, 130],
+    [111, 99.37, 129],
+    [113, 99.37, 131],
+    [114, 99.37, 131],
+    [107, 99.37, 130],
+    [108, 99.37, 128],
+    [109, 99.37, 127],
+    [111, 99.37, 127],
+    [113, 99.37, 127],
+]

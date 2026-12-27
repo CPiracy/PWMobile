@@ -29,6 +29,9 @@ def example(number, name):
 
 
 OUTBOUND_CASES = {
+    "test_growth_class_training::test_class_skill_lesson_requires_every_eligible_purchased_rank": {
+        10373: lambda m: list(m.f1) == [101],
+    },
     "test_global_game::test_birth_scene_is_selected_once_and_keeps_saved_position": {
         12017: lambda m: list(m.f1) == [42] and list(m.f2) == [True],
     },

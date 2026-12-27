@@ -130,3 +130,13 @@ def charming_youth_charm(database, role_id):
     if color == CHARMING_YOUTH_BLACK_WHITE:
         return CHARMING_YOUTH_CHARM + BLACK_DYE_CHARM + WHITE_DYE_CHARM
     return CHARMING_YOUTH_CHARM + BLACK_DYE_CHARM * (color == CHARMING_YOUTH_BLACK_MAIN)
+
+
+def change_look(database, role_id, wardrobe):
+    """Apply a different visible outfit and return any newly earned entry."""
+    _, selected, _ = load_costumes(database, role_id)
+    fashion = next(fashion for fashion, _ in wardrobe if fashion != selected)
+    unlocked = unlock_costume(database, role_id, fashion)
+    if equip_costume(database, role_id, fashion) is False:
+        toggle_costume(database, role_id)
+    return fashion if unlocked else None

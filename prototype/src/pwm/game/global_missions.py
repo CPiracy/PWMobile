@@ -10,6 +10,7 @@ from pwm.config.mission_trade_cycle import TradePrerequisite
 from pwm.config.profile_fields import ItemAmount, Window
 from pwm.config.quests import (
     CaptureGroup,
+    CharacterObjective,
     ChoiceBranches,
     CommissionEncounter,
     DefeatGroup,
@@ -566,6 +567,7 @@ class MissionCopyEvent:
     interaction: MissionArea | None = None
     recipe: CombineRecipe | None = None
     consume_item: ItemAmount | None = field(default=None, hash=False)
+    wardrobe: tuple[tuple[int, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -813,6 +815,7 @@ class MissionProfile:
     pay_silver: int | None = None
     item_operation: ItemOperationTarget | None = None
     home_objective: HomeObjective | None = None
+    character_objective: CharacterObjective | None = None
     turn_in_on_defeat: bool = False
     arrival_report: bool = False
     transfer_profession: int | None = None
@@ -1217,9 +1220,11 @@ class MissionProfile:
             return False
         if scene_delivery != self.deliver_on_arrival:
             return False
-        if (
-            self.personal_level_report or self.life_skill_rank is not None or self.read_message and not scene_delivery
-        ) and self.prerequisites != (automatic_parent,):
+        if self.personal_level_report and automatic_parent not in self.prerequisites:
+            return False
+        if (self.life_skill_rank is not None or self.read_message and not scene_delivery) and self.prerequisites != (
+            automatic_parent,
+        ):
             return False
         if (
             not self.choice_successors_clear(database, role_id)
@@ -2130,15 +2135,18 @@ def parse_missions(profile):
             ):
                 raise ValueError("A temporary report requires its automatic cross-map letter predecessor")
         if mission.personal_level_report:
-            parent = missions[mission.prerequisites[0]]
-            if (
-                parent.auto_accept_next != mission.mission_id
-                or parent.scene_class != mission.scene_class
-                or parent.arrival_scene is not None
-                or parent.enter_scene_on_turn_in is not None
-                or parent.arrival_report
-            ):
-                raise ValueError("A personal level report requires its automatic public predecessor")
+            for prerequisite in mission.prerequisites:
+                parent = missions[prerequisite]
+                alternate = parent.character_objective is not None and parent.character_objective.kind == "ascension"
+                if (
+                    parent.auto_accept_next != mission.mission_id
+                    or parent.scene_class != mission.scene_class
+                    and not alternate
+                    or parent.arrival_scene is not None
+                    or parent.enter_scene_on_turn_in is not None
+                    or parent.arrival_report
+                ):
+                    raise ValueError("A personal level report requires an automatic public predecessor for each route")
         if mission.auto_accept_next is not None:
             target = missions.get(mission.auto_accept_next)
             if target is not None and target.access is not None:
@@ -2187,6 +2195,7 @@ def parse_missions(profile):
             and not mission.turn_in_on_survey
             and mission.home_objective is None
             and not (mission.copy_scene and mission.copy_scene.enroll_on_solo_admission)
+            and mission.character_objective is None
         ):
             if not mission.prerequisites or any(
                 missions[prerequisite].auto_accept_next != mission.mission_id
@@ -2530,7 +2539,7 @@ def register_copy_route(quest, scenes, scripted_quests, leave_positions):
         not checked_events or not destination.personal_copy
     ):
         raise ValueError("Copy gestures and automatic event reports require checked personal stations")
-    if any(event.consume_item is not None for event in copy.events) and not destination.personal_copy:
+    if any(event.consume_item is not None or event.wardrobe for event in copy.events) and not destination.personal_copy:
         raise ValueError("A copy item interaction requires a personal instance")
     if destination.personal_copy and (
         not (copy.production is not None or copy.defeat_targets and not copy.events or checked_events)
@@ -2606,7 +2615,8 @@ def parse_copy_events(config, mission_id):
     for event in config:
         if (
             not isinstance(event, dict)
-            or len(keys := event.keys() - {"npcs", "closed_passage", "recipe", "consume_item", "gesture"}) != 1
+            or len(keys := event.keys() - {"npcs", "closed_passage", "recipe", "consume_item", "gesture", "wardrobe"})
+            != 1
         ):
             raise ValueError("A mission copy event requires one story, cutscene, trigger or interaction")
         (kind,) = keys
@@ -2628,6 +2638,25 @@ def parse_copy_events(config, mission_id):
         interaction = None
         recipe = None
         consume_item = None
+        wardrobe = ()
+        if "wardrobe" in event:
+            options = event["wardrobe"]
+            if (
+                kind != "interaction"
+                or len(config) != 1
+                or event.keys() & {"consume_item", "recipe", "gesture"}
+                or not isinstance(options, list)
+                or len(options) != 2
+                or any(
+                    not isinstance(option, dict)
+                    or option.keys() != {"fashion_id", "visual_id"}
+                    or not all(map(positive_item_integer, option.values()))
+                    for option in options
+                )
+                or any(options[0][key] == options[1][key] for key in ("fashion_id", "visual_id"))
+            ):
+                raise ValueError("A makeover requires one interaction and two distinct wardrobe looks")
+            wardrobe = tuple((option["fashion_id"], option["visual_id"]) for option in options)
         gesture = event.get("gesture")
         if "gesture" in event and (
             kind != "interaction" or not positive_item_integer(gesture) or event.keys() & {"consume_item", "recipe"}
@@ -2671,7 +2700,9 @@ def parse_copy_events(config, mission_id):
             if request in requests:
                 raise ValueError("Duplicate mission copy event request")
             requests.add(request)
-        events.append(MissionCopyEvent(request, start, tuple(npc_ids), passage, interaction, recipe, consume_item))
+        events.append(
+            MissionCopyEvent(request, start, tuple(npc_ids), passage, interaction, recipe, consume_item, wardrobe)
+        )
     return tuple(events)
 
 
@@ -2914,6 +2945,11 @@ def parse_mission(profile, previous_mission_id):
         type(auto_accept_next) is not int or not 1 <= auto_accept_next <= MAX_MISSION_ID
     ):
         raise ValueError("Invalid automatic follow-up ID")
+    character_objective = (
+        CharacterObjective.model_validate(action["character_objective"])
+        if isinstance(action, dict) and action.keys() == {"character_objective"}
+        else None
+    )
     home_objective = (
         HomeObjective.model_validate(action["home_objective"])
         if isinstance(action, dict) and action.keys() == {"home_objective"}
@@ -3057,14 +3093,14 @@ def parse_mission(profile, previous_mission_id):
         if (
             action.keys() not in ({"reach_level"}, {"ready_for_ascension"})
             or npc is not None
-            or len(prerequisites) != 1
+            or not prerequisites
+            or len(prerequisites) > 1
+            and action.keys() != {"reach_level"}
             or can_abandon
             or profile.get("experience", 0) != 0
             or profile.keys() - allowed
         ):
-            raise ValueError(
-                "A personal level report requires one automatic predecessor, no contact or experience reward"
-            )
+            raise ValueError("A personal level report requires automatic admission and no contact or experience reward")
     capture_action = action.get("capture")
     auto_report_capture = isinstance(capture_action, dict) and capture_action.get("auto_report") is True
     survey = set(action) == {"survey"}
@@ -3088,6 +3124,7 @@ def parse_mission(profile, previous_mission_id):
         or action.keys() == {"mount_ride"}
         or checkpoint is not None
         or home_objective is not None
+        or character_objective is not None
     ):
         raise ValueError("A mission requires a turn-in NPC")
     loot = None
@@ -3436,10 +3473,9 @@ def parse_mission(profile, previous_mission_id):
                 raise ValueError("Mission copy entry_area requires a position and radius")
             automatic = npc is None and bool(prerequisites)
             daily_trial = repeat_daily and npc is not None and bool(defeat_targets) and not events
-            if "client_accept" in profile or enter_on_accept or not (automatic or daily_trial):
-                raise ValueError(
-                    "Mission copy entry_area requires an automatic predecessor and delayed entry or a daily trial"
-                )
+            makeover = npc is not None and bool(events and events[0].wardrobe)
+            if "client_accept" in profile or enter_on_accept or not (automatic or daily_trial or makeover):
+                raise ValueError("Mission copy entry_area requires checked delayed admission")
             entry_area = parse_area(entrance["position"], entrance["radius"])
         if events and "return_position" not in values:
             raise ValueError("Scripted mission copies require a return position")
@@ -3611,6 +3647,9 @@ def parse_mission(profile, previous_mission_id):
             or turn_in_npc.data_id is None
         ):
             raise ValueError("A mission fee requires positive silver, an NPC and no silver reward")
+    elif character_objective is not None:
+        if start_professions or turn_in_on_interaction or repeat_daily:
+            raise ValueError("A character objective requires a confirmed persisted action and a manual report")
     elif home_objective is not None:
         if start_professions or turn_in_on_interaction or can_abandon:
             raise ValueError("A home objective requires a confirmed native action and a manual report")
@@ -3993,7 +4032,11 @@ def parse_mission(profile, previous_mission_id):
             or old.keys() - {"turn_in_npc"} != {"prerequisite_id"}
             or not positive_item_integer(old["prerequisite_id"])
             or old["prerequisite_id"] in (*prerequisites, *excluded_missions, mission_id)
-            or not (speak or wait_for_world_reset and "turn_in_npc" not in old)
+            or not (
+                speak
+                or "turn_in_npc" not in old
+                and (wait_for_world_reset or item_operation is not None and item_operation.kind == "deliver")
+            )
             or not prerequisites
             or turn_in_npc is None
             or turn_in_npc.data_id is None
@@ -4002,7 +4045,7 @@ def parse_mission(profile, previous_mission_id):
             or "legacy_predecessor_id" in profile
             or profile.get("merge_choices")
         ):
-            raise ValueError("Legacy admission requires a previous predecessor for an ordinary speaking objective")
+            raise ValueError("Legacy admission requires a previous predecessor and an ordinary manual report")
         old_contact = parse_mission_npc(old["turn_in_npc"], scene_class) if "turn_in_npc" in old else None
         legacy = LegacyAdmission(old["prerequisite_id"], old_contact)
     area_prerequisite = None
@@ -4336,6 +4379,7 @@ def parse_mission(profile, previous_mission_id):
         pay_silver=pay_silver,
         item_operation=item_operation,
         home_objective=home_objective,
+        character_objective=character_objective,
         title_id=title_id,
         client_accept=client_accept,
         can_abandon=can_abandon,

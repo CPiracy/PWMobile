@@ -78,7 +78,7 @@ def parse_sacred_books(config, bag):
     """Parse the optional authored book definitions.
 
     The profile identifies a prepared Bag item for each book. Each activation
-    grants a permanent first rank and adds the configured positive luck bonus.
+    grants a permanent first rank and applies any configured Luck bonus.
 
     Args:
         config: Mapping of decimal book IDs to items, bonuses and optional upgrades.
@@ -106,10 +106,12 @@ def parse_sacred_books(config, bag):
         if (
             not isinstance(row, dict)
             or row.keys() - {"upgrade", "compose", "max_hp_bonus", "equip_physical_bonus"} != {"item_id", "luck_bonus"}
-            or not all(positive_item_integer(row[field]) for field in ("item_id", "luck_bonus"))
+            or not positive_item_integer(row["item_id"])
+            or type(row["luck_bonus"]) is not int
+            or not 0 <= row["luck_bonus"] < 2**31
             or row["item_id"] not in bag.items
         ):
-            raise ValueError("A Sacred Book requires a configured backpack item and a positive luck bonus")
+            raise ValueError("A Sacred Book requires a configured backpack item and a nonnegative Luck bonus")
         if "equip_physical_bonus" in row and (
             type(row["equip_physical_bonus"]) is not bool
             or row["equip_physical_bonus"]

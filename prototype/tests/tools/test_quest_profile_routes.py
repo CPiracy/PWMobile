@@ -204,6 +204,89 @@ def test_home_visit_moves_the_report_and_automatic_followup_to_the_house():
     assert returned["departure"] == {"kind": "home_exit", "scene_class": 11}
 
 
+@pytest.fixture
+def arrival_rooms():
+    """Mount a public landing and a private destination on checked terrain."""
+    tile = pack("<IBBHH", 0, 1, 0, 250, 200)
+    grid = PoleGrid(pack("<4sI4fii", b"POLE", 2, 0.5, 2.0, 0.5, 10.0, 4, 1) + tile * 4)
+    source = Scene(11, CITY.spawn, ground=grid, require_ground_contact=True)
+    room = Scene(
+        45,
+        (1.75, 2.5, 0.25),
+        ground=grid,
+        require_ground_contact=True,
+        exit_to=11,
+        exit_position=(0.75, 2.5, 0.25),
+        arrival_only=True,
+    )
+    return {11: source, 45: room}
+
+
+@pytest.mark.parametrize("stations", [False, True])
+def test_paid_arrival_keeps_the_role_inside_until_an_explicit_exit(arrival_rooms, stations):
+    """Automatic station receipts and immediate arrivals both precede the private objective."""
+    gate = MissionNpc(900, 11, MissionArea(CITY.spawn, 0.2))
+    arrival = MissionProfile(
+        11,
+        801,
+        gate,
+        gate if stations else None,
+        None,
+        1,
+        None,
+        arrival_scene=45,
+        auto_accept_next=802,
+        auto_report_stations=stations,
+    )
+    objective = MissionProfile(45, 802, None, None, None, 2, 801, turn_in_on_defeat=True)
+    exit_task = MissionProfile(11, 803, None, None, None, 2, 802)
+    quests = {q.mission_id: q for q in (arrival, objective, exit_task)}
+    trace = trace_route(quests, arrival_rooms, tuple(quests), 11, {}, terrain_limit=8)
+    entered, during, after = trace["steps"]
+    assert trace["first_unverified"] is None
+    assert entered["report_scene"] == 45 and "report_npc_data_id" not in entered
+    assert entered["terrain"]["end"] == arrival_rooms[45].spawn
+    assert during["public_route"] == [45] and during["terrain"]["end"] == arrival_rooms[45].spawn
+    assert after["departure"] == {"kind": "arrival_exit", "scene_class": 11}
+    assert after["terrain"]["end"] == arrival_rooms[45].exit_position
+
+
+def test_arrival_dialogue_starts_at_the_private_spawn_and_saved_completion_stays_there(arrival_rooms):
+    """Use the recipient's floor without re-entering from a saved in-room completion."""
+    keeper = MissionNpc(918, 45, MissionArea((1.25, 2.5, 0.25), 0.2))
+    gate = MissionNpc(900, 11, MissionArea(CITY.spawn, 0.2))
+    quest = MissionProfile(11, 801, gate, keeper, keeper.area, 1, None, arrival_scene=45, arrival_dialogue=True)
+    for origin, stages in ((11, {}), (45, {801: COMPLETED})):
+        trace = trace_route({801: quest}, arrival_rooms, (801,), origin, stages, terrain_limit=8)
+        row = trace["steps"][0]
+        assert trace["first_unverified"] is None
+        assert row["public_route"] == [origin] and row["report_npc_data_id"] == 918
+        assert row["terrain"]["end"] == keeper.area.position
+
+
+def test_arrival_return_to_public_contact_checks_the_landing_before_hand_in(arrival_rooms):
+    """Keep the original doorway and actual exit position distinct for return reports."""
+    contact = MissionNpc(900, 11, MissionArea(CITY.spawn, 0.2))
+    quest = MissionProfile(11, 801, contact, contact, None, 1, None, arrival_scene=45, turn_in_on_return=True)
+    trace = trace_route({801: quest}, arrival_rooms, (801,), 11, {}, terrain_limit=8)
+    report = trace["steps"][0]
+    assert trace["first_unverified"] is None and report["report_scene"] == 11
+    assert report["terrain"]["report"]["waypoints"] == [CITY.spawn]
+    assert report["terrain"]["end"] == CITY.spawn
+
+
+def test_unowned_destination_still_requires_a_private_receipt(arrival_rooms):
+    """A public origin alone cannot admit a role to another mission's private scene."""
+    quest = MissionProfile(45, 802, None, None, None, 2, 801, turn_in_on_defeat=True)
+    trace = trace_route({802: quest}, arrival_rooms, (802,), 11, {})
+    assert trace["first_unverified"] == {
+        "mission_id": 802,
+        "reason": "public_transfer_unverified",
+        "from_scene": 11,
+        "to_scene": 45,
+    }
+
+
 def test_select_one_creation_model_for_bounded_scene_tracing():
     """Keep the other configured models outside a representative terrain replay."""
     stats = {"max_hp": 10, "max_mp": 10, "strength": 1, "dexterity": 1, "vitality": 1, "magic": 1}

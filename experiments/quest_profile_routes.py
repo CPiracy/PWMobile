@@ -5,6 +5,7 @@ from dataclasses import replace
 from itertools import pairwise
 
 from acceptance_navigation import route_to
+
 from pwm.db.missions import ACCEPTED, COMPLETED, TURNED_IN
 
 
@@ -123,18 +124,76 @@ def walk_public_path(scenes, path, start, target, limit):
     return finish | {"legs": legs}
 
 
+def arrival_walk(quest, scenes, cursor, entry, report, limit):
+    """Trace a private destination and its optional return to a public contact.
+
+    Args:
+        quest: Assignment with an arrival scene.
+        scenes: Mounted scenes by class.
+        cursor: Position after reaching the source or resuming inside the room.
+        entry: Current scene class.
+        report: Class where payment is made.
+        limit: Search budget for a mandatory local objective.
+
+    Returns:
+        The starting point for the final report or evidence for the failed approach.
+    """
+    room = scenes[quest.arrival_scene]
+    if entry != room.class_id:
+        cursor = room.spawn
+    if not room.accepts_entry_position(cursor, room.ground_profile):
+        return {"status": "landing_unverified", "scene_class": room.class_id}
+    observations = {}
+    area = quest.arrival_return_area or (quest.action if quest.turn_in_on_move else None)
+    if area is not None:
+        objective = walk_to_contact(room, cursor, area, limit)
+        observations["objective"] = objective
+        if objective["status"] != "checked_walk":
+            return {"status": objective["status"], **observations}
+        cursor = objective["end"]
+    if report != room.class_id:
+        if room.exit_to != report or report not in scenes:
+            return {"status": "report_transfer_unverified", **observations}
+        cursor = room.exit_position or scenes[report].spawn
+        if not scenes[report].accepts_entry_position(cursor, scenes[report].ground_profile):
+            return {"status": "landing_unverified", "scene_class": report, **observations}
+    return {"status": "checked_walk", "end": cursor, **observations}
+
+
 def terrain_step(quest, scenes, movement, position, entry, report, stage, limit):
-    """Check grounded stations that have a concrete approach within the proposed route."""
+    """Check grounded stations that have a concrete approach within the proposed route.
+
+    Args:
+        quest: Assignment with any saved recipient already restored.
+        scenes: Mounted worlds and personal rooms by class.
+        movement: Public scene IDs up to the admission contact.
+        position: Last confirmed coordinates before this step.
+        entry: Class of the initial contact.
+        report: Class where this step settles.
+        stage: Stored mission stage, if any.
+        limit: Search budget per grounded approach.
+
+    Returns:
+        Checked endpoints and observations, or the first unverified leg.
+    """
     if movement is None or position is None:
         return {"status": "public_transfer_unverified"}
     entrance = quest.turn_in_npc if stage == COMPLETED and quest.turn_in_npc else quest.npc
     entry_area = entrance.area if entrance is not None and entrance.scene_class == entry else None
+    if quest.arrival_scene is not None and stage != COMPLETED and entry == quest.scene_class:
+        entry_area = quest.arrival_contact
     checked = walk_public_path(scenes, movement, position, entry_area, limit)
     observations = {"entrance": checked}
     if checked["status"] != "checked_walk":
         return {"status": checked["status"], **observations}
     cursor = checked["end"]
-    if stage != COMPLETED and (copy := quest.copy_scene) is not None:
+    if quest.arrival_scene is not None and stage != COMPLETED:
+        arrival = arrival_walk(quest, scenes, cursor, entry, report, limit)
+        observations["arrival"] = arrival
+        if arrival["status"] != "checked_walk":
+            return {"status": arrival["status"], **observations}
+        entry, cursor = report, arrival["end"]
+    elif stage != COMPLETED and (copy := quest.copy_scene) is not None:
         room = scenes.get(copy.scene_class)
         if room is None:
             return {"status": "objective_scene_missing", **observations}
@@ -158,7 +217,7 @@ def terrain_step(quest, scenes, movement, position, entry, report, stage, limit)
         cursor = objective["end"]
     if quest.airborne_survey:
         observations["flight"] = "movement_receipt_required"
-    recipient = quest.turn_in_npc
+    recipient = None if quest.auto_report_stations else quest.turn_in_npc
     if recipient is not None and recipient.area is not None:
         if report != entry and quest.copy_scene is None:
             return {"status": "report_transfer_unverified", **observations}
@@ -340,7 +399,31 @@ def trace_route(
     missions, scenes, steps, origin, initial_stages, *, selections=None, day=None, daily_attempts=(),
     profession=0, level=1, routes=None, terrain_limit=0, position=None, paid_trade_steps=(), home_class_id=None,
 ):
-    """Replay the scene assignments and admission modes without executing external actions."""
+    """Replay the scene assignments and admission modes without executing external actions.
+
+    A receipt may leave the role in a personal room. A subsequent assignment may continue
+    in the same room or use its registered exit before looking up another public transfer.
+
+    Args:
+        missions: Mounted assignments by ID.
+        scenes: Mounted scenes by class.
+        steps: One ordered witness for this role.
+        origin: Initial scene class from the profession or save.
+        initial_stages: Stored mission states.
+        selections: Dialogue choices already committed by this role.
+        day: Optional current world day.
+        daily_attempts: Attempts already consumed today.
+        profession: Profession used for automatic admission.
+        level: Level available for admission checks.
+        routes: Optional cache of public routes shared by witnesses.
+        terrain_limit: Search budget per contact, or zero to check transitions only.
+        position: Optional saved location in the initial scene.
+        paid_trade_steps: Recurring receipts that can satisfy gates.
+        home_class_id: Personal house class, when mounted.
+
+    Returns:
+        Scene transitions, outstanding requirements and the first unverified step.
+    """
     rows, automatic = [], {}
     unverified = None
     stages = dict(initial_stages)
@@ -355,16 +438,23 @@ def trace_route(
         contact = quest.npc
         entry = contact.scene_class if contact is not None else quest.scene_class
         home_work = quest.home_objective is not None and home_class_id in scenes
-        if stages.get(key) == COMPLETED and quest.turn_in_npc is not None:
-            entry = quest.turn_in_npc.scene_class
+        recipient = None if quest.auto_report_stations else quest.turn_in_npc
+        if stages.get(key) == COMPLETED and recipient is not None:
+            entry = recipient.scene_class
+        elif (
+            quest.arrival_scene is not None and origin == quest.arrival_scene and stages.get(key) in (ACCEPTED, COMPLETED)
+        ):
+            entry = origin
         elif home_work and quest.turn_in_npc is None and stages.get(key) in (ACCEPTED, COMPLETED):
             entry = home_class_id
         departure = None
-        if origin == home_class_id and origin in scenes and entry != origin:
-            house = scenes[origin]
-            if house.exit_to in scenes:
-                origin, position = house.exit_to, house.exit_position
-                departure = {"kind": "home_exit", "scene_class": origin}
+        if origin in scenes and entry != origin:
+            previous = scenes[origin]
+            if (origin == home_class_id or previous.arrival_only) and previous.exit_to in scenes:
+                kind = "home_exit" if origin == home_class_id else "arrival_exit"
+                origin = previous.exit_to
+                position = previous.exit_position or scenes[origin].spawn
+                departure = {"kind": kind, "scene_class": origin}
         edge = origin, entry
         if edge not in routes:
             routes[edge] = public_path(scenes, origin, entry)
@@ -378,7 +468,11 @@ def trace_route(
             unverified = {"mission_id": key, "reason": reason, "from_scene": origin, "to_scene": entry}
         copy = quest.copy_scene
         objective = (copy.scene_class if copy else quest.arrival_scene) or quest.scene_class
-        report = quest.turn_in_npc.scene_class if quest.turn_in_npc is not None else entry
+        report = recipient.scene_class if recipient is not None else quest.arrival_scene or entry
+        if quest.arrival_scene is not None and objective in scenes and not unverified:
+            room = scenes[objective]
+            if not room.arrival_only or report not in (objective, room.exit_to):
+                unverified = {"mission_id": key, "reason": "arrival_route_unverified", "scene_class": objective}
         if home_work:
             objective = home_class_id
             if quest.turn_in_npc is None:
@@ -395,8 +489,8 @@ def trace_route(
             "report_scene": report,
             "requirements": requirements(quest, stages.get(key), day=day, daily_attempts=daily_attempts),
         }
-        if quest.turn_in_npc is not None:
-            row["report_npc_data_id"] = quest.turn_in_npc.data_id
+        if recipient is not None:
+            row["report_npc_data_id"] = recipient.data_id
         if departure is not None:
             row["departure"] = departure
         if terrain_limit and not unverified:

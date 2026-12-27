@@ -26,13 +26,15 @@ class Pulse:
 class Encounter(Model):
     """Apply configured attack pulses until the required room objective is resolved."""
 
-    goal: Literal["hold", "eliminate"]
+    goal: Literal["hold", "eliminate", "bout"]
     seconds: Annotated[int, Field(ge=1, le=3600)]
     pulse_seconds: Id
     damage: Id
     protected_actor: Id | None = None
     protected_hp: Id | None = None
     auto_report: bool = False
+    opponent_name: Annotated[str, Field(min_length=1, max_length=32)] | None = None
+    opponent_profession: Id | None = None
 
     @model_validator(mode="after")
     def aligned_pressure(self):
@@ -43,6 +45,11 @@ class Encounter(Model):
             self.goal == "eliminate" and self.protected_actor is None
         ):
             raise ValueError("A protected actor requires both its identity and initial health")
+        if self.goal == "bout":
+            if self.protected_actor is not None or not self.opponent_name or self.opponent_profession is None:
+                raise ValueError("A bout requires a named opponent rather than a ward")
+        elif self.opponent_name is not None or self.opponent_profession is not None:
+            raise ValueError("An opponent identity is only valid for a bout")
         return self
 
     def advance(self, deadline, now, previous_index, role_hp, ward_hp, enemy_hp):
@@ -70,7 +77,7 @@ class Encounter(Model):
         outcome = None
         if not role_hp or self.protected_actor is not None and not ward_hp:
             outcome = "lost"
-        elif self.goal == "eliminate" and not attackers:
+        elif self.goal in ("eliminate", "bout") and not attackers:
             outcome = "won"
         elif now >= deadline:
             outcome = "won" if self.goal == "hold" else "lost"
@@ -102,6 +109,7 @@ class TrialUpdate:
     role: dict
     role_changed: bool
     ward_changed: bool
+    completed: bool
     payout: tuple | None = None
     return_to: int | None = None
 
@@ -171,7 +179,8 @@ def advance(game, account_id, role_id, scene, trial, now):
             return None
         health = game.target_health(database, role_id, scene)
         ward_hp = health.get(rule.protected_actor, rule.protected_hp or 0)
-        enemy_hp = [health.get(actor, game.combat_targets[(scene.class_id, actor)].hp) for actor in copy.defeat_targets]
+        initial_hp = [game.combat_targets[(scene.class_id, actor)].hp for actor in copy.defeat_targets]
+        enemy_hp = [health.get(actor, maximum) for actor, maximum in zip(copy.defeat_targets, initial_hp, strict=True)]
         pulse = rule.advance(trial.deadline, now, previous, role["hp"], ward_hp, enemy_hp)
         if pulse.index != previous:
             missions.save_event(database, role_id, mission_id, pulse.index)
@@ -183,7 +192,10 @@ def advance(game, account_id, role_id, scene, trial, now):
             ward = game.mission_ward_actors[(scene.class_id, rule.protected_actor)][1]
             combat.save_private_impacts(database, role_id, scene, [(ward, pulse.ward_hp)])
         payout, return_to = None, None
-        if pulse.outcome == "won":
+        completed = pulse.outcome == "won" or (
+            pulse.outcome == "lost" and rule.goal == "bout" and enemy_hp != initial_hp
+        )
+        if completed:
             if not quest.advance(database, role_id, missions.ACCEPTED, missions.COMPLETED):
                 raise IntegrityError("Could not complete the encounter")
             if rule.auto_report:
@@ -199,4 +211,4 @@ def advance(game, account_id, role_id, scene, trial, now):
             role = game.save_copy_position(
                 database, account_id, role, game.scenes[return_to], position=copy.return_position
             )
-        return TrialUpdate(pulse, role, role_changed, ward_changed, payout, return_to)
+        return TrialUpdate(pulse, role, role_changed, ward_changed, completed, payout, return_to)

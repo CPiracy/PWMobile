@@ -102,6 +102,7 @@ from pwm.game import (
     global_party_matches,
     global_pet_feeding,
     global_phoenix,
+    global_pinnacle,
     global_pneuma,
     global_practice,
     global_practice_battle,
@@ -5327,6 +5328,8 @@ class GameHandler(BaseRequestHandler):
         ):
             self.server.update_duel(self, message, payload, decoded=decoded)
             return
+        if message in global_pinnacle.REQUESTS and self.server.pinnacle_quest is not None:
+            return global_pinnacle.handle(self, message, decoded, self.server.pinnacle_quest)
         if message == REQUEST_CHAT_PLAYER_INFO and self.server.world_chat_cooldown is not None:
             self.send_chat_player_info(payload, decoded=decoded)
             return
@@ -12268,7 +12271,9 @@ class GameHandler(BaseRequestHandler):
             COPY_SCENE_RESULT,
             command_type(COPY_SCENE_RESULT)(f1=int(pulse.outcome == "won"), f2=self.scene.class_id, f11=0),
         )
-        if pulse.outcome == "won":
+        if copy.encounter.goal == "bout":
+            self.reply(global_pinnacle.RESULT, global_pinnacle.result_packet(pulse.outcome == "won"))
+        if update.completed:
             self.publish_completed_mission(quest.mission_id)
             if update.payout is not None:
                 self.publish_mission_turn_in(quest, update.payout)
@@ -12490,7 +12495,7 @@ class GameHandler(BaseRequestHandler):
         for mission_id, deadline in active:
             self.reply(MISSION_PARAM, mission_parameter(mission_id, math.ceil(deadline - now)))
 
-    def enter_mission_copy_scene(self, mission_id):
+    def enter_mission_copy_scene(self, mission_id, *, pinnacle=False):
         """Enter an accepted copy from its configured source scene.
 
         Check the NPC radius for NPC routes and the role requirements for
@@ -12503,6 +12508,7 @@ class GameHandler(BaseRequestHandler):
 
         Args:
             mission_id: Accepted mission whose copy scene was requested.
+            pinnacle: The authenticated native challenge selected this opponent.
 
         Raises:
             storage_errors.Error: The role state could not be read or saved.
@@ -12529,6 +12535,8 @@ class GameHandler(BaseRequestHandler):
         if (
             quest is None
             or quest.copy_scene is None
+            or quest is self.server.pinnacle_quest
+            and not pinnacle
             or self.server.scenes[quest.copy_scene.scene_class].requires_solo_admission
             or self.scene.class_id != quest.copy_source_scene_class
         ):
@@ -17633,6 +17641,15 @@ class GlobalGameServer(ThreadingTCPServer):
             if not (same_trial or after_survey):
                 raise ValueError("A personal copy cannot be accepted by turning in another mission")
         self.mission_trials = {}
+        self.pinnacle_quest = None
+        for key in personal_copy_missions:
+            quest = self.missions[key]
+            trial = quest.copy_scene.encounter
+            if trial is None or trial.goal != "bout":
+                continue
+            if self.pinnacle_quest is not None:
+                raise ValueError("A profile can mount only one asynchronous Pinnacle tutorial")
+            self.pinnacle_quest = quest
         self.mission_ward_actors = {}
         self.open_defeat_actors = {}
         self.defeat_group_actors = {}

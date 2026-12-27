@@ -3472,6 +3472,8 @@ def parse_mission(profile, previous_mission_id):
             or "return_position" not in values
             or repeat_daily
             or (encounter.protected_actor in defeat_targets)
+            or encounter.goal == "bout"
+            and (len(defeat_targets) != 1 or values.get("enter_on_accept", True))
         ):
             raise ValueError("A timed encounter needs combatants and an explicit return")
         enter_on_accept = values.get("enter_on_accept", bool(events or (encounter and npc is not None)))

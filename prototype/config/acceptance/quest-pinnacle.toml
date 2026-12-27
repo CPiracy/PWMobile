@@ -1,0 +1,20 @@
+# The Global asynchronous Pinnacle room, CopyScene[18].
+scene = 56
+copy_id = 18
+spawn = [39.0, 50.06, 30.0]
+
+# The Global quest has no named contact. Continue at the mounted Paperclip contact.
+report_actor = 3400
+
+# Local training opponent. Its humanoid appearance comes from Global NpcAttr[8699].
+# Name, profession display, health and attack pressure are local settings.
+[opponent]
+server_id = 73568699
+data_id = 8699
+name = "Sparring Veteran"
+profession = 4
+position = [39.0, 50.06, 31.5]
+hp = 80
+seconds = 45
+pulse_seconds = 3
+damage = 3

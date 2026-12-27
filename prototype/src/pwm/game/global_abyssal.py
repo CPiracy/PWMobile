@@ -1,9 +1,10 @@
-"""Persist and announce the authored first floor of Abyssal Realm."""
+"""Persist Abyssal admissions and report verified layer progress."""
 
 from pwm.db import floors
 from pwm.game.global_inventory import spend_material
 from pwm.protocol.catalog import command_type
 
+ENTER = 12052
 SYNC = 10606
 FIRST_LAYER = 1
 SCHEMA = floors.ABYSSAL_SCHEMA
@@ -48,7 +49,24 @@ def admit(database, role_id, room):
     return slots
 
 
-def snapshot(event_id, *, active):
+def cleared_floors(track, health):
+    """Count successive cleared layers from the first up to the first living boss."""
+    return next((index for index, (boss, _) in enumerate(track) if health.get(boss) != 0), len(track))
+
+
+def validate_track(room, targets, missions):
+    """Ensure every logical layer has its own persistent, sequential opponent."""
+    if room.abyssal_entry_mission not in missions:
+        raise ValueError(f"Abyssal route {room.class_id} lacks its entry receipt")
+    predecessor = ()
+    for layer, (boss, _) in enumerate(room.abyssal_stages, 1):
+        target = targets.get((room.class_id, boss))
+        if target is None or target.shared_respawn_ms is not None or target.requires_defeated != predecessor:
+            raise ValueError(f"Abyssal layer {layer} needs its own ordered opponent")
+        predecessor = (boss,)
+
+
+def snapshot(event_id, *, active, floor=FIRST_LAYER, cleared=0, events=()):
     """Encode the first-floor snapshot with independent active and explored state.
 
     Args:
@@ -58,7 +76,8 @@ def snapshot(event_id, *, active):
     Returns:
         The encoded Abyssal snapshot payload.
     """
-    snapshot = command_type(SYNC)(f1=0, f2=FIRST_LAYER if active else 0, f3=0, f5=0, f6=0, f7=0, f8=False, f9=0)
+    snapshot = command_type(SYNC)(f1=0, f2=floor if active else 0, f3=cleared, f5=0, f6=0, f7=0, f8=False, f9=0)
     if event_id is not None:
-        snapshot.f4.add(f1=FIRST_LAYER, f2=event_id)
+        for index, event in enumerate(events or (event_id,), FIRST_LAYER):
+            snapshot.f4.add(f1=index, f2=event)
     return snapshot.SerializeToString()

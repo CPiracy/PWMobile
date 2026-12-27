@@ -729,7 +729,7 @@ def copy_victory_gaps(quest, destination, targets, *, scripted_quest=None):
             continue
         independent_floor_target = (
             target is not None
-            and destination.heavenfall_start
+            and (destination.heavenfall_start or destination.abyssal_stages)
             and target.requires_mission is None
             and target.shared_respawn_ms is None
             and scripted_quest is None

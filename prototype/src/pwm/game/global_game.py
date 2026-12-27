@@ -1943,6 +1943,8 @@ class Scene:
     abyssal_start: bool = False
     abyssal_ticket_item: int | None = None
     abyssal_event_id: int | None = None
+    abyssal_entry_mission: int | None = None
+    abyssal_stages: tuple[tuple[int, int], ...] = ()
     heavenfall_start: bool = False
     heavenfall_bosses: tuple[int, ...] = ()
     abyssal_start_scene: int | None = None
@@ -2169,7 +2171,7 @@ class Scene:
             and (
                 not 3501 <= self.class_id <= 3506
                 or self.exit_to == self.class_id
-                or self.copy_deadline is None
+                or self.copy_deadline is None and not self.abyssal_stages
                 or self.copy_progress
                 or self.random_party_loot
                 or self.solo_floor is not None
@@ -2184,6 +2186,19 @@ class Scene:
             self.abyssal_ticket_item is None or not positive_item_integer(self.abyssal_event_id)
         ):
             raise ValueError("An Abyssal event requires a ticketed start and a positive event ID")
+        if self.abyssal_stages:
+            stages = tuple(tuple(stage) for stage in self.abyssal_stages)
+            if (
+                self.abyssal_event_id is None
+                or not positive_item_integer(self.abyssal_entry_mission)
+                or any(len(stage) != 2 or not all(positive_item_integer(value) for value in stage) for stage in stages)
+                or len({stage[0] for stage in stages}) != len(stages)
+                or stages[0][1] != self.abyssal_event_id
+            ):
+                raise ValueError("Abyssal progression needs a ticketed route and exact distinct layer actors")
+            object.__setattr__(self, "abyssal_stages", stages)
+        elif self.abyssal_entry_mission is not None:
+            raise ValueError("An Abyssal entry mission requires a configured progression")
         if self.abyssal_start_scene is not None and (
             type(self.abyssal_start_scene) is not int or not 3501 <= self.abyssal_start_scene <= 3506
         ):
@@ -4903,13 +4918,12 @@ class GameHandler(BaseRequestHandler):
             if self.scene_acknowledged and not self.role_selection_pending and self.scene.heavenfall_bosses:
                 self.advance_heavenfall(catalog.only_argument(decoded, payload))
             return
-        if message == 12052:
-            if (
-                self.scene_acknowledged
-                and not self.role_selection_pending
-                and exact_arguments(decoded, payload, global_abyssal.FIRST_LAYER)
-            ):
-                self.enter_solo_floor(self.active_abyssal_start(), 99, message)
+        if message == global_abyssal.ENTER:
+            if self.scene_acknowledged and not self.role_selection_pending:
+                layer = catalog.only_argument(decoded, payload)
+                room = self.active_abyssal_start()
+                if room is not None and layer is not None:
+                    self.enter_solo_floor(room, 99, message, abyssal_layer=layer)
             return
         if message == global_solo_floor.REQUEST:
             if self.scene_acknowledged and not self.role_selection_pending:
@@ -7107,6 +7121,11 @@ class GameHandler(BaseRequestHandler):
             with self.server.world.transaction() as database:
                 result = global_heavenfall.victory(database, self.role_id, self.server.world.clock())
             self.reply(global_heavenfall.FIGHT_RESULT, result)
+        if self.scene.abyssal_stages and any(
+            hp == 0 and npc.server_id in {boss for boss, _ in self.scene.abyssal_stages}
+            for npc, hp, _, _ in impacts
+        ):
+            self.sync_abyssal_floor()
         if award is not None:
             role, amount, advanced = award
             self.publish_experience(role, amount, advanced=advanced)
@@ -14670,25 +14689,41 @@ class GameHandler(BaseRequestHandler):
         now = self.server.world.clock()
         if self.scene.abyssal_start_scene is not None:
             room = self.server.scenes[self.scene.abyssal_start_scene]
-            return room if room.copy_deadline > now else None
+            return room if room.copy_deadline is None or room.copy_deadline > now else None
         rooms = [
             room
             for room in self.server.scenes.values()
-            if room.abyssal_start and room.exit_to == self.scene.class_id and room.copy_deadline > now
+            if room.abyssal_start
+            and room.exit_to == self.scene.class_id
+            and (room.copy_deadline is None or room.copy_deadline > now)
         ]
         return rooms[0] if len(rooms) == 1 else None
 
     def sync_abyssal_floor(self):
-        """Publish the saved first-floor event after scene confirmation."""
+        """Publish explored layers and the current authoritative record."""
         if self.scene.abyssal_event_id is not None:
             room = self.scene
         elif self.scene.class_id in self.server.abyssal_origins:
             room = self.active_abyssal_start()
         else:
             return
+        floor, cleared, events = global_abyssal.FIRST_LAYER, 0, ()
         with self.server.world.transaction() as database:
             event = room.abyssal_event_id if global_abyssal.explored(database, self.role_id, room) else None
-        self.reply(global_abyssal.SYNC, global_abyssal.snapshot(event, active=room is self.scene and event is not None))
+            if event is not None and room.abyssal_stages:
+                track = room.abyssal_stages
+                health = self.server.target_health(database, self.role_id, room)
+                cleared = global_abyssal.cleared_floors(track, health)
+                floor = min(cleared + 1, len(track))
+                if room is self.scene:
+                    bound = self.server.combat_targets[(room.class_id, track[floor - 1][0])].requires_mission
+                    if bound is not None and not self.server.battle_open(database, self.role_id, bound):
+                        floor = max(global_abyssal.FIRST_LAYER, cleared)
+                events = tuple(event_id for _, event_id in track[:floor if room is self.scene else max(1, cleared)])
+        self.reply(
+            global_abyssal.SYNC,
+            global_abyssal.snapshot(event, active=room is self.scene and event is not None, floor=floor, cleared=cleared, events=events),
+        )
 
     def sync_heavenfall(self, role):
         """Restore the window's current floor and remaining attempts."""
@@ -14735,7 +14770,7 @@ class GameHandler(BaseRequestHandler):
             self.publish_scene_npcs(npc_ids={scene.heavenfall_bosses[requested - 1]})
             self.send_heavenfall_attempts(self.server.world.clock())
 
-    def enter_solo_floor(self, destination, min_level, request):
+    def enter_solo_floor(self, destination, min_level, request, *, abyssal_layer=None):
         """Enter a configured solo first floor from its city.
 
         A ticketed Abyssal entry saves the item change, event and arrival together.
@@ -14746,6 +14781,7 @@ class GameHandler(BaseRequestHandler):
             destination: Unique active first room selected by the event, if any.
             min_level: Required character level for this event.
             request: Message that requested this floor.
+            abyssal_layer: Exact layer requested by an explorer, when present.
         """
         if self.practice_aircraft is not None or self.airbus_ride is not None:
             return
@@ -14766,6 +14802,17 @@ class GameHandler(BaseRequestHandler):
                     or (destination.abyssal_start and destination is not self.active_abyssal_start())
                 ):
                     return
+                if destination.abyssal_start:
+                    track = destination.abyssal_stages
+                    current = global_abyssal.FIRST_LAYER
+                    if track:
+                        if mission_stage(database, self.role_id, destination.abyssal_entry_mission) != TURNED_IN:
+                            return
+                        health = self.server.target_health(database, self.role_id, destination)
+                        cleared = global_abyssal.cleared_floors(track, health)
+                        current = min(cleared + 1, len(track))
+                    if abyssal_layer != current:
+                        return
                 if destination.abyssal_ticket_item is not None:
                     slots = global_abyssal.admit(database, self.role_id, destination)
                     if slots is None:
@@ -17759,6 +17806,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 profile.class_id in self.shared_targets or profile.class_id in self.copy_event_quests
             ):
                 raise ValueError("Abyssal entry requires private targets and independent progress")
+            if profile.abyssal_stages:
+                global_abyssal.validate_track(profile, self.combat_targets, self.missions)
             floor = profile.solo_floor
             if floor is None:
                 continue
@@ -19841,6 +19890,8 @@ class GlobalGameServer(ThreadingTCPServer):
             return scene.instance == role["id"] and self.can_restore_arrival(database, role, scene)
         if scene.class_id in self.couple_rooms:
             return global_couple_battles.permits_action(self, database, role, scene)
+        if scene.abyssal_stages:
+            return global_abyssal.explored(database, role["id"], scene)
         if not self.group_admission or scene.class_id not in self.visit_maps:
             return True
         root = self.assigned_copy(database, role)
@@ -20294,7 +20345,7 @@ class GlobalGameServer(ThreadingTCPServer):
             role = owned_role(database, account_id, role_id)
             if role is None or not role["hp"] or (role["scene_class"] or self.scene.class_id) != scene.class_id:
                 return None
-            if scene.arrival_only and not self.permits_room_action(database, role, scene):
+            if (scene.arrival_only or scene.abyssal_stages) and not self.permits_room_action(database, role, scene):
                 return None
             couple_battle = global_couple_battles.attack_context(self, database, role, scene) if couple_room else None
             if couple_room and couple_battle is None:
@@ -20689,6 +20740,10 @@ class GlobalGameServer(ThreadingTCPServer):
                         and defeated_ids.intersection(next_target.requires_defeated)
                         and next_target.available(health)
                         and actor.server_id not in scene.heavenfall_bosses
+                        and (
+                            next_target.requires_mission is None
+                            or self.battle_open(database, role_id, next_target.requires_mission)
+                        )
                         and health.get(actor.server_id, next_target.hp) > 0
                     ):
                         unlocked.append((actor, next_target.hp))

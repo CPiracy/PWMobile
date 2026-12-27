@@ -16,6 +16,20 @@ from pwm.game.global_inventory import add_items, load_bag
 from pwm.game.global_solo_floor import Door, SoloFloor
 
 
+def test_abyssal_reveals_only_an_earned_floor_prefix():
+    """A later target cannot increase the record before the earlier fight."""
+    from pwm.game.global_abyssal import cleared_floors, snapshot
+    from pwm.protocol.catalog import command_type
+
+    track = ((71, 114), (72, 115), (73, 116))
+    assert cleared_floors(track, {72: 0}) == 0
+    assert cleared_floors(track, {71: 0, 72: 1, 73: 0}) == 1
+    assert cleared_floors(track, dict.fromkeys((71, 72, 73), 0)) == 3
+    reply = command_type(10606).FromString(snapshot(114, active=True, floor=2, cleared=1, events=(114, 115)))
+    assert (reply.f2, reply.f3) == (2, 1)
+    assert [(row.f1, row.f2) for row in reply.f4] == [(1, 114), (2, 115)]
+
+
 class SoloFloorTest(unittest.TestCase):
     """Two clients share a map layout but never share completion."""
 

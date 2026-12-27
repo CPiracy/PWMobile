@@ -460,6 +460,54 @@ def stage_companions(stack, configs, outputs, profiles, targets, bag_items):
     return mapping, staged
 
 
+
+def stage_abyssal_roster(root, pack):
+    """Expand a checked list of Abyssal floors into role-owned combat actors."""
+    source = pack.get("abyssal_roster")
+    if source is None:
+        return
+    room, = (row for row in pack["copies"] if row["class_id"] == source["scene_class"])
+    pattern = source["pattern"]
+    events = {entry["event_id"] for entry in pattern}
+    rows = localized_rows(root, "ForeignLandEvent", events, ("SceneClassId", "EvtType"))
+    if (
+        events != rows.keys()
+        or any(int(row["SceneClassId"]) != room["class_id"] or row["EvtType"] != "2" for row in rows.values())
+        or pattern[0]["event_id"] != room["abyssal_event_id"]
+        or not 1 <= source["gated_floor"] <= source["floor_count"]
+    ):
+        raise ValueError("Abyssal layers require verified combat events and a valid milestone gate")
+    actors = pack.setdefault("actors", [])
+    targets = pack.setdefault("combat_targets", [])
+    track = room["abyssal_stages"] = []
+    preceding = []
+    for layer in range(1, source["floor_count"] + 1):
+        template = pattern[(layer - 1) % len(pattern)]
+        target_id = source["target_base"] + layer
+        track.append([target_id, template["event_id"]])
+        actors.append(
+            {
+                "scene_class": room["class_id"],
+                "server_id": target_id,
+                "data_id": template["data_id"],
+                "position": template["position"],
+                "level": template["initial_level"] + layer - 1,
+                "force": 3,
+            }
+        )
+        target = {
+            "scene_class": room["class_id"],
+            "server_id": target_id,
+            "hp": template["hp"],
+            "experience": 0,
+            "requires_defeated": preceding,
+        }
+        if layer == source["gated_floor"]:
+            target["requires_mission"] = source["gated_mission"]
+        targets.append(target)
+        preceding = [target_id]
+
+
 @cache_catalog_reads()
 def attach(configs, pack, apk, schema, outputs):
     """Install verified route actions without altering previous effective quests."""
@@ -474,6 +522,7 @@ def attach(configs, pack, apk, schema, outputs):
         "successors",
         "flight_passages",
         "choice_attachments",
+        "abyssal_roster",
     }:
         raise ValueError("Unsupported authored route section")
     owner, output = configs[0], outputs["world"]
@@ -560,6 +609,7 @@ def attach(configs, pack, apk, schema, outputs):
         }
         upgraded.add(key)
     profiles["quest"].extend(rows)
+    stage_abyssal_roster(root, pack)
     scenes = {scene.class_id: scene for scene in (primary, *options["extra_scenes"])}
     prepare_scenes(root, profiles, scenes, pack)
     bag_items = {item["item_id"] for row in rows for item in row.get("items", [])} | {

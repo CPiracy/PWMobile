@@ -113,10 +113,19 @@ def make_and_deliver(career, recipe, starting_holdings):
     assert career.stage(DELIVERY) == missions.TURNED_IN
     assert inventory(career)[PRODUCT] == 0
     assert crafting_state(career) == (960, 2, 4)
-    print(json.dumps({
-        "mission": DELIVERY, "material": MATERIAL, "product": PRODUCT, "product_bound": bound,
-        "vigor_spent": 40, "operations": {"gather": 2, "make": 4}, "payout": payout,
-    }))
+    print(
+        json.dumps(
+            {
+                "mission": DELIVERY,
+                "material": MATERIAL,
+                "product": PRODUCT,
+                "product_bound": bound,
+                "vigor_spent": 40,
+                "operations": {"gather": 2, "make": 4},
+                "payout": payout,
+            }
+        )
+    )
 
 
 def test_native_gather_make_and_deliver_6202(tmp_path):
@@ -143,8 +152,18 @@ def test_native_gather_make_and_deliver_6202(tmp_path):
             assert (source.scene_class, source.pos_id, source.respawn_seconds) == (92, 22, 3)
             assert (source.skill_type, recipe.skill_type) == (HERB_GATHERING, COOKING)
             assert (source.quantity, source.vigor, source.skill_level) == (10, 10, 20)
-            assert (recipe.material_id, recipe.material_quantity, recipe.quantity, recipe.vigor, recipe.skill_level) == (
-                MATERIAL, 5, 5, 5, 20,
+            assert (
+                recipe.material_id,
+                recipe.material_quantity,
+                recipe.quantity,
+                recipe.vigor,
+                recipe.skill_level,
+            ) == (
+                MATERIAL,
+                5,
+                5,
+                5,
+                20,
             )
 
             career.walk(game.missions[CHOICE].npc.area)

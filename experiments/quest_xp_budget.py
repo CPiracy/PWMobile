@@ -16,13 +16,6 @@ from audit_mission_limits import (
 from build_global_quest_reward_profile import fixed_rewards
 from compile_quest_access import GatePolicy, compile_gate, load_races
 from compile_quest_balance import BalancePlan
-from pwm.config.base import read_json_profile, read_profile_document
-from pwm.config.documents import ConfigFiles
-from pwm.config.mission_catalog import predecessor_links, read_mission_links
-from pwm.config.scenario import resolve_scenario
-from pwm.config.world import game_options, parse_options
-from pwm.db.missions import TURNED_IN
-from pwm.game.global_missions import parse_missions
 from quest_progression_routes import level_capacity
 from quest_xp_supply import (
     level_costs,
@@ -30,6 +23,14 @@ from quest_xp_supply import (
     read_xp_witnesses,
     verify_xp_supply,
 )
+
+from pwm.config.base import read_json_profile, read_profile_document
+from pwm.config.documents import ConfigFiles
+from pwm.config.mission_catalog import predecessor_links, read_mission_links
+from pwm.config.scenario import resolve_scenario
+from pwm.config.world import game_options, parse_options
+from pwm.db.missions import TURNED_IN
+from pwm.game.global_missions import parse_missions
 
 CAPS = (4, 59, 120, 165, 260, 599, 799)
 MAX_QUEST_BRANCH_STATES = 1024
@@ -41,6 +42,25 @@ def level_for_budget(amount, costs):
         raise ValueError("Expected a nonnegative experience budget")
     level = max(key for key, total in costs.items() if total <= amount)
     return {"level": level, "remainder": amount - costs[level], "catalog_ceiling": level == max(costs)}
+
+
+def budget_inputs(mission):
+    """List positive receipt dependencies used by the one-time XP projection.
+
+    Args:
+        mission: Mounted rule whose admission may involve another assignment.
+
+    Returns:
+        IDs tested by the projected admission, including menu and trade parents.
+    """
+    required = set(mission.prerequisites)
+    if mission.access is not None:
+        required.update(mission.access.all_of, mission.access.any_of)
+    if mission.choice_prerequisite is not None:
+        required.add(mission.choice_prerequisite)
+    if mission.trade_prerequisite is not None:
+        required.add(mission.trade_prerequisite.mission_id)
+    return required
 
 
 def budget_choices(eligible):
@@ -60,13 +80,7 @@ def budget_choices(eligible):
     """
     used = set()
     for mission, _ in eligible.values():
-        used.update(mission.prerequisites)
-        if mission.access is not None:
-            used.update(mission.access.all_of, mission.access.any_of)
-        if mission.choice_prerequisite is not None:
-            used.add(mission.choice_prerequisite)
-        if mission.trade_prerequisite is not None:
-            used.add(mission.trade_prerequisite.mission_id)
+        used.update(budget_inputs(mission))
     selected, branches, equivalents = {}, {}, {}
     for key, (mission, _) in eligible.items():
         if not mission.choice:
@@ -82,6 +96,7 @@ def budget_choices(eligible):
             right, right_level = eligible[right_id]
             if not used.intersection(options) and (
                 left_level == right_level
+                and left.ready_for_ascension == right.ready_for_ascension
                 and left.prerequisites == right.prerequisites
                 and left.access == right.access
                 and left.trade_prerequisite == right.trade_prerequisite
@@ -94,7 +109,7 @@ def budget_choices(eligible):
     return selected, branches, equivalents
 
 
-def settle_budget(eligible, chosen, branches, costs, profession, ceiling, *, prefix=None):
+def settle_budget(eligible, chosen, branches, costs, profession, ceiling, *, prefix=None, relax=False):
     """Apply positive quest conditions until another reachable choice is needed.
 
     Until a group with ordinary routes has a decision, defer both the menu and
@@ -110,6 +125,8 @@ def settle_budget(eligible, chosen, branches, costs, profession, ceiling, *, pre
         ceiling: Highest level allowed in this comparison.
         prefix: Settled parent history before resolving the next menu. Each
             child starts with a separate copy of the earned receipts.
+        relax: Permit every menu answer and ignore exact ascension timing only
+            to identify an upper set of possible dependencies.
 
     Returns:
         The saturated budget and the first choice that could advance this state.
@@ -124,14 +141,18 @@ def settle_budget(eligible, chosen, branches, costs, profession, ceiling, *, pre
         for key, (mission, minimum) in eligible.items():
             if key in stages or minimum > level:
                 continue
-            if (boundary := mission.ready_for_ascension) is not None and (
-                level != boundary or boundary + 1 not in costs or experience < costs[boundary + 1]
+            if (
+                not relax
+                and (boundary := mission.ready_for_ascension) is not None
+                and (level != boundary or boundary + 1 not in costs or experience < costs[boundary + 1])
             ):
                 continue
             if key in optional_choices and key in chosen and chosen[key] is None:
                 continue
             owner = mission.choice_prerequisite
-            selected_alternative = mission.choice_alternative and chosen.get(owner) is not None
+            selected_alternative = mission.choice_alternative and (
+                owner in stages if relax else chosen.get(owner) is not None
+            )
             ordinary_route = mission.choice_alternative and not selected_alternative
             if (
                 owner is not None
@@ -150,10 +171,14 @@ def settle_budget(eligible, chosen, branches, costs, profession, ceiling, *, pre
             if mission.access and set(mission.access.reasons(role, stages)) - {"excluded"}:
                 continue
             optional_choice = key if key in optional_choices else owner
-            if optional_choice in optional_choices and optional_choice not in chosen:
+            if (
+                optional_choice in optional_choices
+                and optional_choice not in chosen
+                and (optional_choice in eligible or optional_choice in stages)
+            ):
                 if decision is None:
                     decision = optional_choice
-            elif owner is None or owner in chosen or ordinary_route:
+            elif relax or owner is None or owner in chosen or ordinary_route:
                 ready.append(key)
             elif owner in branches and decision is None:
                 decision = owner
@@ -161,6 +186,95 @@ def settle_budget(eligible, chosen, branches, costs, profession, ceiling, *, pre
             return {"experience": experience, "missions": list(stages), "level": level}, decision
         stages.update(dict.fromkeys(ready, TURNED_IN))
         experience += sum(eligible[key][0].experience for key in ready)
+
+
+def independent_budgets(eligible, branches, costs, profession, ceiling, prefix):
+    """Split menu histories only after proving that XP cannot couple the groups.
+
+    Allowing every answer gives a superset for nonnegative awards. Never spend
+    that projected XP. If a level or ascension check could still change, keep
+    the joint search. Otherwise each remaining group depends only on its own
+    receipts and the prefix already earned by every history.
+
+    Args:
+        eligible: Ordered mission and minimum level pairs for one profession.
+        branches: Explicit menus whose outcomes have not been selected.
+        costs: Cumulative XP thresholds by level.
+        profession: The role's profession.
+        ceiling: Last level available without a conditional change.
+        prefix: Common history settled before the first decision.
+
+    Returns:
+        Ordered groups of missions whose possible payouts can be optimized separately.
+    """
+    if len(branches) < 2:
+        return [eligible]
+    upper, _ = settle_budget(eligible, {}, {}, costs, profession, ceiling, prefix=prefix, relax=True)
+    possible = set(upper["missions"])
+    remaining = possible.difference(prefix["missions"])
+    if not remaining or any(
+        eligible[key][1] > prefix["level"] or eligible[key][0].ready_for_ascension is not None for key in remaining
+    ):
+        return [eligible]
+
+    edges = {key: set() for key in remaining}
+    for key in remaining:
+        for parent in budget_inputs(eligible[key][0]):
+            if parent in remaining or (parent in branches and parent in possible):
+                edges[key].add(parent)
+                edges.setdefault(parent, set()).add(key)
+    groups = []
+    for key in sorted(remaining):
+        if key not in edges:
+            continue
+        pending, group = [key], set()
+        while pending:
+            current = pending.pop()
+            if current in edges:
+                group.add(current)
+                pending.extend(edges.pop(current))
+        groups.append({item: eligible[item] for item in sorted(group & remaining)})
+    return groups
+
+
+def search_budgets(eligible, selected, branches, costs, profession, ceiling, candidates):
+    """Find a one-time history using one shared state budget over independent menus.
+
+    Args:
+        eligible: Available missions with minimum levels.
+        selected: Forced or safely merged selections.
+        branches: Undecided choices with their allowed alternatives.
+        costs: Cumulative XP per level.
+        profession: Starting profession.
+        ceiling: Maximum level allowed in this comparison.
+        candidates: Set to receive visited IDs, or None to skip this accounting.
+
+    Returns:
+        The highest-paying history found, marked when exploration ran out of states.
+    """
+    prefix, owner = settle_budget(eligible, selected, branches, costs, profession, ceiling)
+    if candidates is not None:
+        candidates.update(prefix["missions"])
+    if owner is None:
+        return prefix
+    remaining = MAX_QUEST_BRANCH_STATES
+    for group in independent_budgets(eligible, branches, costs, profession, ceiling, prefix):
+        pending = [(selected, prefix)]
+        best = None
+        while pending and remaining:
+            remaining -= 1
+            chosen, parent = pending.pop()
+            result, owner = settle_budget(group, chosen, branches, costs, profession, ceiling, prefix=parent)
+            if candidates is not None:
+                candidates.update(result["missions"])
+            if owner is not None:
+                pending.extend((chosen | {owner: child}, result) for child in reversed(branches[owner]))
+            elif best is None or result["experience"] > best["experience"]:
+                best = result
+        if pending:
+            return {**(best or result), "search_limited": True}
+        prefix = best
+    return prefix
 
 
 def live_progression_bound(missions, costs, profession, ceiling, *, include_candidates=False, include_order=False):
@@ -189,26 +303,11 @@ def live_progression_bound(missions, costs, profession, ceiling, *, include_cand
         if minimum <= ceiling and (jobs is None or profession in jobs):
             eligible[key] = mission, minimum
     selected, branches, equivalents = budget_choices(eligible)
-    pending = [(selected, None)]
-    best = None
-    candidates = set()
-    for _ in range(MAX_QUEST_BRANCH_STATES):
-        if not pending:
-            break
-        chosen, prefix = pending.pop()
-        result, owner = settle_budget(eligible, chosen, branches, costs, profession, ceiling, prefix=prefix)
-        if include_candidates:
-            candidates.update(result["missions"])
-        if owner is not None:
-            pending.extend((chosen | {owner: child}, result) for child in reversed(branches[owner]))
-        elif best is None or result["experience"] > best["experience"]:
-            best = result
-    best = best or result
+    candidates = set() if include_candidates else None
+    best = search_budgets(eligible, selected, branches, costs, profession, ceiling, candidates)
     if include_order:
         best["ordered_turn_ins"] = best["missions"]
     best["missions"] = sorted(best["missions"])
-    if pending:
-        best["search_limited"] = True
     if include_candidates:
         best["candidate_missions"] = sorted(candidates | {equivalents[key] for key in candidates & equivalents.keys()})
     return best

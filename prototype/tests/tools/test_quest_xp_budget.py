@@ -121,6 +121,84 @@ def test_large_terminal_choice_group_keeps_alternatives_without_pooling_payouts(
     assert "search_limited" not in result
 
 
+def test_ascension_threshold_is_not_interchangeable_with_an_ordinary_level():
+    """Reject the larger terminal award until the next level is already funded."""
+    missions = {
+        1: MissionProfile(1, 1, None, None, None, 10, None, choice=(2, 3)),
+        2: MissionProfile(1, 2, None, None, None, 2, 1, choice_prerequisite=1, reach_level=2),
+        3: MissionProfile(1, 3, None, None, None, 99, 1, choice_prerequisite=1, ready_for_ascension=2),
+    }
+    result = live_progression_bound(missions, {1: 0, 2: 10, 3: 20}, 0, 2, include_candidates=True)
+
+    assert result == {"experience": 12, "level": 2, "missions": [1, 2], "candidate_missions": [1, 2]}
+
+
+def test_independent_follow_ups_have_one_budget_and_preserve_every_witness():
+    """Explore a linear number of independent groups, each with a paid follow-up."""
+    missions = {}
+    groups = range(1, 81, 4)
+    for key in groups:
+        missions[key] = MissionProfile(1, key, None, None, None, 1, None, choice=(key + 1, key + 2))
+        missions[key + 1] = MissionProfile(1, key + 1, None, None, None, 1, key, choice_prerequisite=key)
+        missions[key + 2] = MissionProfile(1, key + 2, None, None, None, 5, key, choice_prerequisite=key)
+        missions[key + 3] = MissionProfile(1, key + 3, None, None, None, 8, key + 1)
+    result = live_progression_bound(missions, {1: 0}, 0, 1, include_candidates=True, include_order=True)
+    assert "search_limited" not in result
+    assert result["experience"] == 10 * len(groups)
+    assert result["candidate_missions"] == list(missions)
+    assert set(result["missions"]) == set(missions) - {key + 2 for key in groups}
+    history = result["ordered_turn_ins"]
+    assert len(history) == len(set(history))
+    assert all(history.index(key) < history.index(key + 1) < history.index(key + 3) for key in groups)
+
+
+def test_unaffordable_menus_do_not_multiply_their_ordinary_successors():
+    """Follow a linked ordinary route even when many optional menus require a later level."""
+    missions = {}
+    ordinary = []
+    for key in range(1, 37, 3):
+        missions[key] = MissionProfile(
+            1, key, None, None, None, 1000, None, choice=(key + 1, key + 2), access=MissionAccess(min_level=2)
+        )
+        missions[key + 1] = MissionProfile(
+            1,
+            key + 1,
+            None,
+            None,
+            None,
+            1,
+            None,
+            choice_prerequisite=key,
+            choice_alternative=True,
+        )
+        missions[key + 2] = MissionProfile(1, key + 2, None, None, None, 9, key, choice_prerequisite=key)
+        ordinary.append(key + 1)
+    missions[40] = MissionProfile(1, 40, None, None, None, 2, None, access=MissionAccess(all_of=tuple(ordinary)))
+    ordinary.append(40)
+
+    result = live_progression_bound(missions, {1: 0, 2: 100}, 0, 2, include_candidates=True)
+
+    assert result == {"level": 1, "experience": 14, "missions": ordinary, "candidate_missions": ordinary}
+
+
+def test_one_history_must_satisfy_both_menu_rewards_and_shared_access():
+    """Preserve cross-menu requirements even when only one side uses an access list."""
+    missions = {
+        1: MissionProfile(1, 1, None, None, None, 0, None, choice=(2, 3)),
+        2: MissionProfile(1, 2, None, None, None, 5, 1, choice_prerequisite=1),
+        3: MissionProfile(1, 3, None, None, None, 1, 1, choice_prerequisite=1),
+        4: MissionProfile(1, 4, None, None, None, 0, None, choice=(5, 6)),
+        5: MissionProfile(1, 5, None, None, None, 5, 4, choice_prerequisite=4),
+        6: MissionProfile(1, 6, None, None, None, 1, 4, choice_prerequisite=4),
+        7: MissionProfile(1, 7, None, None, None, 40, 3, access=MissionAccess(any_of=(6,))),
+        8: MissionProfile(1, 8, None, None, None, 60, 2, access=MissionAccess(all_of=(3, 5))),
+    }
+    result = live_progression_bound(missions, {1: 0}, 0, 1, include_candidates=True)
+    assert result["missions"] == [1, 3, 4, 6, 7]
+    assert result["experience"] == 42
+    assert result["candidate_missions"] == list(range(1, 8))
+
+
 def test_a_choice_keeps_a_higher_level_alternative_open_until_other_experience_is_earned():
     """Let another independent branch supply XP before choosing the later reward."""
     missions = {

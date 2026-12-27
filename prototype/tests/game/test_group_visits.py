@@ -1247,6 +1247,68 @@ def test_shortened_deadline_stays_closed_after_profile_restored(admitted_party):
         assert returned["scene_class"] == SOURCE
 
 
+@pytest.mark.parametrize("stale_save", [False, True], ids=["live-transfer", "saved-map"])
+def test_phoenix_visit_cannot_enter_another_dungeon(admitted_party, stale_save):
+    """Keep another dungeon's map out of the Phoenix visit on transfer and login.
+
+    Args:
+        admitted_party: Database with three admitted Phoenix participants.
+        stale_save: Whether to restore a role already saved on the unrelated map.
+    """
+    server, launch, room, entries, _ = admitted_party
+    source = replacement_terrain(launch.keywords["scene"])
+    foreign = Scene(
+        5,
+        source.spawn,
+        instance=room.instance,
+        exit_to=SOURCE,
+        ground=source.ground,
+        require_ground_contact=True,
+        copy_progress=True,
+        npcs=(SceneNpc(3010, 3011, source.spawn, 1, 2),),
+        group_dungeon={
+            "activity_id": 2021,
+            "minimum_level": 1,
+            "minimum_members": 3,
+            "seconds": 900,
+            "position": list(source.spawn),
+            "radius": 2,
+        },
+    )
+    combat = launch.keywords["combat"]
+    combat = combat | {
+        "targets": [
+            *combat["targets"],
+            {"scene_class": foreign.class_id, "server_id": 3010, "hp": 1, "shared_respawn_ms": 60_000},
+        ]
+    }
+    account, role = entries[0]
+    with server() as web, launch(web, scene=source, extra_scenes=(room, foreign), combat=combat) as game:
+        web.clock = lambda: 1020
+        web.game = game
+        if stale_save:
+            with web.transaction(write=True) as db:
+                assert roles.update_role_position(db, account, role, foreign.spawn, foreign, foreign.ground_profile)
+        returned = source if stale_save else room
+        checks = fixture.GlobalGameTest()
+        key = server.keywords["accounts"][account]
+        with fixture.running_listeners(web, game), checks.connect(game, checks.ticket(web, key)[1]) as client:
+            checks.take(client, 10003)
+            client.send(11271, integer(1, role))
+            assert checks.take(client, 12354) == {1: 0, 2: role}
+            assert_assignment(checks, client, returned, source.recovery_point if stale_save else room.spawn)
+            client.send(10276, integer(1, 1))
+            synchronize(client)
+            if not stale_save:
+                assert not game.transfer_role(account, role, foreign.class_id)
+                assert 10954 not in synchronize(client)
+        saved = game.role(account, role)
+        assert (saved["scene_class"], saved["scene_instance"]) == (returned.class_id, returned.instance)
+        with web.transaction() as db:
+            assert (visits.current(db, role) is None) is stale_save
+            assert visits.current(db, entries[1][1])["instance"] == room.instance
+
+
 @pytest.mark.parametrize("secondary", [False, True], ids=["room", "floor"])
 def test_delayed_entry_cannot_overwrite_an_offline_return(admitted_party, secondary):
     """Preserve the committed personal return against a delayed scene position write.

@@ -17583,9 +17583,12 @@ class GlobalGameServer(ThreadingTCPServer):
                         f"Mission {quest.mission_id} lacks a registered activity family {goal.activity_id}"
                     )
                 self.dungeon_missions.setdefault(goal.activity_id, []).append(quest)
-        self.protected_visit_maps = set(self.dungeon_readiness)
-        if self.phoenix_readiness and self.phoenix_readiness.party_size:
-            self.protected_visit_maps.update((global_phoenix.DESTINATION, *phoenix.party_floors))
+        self.phoenix_visit_maps = (
+            frozenset((global_phoenix.DESTINATION, *phoenix.party_floors))
+            if self.phoenix_readiness and self.phoenix_readiness.party_size
+            else frozenset()
+        )
+        self.protected_visit_maps = set(self.dungeon_readiness) | self.phoenix_visit_maps
         self.group_admission = bool(self.protected_visit_maps)
         if phoenix is not None:
             for floor_id in phoenix.party_floors:
@@ -20398,10 +20401,34 @@ class GlobalGameServer(ThreadingTCPServer):
             return scene
 
     def visit_map(self, root, scene_class):
-        """Keep the original admission number on a configured secondary map."""
+        """Resolve a map in the admitted run.
+
+        Args:
+            root: Scene and instance where the group was admitted.
+            scene_class: Requested map class.
+
+        Returns:
+            Map using the existing instance number, or None for another dungeon.
+        """
         if scene_class == root.class_id:
             return root
-        return self.visit_room(root.instance, scene_class=scene_class)
+        if self._is_visit_map(root.class_id, scene_class):
+            return self.visit_room(root.instance, scene_class=scene_class)
+        return None
+
+    def _is_visit_map(self, root_class, scene_class):
+        """Check whether both maps belong to the same configured group route.
+
+        Args:
+            root_class: Scene class where the group was admitted.
+            scene_class: Current or requested map class.
+
+        Returns:
+            Whether the requested map is the root or one of its listed floors.
+        """
+        return root_class == scene_class or (
+            root_class == global_phoenix.DESTINATION and scene_class in self.phoenix_visit_maps
+        )
 
     def assigned_copy(self, database, role):
         """Resolve the room assigned to this participant for progress and rewards."""
@@ -20452,31 +20479,39 @@ class GlobalGameServer(ThreadingTCPServer):
         )
 
     def _visit_scene(self, database, role, visit):
-        """Check that the admission still belongs to this member and room."""
-        scene = self.scenes.get(visit["destination"])
+        """Check that the admission still belongs to this member, room and floor.
+
+        Args:
+            database: Transaction resolving the current group membership.
+            role: Stored character requesting the room or an action in it.
+            visit: Persisted visit and personal return point.
+
+        Returns:
+            The admitted root scene, or None when the visit no longer matches.
+        """
+        root_class = visit["destination"]
+        scene = self.scenes.get(root_class)
         membership = party_store.party_for(database, role["id"])
-        readiness = self.dungeon_readiness.get(visit["destination"], self.phoenix_readiness)
+        readiness = (
+            self.phoenix_readiness
+            if root_class == global_phoenix.DESTINATION
+            else self.dungeon_readiness.get(root_class)
+        )
         if (
             readiness is None
             or scene is None
+            or root_class not in self.protected_visit_maps
             or membership is None
             or membership["membership_id"] != visit["membership_id"]
             or membership["id"] != visit["party_id"]
-            or (
-                role["scene_class"] != visit["destination"]
-                if visit["destination"] in self.dungeon_readiness
-                else visit["destination"] != global_phoenix.DESTINATION
-                or role["scene_class"] not in self.protected_visit_maps
-            )
+            or not self._is_visit_map(root_class, role["scene_class"])
             or visit["instance"] != role["scene_instance"]
             or not readiness.permits(role["id"])
         ):
             return None
         room = visits.owner(database, visit)
         return (
-            self.visit_room(visit["instance"], room["deadline"], scene_class=visit["destination"])
-            if room is not None
-            else None
+            self.visit_room(visit["instance"], room["deadline"], scene_class=root_class) if room is not None else None
         )
 
     def group_copy_result(self, account_id, role_id):
@@ -22075,8 +22110,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 if (
                     current["scene_class"] not in self.visit_maps
                     or root is None
-                    or root.class_id
-                    != (scene.class_id if scene.group_dungeon is not None else global_phoenix.DESTINATION)
+                    or not self._is_visit_map(root.class_id, scene.class_id)
                     or root.instance != scene.instance
                     or not self.visit_active(database, root)
                 ):
@@ -23374,7 +23408,16 @@ class GlobalGameServer(ThreadingTCPServer):
             return handler.scene is destination
 
     def transfer_role(self, account_id, role_id, scene_class):
-        """Move a confirmed online role to a registered map from server code."""
+        """Move a confirmed online role to a registered map from server code.
+
+        Args:
+            account_id: Account expected to own the character.
+            role_id: Character requesting a scene transfer.
+            scene_class: Requested map class.
+
+        Returns:
+            Whether the requested transfer was available and sent.
+        """
         scene = self.scenes.get(scene_class)
         account = self.world.account_for_session(account_id)
         if (
@@ -23401,6 +23444,8 @@ class GlobalGameServer(ThreadingTCPServer):
                     if root is None or not self.visit_active(database, root):
                         return False
                     scene = self.visit_map(root, scene_class)
+                    if scene is None:
+                        return False
             elif self.has_group_visits and role["scene_class"] in self.visit_maps:
                 with self.world.transaction() as database:
                     visit = visits.current(database, role_id)

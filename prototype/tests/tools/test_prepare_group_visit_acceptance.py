@@ -1,5 +1,8 @@
 """Check explicit composition of the two-party acceptance profile."""
 
+import json
+from pathlib import Path
+
 import pytest
 import tomlkit
 
@@ -8,14 +11,16 @@ from pwm.config.scenario import resolve_scenario
 
 
 @pytest.mark.parametrize("collision", [None, "map-exit", "support-arrival", "linked-quest", "recovery-point"])
-def test_attach_preserves_other_maps_and_rejects_a_used_second_floor(tmp_path, collision):
+def test_attach_preserves_other_maps_and_rejects_a_used_second_floor(tmp_path, collision, capsys, monkeypatch):
     """Apply the training room to a disposable copy and protect existing routes.
 
     Args:
         tmp_path: Directory for independent maps, combat and generated files.
         collision: Existing use of the proposed floor, or None for a valid profile.
+        capsys: Captured manifest printed by the command.
+        monkeypatch: Local clock and working directory for relative path inputs.
     """
-    from prepare_group_visit_acceptance import prepare
+    import prepare_group_visit_acceptance as compiler
 
     world, combat, support = (tmp_path / f"{name}.toml" for name in ("maps", "combat", "support"))
     original = {
@@ -56,11 +61,33 @@ def test_attach_preserves_other_maps_and_rejects_a_used_second_floor(tmp_path, c
     output.mkdir()
     if collision:
         with pytest.raises(ValueError, match="212"):
-            prepare(world, combat, output, deadline=2200, support=(support,))
+            compiler.prepare(world, combat, output, deadline=2200, support=(support,))
         assert not list(output.iterdir())
     else:
-        maps, battle = prepare(world, combat, output, deadline=2200, support=(support,))
-        resolved = resolve_scenario(ConfigFiles.load((maps, battle, support)))
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(compiler, "time", lambda: 400)
+        extra = tmp_path / "extra settings.toml"
+        extra.write_text("[scenario]\ntest_guild_auction = true\n", encoding="utf-8")
+        command = [
+            "--world",
+            world.name,
+            "--combat",
+            combat.name,
+            "--output-dir",
+            output.name,
+            "--support",
+            support.name,
+            "--support",
+            extra.name,
+        ]
+        compiler.main(command)
+        manifest = json.loads(capsys.readouterr().out)
+        assert manifest["support"] == [str(support.resolve()), str(extra.resolve())]
+        assert manifest["deadline"] == 2200
+        layers = tuple(map(Path, [manifest["world"], manifest["combat"], *manifest["support"]]))
+        assert all(path.is_absolute() for path in layers)
+        resolved = resolve_scenario(ConfigFiles.load(layers))
+        assert resolved["game_test_guild_auction"] is True
         scenes = {scene["class_id"]: scene for scene in resolved["game_extra_scene"]}
         assert resolved["game_test_bid_credits"] == 100000
         assert resolved["game_scene"] == original["scenario"]["profiles"]["scene"]

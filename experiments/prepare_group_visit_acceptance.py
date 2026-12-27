@@ -197,7 +197,7 @@ def prepare(world, combat, output_dir, *, deadline, support=()):
 
 
 def main(argv=None):
-    """Compile the two explicit group acceptance files and report their paths.
+    """Compile the group acceptance files and report all ordered launch layers.
 
     Args:
         argv: Optional command line arguments for an isolated invocation.
@@ -224,14 +224,15 @@ def main(argv=None):
     directory = args.output_dir.resolve()
     directory.mkdir(parents=True, exist_ok=True)
     deadline = int(time()) + args.deadline_seconds
+    support = [path.resolve() for path in args.support]
     maps, battle = prepare(
         args.world.resolve(),
         args.combat.resolve(),
         directory,
         deadline=deadline,
-        support=args.support,
+        support=support,
     )
-    print(json.dumps({"world": str(maps), "combat": str(battle), "deadline": deadline}))
+    print(json.dumps({"world": maps, "combat": battle, "support": support, "deadline": deadline}, default=str))
 
 
 if __name__ == "__main__":

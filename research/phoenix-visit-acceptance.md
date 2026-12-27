@@ -12,7 +12,7 @@ $supportArgs = @($base.support | ForEach-Object { '--support'; $_ })
 $config = python experiments/prepare_group_visit_acceptance.py `
   --world $base.world --combat $base.combat --output-dir $results @supportArgs |
   ConvertFrom-Json
-$env:PWM_ACCEPTANCE_PROFILE = (@($config.world, $config.combat) + @($base.support)) -join [IO.Path]::PathSeparator
+$env:PWM_ACCEPTANCE_PROFILE = (@($config.world, $config.combat) + @($config.support)) -join [IO.Path]::PathSeparator
 ```
 
 Используйте обычное окружение `prototype` и `PYTHONPATH` с `prototype/src`, `experiments`, `prototype/tests/game`, `prototype/tests`. По умолчанию новые допуски доступны 30 минут с момента сборки. Другой срок задаётся `--deadline-seconds`. Параметр `deadline` в выводе содержит абсолютную секунду Unix. Сборка для нового приёмочного сеанса использует отдельную папку вывода и новую базу.

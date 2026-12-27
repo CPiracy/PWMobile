@@ -510,7 +510,7 @@ def commission_trip(scenes, guild, origin, rule, limit):
 def trace_route(
     missions, scenes, steps, origin, initial_stages, *, selections=None, day=None, daily_attempts=(),
     profession=0, level=1, routes=None, terrain_limit=0, position=None, paid_trade_steps=(), home_class_id=None,
-    guild=None,
+    guild=None, primary_class_id=None,
 ):
     """Replay the scene assignments and admission modes without executing external actions.
 
@@ -534,6 +534,7 @@ def trace_route(
         paid_trade_steps: Recurring receipts that can satisfy gates.
         home_class_id: Personal house class, when mounted.
         guild: Optional board with its validated public origins.
+        primary_class_id: Server's primary map, which also accepts home visits.
 
     Returns:
         Scene transitions, outstanding requirements and the first unverified step.
@@ -593,6 +594,22 @@ def trace_route(
                     departure = {"kind": "arrival_exit", "scene_class": origin}
                     if len(exits) > 1:
                         departure["via"] = exits[:-1]
+        if home_work and entry == home_class_id and origin != entry:
+            house = scenes[home_class_id]
+            paths = (
+                path
+                for gate in (house.exit_to, primary_class_id)
+                if gate in scenes and scenes[gate].supports_public_return
+                if (path := public_path(scenes, origin, gate)) is not None
+            )
+            if approach := min(paths, key=len, default=None):
+                arrival = {"kind": "home", "public_route": list(approach), "scene_class": entry}
+                if terrain_limit and not unverified:
+                    walk = walk_public_path(scenes, approach, position, None, terrain_limit)
+                    arrival["approach"] = walk
+                    if walk["status"] != "checked_walk":
+                        unverified = {"mission_id": key, "reason": walk["status"]}
+                origin, position = entry, house.spawn
         if guild and entry == guild.scene_class and origin in guild.sources:
             arrival = {"kind": "guild_base", "source": origin, "scene_class": entry}
             guild_origin = origin, position
@@ -633,7 +650,8 @@ def trace_route(
         }
         if arrival is not None:
             row["entry"] = arrival
-            row["requirements"].append({"kind": "active_guild_membership"})
+            access = "authorized_home_access" if arrival["kind"] == "home" else "active_guild_membership"
+            row["requirements"].append({"kind": access})
         if quest.guild_commission is not None and stages.get(key) != COMPLETED:
             row["objective_scene"] = quest.guild_commission.scene_class
             if guild and entry == guild.scene_class and not unverified:

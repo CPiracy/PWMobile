@@ -342,6 +342,39 @@ def test_rejected_return_does_not_skip_an_invalid_parent_landing(arrival_rooms):
     assert trace["first_unverified"] == {"mission_id": 803, "reason": "landing_unverified", "scene_class": 45}
 
 
+def test_direct_house_objective_needs_its_public_entrance_and_permission(arrival_rooms):
+    """Trace the portal to a home without granting an owned house or an invitation."""
+    start = arrival_rooms[11]
+    gate = Scene(38, start.spawn, ground=start.ground, require_ground_contact=True)
+    home = Scene(87, start.spawn, exit_to=38, exit_position=start.spawn)
+    linked = replace(
+        start,
+        feitian_routes=(
+            {
+                "source": [0.75, 2.5, 0.25],
+                "radius": 0.2,
+                "destination_scene": 38,
+                "destination": [1.25, 2.5, 0.25],
+            },
+        ),
+    )
+    visit = MissionProfile(87, 5570, None, None, None, 2, None, home_objective=HomeObjective(operation="visit_guest"))
+    after = MissionProfile(38, 5580, None, None, None, 2, 5570)
+    quests = {5570: visit, 5580: after}
+    scenes = {11: linked, 38: gate, 87: home}
+    trace = trace_route(quests, scenes, (5570, 5580), 11, {}, terrain_limit=8, home_class_id=87)
+    assert trace["first_unverified"] is None
+    work, done = trace["steps"]
+    assert work["entry"]["kind"] == "home"
+    assert work["entry"]["public_route"] == [11, 38]
+    assert work["entry"]["approach"]["end"] == (1.25, 2.5, 0.25)
+    assert {"kind": "authorized_home_access"} in work["requirements"]
+    assert {"kind": "home_operation", "operation": "visit_guest"} in work["requirements"]
+    assert done["departure"] == {"kind": "home_exit", "scene_class": 38}
+    blocked = trace_route(quests, scenes | {11: start}, (5570,), 11, {}, home_class_id=87)
+    assert blocked["first_unverified"]["reason"] == "home_entry_receipt_unverified"
+
+
 def guild_scenes(arrival_rooms):
     """Add the guild's own base and a separate commission entrance to checked terrain.
 

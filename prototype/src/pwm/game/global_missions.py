@@ -842,6 +842,7 @@ class MissionProfile:
     arrival_return_area: MissionArea | None = None
     turn_in_on_return: bool = False
     temporary_report: bool = False
+    report_at_temporary_contact: int | None = None
     wait_for_world_reset: bool = False
     trade_prerequisite: TradePrerequisite | None = None
     airbus_prerequisite: int | None = None
@@ -2103,6 +2104,20 @@ def parse_missions(profile):
             and missions[mission.prerequisites[0]].auto_accept_next != mission.mission_id
         ):
             raise ValueError("A read-message mission requires its automatic predecessor")
+        if mission.report_at_temporary_contact is not None:
+            provider = missions.get(mission.report_at_temporary_contact)
+            previous = missions[mission.prerequisites[0]]
+            contact = mission.turn_in_npc
+            if (
+                provider is None or not provider.temporary_report
+                or previous is not provider and previous.report_at_temporary_contact != provider.mission_id
+                or (contact.scene_class, contact.data_id, contact.area.position) != (
+                    provider.turn_in_npc.scene_class,
+                    provider.turn_in_npc.data_id,
+                    provider.turn_in_npc.area.position,
+                )
+            ):
+                raise ValueError(f"Mission {mission.mission_id} lacks the matching temporary report chain")
         if mission.temporary_report:
             parent = missions[mission.prerequisites[0]]
             if (
@@ -2765,6 +2780,7 @@ def parse_mission(profile, previous_mission_id):
         "turn_in_npc",
         "move_recipient",
         "temporary_report",
+        "report_at_temporary_contact",
         "silver",
         "prerequisite_id",
         "prerequisite_any_of",
@@ -3847,6 +3863,17 @@ def parse_mission(profile, previous_mission_id):
         )
     ):
         raise ValueError("A temporary report requires an automatically accepted ordinary walking objective")
+    report_at_temporary_contact = profile.get("report_at_temporary_contact")
+    if "report_at_temporary_contact" in profile and (
+        type(report_at_temporary_contact) is not int
+        or not 1 <= report_at_temporary_contact <= MAX_MISSION_ID
+        or copy_scene is None
+        or not copy_scene.enroll_on_solo_admission
+        or len(prerequisites) != 1
+        or turn_in_npc is None
+        or turn_in_npc.scene_class != scene_class
+    ):
+        raise ValueError("A temporary copy report needs solo enrollment and its predecessor's contact")
     if turn_in_on_return:
         if npc is None or npc.data_id is None or npc != turn_in_npc or npc.scene_class != scene_class or move_recipient:
             raise ValueError("Automatic return turn-in requires its source NPC")
@@ -4257,6 +4284,7 @@ def parse_mission(profile, previous_mission_id):
         speak=speak,
         move_recipient=move_recipient,
         temporary_report=temporary_report,
+        report_at_temporary_contact=report_at_temporary_contact,
         arrival_scene=destination_on_arrival,
         arrival_entry=arrival_entry,
         arrival_return_area=arrival_return_area,

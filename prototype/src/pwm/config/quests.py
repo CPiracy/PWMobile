@@ -867,6 +867,7 @@ class Quest(Model):
     area_in_arrival: bool | None = None
     auto_report_stations: bool | None = None
     turn_in_npc: Destination | None = None
+    report_at_temporary_contact: MissionId | None = None
     silver: Balance | None = None
     prerequisite_id: MissionId | NullMarker | None = None
     prerequisite_any_of: list[MissionId] | None = None

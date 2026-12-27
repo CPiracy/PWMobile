@@ -1,7 +1,9 @@
 """Persist Abyssal admissions and report verified layer progress."""
 
+from pwm.db import errors as storage_errors
 from pwm.db import floors
-from pwm.game.global_inventory import spend_material
+from pwm.db import missions as mission_store
+from pwm.game.global_inventory import add_items, spend_material
 from pwm.protocol.catalog import command_type
 
 ENTER = 12052
@@ -26,13 +28,14 @@ def explored(database, role_id, room):
     return floors.explored(database, role_id, room.class_id, room.instance, room.abyssal_event_id)
 
 
-def admit(database, role_id, room):
+def admit(database, role_id, room, bag=None):
     """Open the configured event and pay for its first admission together.
 
     Args:
         database: Existing write transaction that will save the arrival.
         role_id: Character entering the floor.
         room: Resolved destination with a configured backpack key.
+        bag: Item rules for the authored introductory key allowance.
 
     Returns:
         Updated backpack slots, an empty mapping for a free repeat, or None
@@ -43,10 +46,19 @@ def admit(database, role_id, room):
     """
     if explored(database, role_id, room):
         return {}
-    slots = spend_material(database, role_id, room.abyssal_ticket_item, 1)
-    if slots is not None and room.abyssal_event_id is not None:
+    slots = {}
+    if room.abyssal_starter_keys is not None:
+        slots = add_items(database, role_id, bag, room.abyssal_ticket_item, room.abyssal_starter_keys)
+        if slots is None:
+            return None
+    spent = spend_material(database, role_id, room.abyssal_ticket_item, 1)
+    if spent is None:
+        if slots:
+            raise storage_errors.IntegrityError("Could not spend the granted Abyssal admission key")
+        return None
+    if room.abyssal_event_id is not None:
         floors.open_floor(database, role_id, room.class_id, room.instance, room.abyssal_event_id)
-    return slots
+    return slots | spent
 
 
 def cleared_floors(track, health):
@@ -54,10 +66,30 @@ def cleared_floors(track, health):
     return next((index for index, (boss, _) in enumerate(track) if health.get(boss) != 0), len(track))
 
 
+def hidden_bosses(database, role_id, room):
+    """Hide all floors after the report barrier until their mission has started."""
+    if room.abyssal_gate is None:
+        return set()
+    floor, mission_id = room.abyssal_gate
+    if mission_store.mission_stage(database, role_id, mission_id) is not None:
+        return set()
+    return {boss for boss, _ in room.abyssal_stages[floor - 1:]}
+
+
 def validate_track(room, targets, missions):
     """Ensure every logical layer has its own persistent, sequential opponent."""
     if room.abyssal_entry_mission not in missions:
         raise ValueError(f"Abyssal route {room.class_id} lacks its entry receipt")
+    if room.abyssal_gate is not None:
+        floor, mission_id = room.abyssal_gate
+        mission = missions.get(mission_id)
+        if (
+            mission is None or mission.copy_scene is None
+            or mission.copy_scene.scene_class != room.class_id
+            or not mission.copy_scene.enroll_on_solo_admission
+            or floor > len(room.abyssal_stages)
+        ):
+            raise ValueError(f"Abyssal route {room.class_id} lacks its enrolled milestone gate")
     predecessor = ()
     for layer, (boss, _) in enumerate(room.abyssal_stages, 1):
         target = targets.get((room.class_id, boss))

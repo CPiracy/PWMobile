@@ -1944,7 +1944,9 @@ class Scene:
     abyssal_ticket_item: int | None = None
     abyssal_event_id: int | None = None
     abyssal_entry_mission: int | None = None
+    abyssal_starter_keys: int | None = None
     abyssal_stages: tuple[tuple[int, int], ...] = ()
+    abyssal_gate: tuple[int, int] | None = None
     heavenfall_start: bool = False
     heavenfall_bosses: tuple[int, ...] = ()
     abyssal_start_scene: int | None = None
@@ -2191,14 +2193,19 @@ class Scene:
             if (
                 self.abyssal_event_id is None
                 or not positive_item_integer(self.abyssal_entry_mission)
+                or self.abyssal_starter_keys is not None and not positive_item_integer(self.abyssal_starter_keys)
                 or any(len(stage) != 2 or not all(positive_item_integer(value) for value in stage) for stage in stages)
                 or len({stage[0] for stage in stages}) != len(stages)
                 or stages[0][1] != self.abyssal_event_id
             ):
                 raise ValueError("Abyssal progression needs a ticketed route and exact distinct layer actors")
             object.__setattr__(self, "abyssal_stages", stages)
-        elif self.abyssal_entry_mission is not None:
-            raise ValueError("An Abyssal entry mission requires a configured progression")
+            if self.abyssal_gate is not None:
+                if len(self.abyssal_gate) != 2 or not all(positive_item_integer(value) for value in self.abyssal_gate):
+                    raise ValueError("An Abyssal gate requires a layer and mission")
+                object.__setattr__(self, "abyssal_gate", tuple(self.abyssal_gate))
+        elif self.abyssal_entry_mission is not None or self.abyssal_starter_keys is not None or self.abyssal_gate is not None:
+            raise ValueError("Abyssal introductory receipts require a configured progression")
         if self.abyssal_start_scene is not None and (
             type(self.abyssal_start_scene) is not int or not 3501 <= self.abyssal_start_scene <= 3506
         ):
@@ -6177,7 +6184,11 @@ class GameHandler(BaseRequestHandler):
         quest, _ = binding
         with self.server.world.transaction() as database:
             stage = mission_stage(database, self.role_id, quest.mission_id)
-            moved = stage in (ACCEPTED, COMPLETED) if quest.temporary_report else stage is not None
+            moved = (
+                self.server.current_temporary_report(database, self.role_id, quest) is not None
+                if quest.temporary_report
+                else stage is not None
+            )
         return replace(npc, position=quest.turn_in_npc.area.position) if moved else npc
 
     def refresh_recipient(self, quest):
@@ -6217,6 +6228,8 @@ class GameHandler(BaseRequestHandler):
                 health = self.server.target_health(database, role_id, scene)
                 if scene.heavenfall_bosses:
                     hidden_bosses = self.server.inactive_heavenfall_bosses(database, role_id, scene)
+                elif scene.abyssal_stages:
+                    hidden_bosses = global_abyssal.hidden_bosses(database, role_id, scene)
                 inactive_battles = {
                     mission_id
                     for mission_id in self.server.copy_battle_missions.get(scene.class_id, ())
@@ -11893,6 +11906,8 @@ class GameHandler(BaseRequestHandler):
             self.sync_mount_spirit()
         if quest.temporary_report:
             self.refresh_recipient(quest)
+        elif quest.report_at_temporary_contact is not None:
+            self.refresh_recipient(self.server.missions[quest.report_at_temporary_contact])
         if advanced or quest.unlock_function is not None:
             self.sync_mission_function_unlocks(role)
         if self.server.ascension_gates.get(role["level"]) == mission_id:
@@ -14719,10 +14734,8 @@ class GameHandler(BaseRequestHandler):
                 health = self.server.target_health(database, self.role_id, room)
                 cleared = global_abyssal.cleared_floors(track, health)
                 floor = min(cleared + 1, len(track))
-                if room is self.scene:
-                    bound = self.server.combat_targets[(room.class_id, track[floor - 1][0])].requires_mission
-                    if bound is not None and not self.server.battle_open(database, self.role_id, bound):
-                        floor = max(global_abyssal.FIRST_LAYER, cleared)
+                if room is self.scene and track[floor - 1][0] in global_abyssal.hidden_bosses(database, self.role_id, room):
+                    floor = max(global_abyssal.FIRST_LAYER, cleared)
                 events = tuple(event_id for _, event_id in track[:floor if room is self.scene else max(1, cleared)])
         self.reply(
             global_abyssal.SYNC,
@@ -14815,10 +14828,14 @@ class GameHandler(BaseRequestHandler):
                         health = self.server.target_health(database, self.role_id, destination)
                         cleared = global_abyssal.cleared_floors(track, health)
                         current = min(cleared + 1, len(track))
+                        if destination.abyssal_gate is not None:
+                            floor, mission_id = destination.abyssal_gate
+                            if current >= floor and not self.server.missions[mission_id].prerequisite_met(database, self.role_id):
+                                return
                     if abyssal_layer != current:
                         return
                 if destination.abyssal_ticket_item is not None:
-                    slots = global_abyssal.admit(database, self.role_id, destination)
+                    slots = global_abyssal.admit(database, self.role_id, destination, self.server.bag)
                     if slots is None:
                         return
                 admitted_at = self.server.world.clock()
@@ -17669,6 +17686,10 @@ class GlobalGameServer(ThreadingTCPServer):
             recast=self.recast,
         )
         self.relocated_contacts = {}
+        self.temporary_report_followups = {}
+        for quest in self.missions.values():
+            if quest.report_at_temporary_contact is not None:
+                self.temporary_report_followups.setdefault(quest.report_at_temporary_contact, []).append(quest.mission_id)
         for quest in self.missions.values():
             if not (quest.move_recipient or quest.temporary_report):
                 continue
@@ -20294,6 +20315,7 @@ class GlobalGameServer(ThreadingTCPServer):
             or not target.available(health)
             or scene.heavenfall_bosses
             and actor.server_id in self.inactive_heavenfall_bosses(database, role_id, scene)
+            or scene.abyssal_stages and actor.server_id in global_abyssal.hidden_bosses(database, role_id, scene)
             or (
                 target.requires_mission is not None and not self.battle_open(database, role_id, target.requires_mission)
             )
@@ -20744,6 +20766,7 @@ class GlobalGameServer(ThreadingTCPServer):
                                 return_route = destination, destination.spawn
             if defeated:
                 defeated_ids = {actor.server_id for actor in defeated}
+                hidden_abyssal = global_abyssal.hidden_bosses(database, role_id, scene) if scene.abyssal_stages else ()
                 for actor in scene_npcs:
                     next_target = self.combat_targets.get((scene.class_id, actor.server_id))
                     if (
@@ -20751,6 +20774,7 @@ class GlobalGameServer(ThreadingTCPServer):
                         and defeated_ids.intersection(next_target.requires_defeated)
                         and next_target.available(health)
                         and actor.server_id not in scene.heavenfall_bosses
+                        and actor.server_id not in hidden_abyssal
                         and (
                             next_target.requires_mission is None
                             or self.battle_open(database, role_id, next_target.requires_mission)
@@ -23033,6 +23057,18 @@ class GlobalGameServer(ThreadingTCPServer):
             return None if role_store.has_public_line(database, role["id"]) else scene
         return scene if instance == scene.instance else self.public_line_scene(scene, instance)
 
+    def current_temporary_report(self, database, role_id, provider):
+        """Locate the original temporary task or a finished follow-up awaiting this actor."""
+        if mission_stage(database, role_id, provider.mission_id) in (ACCEPTED, COMPLETED):
+            return provider.mission_id
+        return next(
+            (
+                mission_id for mission_id in self.temporary_report_followups.get(provider.mission_id, ())
+                if mission_stage(database, role_id, mission_id) == COMPLETED
+            ),
+            None,
+        )
+
     def temporary_contact_reached(self, database, role, quest, contact):
         """Check the actual position of a role-specific report actor before claiming or accepting.
 
@@ -23049,9 +23085,9 @@ class GlobalGameServer(ThreadingTCPServer):
         if binding is None or not binding[0].temporary_report:
             return True
         personal, actor = binding
-        stage = mission_stage(database, role["id"], personal.mission_id)
-        active = stage in (ACCEPTED, COMPLETED)
-        position = personal.turn_in_npc.area.position if active else actor.position
+        active = self.current_temporary_report(database, role["id"], personal)
+        visiting = quest is personal or quest.report_at_temporary_contact == personal.mission_id
+        position = personal.turn_in_npc.area.position if active is not None else actor.position
         scene = self.saved_public_scene(database, role)
         point = tuple(role[axis] for axis in "xyz")
         return (

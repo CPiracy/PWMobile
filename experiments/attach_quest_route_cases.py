@@ -393,6 +393,8 @@ def verify_geometry(routes, missions, added, options, scenes):
         quest = missions[key]
         for contact in (quest.npc, quest.turn_in_npc):
             if contact is not None and contact.area is not None:
+                if contact == quest.turn_in_npc and quest.report_at_temporary_contact is not None:
+                    continue
                 scene = scenes[contact.scene_class]
                 if not any(
                     npc.data_id == contact.data_id
@@ -480,6 +482,7 @@ def stage_abyssal_roster(root, pack):
     actors = pack.setdefault("actors", [])
     targets = pack.setdefault("combat_targets", [])
     track = room["abyssal_stages"] = []
+    room["abyssal_gate"] = [source["gated_floor"], source["gated_mission"]]
     preceding = []
     for layer in range(1, source["floor_count"] + 1):
         template = pattern[(layer - 1) % len(pattern)]
@@ -502,8 +505,6 @@ def stage_abyssal_roster(root, pack):
             "experience": 0,
             "requires_defeated": preceding,
         }
-        if layer == source["gated_floor"]:
-            target["requires_mission"] = source["gated_mission"]
         targets.append(target)
         preceding = [target_id]
 

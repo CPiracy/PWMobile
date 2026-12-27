@@ -72,6 +72,8 @@ def test_native_rabbit_copy_only_accepts_the_real_spirit(tmp_path):
             assert career.stage(HUNT) == missions.TURNED_IN
             career.commit(HUNT, False)
             assert tuple(new - old for new, old in zip(career.holdings(), before, strict=True)) == (
-                quest.experience, quest.silver, quest.skill_soul,
+                quest.experience,
+                quest.silver,
+                quest.skill_soul,
             )
             career.acknowledge(career.request(LEAVE_COPY_SCENE), FIELD)

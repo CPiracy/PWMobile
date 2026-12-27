@@ -56,6 +56,8 @@ def test_native_private_chamber_tames_each_sword_and_reports_once(tmp_path):
             career.commit(SWORDS)
             career.commit(SWORDS, False)
             assert tuple(new - old for new, old in zip(career.holdings(), before, strict=True)) == (
-                quest.experience, quest.silver, quest.skill_soul,
+                quest.experience,
+                quest.silver,
+                quest.skill_soul,
             )
             career.acknowledge(career.request(LEAVE_COPY_SCENE), FIELD)

@@ -938,9 +938,21 @@ class MissionProfile:
         )
 
     @property
+    def arrival_report_on_accept(self):
+        """Allow the configured private contact to take an acceptance-only report."""
+        return (
+            self.complete_on_accept
+            and self.arrival_route is not None
+            and self.turn_in_npc is not None
+            and self.turn_in_npc.scene_class == self.scene_class
+        )
+
+    @property
     def reports_after_arrival(self):
-        """Keep a walk or hunt pending until the local or public recipient accepts its report."""
-        return self.arrival_report or (self.private_hunt and not self.turn_in_on_defeat)
+        """Keep a private objective pending until the local or public recipient accepts its report."""
+        return (
+            self.arrival_report_on_accept or self.arrival_report or (self.private_hunt and not self.turn_in_on_defeat)
+        )
 
     @property
     def private_walk_scene(self):
@@ -1103,7 +1115,7 @@ class MissionProfile:
             or mission_store.mission_arrival(database, role_id, self.exclusive_arrival) != self.arrival_scene
         )
 
-    def prerequisite_met(self, database, role_id):
+    def prerequisite_met(self, database, role_id, *, reentering_arrival=False):
         """Check the positive prerequisites and mission exclusions.
 
         A paid trade terminal can come from the prior ordinary profile or
@@ -1118,6 +1130,7 @@ class MissionProfile:
         Args:
             database: Connection holding the current mission state.
             role_id: Character whose quest eligibility is being checked.
+            reentering_arrival: An admitted report is rebuilding an absent receipt from its paid entrance.
 
         Returns:
             Whether a required precursor is turned in and all exclusions are clear.
@@ -1125,8 +1138,10 @@ class MissionProfile:
         prerequisites = self.prerequisites
         if not self.arrival_branch_available(database, role_id):
             return False
-        if self.arrival_route is not None and (
-            mission_store.mission_arrival(database, role_id, self.arrival_route) != self.scene_class
+        if (
+            self.arrival_route is not None
+            and not reentering_arrival
+            and mission_store.mission_arrival(database, role_id, self.arrival_route) != self.scene_class
         ):
             return False
         if (trade := self.trade_prerequisite) is not None and not (

@@ -15270,6 +15270,7 @@ class GameHandler(BaseRequestHandler):
         ]
         report_missions = (
             *self.server.arrival_report_quests.get(self.scene.class_id, ()),
+            *self.server.arrival_accept_reports.get(self.scene.class_id, ()),
             *(
                 quest
                 for quest in self.server.arrival_defeat_quests.get(self.scene.class_id, ())
@@ -17959,7 +17960,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     ):
                         raise ValueError("A remote arrival report requires an ordinary public recipient")
                 self.arrival_report_quests.setdefault(quest.scene_class, []).append(quest)
-            if quest.complete_on_accept and quest.arrival_route is not None and quest.turn_in_npc is not None:
+            if quest.arrival_report_on_accept:
                 validate_private_contact(quest, self.scenes[quest.scene_class])
                 self.arrival_accept_reports.setdefault(quest.scene_class, []).append(quest)
             if quest.private_hunt:
@@ -21687,6 +21688,7 @@ class GlobalGameServer(ThreadingTCPServer):
             in (
                 (ACCEPTED, COMPLETED, TURNED_IN)
                 if quest.arrival_report
+                or quest.arrival_report_on_accept
                 or quest.private_hunt
                 or quest.arrival_dialogue
                 or quest.manual_arrival_report
@@ -21700,6 +21702,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 *self.arrival_walk_quests.get(scene.class_id, ()),
                 *self.arrival_defeat_quests.get(scene.class_id, ()),
                 *self.arrival_report_quests.get(scene.class_id, ()),
+                *self.arrival_accept_reports.get(scene.class_id, ()),
             )
         )
 
@@ -21724,17 +21727,30 @@ class GlobalGameServer(ThreadingTCPServer):
             return story_passages.resume_allowed(self, database, role, quest)
         if quest is not None and quest.arrival_continuation:
             stage = mission_stage(database, role["id"], mission_id)
+            reentering = False
             if quest.arrival_route is not None:
                 entrance = self.missions[quest.arrival_route]
                 source = self.scenes[entrance.scene_class]
                 point = tuple(role[axis] for axis in "xyz")
-                if not source.reaches_objective(point, entrance.arrival_contact):
+                if role["scene_class"] != source.class_id or not source.reaches_objective(
+                    point, entrance.arrival_contact
+                ):
                     return False
+                reentering = (
+                    quest.reports_after_arrival
+                    and not quest.remote_arrival_report
+                    and stage in (ACCEPTED, COMPLETED)
+                    and entrance.arrival_scene == scene.class_id
+                    and source.accepts_saved_position(point, role["ground_profile"])
+                    and mission_stage(database, role["id"], entrance.mission_id) == TURNED_IN
+                    and entrance.arrival_branch_available(database, role["id"])
+                    and mission_store.mission_arrival(database, role["id"], entrance.mission_id) is None
+                )
             return (
                 quest.scene_class == scene.class_id
                 and role["scene_class"] == scene.exit_to
                 and role["hp"] != 0
-                and quest.prerequisite_met(database, role["id"])
+                and quest.prerequisite_met(database, role["id"], reentering_arrival=reentering)
                 and (
                     stage == ACCEPTED
                     or quest.reports_after_arrival
@@ -21936,6 +21952,7 @@ class GlobalGameServer(ThreadingTCPServer):
         ):
             return None, None
         leaving_cuju_round_id = None
+        arrival_origin = None
         with self.world.transaction(write=True) as database:
             if airbus_checkpoint is not None:
                 current = owned_role(database, account_id, role["id"])
@@ -21965,21 +21982,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 if not self.arrival_entry_allowed(database, current, scene, arrival_mission_id):
                     return PRACTICE_ADMISSION_DENIED
                 if arrival_mission_id is not None:
-                    origin = current
-                    if origin["scene_instance"] is None:
-                        origin = dict(origin, scene_instance=self.scenes[origin["scene_class"]].instance)
-                    receipt_mission = self.missions[arrival_mission_id]
-                    receipt_id = (
-                        receipt_mission.prerequisites[0] if receipt_mission.accept_in_arrival else arrival_mission_id
-                    )
-                    mission_store.record_arrival(
-                        database,
-                        role["id"],
-                        receipt_id,
-                        scene.class_id,
-                        origin,
-                        stage=mission_stage(database, role["id"], receipt_id),
-                    )
+                    arrival_origin = current
+                    if current["scene_instance"] is None:
+                        arrival_origin = dict(current, scene_instance=self.scenes[current["scene_class"]].instance)
             if practice_lobby is not None:
                 admission = practice_lobby.practice_admission
                 if (
@@ -22105,6 +22110,23 @@ class GlobalGameServer(ThreadingTCPServer):
                 )
                 if updated != 1:
                     raise storage_errors.IntegrityError("Could not save scene position")
+            if arrival_origin is not None:
+                receipt = self.missions[arrival_mission_id]
+                receipt_id = receipt.prerequisites[0] if receipt.accept_in_arrival else receipt.mission_id
+                if (entrance_id := receipt.arrival_route) is not None and mission_store.mission_arrival(
+                    database, role["id"], entrance_id
+                ) is None:
+                    mission_store.record_arrival(
+                        database, role["id"], entrance_id, scene.class_id, arrival_origin, stage=TURNED_IN
+                    )
+                mission_store.record_arrival(
+                    database,
+                    role["id"],
+                    receipt_id,
+                    scene.class_id,
+                    arrival_origin,
+                    stage=mission_stage(database, role["id"], receipt_id),
+                )
             if clear_flight:
                 flight_store.land(database, role["id"])
             if reset_story is not None and reset_story.copy_scene.time_limit_seconds is not None:

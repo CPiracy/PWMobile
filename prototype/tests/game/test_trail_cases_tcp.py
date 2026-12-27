@@ -5,16 +5,19 @@ import os
 import pytest
 import test_arrival_walk_quests as walk_fixture
 import test_global_game as fixture
+from acceptance_late_progression import fields
 from acceptance_navigation import route_to
 from acceptance_profile import load_profile, serve_profile
 from protocol.fixture_fields import integer
 from test_mission_movement_route import assign, prepare_source
+from test_read_message_quest import packets_through_heartbeat
 from test_route_cases_tcp import create_role, defeat, open_mission, traverse_trial, walk
 from test_travel_passages_tcp import mission_stage
 
 from pwm.db import missions as mission_store
-from pwm.game.global_game import LEAVE_COPY_SCENE
-from pwm.game.global_missions import ACCEPTED, COMPLETED, TURNED_IN, MissionArea
+from pwm.db import roles as role_store
+from pwm.game.global_game import ENTER_SCENE, LEAVE_COPY_SCENE
+from pwm.game.global_missions import ACCEPTED, COMPLETED, MISSION_STATE, TURNED_IN, WAIT_ENTER_COPY_SCENE, MissionArea
 
 ROOTS = (4776, 2470, 3313, 4293, 4834, 815, 2381, 2393, 2465, 2812, 2834, 3302, 3399, 3480, 4137)
 
@@ -69,6 +72,43 @@ def run_trail(case, client, scene, quest, current, moment):
     return quest.trail.positions[-1]
 
 
+def reject_private_report_entry(case, client, mission_id):
+    """Reject the requested arrival and a report attempted from the public map."""
+    client.send(11385, integer(1, mission_id))
+    assert not fields(packets_through_heartbeat(client), ENTER_SCENE)
+    commit(case, client, mission_id, result=0)
+
+
+def verify_carin_reentry(case, client, world, game, role, source, scene, root, report):
+    """Check that the report's own prompt admits its owner only at the entrance."""
+    entrance = root.npc.area
+    outside = (entrance.position[0] + 1.5, *entrance.position[1:])
+    assert not source.reaches_objective(outside, entrance)
+    walk(case, client, (outside,))
+    reject_private_report_entry(case, client, report.mission_id)
+    walk(case, client, (entrance.position,))
+    with case.connect(game, case.ticket(world, fixture.OTHER_KEY)[1]) as observer:
+        case.take(observer, 10003)
+        peer = case.create(observer, "CarinObserver", profession=1)
+        assign(case, observer, peer, game.start_scenes.get(1, game.scene).class_id)
+    with world.transaction(write=True) as db:
+        role_store.save_stats(db, peer, level=root.access.min_level)
+        assert role_store.update_role_position(db, "second", peer, entrance.position, source, source.ground_profile)
+    with case.connect(game, case.ticket(world, fixture.OTHER_KEY)[1]) as observer:
+        case.take(observer, 10003)
+        observer.send(11271, integer(1, peer))
+        case.reply(observer, 12354)
+        assign(case, observer, peer, source.class_id)
+        reject_private_report_entry(case, observer, report.mission_id)
+        assert mission_stage(world, peer, report.mission_id) is None
+        with world.transaction() as db:
+            assert mission_store.mission_arrival(db, peer, root.mission_id) is None
+    client.send(11385, integer(1, report.mission_id))
+    ready = case.reply(client, MISSION_STATE)
+    assert (ready[1], ready[3]) == (report.mission_id, COMPLETED)
+    assign(case, client, role, scene.class_id, instance=role)
+
+
 def later_stages(case, client, world, game, role, key, scene, source, current, moment, report_approach):
     """Settle the authored successor modes after an actual root trail."""
     if key == 4776:
@@ -79,12 +119,17 @@ def later_stages(case, client, world, game, role, key, scene, source, current, m
                 assert mission_store.advance(db, role, report.mission_id, COMPLETED, ACCEPTED)
         if report_approach in ("outside", "persisted"):
             client.send(LEAVE_COPY_SCENE)
+            notice = case.reply(client, MISSION_STATE)
+            assert (notice[1], notice[3]) == (report.mission_id, WAIT_ENTER_COPY_SCENE)
             assign(case, client, role, source.class_id)
             commit(case, client, report.mission_id, result=0)
             expected = ACCEPTED if report_approach == "persisted" else COMPLETED
             assert mission_stage(world, role, report.mission_id) == expected
-            client.send(11385, integer(1, key))
-            assign(case, client, role, scene.class_id, instance=role)
+            if report_approach == "outside":
+                verify_carin_reentry(case, client, world, game, role, source, scene, game.missions[key], report)
+            else:
+                client.send(11385, integer(1, key))
+                assign(case, client, role, scene.class_id, instance=role)
             current = scene.spawn
             assert mission_stage(world, role, report.mission_id) == COMPLETED
         if report_approach != "stationary":
@@ -101,6 +146,10 @@ def later_stages(case, client, world, game, role, key, scene, source, current, m
         assert mission_stage(world, role, follow.mission_id) == ACCEPTED
         run_trail(case, client, scene, follow, current, moment)
         assert mission_stage(world, role, follow.mission_id) == TURNED_IN
+        if report_approach == "outside":
+            client.send(LEAVE_COPY_SCENE)
+            assign(case, client, role, source.class_id)
+            reject_private_report_entry(case, client, report.mission_id)
     elif key == 2470:
         client.send(LEAVE_COPY_SCENE)
         assign(case, client, role, source.class_id)

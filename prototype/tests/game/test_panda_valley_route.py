@@ -1,6 +1,8 @@
 """Verify admission to a private story with mutually exclusive entrances."""
 
 import os
+from dataclasses import replace
+from unittest.mock import patch
 
 import pytest
 import test_arrival_walk_quests as walk_fixture
@@ -16,8 +18,9 @@ from test_gesture_trials_tcp import connect, walk
 from test_mission_movement_route import assign
 from test_ordered_copy_trials_tcp import create, stage
 
+from pwm.db import errors as storage_errors
 from pwm.db import missions, roles
-from pwm.game.global_game import LEAVE_COPY_SCENE
+from pwm.game.global_game import LEAVE_COPY_SCENE, SceneNpc
 from pwm.game.global_missions import (
     MISSION_ACCEPT,
     MISSION_COMMIT,
@@ -153,6 +156,77 @@ def test_native_private_story_selects_at_entry_and_keeps_old_payments(arrival_sc
                     assert wallet_balance(db, role, SILVER_COIN, 0) == (0 if legacy_entry else 11)
     finally:
         case.doCleanups()
+
+
+@pytest.mark.parametrize("alternate_selected", (False, True))
+def test_ready_report_restores_only_its_paid_arrival(arrival_scenes, alternate_selected):
+    """Resume a valid report without granting a second branch or persisting a failed entry."""
+    case = trial_fixture.TimedEncounterConnectionTest()
+    sender = walk_fixture.ArrivalWalkTest()
+    public, room = arrival_scenes
+    room = replace(room, npcs=(SceneNpc(6003, NPC["data_id"], tuple(REPORT_POINT), 1, 1),))
+    rows = story_rules()
+    rows[3]["action"] = {"complete_on_accept": True}
+    case.setUp()
+    try:
+        with case.serve(public, extra_scenes=(room,), quest=rows, starting_stats=fixture.LAB_STARTING_STATS) as (
+            web,
+            game,
+        ):
+            role = case.role(game, "RetainedPandaReport")
+            origin = game.role("local", role)
+            with web.transaction(write=True) as db:
+                assert missions.accept(db, role, FIRST, missions.TURNED_IN, None)
+                assert missions.accept(db, role, OBSERVE, missions.COMPLETED, None)
+                if alternate_selected:
+                    assert missions.accept(db, role, SECOND, missions.TURNED_IN, None)
+                    missions.record_arrival(db, role, SECOND, PRIVATE, origin, stage=missions.TURNED_IN)
+            with case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
+                case.open(client, role, SOURCE, selecting=True)
+                if not alternate_selected:
+                    fail_private_arrival(game, role, room)
+                client.send(MISSION_SPECIAL_OPERATE, integer(1, OBSERVE))
+                if alternate_selected:
+                    sender.barrier(client)
+                    assert game.role("local", role)["scene_class"] == SOURCE
+                else:
+                    assign(sender, client, role, PRIVATE, instance=role)
+                with web.transaction() as db:
+                    assert missions.mission_arrival(db, role, FIRST) == (None if alternate_selected else PRIVATE)
+                    assert missions.mission_arrival(db, role, SECOND) == (PRIVATE if alternate_selected else None)
+                    assert missions.mission_stage(db, role, OBSERVE) == missions.COMPLETED
+    finally:
+        case.doCleanups()
+
+
+def fail_private_arrival(game, role, room):
+    """Roll back the role position and the rebuilt entrance when the report write fails."""
+    original = missions.record_arrival
+
+    def reject_report(database, role_id, mission_id, scene_class, origin, *, stage):
+        """Write the paid entrance first and fail on the second receipt."""
+        if mission_id == OBSERVE:
+            assert missions.mission_arrival(database, role_id, FIRST) == room.class_id
+            raise storage_errors.IntegrityError("Could not save report receipt")
+        return original(database, role_id, mission_id, scene_class, origin, stage=stage)
+
+    origin = game.role("local", role)
+    game.persist_scene_entry(
+        "local", origin, replace(room, instance=role + 1), position=room.spawn, arrival_mission_id=OBSERVE
+    )
+    assert game.role("local", role)["scene_class"] == SOURCE
+    with game.world.transaction() as db:
+        assert missions.mission_arrival(db, role, FIRST) is None
+        assert missions.mission_arrival(db, role, OBSERVE) is None
+    with patch("pwm.game.global_game.mission_store.record_arrival", side_effect=reject_report):
+        with pytest.raises(storage_errors.Error):
+            game.persist_scene_entry(
+                "local", origin, replace(room, instance=role), position=room.spawn, arrival_mission_id=OBSERVE
+            )
+    assert game.role("local", role)["scene_class"] == SOURCE
+    with game.world.transaction() as db:
+        assert missions.mission_arrival(db, role, FIRST) is None
+        assert missions.mission_arrival(db, role, OBSERVE) is None
 
 
 @pytest.mark.parametrize("rule, field, value", [(2, "exclusive_arrival", SECOND), (3, "arrival_route", INTRO)])

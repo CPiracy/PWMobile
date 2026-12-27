@@ -8,6 +8,7 @@ import pytest
 import test_global_game as fixture
 from acceptance_starts import wait_for
 from loopback_client import integer, position
+from sqlalchemy import event
 
 from pwm.config.mission_rules import public_walk_point
 from pwm.db import missions as mission_store
@@ -64,6 +65,45 @@ def quest_profile():
             "can_abandon": True,
         },
     ]
+
+
+def test_off_target_steps_leave_mission_history_unread(tmp_path):
+    """Keep ordinary steps independent of the number of distant objectives.
+
+    Check the real history table and also enter the objective without permission.
+    Contact must still check the missing predecessor and leave the reward unpaid.
+
+    Args:
+        tmp_path: Temporary directory for the standalone world.
+    """
+    case = fixture.GlobalGameTest()
+    case.database = tmp_path / "walking.sqlite3"
+    scene = scene_profile(False)
+    with case.serve(scene, quest=quest_profile(), starting_stats=fixture.LAB_STARTING_STATS) as (web, game):
+        role = game.create_role("local", "WalkRoute", {2: 0, 3: 1}, ())["id"]
+        reads = []
+        event.listen(
+            web.account_store.engine,
+            "before_cursor_execute",
+            lambda conn, cursor, statement, *args: reads.append(statement),
+        )
+        origin = SPAWN
+        for x in (0.75, 1.25, 1.75, 2.25):
+            point = (x, 4.0, 0.25)
+            assert game.save_position(
+                "local",
+                role,
+                point,
+                scene=scene,
+                ground_profile=scene.ground_profile,
+                mission_progress=True,
+                public_walk=True,
+                move_from=origin,
+            )
+            assert any("global_missions" in query for query in reads) == (point == TARGET)
+            origin = point
+        with web.transaction() as database:
+            assert not list(mission_store.snapshot(database, role))
 
 
 @pytest.mark.parametrize("swim", [False, True], ids=["ground", "water-surface"])

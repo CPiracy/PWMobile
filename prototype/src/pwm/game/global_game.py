@@ -17773,6 +17773,8 @@ class GlobalGameServer(ThreadingTCPServer):
         self.arrival_quests = {}
         self.return_quests = {}
         self.arrival_walk_quests = {}
+        self.position_quests = {}
+        self.speech_visit_quests = {}
         self.trail_quests = {}
         self.public_walk_quests = {}
         self.air_survey_quests = {}
@@ -17842,6 +17844,18 @@ class GlobalGameServer(ThreadingTCPServer):
                 raise ValueError(f"Mission {quest.mission_id} requires its private arrival scene")
             if quest.interaction_contact_timer:
                 self.contact_actions.setdefault(quest.scene_class, []).append(quest)
+            if (
+                quest.action is not None
+                and not quest.requires_interaction
+                and not quest.speak
+                and not quest.turn_in_on_move
+                and not quest.turn_in_on_public_move
+                and not quest.turn_in_on_survey
+                and not quest.arrival_report
+            ):
+                self.position_quests.setdefault(quest.scene_class, []).append(quest)
+            if quest.visit_before_speech is not None:
+                self.speech_visit_quests.setdefault(quest.scene_class, []).append(quest)
             if quest.observe_sequence:
                 if (
                     scene is None
@@ -26583,6 +26597,8 @@ class GlobalGameServer(ThreadingTCPServer):
         """Store a position before publishing it and advance any reached objectives.
 
         Remote arrival reports advance only for the owner's checked active walk.
+        Select nearby objectives before taking the writer. Check eligibility
+        against the same snapshot that records the character's position.
 
         Args:
             account_id: Account expected to own the character.
@@ -26618,26 +26634,34 @@ class GlobalGameServer(ThreadingTCPServer):
         if mission_progress:
             quests = tuple(
                 quest
-                for quest in self.missions.values()
-                if quest.action is not None
-                and not quest.requires_interaction
-                and not quest.speak
-                and not quest.turn_in_on_move
-                and not quest.turn_in_on_public_move
-                and not quest.turn_in_on_survey
-                and not quest.arrival_report
-                and quest.scene_class == scene.class_id
-                and scene.reaches_objective(position, quest.action)
+                for quest in self.position_quests.get(scene.class_id, ())
+                if scene.reaches_objective(position, quest.action)
             )
             if move_from is not None:
                 speech_visits = tuple(
                     quest
-                    for quest in self.missions.values()
-                    if quest.visit_before_speech is not None
-                    and quest.scene_class == scene.class_id
+                    for quest in self.speech_visit_quests.get(scene.class_id, ())
+                    if scene.reaches_objective(position, quest.visit_before_speech)
                     and not scene.reaches_objective(move_from, quest.visit_before_speech)
-                    and scene.reaches_objective(position, quest.visit_before_speech)
                 )
+        airborne = route_motion == "fly" and scene.class_id in self.air_survey_quests
+        objectives = (
+            self.air_survey_quests[scene.class_id]
+            if airborne
+            else self.public_walk_quests.get(scene.class_id, ())
+            if public_walk
+            else ()
+        )
+        candidates = tuple(
+            quest
+            for quest in objectives
+            if quest.trail is None
+            and (
+                quest.action.contains(position, inclusive=False)
+                if airborne
+                else scene.reaches_objective(position, quest.action, inclusive=False)
+            )
+        )
         copy_quest = self.scripted_quest(scene.class_id, role_id) if move_from is not None else None
         events = copy_quest.copy_scene.events if copy_quest else ()
         check_passage = any(event.closed_passage is not None for event in events)
@@ -26691,14 +26715,14 @@ class GlobalGameServer(ThreadingTCPServer):
                         quest
                         for quest in self.arrival_walk_quests.get(scene.class_id, ())
                         if quest.trail is None
-                        and mission_stage(database, role_id, quest.mission_id) == ACCEPTED
                         and scene.reaches_objective(position, quest.action, inclusive=False)
+                        and mission_stage(database, role_id, quest.mission_id) == ACCEPTED
                     )
                     report_quests = tuple(
                         quest
                         for quest in self.arrival_report_quests.get(scene.class_id, ())
-                        if mission_stage(database, role_id, quest.mission_id) == ACCEPTED
-                        and scene.reaches_objective(position, quest.action, inclusive=False)
+                        if scene.reaches_objective(position, quest.action, inclusive=False)
+                        and mission_stage(database, role_id, quest.mission_id) == ACCEPTED
                         and (
                             not quest.remote_arrival_report
                             or report_handler is not None
@@ -26712,14 +26736,6 @@ class GlobalGameServer(ThreadingTCPServer):
                             and quest.area_met(database, role_id)
                         )
                     )
-            airborne = route_motion == "fly" and scene.class_id in self.air_survey_quests
-            candidates = (
-                self.air_survey_quests[scene.class_id]
-                if airborne
-                else self.public_walk_quests.get(scene.class_id, ())
-                if public_walk
-                else ()
-            )
             if candidates:
                 role = owned_role(database, account_id, role_id)
                 registered = self.scenes[scene.class_id]
@@ -26753,17 +26769,7 @@ class GlobalGameServer(ThreadingTCPServer):
                         )
                     )
                 ):
-                    reached = tuple(
-                        quest
-                        for quest in candidates
-                        if quest.trail is None
-                        and quest.prerequisite_met(database, role_id)
-                        and (
-                            quest.action.contains(position, inclusive=False)
-                            if airborne
-                            else scene.reaches_objective(position, quest.action, inclusive=False)
-                        )
-                    )
+                    reached = tuple(quest for quest in candidates if quest.prerequisite_met(database, role_id))
                     stages = mission_store.access_stages(database, role_id, [quest.mission_id for quest in reached])
                     walking_quests = tuple(
                         quest

@@ -45,9 +45,13 @@ def dialogues(career, *keys):
             career.finish(key)
 
 
-def private_patrol(career):
-    """Clear every distinct role-owned 690 target, then report once."""
-    key = 690
+def private_patrol(career, key=690):
+    """Clear every distinct role-owned target, then report once.
+
+    Args:
+        career: Logged-in visitor receiving personal battle targets.
+        key: Public hunt requiring one defeat of each opponent.
+    """
     quest, scene = career.game.missions[key], career.scene()
     career.walk(quest.npc.area)
     career.accept(key)
@@ -62,28 +66,63 @@ def private_patrol(career):
 
 
 def inventory_count(career, item_id):
-    """Read the actual persisted quantity of the requested object."""
+    """Count one item in the active visitor's inventory.
+
+    Args:
+        career: Logged-in visitor whose holdings are checked.
+        item_id: Template of the quest supply.
+
+    Returns:
+        Total quantity across all bag stacks.
+    """
     with career.game.world.transaction() as connection:
-        return sum(item.quantity for item in load_bag(connection, ROLE_ID).values() if item.item_id == item_id)
+        return sum(item.quantity for item in load_bag(connection, career.role_id).values() if item.item_id == item_id)
 
 
-def pickups(career):
-    """Earn enough real shared combat drops for mission 7514."""
-    key = 7514
-    quest = career.game.missions[key]
+def collect_drops(career, quest):
+    """Collect only the configured combat loot for the active mission.
+
+    Several actors can share a template while dropping different items.
+
+    Args:
+        career: Logged-in visitor at the original giver.
+        quest: Accepted pickup quest with the source template and required item.
+    """
+    scene = career.scene()
     source = quest.item_operation
-    career.walk(quest.npc.area)
-    career.accept(key)
-    (actor_id,) = (actor.server_id for actor in career.scene().npcs if actor.data_id == source.source_id)
+    (actor_id,) = (
+        actor.server_id
+        for actor in scene.npcs
+        if actor.data_id == source.source_id
+        and (target := career.game.combat_targets.get((scene.class_id, actor.server_id)))
+        and target.shared_respawn_ms is not None
+        and target.victory_drop is not None
+        and target.victory_drop.item_id == source.item_id
+    )
     previous = inventory_count(career, source.item_id)
     for _ in range(source.count):
-        if career.stage(key) == missions.COMPLETED:
+        if career.stage(quest.mission_id) == missions.COMPLETED:
             break
         packets = career.victory(*career.shared_target(actor_id, respawn=True))
         (drop,) = (row[1] for row in fields(packets, DROP_ITEM_INFO) if row[3] == source.item_id)
         assert fields(career.request(PICKUP_ITEM, (1, drop)), PICKUP_RESULT) == [{1: drop, 2: 0}]
-    assert career.stage(key) == missions.COMPLETED
+        if inventory_count(career, source.item_id) < previous + source.count:
+            assert career.stage(quest.mission_id) == missions.ACCEPTED
+    assert career.stage(quest.mission_id) == missions.COMPLETED
     assert inventory_count(career, source.item_id) >= previous + source.count
+
+
+def pickups(career):
+    """Earn enough real shared combat drops for mission 7514.
+
+    Args:
+        career: Authenticated player on the middle chapter route.
+    """
+    key = 7514
+    quest = career.game.missions[key]
+    career.walk(quest.npc.area)
+    career.accept(key)
+    collect_drops(career, quest)
     career.finish(key)
 
 

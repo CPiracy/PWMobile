@@ -25,6 +25,7 @@ from quest_profile_routes import (
     changed_rules,
     combat_by_mission,
     dependent_missions,
+    saved_admission,
     trace_route,
 )
 from quest_progression_routes import level_capacity
@@ -180,10 +181,8 @@ def profile_gates(missions, stages=None, selections=None, *, paid_trade_steps=()
         saved = stages.get(key) in (ACCEPTED, COMPLETED)
         if saved and mission.legacy_predecessor_id is not None and stages.get(mission.prerequisite_id) is None:
             gate = replace(gate, any_of=(mission.legacy_predecessor_id,))
-        if saved and mission.legacy_admission is not None and all(stages.get(parent) != TURNED_IN for parent in gate.any_of):
-            legacy = mission.legacy_admission.prerequisite_id
-            if stages.get(legacy) == TURNED_IN:
-                gate = replace(gate, any_of=(legacy,))
+        if prior := saved_admission(mission, stages):
+            gate = replace(gate, any_of=(prior.prerequisite_id,))
         if parent := mission.choice_prerequisite:
             chosen = selections.get(parent)
             if chosen is not None and chosen != key:

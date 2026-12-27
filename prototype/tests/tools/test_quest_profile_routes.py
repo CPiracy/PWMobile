@@ -3,13 +3,14 @@
 from dataclasses import replace
 from struct import pack
 
+import pytest
 from quest_profile_balance import profile_balance
 from quest_profile_routes import changed_rules, dependent_missions, requirements, trace_route, walk_public_path
 
 from pwm.config.quests import CharacterObjective, HomeObjective
-from pwm.db.missions import ACCEPTED, COMPLETED
+from pwm.db.missions import ACCEPTED, COMPLETED, TURNED_IN
 from pwm.game.global_game import Scene
-from pwm.game.global_missions import MissionArea, MissionClientAccept, MissionNpc, MissionProfile
+from pwm.game.global_missions import LegacyAdmission, MissionArea, MissionClientAccept, MissionNpc, MissionProfile
 from pwm.game.navigation import PoleGrid
 
 CITY = Scene(11, (0.25, 2.5, 0.25))
@@ -32,6 +33,60 @@ def test_profile_route_tracks_automatic_and_client_accepts_without_a_fake_walk()
         "from_scene": 11,
         "to_scene": 38,
     }
+
+
+@pytest.mark.parametrize("stage", [ACCEPTED, COMPLETED])
+def test_old_report_uses_the_recipient_kept_by_the_save(stage):
+    """Keep the original contact and validate its floor until the new prerequisite is paid."""
+    old = MissionNpc(900, 11, MissionArea(CITY.spawn, 0.8))
+    new = MissionNpc(901, 38, MissionArea(SHORE.spawn, 0.8))
+    quest = MissionProfile(
+        38, 7100, new, new, new.area, 2, 7101, speak=True, legacy_admission=LegacyAdmission(7102, old)
+    )
+    saved = {7100: stage, 7102: TURNED_IN}
+    floor = pack("<IBBHH", 0, 1, 0, 250, 200)
+    grid = PoleGrid(pack("<4sI4fii", b"POLE", 2, 0.5, 2.0, 0.5, 10.0, 4, 1) + floor * 4)
+    origin = Scene(11, CITY.spawn, ground=grid, require_ground_contact=True)
+    trace = trace_route({7100: quest}, {**SCENES, 11: origin}, (7100,), 11, saved, terrain_limit=8)
+    assert trace["first_unverified"] is None
+    step = trace["steps"][0]
+    assert step["public_route"] == [11]
+    assert step["report_scene"] == step["objective_scene"] == 11
+    assert step["report_npc_data_id"] == 900
+    assert step["terrain"]["status"] == "checked_walk"
+
+    for stages in ({7102: TURNED_IN}, {**saved, 7101: TURNED_IN}):
+        current = trace_route({7100: quest}, SCENES, (7100,), 38, stages)["steps"][0]
+        assert current["report_scene"] == 38
+        assert current["report_npc_data_id"] == 901
+
+
+def test_chosen_report_uses_the_menu_contact_instead_of_the_ordinary_recipient():
+    """Follow a new answer or its pending receipt without switching back to the main map."""
+    menu = MissionNpc(904, 38, MissionArea(SHORE.spawn, 0.8))
+    ordinary = MissionNpc(903, 11, MissionArea(CITY.spawn, 0.8))
+    source = MissionProfile(38, 7100, menu, menu, menu.area, 0, None, choice=(7101, 7102))
+    answer = MissionProfile(
+        11,
+        7101,
+        ordinary,
+        ordinary,
+        ordinary.area,
+        2,
+        None,
+        speak=True,
+        choice_prerequisite=7100,
+        choice_alternative=True,
+    )
+    quests = {7100: source, 7101: answer, 7102: replace(answer, mission_id=7102)}
+    chosen = trace_route(quests, SCENES, (7100, 7101), 38, {})
+    pending = trace_route(quests, SCENES, (7101,), 38, {7100: TURNED_IN, 7101: ACCEPTED}, selections={7100: 7101})
+    for trace in (chosen, pending):
+        assert trace["first_unverified"] is None
+        assert trace["steps"][-1]["report_npc_data_id"] == 904
+        assert trace["steps"][-1]["report_scene"] == 38
+    separate = trace_route(quests, SCENES, (7101,), 11, {})
+    assert separate["steps"][0]["report_npc_data_id"] == 903
 
 
 def test_paired_mission_witness_names_the_other_active_role():

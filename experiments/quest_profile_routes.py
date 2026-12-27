@@ -1,6 +1,7 @@
 """Describe the mounted scene transitions and outstanding proofs of a quest history."""
 
 from collections import defaultdict, deque
+from dataclasses import replace
 from itertools import pairwise
 
 from acceptance_navigation import route_to
@@ -170,6 +171,55 @@ def terrain_step(quest, scenes, movement, position, entry, report, stage, limit)
     return {"status": "checked_walk", "end": cursor, **observations}
 
 
+def saved_admission(quest, stages):
+    """Match the server's receipt for a pending assignment on a replaced route.
+
+    Args:
+        quest: Assignment whose predecessor may have changed.
+        stages: Snapshot of the role's journal at this step.
+
+    Returns:
+        The prior admission when no current predecessor has been paid, otherwise None.
+    """
+    prior = quest.legacy_admission
+    if (
+        prior is not None
+        and stages.get(quest.mission_id) in (ACCEPTED, COMPLETED)
+        and stages.get(prior.prerequisite_id) == TURNED_IN
+        and not any(stages.get(parent) == TURNED_IN for parent in quest.prerequisites)
+    ):
+        return prior
+    return None
+
+
+def report_profile(missions, quest, stages, selections):
+    """Project the recipient and location of a dialogue on the selected route.
+
+    Args:
+        missions: Mounted assignments by ID.
+        quest: Current step of the proposed history.
+        stages: Receipts already earned by this role.
+        selections: Answers committed in the role's journal.
+
+    Returns:
+        A view of this step for movement checks, without changing its mounted rule.
+    """
+    recipient = None
+    if quest.choice_alternative:
+        parent = quest.choice_prerequisite
+        if quest.speak and selections.get(parent) == quest.mission_id:
+            recipient = missions[parent].turn_in_npc
+    elif prior := saved_admission(quest, stages):
+        recipient = prior.turn_in_npc
+    if recipient is None:
+        return quest
+    if not quest.speak:
+        return replace(quest, turn_in_npc=recipient)
+    return replace(
+        quest, scene_class=recipient.scene_class, npc=recipient, turn_in_npc=recipient, action=recipient.area,
+    )
+
+
 def admission(quest, stages, automatic, selections):
     """Identify whether the step starts now or resumes an existing acceptance."""
     key = quest.mission_id
@@ -300,7 +350,7 @@ def trace_route(
         position = scenes[origin].spawn
     routes = routes if routes is not None else {}
     for index, key in enumerate(steps):
-        quest = missions[key]
+        quest = report_profile(missions, missions[key], stages, selections)
         accepted = admission(quest, stages, automatic, selections)
         contact = quest.npc
         entry = contact.scene_class if contact is not None else quest.scene_class
@@ -345,6 +395,8 @@ def trace_route(
             "report_scene": report,
             "requirements": requirements(quest, stages.get(key), day=day, daily_attempts=daily_attempts),
         }
+        if quest.turn_in_npc is not None:
+            row["report_npc_data_id"] = quest.turn_in_npc.data_id
         if departure is not None:
             row["departure"] = departure
         if terrain_limit and not unverified:

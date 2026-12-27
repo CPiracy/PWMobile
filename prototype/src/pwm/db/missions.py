@@ -38,7 +38,6 @@ class Progress(Base):
     loot_count: Mapped[int] = mapped_column(CheckConstraint("loot_count BETWEEN 0 AND 2147483647"), server_default="0")
     copy_event: Mapped[int] = mapped_column(CheckConstraint("copy_event >= 0"), server_default="0")
     dialogue_visit: Mapped[str | None]
-    rating_target: Mapped[int | None] = mapped_column(CheckConstraint("rating_target BETWEEN 1 AND 2147483647"))
     timer_deadline: Mapped[float | None] = mapped_column(REAL)
     copy_result_until: Mapped[int | None]
     copy_deadline: Mapped[int | None]
@@ -51,6 +50,7 @@ class Progress(Base):
     reward_item_guid: Mapped[int | None] = mapped_column(CheckConstraint("reward_item_guid > 0"))
     refined_item_guid: Mapped[int | None] = mapped_column(CheckConstraint("refined_item_guid > 0"))
     verified_refinement_rank: Mapped[int | None] = mapped_column(CheckConstraint("verified_refinement_rank > 0"))
+    rating_target: Mapped[int | None] = mapped_column(CheckConstraint("rating_target BETWEEN 1 AND 2147483647"))
 
 
 class PickupReceipt(Base):
@@ -122,8 +122,6 @@ def initialize_missions(database):
         add_column(database, Progress.copy_event)
     if "dialogue_visit" not in columns:
         add_column(database, Progress.dialogue_visit)
-    if "rating_target" not in columns:
-        add_column(database, Progress.rating_target)
     if "timer_deadline" not in columns:
         add_column(database, Progress.timer_deadline)
     if "copy_deadline" not in columns:
@@ -144,6 +142,7 @@ def initialize_missions(database):
         "verified_refinement_rank",
         "selected_option",
         "selected_deltas",
+        "rating_target",
     ):
         if name not in columns:
             add_column(database, getattr(Progress, name))

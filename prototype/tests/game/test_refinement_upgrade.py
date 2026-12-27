@@ -30,6 +30,7 @@ MIGRATED_COLUMNS = (
     "reward_item_guid",
     "refined_item_guid",
     "verified_refinement_rank",
+    "rating_target",
 )
 
 

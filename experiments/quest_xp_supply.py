@@ -4,6 +4,8 @@ import hashlib
 import json
 from dataclasses import asdict
 
+from pydantic import BaseModel
+
 from pwm.db.missions import ACCEPTED, COMPLETED, TURNED_IN, selected_successor, snapshot
 from pwm.game.global_cultivation import CultivationRanks
 from pwm.game.global_game import (
@@ -15,7 +17,6 @@ from pwm.game.global_game import (
     progression_rules,
 )
 from pwm.game.global_missions import parse_missions
-from pydantic import BaseModel
 
 
 def level_costs(level_rows):
@@ -66,8 +67,28 @@ def xp_profile_id(primary, settings):
         for scene in sorted((primary, *settings.get("extra_scenes", ())), key=lambda item: item.class_id)
     ]
 
+    return profile_digest(data)
+
+
+def profile_digest(data):
+    """Fingerprint a resolved selection of gameplay settings.
+
+    Args:
+        data: Named inputs including typed settings and embedded server rules.
+
+    Returns:
+        Stable identity independent of the order of object fields.
+    """
+
     def profile_value(value):
-        """Preserve typed rule contents embedded in resolved server dataclasses."""
+        """Preserve typed rule contents embedded in resolved server dataclasses.
+
+        Args:
+            value: A resolved rule that requires JSON conversion.
+
+        Returns:
+            Its ordinary fields, retaining the validated values.
+        """
         return value.model_dump(mode="json") if isinstance(value, BaseModel) else asdict(value)
 
     encoded = json.dumps(

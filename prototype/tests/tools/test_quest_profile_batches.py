@@ -35,6 +35,33 @@ def comparison(cycle):
     }
 
 
+@pytest.mark.parametrize("difference", ["landing", "craft", "shared", "starting_silver"])
+def test_balance_identity_includes_the_environment_of_a_route(difference):
+    """Distinguish a changed local purchase or movement policy from a copy.
+
+    Args:
+        difference: One setting that affects observed travel or resources.
+    """
+    gate = {"source": [0, 0, 0], "radius": 1, "destination_scene": 7, "destination": [0, 0, 0]}
+    primary = Scene(6, (0, 0, 0), feitian_routes=(gate,))
+    older = settings()
+    scene, current = primary, older.copy()
+    if difference == "landing":
+        scene = Scene(6, (0, 0, 0), feitian_routes=(dict(gate, destination=[2, 0, 0]),))
+    elif difference == "craft":
+        current["craft"] = {"starting_vigor": 80}
+    elif difference == "shared":
+        current["scene_players"] = True
+    else:
+        current["auction"] = {"starting_silver": 90}
+    quests = parse_missions(older["quest"])
+    original = audit.read_balance((), inputs=(primary, older, quests))
+    same = audit.read_balance((), inputs=(primary, older.copy(), quests))
+    altered = audit.read_balance((), inputs=(scene, current, quests))
+    assert same["profile_id"] == original["profile_id"]
+    assert original["profile_id"] != altered["profile_id"]
+
+
 def test_full_catalogue_includes_removed_and_recurring_targets(cycle, capsys):
     """Audit the union of both worlds with or without a filter on direct changes."""
     inputs = comparison(cycle)

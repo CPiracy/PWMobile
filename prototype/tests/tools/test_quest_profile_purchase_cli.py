@@ -92,6 +92,7 @@ def test_cli_prices_only_the_loaded_shop_and_preserves_a_missing_delivery(tmp_pa
         ]
     )
     report = json.loads(capsys.readouterr().out)
+    assert report["profile_id"] != report["comparison"]["baseline_profile_id"]
     current = report["target_histories"]["models"]["1:0"]["4233"]
     preceding = report["comparison"]["baseline_target_histories"]["models"]["1:0"]["4233"]
     now = current["resource_estimate"]

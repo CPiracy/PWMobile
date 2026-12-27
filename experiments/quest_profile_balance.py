@@ -26,7 +26,7 @@ from quest_progression_routes import level_capacity
 from quest_purchase_quote import PurchaseContext, quote_purchase
 from quest_reward_replay import price_history
 from quest_xp_budget import live_progression_bound
-from quest_xp_supply import mission_numeric_gate, xp_profile_id
+from quest_xp_supply import mission_numeric_gate, profile_digest, xp_profile_id
 
 from pwm.config.base import read_json_profile, read_profile_document
 from pwm.config.craft import complete_craft
@@ -847,6 +847,42 @@ def recurring_offer(cycle, schedule, snapshot, bound):
 
 
 @cache_route_searches()
+def balance_profile_id(primary, settings):
+    """Bind audit files to the routes and resources used for affordability.
+
+    XP-only receipts retain their original scope. A profession report must
+    also distinguish landings, shared access, initial funds and suppliers.
+
+    Args:
+        primary: Mounted main scene.
+        settings: Resolved settings including supplementary offers and recipes.
+
+    Returns:
+        Stable identity of the complete set of admission and spending inputs.
+    """
+    scenes = [primary, *settings.get("extra_scenes", ())]
+    home = settings.get("home_scene")
+    if home is not None:
+        scenes.append(home)
+    economy = settings.get("purchase_economy")
+    return profile_digest(
+        {
+            "career": xp_profile_id(primary, settings),
+            "starting_silver": starting_silver(settings),
+            "shop": settings.get("shop"),
+            "offers": economy.shop if economy is not None else None,
+            "delivery": economy.delivery if economy is not None else None,
+            "craft": settings.get("craft"),
+            "shared": bool(settings.get("scene_players")),
+            "home": home.class_id if home is not None else None,
+            "travel": [
+                (scene.class_id, scene.allow_pole_swim, scene.feitian_routes)
+                for scene in sorted(scenes, key=lambda rule: rule.class_id)
+            ],
+        }
+    )
+
+
 def read_balance(
     paths, targets=(), *, inputs=None, saved_states=None, state_limit=4096, terrain_limit=0, include_ledger=False,
     selected_models=(),
@@ -854,7 +890,7 @@ def read_balance(
     """Resolve launch documents exactly as loaded and identify the audited profile."""
     scene, settings, missions = inputs if inputs is not None else read_inputs(paths)
     capacity = profile_balance(missions, settings, include_order=bool(targets), selected_models=selected_models)
-    result = {"profile_id": xp_profile_id(scene, settings), **capacity}
+    result = {"profile_id": balance_profile_id(scene, settings), **capacity}
     if targets:
         result["target_histories"] = target_histories(
             missions, result["models"], targets, parse_bag(settings.get("bag")),

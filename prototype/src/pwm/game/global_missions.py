@@ -817,6 +817,8 @@ class MissionProfile:
     unlock_function_min_level: int = 1
     turn_in_on_interaction: bool = False
     enter_scene_on_turn_in: int | None = None
+    arrival_dialogue: bool = False
+    interaction_contact_timer: bool = False
     prerequisite_any_of: tuple[int, ...] = ()
     legacy_predecessor_id: int | None = None
     excluded_missions: tuple[int, ...] = ()
@@ -1000,7 +1002,11 @@ class MissionProfile:
             destination = self.scene_class
         if (
             destination is not None
-            and (state == ACCEPTED or self.arrival_report and not self.remote_arrival_report and state == COMPLETED)
+            and (
+                state == ACCEPTED
+                or state == COMPLETED
+                and (self.arrival_dialogue or self.arrival_report and not self.remote_arrival_report)
+            )
             and destination != scene_class
         ):
             state = WAIT_ENTER_COPY_SCENE
@@ -2232,7 +2238,7 @@ def parse_missions(profile):
             entrance = missions.get(mission.arrival_route)
             if (
                 entrance is None
-                or entrance.arrival_scene != mission.scene_class
+                or mission.scene_class not in (entrance.arrival_scene, entrance.enter_scene_on_turn_in)
                 or any(
                     parent != mission.arrival_route and missions[parent].arrival_route != mission.arrival_route
                     for parent in mission.prerequisites
@@ -2240,7 +2246,7 @@ def parse_missions(profile):
             ):
                 raise ValueError("A local arrival objective must continue the same checked route")
         if mission.arrival_continuation and any(
-            missions[parent].arrival_scene != mission.scene_class
+            mission.scene_class not in (missions[parent].arrival_scene, missions[parent].enter_scene_on_turn_in)
             and not (missions[parent].arrival_continuation and missions[parent].scene_class == mission.scene_class)
             for parent in mission.prerequisites
         ):
@@ -2311,6 +2317,13 @@ def validate_arrival_scene(quest, scenes):
         raise ValueError("Mission arrival requires a checked private destination and public exit")
     if quest.turn_in_on_move:
         validate_arrival_walk(quest, scenes)
+    if quest.arrival_dialogue and not any(
+        actor.data_id == quest.turn_in_npc.data_id
+        and actor.force in (0, 1)
+        and destination.reaches_objective(actor.position, quest.turn_in_npc.area)
+        for actor in destination.npcs
+    ):
+        raise ValueError("Arrival dialogue requires its grounded recipient in the assigned copy")
     area = quest.arrival_return_area
     if area is not None and (
         not destination.accepts_entry_position(area.position, destination.ground_profile)
@@ -3042,7 +3055,12 @@ def parse_mission(profile, previous_mission_id):
         "walk_area",
         "capture",
         "defeat_groups",
+        "arrival_dialogue",
     } == {"arrival_scene"}
+    arrival_dialogue = isinstance(action, dict) and "arrival_dialogue" in action
+    contact_timer = isinstance(action, dict) and "interaction_contact_timer" in action
+    if contact_timer and (action["interaction_contact_timer"] is not True or "interaction_seconds" not in action):
+        raise ValueError("A contact-started interaction requires a checked duration")
     read_message = (
         isinstance(action, dict)
         and action.keys() - {"recover_reading_after_turn_in", "deliver_on_arrival"} == {"read_message"}
@@ -3120,6 +3138,7 @@ def parse_mission(profile, previous_mission_id):
             and not manual_arrival_report
             and not capture_report
             and not grouped_arrival
+            and not arrival_dialogue
         )
         or (read_message and not deliver_on_arrival)
         or dungeon_clear
@@ -3145,8 +3164,15 @@ def parse_mission(profile, previous_mission_id):
     if type(turn_in_on_interaction) is not bool:
         raise ValueError("Mission turn_in_on_interaction must be a boolean")
     arrival_scene = profile.get("enter_scene_on_turn_in")
+    passage_dialogue = (
+        "arrival_route" in profile
+        and isinstance(action, dict)
+        and action.get("speak") is True
+        and turn_in_npc is not None
+        and turn_in_npc.scene_class == scene_class
+    )
     if "enter_scene_on_turn_in" in profile and (
-        not (turn_in_on_interaction or auto_report_defeat)
+        not (turn_in_on_interaction or auto_report_defeat or passage_dialogue)
         or type(arrival_scene) is not int
         or not 0 < arrival_scene < 2**31
         or arrival_scene == scene_class
@@ -3250,6 +3276,20 @@ def parse_mission(profile, previous_mission_id):
     choice_notices = (0, 0)
     if arrival_objective:
         destination_on_arrival = action["arrival_scene"]
+        if arrival_dialogue:
+            if (
+                action["arrival_dialogue"] is not True
+                or action.keys() != {"arrival_scene", "arrival_dialogue"}
+                or turn_in_npc is None
+                or turn_in_npc.data_id is None
+                or turn_in_npc.scene_class != destination_on_arrival
+                or turn_in_on_return
+                or turn_in_on_move
+                or turn_in_on_defeat
+                or arrival_report
+            ):
+                raise ValueError("An arrival dialogue requires a local report inside its assigned copy")
+            area, speak = turn_in_npc.area, True
         if "capture" in action:
             if (
                 auto_report_capture == capture_report
@@ -3322,6 +3362,7 @@ def parse_mission(profile, previous_mission_id):
                     or manual_arrival_report
                     or capture_report
                     or grouped_arrival
+                    or arrival_dialogue
                     or choice_trail_arrival
                     and npc == turn_in_npc
                 )
@@ -3816,7 +3857,11 @@ def parse_mission(profile, previous_mission_id):
         wait_for_world_reset = True
     else:
         native_proofs = action.keys() & {"gestures", "interaction_seconds", "quiz_answer", "world_chat"}
-        if action.keys() - native_proofs - {"requires_interaction", "allow_npc_talk"} != {"position", "radius"}:
+        if action.keys() - native_proofs - {
+            "requires_interaction",
+            "allow_npc_talk",
+            "interaction_contact_timer",
+        } != {"position", "radius"}:
             raise ValueError("A mission action requires position and radius")
         area = parse_area(action["position"], action["radius"])
         requires_interaction = action.get("requires_interaction", False)
@@ -3890,14 +3935,15 @@ def parse_mission(profile, previous_mission_id):
         )
     ):
         raise ValueError("A dialogue objective requires a single matching ground contact")
+    private_trail_dialogue = manual_trail_report and "arrival_route" in profile
     if manual_trail_report and (
-        not arrival_objective
+        not (arrival_objective or private_trail_dialogue)
         or npc is None
         or turn_in_npc is None
         or turn_in_npc.data_id is None
         or turn_in_npc.scene_class != scene_class
     ):
-        raise ValueError("A manual trail result requires a public report at its copy's source")
+        raise ValueError("A manual trail result requires a local report in the approved scene")
     if trail is not None and (
         not (turn_in_on_move or public_move or arrival_objective)
         or not arrival_objective
@@ -3910,7 +3956,7 @@ def parse_mission(profile, previous_mission_id):
         area is None
         or requires_interaction
         or turn_in_on_interaction
-        or (npc is not None and not arrival_objective)
+        or (npc is not None and not (arrival_objective or private_trail_dialogue))
         or (turn_in_npc is not None and turn_in_npc.scene_class != scene_class)
         or not prerequisites
         or (can_abandon and not accept_in_arrival)
@@ -4530,6 +4576,8 @@ def parse_mission(profile, previous_mission_id):
         unlock_function_min_level=unlock_function_min_level,
         turn_in_on_interaction=turn_in_on_interaction,
         enter_scene_on_turn_in=arrival_scene,
+        arrival_dialogue=arrival_dialogue,
+        interaction_contact_timer=contact_timer,
         prerequisite_any_of=tuple(alternatives),
         excluded_missions=tuple(excluded_missions),
         mount_ride=mount_ride,

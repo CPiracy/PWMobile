@@ -133,6 +133,7 @@ from pwm.game import (
     local_round,
     movement_routes,
     storage,
+    story_passages,
 )
 from pwm.game import global_common_limit_shop as limited_shop
 from pwm.game import global_mount_spirit as spirit
@@ -5840,6 +5841,7 @@ class GameHandler(BaseRequestHandler):
                     if activities is not None and self.scene.class_id in activities.rooms:
                         activities.acknowledge(self)
                     self.begin_pickup_contact()
+                    self.begin_timed_contact()
                     if self.restore_birth_intro_flag:
                         self.reply(
                             SYNC_COMMON_FLAGS, command_type(SYNC_COMMON_FLAGS)(f1=[BIRTH_INTRO_PLAYED], f2=[True])
@@ -11818,6 +11820,8 @@ class GameHandler(BaseRequestHandler):
             or quest.guild_commission is not None
             or quest.legacy_admission is not None
             or quest.arrival_route is not None
+            or commit
+            and quest.arrival_dialogue
             or quest.home_objective is not None
             or quest.character_objective is not None
         )
@@ -12003,6 +12007,8 @@ class GameHandler(BaseRequestHandler):
             ):
                 if role := self.server.role(self.account.id, self.role_id):
                     self.send_role_view(role)
+            if result is not None and quest.interaction_contact_timer:
+                self.begin_timed_contact()
             if isinstance(result, MissionItemEntry):
                 self.publish_bag_slots(result.bag_slots)
                 if result.silver_balance is not None:
@@ -12018,6 +12024,8 @@ class GameHandler(BaseRequestHandler):
         elif quest.pay_silver is not None:
             self.publish_completed_mission(quest.mission_id)
         self.publish_mission_turn_in(quest, result)
+        if quest.enter_scene_on_turn_in is not None:
+            self.enter_scene(result[0], destination=self.server.scenes[quest.enter_scene_on_turn_in])
         if quest.guild_commission is not None and quest.guild_commission.contribution:
             with self.server.world.transaction() as database:
                 contribution = contribution_balance(database, self.role_id, self.server.starting_contribution)
@@ -12548,6 +12556,9 @@ class GameHandler(BaseRequestHandler):
                 if quest is not route.pending(database, self.role_id):
                     return
             quest = route.entry
+        if (entrance := story_passages.entrance_to_resume(self.server, quest, self.scene.class_id)) is not None:
+            self.enter_mission_arrival_scene(entrance, transfer=True)
+            return
         if quest is not None and (quest.arrival_scene is not None or quest.arrival_continuation):
             self.enter_mission_arrival_scene(quest)
             return
@@ -12594,22 +12605,28 @@ class GameHandler(BaseRequestHandler):
                 self.sync_practice_counter_buff(now_ms)
         self.enter_scene(role, destination=self.server.scenes[quest.copy_scene.scene_class], copy_mission_id=mission_id)
 
-    def enter_mission_arrival_scene(self, quest):
+    def enter_mission_arrival_scene(self, quest, *, transfer=False):
         """Enter a private journey destination from its authorized source area.
 
         Args:
             quest: Validated arrival mission that identifies the source and destination.
+            transfer: Resume a completed interaction or report that opened a nested copy.
         """
-        destination = self.server.scenes[quest.scene_class if quest.arrival_continuation else quest.arrival_scene]
+        if transfer:
+            destination = self.server.scenes[quest.enter_scene_on_turn_in]
+            contact = quest.action if quest.requires_interaction else quest.turn_in_npc.area
+        else:
+            destination = self.server.scenes[quest.scene_class if quest.arrival_continuation else quest.arrival_scene]
+            contact = quest.arrival_contact
         if (
             self.role_id is None
             or not self.scene_acknowledged
             or self.role_selection_pending
             or (
                 self.scene.class_id != destination.exit_to
-                if quest.arrival_continuation
+                if quest.arrival_continuation and not transfer
                 else self.scene.class_id != quest.scene_class
-                or not self.scene.reaches_objective(self.position, quest.arrival_contact)
+                or not self.scene.reaches_objective(self.position, contact)
             )
             or self.practice_aircraft is not None
             or self.airbus_ride is not None
@@ -12629,6 +12646,7 @@ class GameHandler(BaseRequestHandler):
                 or quest.trail is not None
                 or quest.turn_in_on_move
                 or quest.arrival_station_activity
+                or quest.arrival_dialogue
                 or quest.captures_actors
                 or quest.defeat_groups
             ):
@@ -12880,7 +12898,7 @@ class GameHandler(BaseRequestHandler):
         if actor is not None:
             actor = self.personal_contact(actor)
         contact = quest.turn_in_npc if quest.speak else quest.npc
-        action, scene_class = quest.action, quest.scene_class
+        action, scene_class = quest.action, quest.arrival_scene if quest.arrival_dialogue else quest.scene_class
         if quest.choice_alternative:
             contact = self.server.choice_report_contact(quest, self.role_id)
             action, scene_class = contact.area, contact.scene_class
@@ -12904,6 +12922,15 @@ class GameHandler(BaseRequestHandler):
             diagnose_request(self.server, MISSION_OPERATE_NPC, "path_blocked")
             return
         with self.server.world.transaction(write=True) as database:
+            if quest.arrival_dialogue or quest.arrival_route is not None:
+                role = owned_role(database, self.account.id, self.role_id)
+                eligible = (
+                    self.server.arrival_dialogue_contact(database, role, quest, self.scene)
+                    if quest.arrival_dialogue
+                    else self.server.private_arrival_role(database, role, quest, self.scene)
+                )
+                if not self.local_action_ready() or not eligible:
+                    return
             if quest.choice_alternative or quest.airbus_prerequisite is not None or quest.legacy_admission is not None:
                 role = owned_role(database, self.account.id, self.role_id)
                 if (
@@ -13468,6 +13495,32 @@ class GameHandler(BaseRequestHandler):
             and self.jump_attempt is None
             and self.server.active_handler(self.account, self.role_id) is self
         )
+
+    def begin_timed_contact(self):
+        """Track an accepted timed action for clients that send completion only."""
+        quests = self.server.contact_actions.get(self.scene.class_id, ())
+        if not quests or not self.local_action_ready():
+            return
+        with self.server.world.transaction() as database:
+            role = owned_role(database, self.account.id, self.role_id)
+            active = [
+                quest
+                for quest in quests
+                if quest.action.contains(self.position, inclusive=False)
+                and self.server.public_walk_contact(database, role, quest, self.scene, quest.action, inclusive=False)
+                and mission_stage(database, self.role_id, quest.mission_id) == ACCEPTED
+            ]
+        if len(active) == 1:
+            quest = active[0]
+            self.area_attempt = AreaAttempt(
+                self.role_id,
+                quest.mission_id,
+                0,
+                self.scene.instance,
+                self.position,
+                "timed",
+                self.server.world.clock(),
+            )
 
     def confirm_local_action(self, quest, target_index, state):
         """Check an uninterrupted local action or the exact selected quiz answer."""
@@ -16620,11 +16673,14 @@ class GameHandler(BaseRequestHandler):
         for mission_id, observed in completed.trail_progress:
             self.reply(MISSION_PARAM, mission_parameter(mission_id, observed))
         if public_walk and (
-            scene.class_id in self.server.observation_quests or scene.class_id in self.server.contact_pickups
+            scene.class_id in self.server.observation_quests
+            or scene.class_id in self.server.contact_pickups
+            or scene.class_id in self.server.contact_actions
         ):
             try:
                 self.begin_observations()
                 self.begin_pickup_contact()
+                self.begin_timed_contact()
             except storage_errors.OperationalError as error:
                 if not write_contention(error, include_locked=False):
                     raise
@@ -17649,6 +17705,7 @@ class GlobalGameServer(ThreadingTCPServer):
             ):
                 raise ValueError(f"Invalid starting scene {profile.class_id}")
         self.start_scenes = starting_routes(scene, self.scenes, self.missions, home_scene=home_scene)
+        self.arrival_transfers = story_passages.private_transfers(self.scenes, self.missions)
         if scene.arrival_only or any(
             profile.arrival_only
             and (
@@ -17656,6 +17713,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 or profile.class_id in admission_counts
                 or self.scenes.get(profile.exit_to) is None
                 or self.scenes[profile.exit_to].arrival_only
+                and profile.class_id not in self.arrival_transfers
             )
             for profile in profiles
         ):
@@ -17668,6 +17726,7 @@ class GlobalGameServer(ThreadingTCPServer):
         )
         self.choice_quests = {}
         self.area_quests = {}
+        self.contact_actions = {}
         self.observation_quests = {}
         self.pickup_quests = {}
         self.contact_pickups = {}
@@ -17740,6 +17799,8 @@ class GlobalGameServer(ThreadingTCPServer):
             scene = self.scenes.get(quest.scene_class)
             if quest.arrival_route is not None and (scene is None or not scene.arrival_only):
                 raise ValueError(f"Mission {quest.mission_id} requires its private arrival scene")
+            if quest.interaction_contact_timer:
+                self.contact_actions.setdefault(quest.scene_class, []).append(quest)
             if quest.observe_sequence:
                 if (
                     scene is None
@@ -17887,8 +17948,13 @@ class GlobalGameServer(ThreadingTCPServer):
                 if auto_defeat:
                     if destination is None or not destination.supports_public_return:
                         raise ValueError("A defeat report must return to a public scene")
-                elif destination is None or not destination.accepts_turn_in_from(quest.scene_class):
-                    raise ValueError("Interaction destination must return to the mission scene")
+                elif (
+                    destination is None
+                    or not destination.accepts_turn_in_from(quest.scene_class)
+                    or quest.speak
+                    and destination.class_id not in self.arrival_transfers
+                ):
+                    raise ValueError("An interaction destination must return to the mission scene")
             register_copy_route(quest, self.scenes, self.copy_event_quests, self.copy_leave_positions)
             if quest.turn_in_on_return:
                 visited_scene = quest.arrival_scene if quest.copy_scene is None else quest.copy_scene.scene_class
@@ -21585,26 +21651,31 @@ class GlobalGameServer(ThreadingTCPServer):
         Returns:
             Whether the role can restore its own saved private instance.
         """
-        return (
-            role["scene_class"] == scene.class_id
-            and role["scene_instance"] == role["id"]
-            and any(
-                mission_stage(database, role["id"], quest.mission_id)
-                in (
-                    (ACCEPTED, COMPLETED, TURNED_IN)
-                    if quest.arrival_report
-                    or quest.manual_arrival_report
-                    or quest.captures_actors
-                    or quest.defeat_groups
-                    else (ACCEPTED, TURNED_IN)
-                )
-                and mission_store.mission_arrival(database, role["id"], quest.mission_id) == scene.class_id
-                for quest in (
-                    *self.arrival_quests.get(scene.class_id, ()),
-                    *self.arrival_walk_quests.get(scene.class_id, ()),
-                    *self.arrival_defeat_quests.get(scene.class_id, ()),
-                    *self.arrival_report_quests.get(scene.class_id, ()),
-                )
+        if role["scene_class"] != scene.class_id or role["scene_instance"] != role["id"]:
+            return False
+        transfer = self.arrival_transfers.get(scene.class_id)
+        if transfer is not None:
+            return (
+                mission_stage(database, role["id"], transfer.mission_id) == TURNED_IN
+                and mission_store.mission_arrival(database, role["id"], transfer.mission_id) == scene.class_id
+            )
+        return any(
+            mission_stage(database, role["id"], quest.mission_id)
+            in (
+                (ACCEPTED, COMPLETED, TURNED_IN)
+                if quest.arrival_report
+                or quest.arrival_dialogue
+                or quest.manual_arrival_report
+                or quest.captures_actors
+                or quest.defeat_groups
+                else (ACCEPTED, TURNED_IN)
+            )
+            and mission_store.mission_arrival(database, role["id"], quest.mission_id) == scene.class_id
+            for quest in (
+                *self.arrival_quests.get(scene.class_id, ()),
+                *self.arrival_walk_quests.get(scene.class_id, ()),
+                *self.arrival_defeat_quests.get(scene.class_id, ()),
+                *self.arrival_report_quests.get(scene.class_id, ()),
             )
         )
 
@@ -21625,6 +21696,8 @@ class GlobalGameServer(ThreadingTCPServer):
         if mission_id is None:
             return self.can_restore_arrival(database, role, scene)
         quest = self.missions.get(mission_id)
+        if quest is not None and self.arrival_transfers.get(scene.class_id) is quest:
+            return story_passages.resume_allowed(self, database, role, quest)
         if quest is not None and quest.arrival_continuation:
             stage = mission_stage(database, role["id"], mission_id)
             if quest.arrival_route is not None:
@@ -21656,7 +21729,11 @@ class GlobalGameServer(ThreadingTCPServer):
             and role["hp"] != 0
             and quest.arrival_branch_available(database, role["id"])
             and (revisit or quest.prerequisite_met(database, role["id"]))
-            and (route.pending(database, role["id"]) is not None if route is not None else revisit or stage == ACCEPTED)
+            and (
+                route.pending(database, role["id"]) is not None
+                if route is not None
+                else revisit or stage == ACCEPTED or quest.arrival_dialogue and stage == COMPLETED
+            )
             and self.scenes[quest.scene_class].reaches_objective(
                 tuple(role[axis] for axis in "xyz"), quest.arrival_contact
             )
@@ -21859,6 +21936,8 @@ class GlobalGameServer(ThreadingTCPServer):
                     return PRACTICE_ADMISSION_DENIED
             if scene.arrival_only:
                 current = owned_role(database, account_id, role["id"])
+                if explicit_leave and current is not None:
+                    current = story_passages.return_candidate(self, database, current, scene)
                 if not self.arrival_entry_allowed(database, current, scene, arrival_mission_id):
                     return PRACTICE_ADMISSION_DENIED
                 if arrival_mission_id is not None:
@@ -21969,7 +22048,11 @@ class GlobalGameServer(ThreadingTCPServer):
                         ]
                         if finished:
                             mission_store.complete_arrival_returns(database, role["id"], previous.class_id, finished)
-                if previous is None or previous.arrival_only:
+                if (
+                    previous is None
+                    or previous.arrival_only
+                    and not (scene.class_id in self.arrival_transfers and scene.exit_to == previous.class_id)
+                ):
                     selection = tuple(
                         quest.mission_id
                         for quest in self.arrival_quests.get(role["scene_class"], ())
@@ -23388,6 +23471,18 @@ class GlobalGameServer(ThreadingTCPServer):
                 return self.missions[quest.choice_prerequisite].turn_in_npc
         return quest.turn_in_npc
 
+    def arrival_dialogue_contact(self, database, role, quest, scene):
+        """Verify the character's owned arrival and the recipient inside that copy."""
+        return (
+            role is not None
+            and scene is not None
+            and scene.class_id == quest.arrival_scene
+            and role["scene_instance"] == scene.instance == role["id"]
+            and bool(role["hp"])
+            and mission_store.mission_arrival(database, role["id"], quest.mission_id) == scene.class_id
+            and self.saved_mission_contact_reached(database, role, scene, quest.turn_in_npc)
+        )
+
     def private_arrival_role(self, database, role, quest, scene):
         """Require an owned private journey and a valid persisted ground position.
 
@@ -23743,6 +23838,12 @@ class GlobalGameServer(ThreadingTCPServer):
                 and (self.grouped_defeat_counts(database, role_id, quest) != quest.defeat_group_sizes)
             ):
                 return None
+            if (
+                commit
+                and quest.arrival_dialogue
+                and not self.arrival_dialogue_contact(database, role, quest, contact_scene)
+            ):
+                return None
             if quest.arrival_route is not None:
                 private = contact_scene
                 if private is None and (from_move or from_defeat):
@@ -24008,7 +24109,12 @@ class GlobalGameServer(ThreadingTCPServer):
                     )
                 ):
                     return None
-            elif commit and not from_move and (quest.turn_in_on_move or quest.turn_in_on_public_move):
+            elif (
+                commit
+                and not from_move
+                and not quest.manual_arrival_report
+                and (quest.turn_in_on_move or quest.turn_in_on_public_move)
+            ):
                 return None
             if from_arrival:
                 if (
@@ -24016,6 +24122,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     or quest.arrival_scene is None
                     or from_interaction
                     or quest.turn_in_on_move
+                    or quest.arrival_dialogue
                     or quest.captures_actors
                     or quest.defeat_groups
                 ):
@@ -24042,6 +24149,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 and quest.trail is None
                 and not (quest.turn_in_on_move and from_move)
                 and not quest.arrival_station_activity
+                and not quest.arrival_dialogue
                 and not (
                     (quest.captures_actors or quest.defeat_groups)
                     and role["hp"] != 0
@@ -24075,7 +24183,16 @@ class GlobalGameServer(ThreadingTCPServer):
                 or role["scene_class"] != quest.scene_class
             ):
                 return None
-            if commit and quest.enter_scene_on_turn_in is not None and not (from_interaction or from_open_defeat):
+            if (
+                commit
+                and quest.enter_scene_on_turn_in is not None
+                and not (
+                    from_interaction
+                    or from_open_defeat
+                    or quest.speak
+                    and quest.enter_scene_on_turn_in in self.arrival_transfers
+                )
+            ):
                 return None
             if from_interaction and (
                 not commit
@@ -24377,6 +24494,12 @@ class GlobalGameServer(ThreadingTCPServer):
                 now = int(self.world.clock())
                 if award_title(database, role_id, quest.title_id, now):
                     title_acquired_at = now
+            destination = self.scenes.get(quest.enter_scene_on_turn_in)
+            if destination is not None and destination.arrival_only:
+                mission_store.record_arrival(
+                    database, role_id, quest.mission_id, destination.class_id, role, stage=TURNED_IN
+                )
+                destination = replace(destination, instance=role_id)
             follow_up = self.missions.get(choice_selection if choice_selection is not None else quest.auto_accept_next)
             if follow_up is not None and (
                 not follow_up.exclusions_clear(database, role_id)
@@ -24420,8 +24543,8 @@ class GlobalGameServer(ThreadingTCPServer):
                         database.rollback()
                         return None
                     slots.update(updated)
-            if quest.enter_scene_on_turn_in is not None:
-                role = self.save_copy_position(database, account_id, role, self.scenes[quest.enter_scene_on_turn_in])
+            if destination is not None:
+                role = self.save_copy_position(database, account_id, role, destination)
             if fate_before:
                 bag = load_bag(database, role_id)
                 fate_after = charms.wire_items(database, role_id, bag.values(), level=role["level"])

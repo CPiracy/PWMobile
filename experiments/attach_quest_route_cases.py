@@ -124,6 +124,8 @@ def authored_missions(rows, references, links, tables, limits=None):
                 "native_copy_table",
                 "native_pickup",
                 "native_quiz",
+                "native_action_site",
+                "native_transition",
                 "native_defeat_count",
                 "native_defeat_model",
                 "client_choice",
@@ -265,7 +267,17 @@ def verify_client_bridges(root, rows, links, references, tables):
     }
     actions = (
         localized_rows(
-            root, "MisAction", set(timed.values()), ("TarSceneID", "ActionTime")
+            root,
+            "MisAction",
+            set(timed.values()),
+            (
+                "TarSceneID",
+                "ActionTime",
+                "TarPosX",
+                "TarPosY",
+                "TarPosZ",
+                "TarPosRadius",
+            ),
         )
         if timed
         else {}
@@ -281,6 +293,15 @@ def verify_client_bridges(root, rows, links, references, tables):
             valid = action.get("interaction_seconds") == float(
                 native["ActionTime"]
             ) and row["scene_class"] == int(native["TarSceneID"])
+            if row.get("native_action_site"):
+                source = tuple(float(native[f"TarPos{axis}"]) for axis in "XYZ")
+                point = action["position"]
+                valid = (
+                    valid
+                    and tuple(point[::2]) == source[::2]
+                    and abs(point[1] - source[1]) <= 0.75
+                    and action["radius"] <= float(native["TarPosRadius"])
+                )
         elif kind == 18:
             photo = tables["MisTakePhoto"][int(references[key]["LogicID0"])]
             valid = (
@@ -290,9 +311,13 @@ def verify_client_bridges(root, rows, links, references, tables):
             )
         elif kind == 21:
             answer = action.get("quiz_answer")
-            native = tables["MisQA"][row["native_quiz"]] if "native_quiz" in row else None
+            native = (
+                tables["MisQA"][row["native_quiz"]] if "native_quiz" in row else None
+            )
             valid = type(answer) is int and (
-                native is None or native["m_MissionID"] == key and native["m_CorrectAnswer"] == answer
+                native is None
+                or native["m_MissionID"] == key
+                and native["m_CorrectAnswer"] == answer
             )
         elif kind == 25:
             valid = action.get("world_chat") is True
@@ -338,6 +363,59 @@ def verify_defeats(root, rows, actors, references, tables):
             )
             if native["m_MonsterDataID"] != model or roster != {model}:
                 raise ValueError(f"Mission {key} has a different native enemy")
+
+
+def verify_native_transitions(rows, references, tables):
+    """Match the reviewed scripted return to its actual mission event binding."""
+    for row in rows:
+        if "native_transition" not in row:
+            continue
+        key = row["mission_id"]
+        trigger_id, behavior_id, destination = row["native_transition"]
+        trigger = tables["MisEventTrigger"][trigger_id]
+        behavior = tables["MisBehavior"][behavior_id]
+        if (
+            int(references[key]["EventTriggerID"]) != trigger_id
+            or (2, behavior_id)
+            not in zip(trigger["m_EventType"], trigger["m_BehaviorID"], strict=True)
+            or behavior["m_Type"] != 100
+            or behavior["m_Param"][0] != destination
+            or row["enter_scene_on_turn_in"] != destination
+        ):
+            raise ValueError(f"Mission {key} has a different native scene transition")
+
+
+def verify_native_actors(root, actors):
+    """Bind the copy roster to selected release NPC rows, including disabled rows."""
+    reviewed = [row for row in actors if "native_actor_row" in row]
+    if not reviewed:
+        return
+    sources = {}
+    for disabled in (False, True):
+        selected = {
+            row["native_actor_row"]
+            for row in reviewed
+            if row.get("allow_disabled_actor", False) == disabled
+        }
+        if selected:
+            sources.update(
+                localized_rows(
+                    root,
+                    "ClientNpc",
+                    selected,
+                    ("DataID", "SceneID"),
+                    allow_disabled=disabled,
+                )
+            )
+    for row in reviewed:
+        source = sources[row["native_actor_row"]]
+        if (
+            int(source["DataID"]) != row["data_id"]
+            or int(source["SceneID"]) != row["native_actor_scene"]
+        ):
+            raise ValueError(
+                f"Actor {row['server_id']} has a different native model or scene"
+            )
 
 
 def verify_native_pickups(root, rows, references, links, tables):
@@ -494,7 +572,17 @@ def prepare_scenes(root, profiles, scenes, pack):
     for row in pack.get("actors", []):
         key = row["scene_class"]
         layout_index[key].setdefault("npcs", []).append(
-            {field: value for field, value in row.items() if field != "scene_class"}
+            {
+                field: value
+                for field, value in row.items()
+                if field
+                not in {
+                    "scene_class",
+                    "native_actor_row",
+                    "native_actor_scene",
+                    "allow_disabled_actor",
+                }
+            }
         )
 
 
@@ -758,6 +846,8 @@ def attach(configs, pack, apk, schema, outputs):
         table_names.append("MisKillMonster")
     if any("native_quiz" in row for row in pack["missions"]):
         table_names.append("MisQA")
+    if any("native_transition" in row for row in pack["missions"]):
+        table_names.extend(("MisEventTrigger", "MisBehavior"))
     if any(row.get("native_pickup") for row in pack["missions"]):
         table_names.append("MisPickItem")
     tables = {
@@ -774,6 +864,8 @@ def attach(configs, pack, apk, schema, outputs):
     verify_client_bridges(root, pack["missions"], links, references, tables)
     verify_native_pickups(root, pack["missions"], references, links, tables)
     verify_defeats(root, pack["missions"], pack.get("actors", []), references, tables)
+    verify_native_transitions(pack["missions"], references, tables)
+    verify_native_actors(root, pack.get("actors", ()))
     rows = authored_missions(pack["missions"], references, links, tables)
     previous = parse_missions(options["quest"])
     added = {row["mission_id"] for row in rows}

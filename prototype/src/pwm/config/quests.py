@@ -439,6 +439,7 @@ class Reach(Area):
     allow_npc_talk: bool | None = None
     gestures: Annotated[list[Id], Field(min_length=1), AfterValidator(require_distinct_ids)] | None = None
     interaction_seconds: Annotated[int | float, Field(gt=0, le=180)] | None = None
+    interaction_contact_timer: Literal[True] | None = None
     quiz_answer: Literal[0, 1, 2, 3, 4] | None = None
     world_chat: Literal[True] | None = None
 
@@ -460,6 +461,7 @@ class Arrival(Model):
     """Travel to a registered private arrival scene before automatic turn-in."""
 
     arrival_scene: Id
+    arrival_dialogue: Literal[True] | None = None
     departure_radius: Distance | None = None
     entry_area: Area | None = None
     return_area: Area | None = None

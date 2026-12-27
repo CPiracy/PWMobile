@@ -1,0 +1,6 @@
+[scenario.profiles.recovery_points]
+"26" = "fallback"
+"103" = "fallback"
+"320" = [105.25, 339.82, 345.75]
+"329" = "fallback"
+"358" = [223.25, 299.20, 144.25]

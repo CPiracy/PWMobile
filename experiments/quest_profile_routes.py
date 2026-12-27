@@ -1,12 +1,14 @@
 """Describe the mounted scene transitions and outstanding proofs of a quest history."""
 
 from collections import defaultdict, deque
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from itertools import pairwise
 
 from acceptance_navigation import route_to
 
 from pwm.db.missions import ACCEPTED, COMPLETED, TURNED_IN
+from pwm.game.global_game import scene_instance_routes
+from pwm.game.global_missions import parse_mission_npc
 
 
 def combat_by_mission(combat):
@@ -215,6 +217,10 @@ def terrain_step(quest, scenes, movement, position, entry, report, stage, limit)
         if objective["status"] != "checked_walk":
             return {"status": objective["status"], **observations}
         cursor = objective["end"]
+    if stage != COMPLETED and (commission := quest.guild_commission) is not None:
+        cursor = (
+            tuple(commission.entry_npc.position) if commission.entry_scene == entry else scenes[entry].spawn
+        )
     if quest.airborne_survey:
         observations["flight"] = "movement_receipt_required"
     recipient = None if quest.auto_report_stations else quest.turn_in_npc
@@ -426,9 +432,85 @@ def arrival_exits(scenes, origin, entry, passages, *, check_landings):
     return visits, None
 
 
+@dataclass(frozen=True)
+class GuildBaseRoute:
+    """Describe the configured board and public maps that accept a guild transfer."""
+
+    scene_class: int
+    sources: frozenset[int]
+
+
+def guild_base_route(scenes, missions, *, scene_players):
+    """Match the server's admission constraints for a mounted commission board.
+
+    Args:
+        scenes: Mounted public and private scene profiles.
+        missions: Resolved ordinary missions by ID.
+        scene_players: Whether shared roles are enabled.
+
+    Returns:
+        Eligible source maps for the unique guild base, or None without a valid board.
+    """
+    base_ids = {m.scene_class for m in missions.values() if m.guild_commission is not None}
+    if not scene_players or len(base_ids) != 1:
+        return None
+    base = scenes.get(base_ids.pop())
+    if base is None or not base.require_ground_contact or base.exit_to not in scenes:
+        return None
+    admissions, copies, visits = scene_instance_routes(scenes, missions)
+    restricted = admissions.keys() | copies | visits
+    eligible = frozenset(key for key, scene in scenes.items() if scene.supports_public_return and key not in restricted)
+    if base.exit_to not in eligible:
+        return None
+    return GuildBaseRoute(base.class_id, eligible)
+
+
+def commission_trip(scenes, guild, origin, rule, limit):
+    """Trace the excursion between the board and the turn-in at the same board.
+
+    A public entrance needs the role's recorded return map, whereas a clear
+    started at the base can go directly from the board to its private room.
+
+    Args:
+        scenes: Mounted scenes by class.
+        guild: Configured board and its eligible public maps.
+        origin: Public map and position saved at base entry, if known.
+        rule: Authored encounter including its entrance and separate room.
+        limit: Search budget for walking to the contact, or zero to check transfers.
+
+    Returns:
+        Evidence, updated public origin after the excursion and any missing leg.
+    """
+    room = scenes.get(rule.scene_class)
+    entry = rule.entry_scene
+    if room is None or room.exit_to != entry or entry not in scenes:
+        return {}, origin, "commission_room_unverified"
+    contact = parse_mission_npc(rule.entry_npc.model_dump(exclude_none=True), entry)
+    leg = {"entry_scene": entry, "return_scene": entry, "entrance_npc": contact.data_id}
+    internal = entry == guild.scene_class
+    if not internal and (origin is None or entry not in guild.sources):
+        return leg, origin, "guild_origin_unverified"
+    source, point = (entry, scenes[entry].spawn) if internal else origin
+    path = public_path(scenes, source, entry)
+    if path is None:
+        return leg, origin, "commission_entrance_unverified"
+    leg["public_route"] = list(path)
+    if limit:
+        if point is None:
+            return leg, origin, "guild_origin_unverified"
+        walk = walk_public_path(scenes, path, point, contact.area, limit)
+        leg["entrance"] = walk
+        if walk["status"] != "checked_walk":
+            return leg, origin, walk["status"]
+        if not room.accepts_entry_position(tuple(rule.spawn), room.ground_profile):
+            return leg, origin, "commission_landing_unverified"
+    return leg, origin if internal else (entry, contact.area.position), None
+
+
 def trace_route(
     missions, scenes, steps, origin, initial_stages, *, selections=None, day=None, daily_attempts=(),
     profession=0, level=1, routes=None, terrain_limit=0, position=None, paid_trade_steps=(), home_class_id=None,
+    guild=None,
 ):
     """Replay the scene assignments and admission modes without executing external actions.
 
@@ -451,6 +533,7 @@ def trace_route(
         position: Optional saved location in the initial scene.
         paid_trade_steps: Recurring receipts that can satisfy gates.
         home_class_id: Personal house class, when mounted.
+        guild: Optional board with its validated public origins.
 
     Returns:
         Scene transitions, outstanding requirements and the first unverified step.
@@ -460,6 +543,7 @@ def trace_route(
     stages = dict(initial_stages)
     selections = dict(selections or {})
     start = origin
+    guild_origin = None
     passages = {
         missions[key].enter_scene_on_turn_in: missions[key].scene_class
         for key, state in stages.items()
@@ -484,9 +568,17 @@ def trace_route(
         elif home_work and quest.turn_in_npc is None and stages.get(key) in (ACCEPTED, COMPLETED):
             entry = home_class_id
         departure = None
+        arrival = None
         if origin in scenes and entry != origin:
             previous = scenes[origin]
-            if origin == home_class_id and previous.exit_to in scenes:
+            if guild and origin == guild.scene_class:
+                if guild_origin is None:
+                    unverified = unverified or {"mission_id": key, "reason": "guild_origin_unverified"}
+                else:
+                    origin, position = guild_origin
+                    guild_origin = None
+                    departure = {"kind": "guild_exit", "scene_class": origin}
+            elif origin == home_class_id and previous.exit_to in scenes:
                 origin = previous.exit_to
                 position = previous.exit_position or scenes[origin].spawn
                 departure = {"kind": "home_exit", "scene_class": origin}
@@ -501,6 +593,10 @@ def trace_route(
                     departure = {"kind": "arrival_exit", "scene_class": origin}
                     if len(exits) > 1:
                         departure["via"] = exits[:-1]
+        if guild and entry == guild.scene_class and origin in guild.sources:
+            arrival = {"kind": "guild_base", "source": origin, "scene_class": entry}
+            guild_origin = origin, position
+            origin, position = entry, scenes[entry].spawn
         edge = origin, entry
         if edge not in routes:
             routes[edge] = public_path(scenes, origin, entry)
@@ -535,6 +631,20 @@ def trace_route(
             "report_scene": report,
             "requirements": requirements(quest, stages.get(key), day=day, daily_attempts=daily_attempts),
         }
+        if arrival is not None:
+            row["entry"] = arrival
+            row["requirements"].append({"kind": "active_guild_membership"})
+        if quest.guild_commission is not None and stages.get(key) != COMPLETED:
+            row["objective_scene"] = quest.guild_commission.scene_class
+            if guild and entry == guild.scene_class and not unverified:
+                trip, guild_origin, issue = commission_trip(
+                    scenes, guild, guild_origin, quest.guild_commission, terrain_limit,
+                )
+                row["commission"] = trip
+                if issue:
+                    unverified = {"mission_id": key, "reason": issue}
+            elif not unverified:
+                unverified = {"mission_id": key, "reason": "guild_board_unverified"}
         if recipient is not None:
             row["report_npc_data_id"] = recipient.data_id
         if departure is not None:

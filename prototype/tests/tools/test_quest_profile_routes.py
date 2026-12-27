@@ -5,9 +5,16 @@ from struct import pack
 
 import pytest
 from quest_profile_balance import profile_balance
-from quest_profile_routes import changed_rules, dependent_missions, requirements, trace_route, walk_public_path
+from quest_profile_routes import (
+    changed_rules,
+    dependent_missions,
+    guild_base_route,
+    requirements,
+    trace_route,
+    walk_public_path,
+)
 
-from pwm.config.quests import CharacterObjective, HomeObjective
+from pwm.config.quests import CharacterObjective, CommissionEncounter, HomeObjective
 from pwm.db.missions import ACCEPTED, COMPLETED, TURNED_IN
 from pwm.game.global_game import Scene
 from pwm.game.global_missions import LegacyAdmission, MissionArea, MissionClientAccept, MissionNpc, MissionProfile
@@ -333,6 +340,84 @@ def test_rejected_return_does_not_skip_an_invalid_parent_landing(arrival_rooms):
     }
     trace = trace_route(quests, rooms, tuple(quests), 11, {}, terrain_limit=8)
     assert trace["first_unverified"] == {"mission_id": 803, "reason": "landing_unverified", "scene_class": 45}
+
+
+def guild_scenes(arrival_rooms):
+    """Add the guild's own base and a separate commission entrance to checked terrain.
+
+    Args:
+        arrival_rooms: Fixture with a walkable public source and a private room.
+
+    Returns:
+        Scenes and a repeatable commission with a distinct issuer and entrance.
+    """
+    source = arrival_rooms[11]
+    base = Scene(1000, source.spawn, ground=source.ground, require_ground_contact=True, exit_to=38)
+    room = Scene(614, source.spawn, ground=source.ground, require_ground_contact=True, exit_to=11)
+    scenes = {**arrival_rooms, 38: SHORE, 1000: base, 614: room}
+    contact = MissionNpc(3373, 1000, MissionArea(source.spawn, 0.2))
+    rule = CommissionEncounter(
+        kind="fight",
+        scene_class=614,
+        entry_scene=11,
+        targets=[888],
+        spawn=list(room.spawn),
+        entry_npc={"data_id": 20313, "position": [1.25, 2.5, 0.25], "radius": 0.2},
+    )
+    quest = MissionProfile(1000, 3701, contact, contact, None, 9, None, guild_commission=rule, repeat_daily=True)
+    return scenes, quest
+
+
+def test_guild_commission_returns_to_its_entry_then_reports_at_the_guild_base(arrival_rooms):
+    """Keep the saved public origin distinct from the guild base's fallback."""
+    scenes, quest = guild_scenes(arrival_rooms)
+    after = MissionProfile(11, 641, None, None, None, 2, 3701)
+    missions = {3701: quest, 641: after}
+    guild = guild_base_route(scenes, missions, scene_players=True)
+    route = trace_route(missions, scenes, (3701, 641), 11, {}, terrain_limit=8, guild=guild)
+    assert route["first_unverified"] is None
+    work, done = route["steps"]
+    assert work["objective_scene"] == 614 and work["report_scene"] == 1000
+    assert work["entry"] == {"kind": "guild_base", "source": 11, "scene_class": 1000}
+    assert work["commission"]["public_route"] == [11]
+    assert work["commission"]["entrance"]["end"] == (1.25, 2.5, 0.25)
+    assert work["commission"]["return_scene"] == 11
+    assert {"kind": "guild_membership_and_personal_participation"} in work["requirements"]
+    assert done["departure"] == {"kind": "guild_exit", "scene_class": 11}
+    assert done["terrain"]["end"] == (1.25, 2.5, 0.25)
+
+
+def test_guild_base_needs_a_mounted_board_and_a_public_origin(arrival_rooms):
+    """Do not grant transfers to a private room, a disabled base or an unknown return."""
+    scenes, quest = guild_scenes(arrival_rooms)
+    guide = MissionProfile(1000, 1969, None, None, None, 0, None)
+    next_city = MissionProfile(11, 643, None, None, None, 2, 1969)
+    missions = {3701: quest, 1969: guide, 643: next_city}
+    guild = guild_base_route(scenes, missions, scene_players=True)
+    assert guild_base_route(scenes, missions, scene_players=False) is None
+    assert guild_base_route(scenes, {1969: guide}, scene_players=True) is None
+    route = trace_route(missions, scenes, (1969, 643), 11, {}, guild=guild)
+    assert route["first_unverified"] is None
+    assert {"kind": "active_guild_membership"} in route["steps"][0]["requirements"]
+    assert route["steps"][1]["departure"]["scene_class"] == 11
+    disabled = trace_route(missions, scenes, (1969,), 11, {})
+    assert disabled["first_unverified"]["reason"] == "public_transfer_unverified"
+    missing = trace_route(missions, scenes, (643,), 1000, {1969: TURNED_IN}, guild=guild)
+    assert missing["first_unverified"]["reason"] == "guild_origin_unverified"
+    public_only = trace_route(missions, scenes, (1969,), 614, {}, guild=guild)
+    assert public_only["first_unverified"]["reason"] == "public_transfer_unverified"
+    blocked = trace_route(missions, scenes, (3701,), 38, {}, guild=guild)
+    assert blocked["first_unverified"]["reason"] == "commission_entrance_unverified"
+
+
+def test_finished_guild_commission_requires_no_second_visit_to_the_room(arrival_rooms):
+    """Restore a finished commission at the board even without a route to the objective."""
+    scenes, quest = guild_scenes(arrival_rooms)
+    guild = guild_base_route(scenes, {3701: quest}, scene_players=True)
+    value = trace_route({3701: quest}, scenes, (3701,), 38, {3701: COMPLETED}, guild=guild)
+    assert value["first_unverified"] is None
+    assert "commission" not in value["steps"][0]
+    assert value["steps"][0]["admission"]["kind"] == "saved_completion"
 
 
 def test_select_one_creation_model_for_bounded_scene_tracing():

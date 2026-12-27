@@ -17,6 +17,7 @@ from quest_profile_routes import (
     changed_rules,
     combat_by_mission,
     dependent_missions,
+    guild_base_route,
     saved_admission,
     trace_route,
 )
@@ -484,6 +485,7 @@ def target_histories(
     saved_states = saved_states or {}
     projection = None
     scenarios = {} if mounted is None else mounted_scene_context(missions, *mounted)
+    guild = guild_base_route(scenarios[2], missions, scene_players=mounted[1].get("scene_players")) if scenarios else None
     defaults = None if mounted is None else {"silver": starting_silver(mounted[1]), "items": {}}
     reward_kinds = nominal_reward_matches(missions) if mounted is not None else set()
     recurring = recurring_paths(trade_cycle)
@@ -644,7 +646,7 @@ def target_histories(
                     day=snapshot.get("world_day") if snapshot else None,
                     daily_attempts=snapshot.get("daily_attempts", ()) if snapshot else (),
                     terrain_limit=terrain_limit, position=tuple(snapshot["position"]) if snapshot and "position" in snapshot else None,
-                    home_class_id=getattr(mounted[1].get("home_scene"), "class_id", None),
+                    home_class_id=getattr(mounted[1].get("home_scene"), "class_id", None), guild=guild,
                 )
     return {
         "scope": "Serial admission conditions at the optimistic level and fixed quest payouts. Real actions, XP, "

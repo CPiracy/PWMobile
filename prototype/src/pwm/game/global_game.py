@@ -15261,7 +15261,7 @@ class GameHandler(BaseRequestHandler):
             *(
                 quest
                 for quest in self.server.arrival_defeat_quests.get(self.scene.class_id, ())
-                if quest.private_report
+                if quest.reports_after_arrival
             ),
         )
         waiting_missions = ()
@@ -15374,7 +15374,7 @@ class GameHandler(BaseRequestHandler):
                     or mission_stage(database, role_id, portal.mission_id)
                     not in (
                         (ACCEPTED, COMPLETED)
-                        if portal_quest is not None and portal_quest.private_report
+                        if portal_quest is not None and portal_quest.reports_after_arrival
                         else (ACCEPTED,)
                     )
                 ):
@@ -16073,7 +16073,7 @@ class GameHandler(BaseRequestHandler):
                     copy_mission_id = pending.mission_id
                 else:
                     copy_stage = None
-            elif self.server.missions[copy_mission_id].private_report:
+            elif self.server.missions[copy_mission_id].reports_after_arrival:
                 with self.server.world.transaction() as database:
                     copy_stage = mission_stage(database, role["id"], copy_mission_id)
             if copy_stage is not None:
@@ -21721,7 +21721,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 and quest.prerequisite_met(database, role["id"])
                 and (
                     stage == ACCEPTED
-                    or quest.private_report
+                    or quest.reports_after_arrival
                     and stage == COMPLETED
                     or quest.accept_in_arrival
                     and stage is None

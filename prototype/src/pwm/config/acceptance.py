@@ -346,7 +346,7 @@ def acceptance_gaps(
                 validate_arrival_scene(mission, registered)
             except ValueError as error:
                 gaps.append(f"Mission {mission.mission_id}: {error}")
-        if mission.turn_in_on_defeat:
+        if mission.private_hunt:
             try:
                 validate_arrival_defeat(mission, registered)
             except ValueError as error:

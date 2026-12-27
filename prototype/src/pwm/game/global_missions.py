@@ -938,11 +938,9 @@ class MissionProfile:
         )
 
     @property
-    def private_report(self):
-        """Keep a completed walk or hunt open until its private contact accepts the report."""
-        return (self.arrival_report and not self.remote_arrival_report) or (
-            self.private_hunt and not self.turn_in_on_defeat
-        )
+    def reports_after_arrival(self):
+        """Keep a walk or hunt pending until the local or public recipient accepts its report."""
+        return self.arrival_report or (self.private_hunt and not self.turn_in_on_defeat)
 
     @property
     def private_walk_scene(self):
@@ -1014,7 +1012,11 @@ class MissionProfile:
             destination = self.scene_class
         if (
             destination is not None
-            and (state == ACCEPTED or state == COMPLETED and (self.arrival_dialogue or self.private_report))
+            and (
+                state == ACCEPTED
+                or state == COMPLETED
+                and (self.arrival_dialogue or self.reports_after_arrival and not self.remote_arrival_report)
+            )
             and destination != scene_class
         ):
             state = WAIT_ENTER_COPY_SCENE
@@ -2395,7 +2397,7 @@ def validate_arrival_walk(quest, scenes):
         and scene.reaches_objective(scene.spawn, quest.action)
     ):
         raise ValueError("A private walking mission requires an arrival-only scene with checked ground")
-    if quest.arrival_route is not None and quest.private_report:
+    if quest.arrival_route is not None and quest.reports_after_arrival and not quest.remote_arrival_report:
         validate_private_contact(quest, scene)
     if quest.remote_arrival_report:
         contact = quest.turn_in_npc
@@ -2476,7 +2478,7 @@ def validate_arrival_defeat(quest, scenes):
     scene = scenes.get(quest.scene_class)
     if scene is None or not scene.arrival_only:
         raise ValueError("A private defeat mission requires an arrival-only scene")
-    if quest.private_report:
+    if quest.reports_after_arrival:
         validate_private_contact(quest, scene)
 
 

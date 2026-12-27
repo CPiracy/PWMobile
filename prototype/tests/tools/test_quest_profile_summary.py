@@ -1,6 +1,6 @@
 """Summarize one comparison without counting two models as two profession paths."""
 
-from quest_profile_summary import audit_summary
+from quest_profile_summary import audit_summary, summarize_model
 
 
 def test_audit_summary_groups_models_and_keeps_external_evidence():
@@ -41,3 +41,12 @@ def test_audit_summary_groups_models_and_keeps_external_evidence():
     assert report["comparison"] == {
         "direct_changes": 2, "dependent_missions": 1, "lost_witnesses": {"0:1": [5249]},
     }
+
+
+def test_summary_distinguishes_manual_ascension_from_missing_experience():
+    """Name the gate even when a quest has enough XP saved at the boundary."""
+    rows = {
+        1: {"turn_ins": [1], "first_unfunded_level": {"reason": "manual_ascension_required", "boundary": 59}},
+        2: {"turn_ins": [2], "first_unfunded_level": {"required_xp": 6000, "preceding_xp": 5800}},
+    }
+    assert summarize_model(rows)["statuses"] == {"manual_ascension_required": 1, "example_needs_experience": 1}

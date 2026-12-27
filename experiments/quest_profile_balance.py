@@ -431,6 +431,7 @@ def target_histories(
         context = (
             profession, id(bound), state.get("maximum"), state.get("unconditional_level"), state.get("reason"),
             tuple(sorted(state.get("experience_thresholds", {}).items())),
+            tuple(sorted(state.get("ascension_gates", {}).items())),
         )
         if snapshot is None and context in repeated:
             histories[model] = repeated[context]
@@ -717,8 +718,8 @@ def route_classification(row):
         return "model_unavailable"
     if reason := row.get("reason"):
         return reason
-    if row.get("first_unfunded_level") is not None:
-        return "example_needs_experience"
+    if shortfall := row.get("first_unfunded_level"):
+        return shortfall.get("reason", "example_needs_experience")
     if row.get("scene_route", {}).get("first_unverified") is not None:
         return "scene_route_unverified"
     if row.get("resource_estimate", {}).get("first_unfunded_operation") is not None:
@@ -803,7 +804,9 @@ def main(argv=None):
     parser.add_argument("--baseline-profile", type=Path, action="append", help="Previous launch document in order")
     parser.add_argument("--model", action="append", default=[], help="Creation model as profession:sex, repeatable")
     parser.add_argument("--target", type=int, action="append", default=[], help="Quest ID for an admission witness")
-    parser.add_argument("--changed", action="store_true", help="Trace changed mission rules and their dependent routes")
+    parser.add_argument(
+        "--changed", "--affected", action="store_true", help="Trace changed mission rules and their dependent routes",
+    )
     parser.add_argument("--saved-state", type=Path, help="JSON snapshot by profession and creation model")
     parser.add_argument("--state-limit", type=int, default=4096, help="Search state limit per target and role")
     parser.add_argument("--compact", action="store_true", help="Write full machine-readable output without indentation")
@@ -813,7 +816,7 @@ def main(argv=None):
     if any(key <= 0 for key in args.target) or args.state_limit < 1 or args.terrain_limit < 0:
         parser.error("Quest IDs and the search limit must be positive, terrain limit must be nonnegative")
     if args.changed and not args.baseline_profile:
-        parser.error("--changed requires a --baseline-profile")
+        parser.error("--changed and --affected require a --baseline-profile")
     try:
         current = read_inputs(args.profile)
         baseline = read_inputs(args.baseline_profile) if args.baseline_profile else None

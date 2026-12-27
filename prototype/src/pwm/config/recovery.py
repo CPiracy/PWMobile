@@ -123,8 +123,8 @@ def inspect_point(scene, source, *, catalog):
     )
 
 
-def resolve_recovery_points(root, scenes, *, report_recovery=False):
-    """Prefer usable mounted coordinates to an explicitly configured fallback.
+def resolve_recovery_points(root, scenes, *, overrides=None, report_recovery=False):
+    """Select checked authored coordinates or prefer the mounted table by default.
 
     A mission may enter a private map below an isolated platform. Apply
     the private entry projection limit before selecting its recovery point.
@@ -132,6 +132,7 @@ def resolve_recovery_points(root, scenes, *, report_recovery=False):
     Args:
         root: Optional mounted resource root.
         scenes: Loaded public scenes and private templates in profile order.
+        overrides: Scene IDs mapped to authored coordinates or the literal fallback selection.
         report_recovery: Report catalogue usability and the selected source per checked scene.
 
     Returns:
@@ -141,15 +142,27 @@ def resolve_recovery_points(root, scenes, *, report_recovery=False):
         ValueError: The tables conflict or an authored fallback is unusable.
     """
     keys = {scene.class_id for scene in scenes if scene.require_ground_contact}
+    overrides = {int(key): value for key, value in (overrides or {}).items()}
+    if unavailable := overrides.keys() - keys:
+        scene_ids = ", ".join(map(str, sorted(unavailable)))
+        raise ValueError(f"recovery_points requires grounded scene {scene_ids}")
+    catalog_keys = keys - overrides.keys()
     columns = ("Safe_x", "Safe_y", "Safe_z")
-    rows = localized_rows(root, "SceneClass", keys, columns, optional=True) if root and keys else {}
+    rows = localized_rows(root, "SceneClass", catalog_keys, columns, optional=True) if root and catalog_keys else {}
     result = []
     for scene in scenes:
-        row = rows.get(scene.class_id) if scene.require_ground_contact else None
+        selection = overrides.get(scene.class_id)
+        row = rows.get(scene.class_id) if selection is None and scene.require_ground_contact else None
         status = "missing" if row is None else "unusable"
         selected = "none"
         catalog_error = None
         fallback = scene.safe_point_fallback
+        if selection is not None:
+            status = "not_checked"
+            if selection != "fallback":
+                fallback = tuple(selection)
+            elif fallback is None:
+                raise ValueError(f"recovery_points for scene {scene.class_id} requires safe_point_fallback")
         for catalog, source in ((True, row), (False, fallback)):
             if source is None:
                 continue
@@ -179,11 +192,14 @@ def resolve_recovery_points(root, scenes, *, report_recovery=False):
                 if catalog:
                     catalog_error = str(error)
                     continue
-                raise ValueError(f"Invalid safe_point_fallback for scene {scene.class_id}: {error}") from error
+                setting = "recovery_points" if selection is not None else "safe_point_fallback"
+                raise ValueError(f"Invalid {setting} for scene {scene.class_id}: {error}") from error
             scene = replace(scene, recovery_point=report["position"])
             selected = "catalog" if catalog else "fallback"
             if catalog:
                 status = "usable"
+            elif selection is not None:
+                selected = "authored"
             break
         if report_recovery and scene.require_ground_contact:
             record(

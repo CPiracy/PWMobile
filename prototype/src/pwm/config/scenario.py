@@ -159,6 +159,7 @@ class Profiles(Model):
     scene: SceneProfile | Name | None = None
     extra_scene: list[SceneProfile | Name] | None = None
     home_scene: SceneProfile | Name | None = None
+    recovery_points: dict[IdKey, Point | Literal["fallback"]] | None = None
     progression: Progression | Name | None = None
     level_gate: LevelGate | Name | None = None
     starting_stats: dict[ProfessionSex, StartingStats] | Name | None = None

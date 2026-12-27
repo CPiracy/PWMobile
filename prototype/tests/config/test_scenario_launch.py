@@ -42,7 +42,7 @@ def test_all_legacy_flags_have_one_mapping():
     """Track all option names and scene fields as new scenario features land."""
     from pwm.config.scenario import argument_name
 
-    parser, _ = parse_options(
+    parser, defaults = parse_options(
         ["--state", ":memory:"],
         database=None,
         api_port=0,
@@ -61,7 +61,8 @@ def test_all_legacy_flags_have_one_mapping():
     expected = {action.dest for action in parser._actions} - {"help"}
     assert len(expected) == 100
     assert argument_name("mission_rules") == "game_mission_rules"
-    assert set(mapped) | launch == expected
+    assert vars(defaults)["game_recovery_points"] is None
+    assert set(mapped) | launch == expected | {"game_recovery_points"}
     scene_fields = {field.name for field in fields(Scene) if field.init} - {"ground", "recovery_point"}
     assert set(SceneProfile.model_fields) == scene_fields | {"ground_poles", "derive_spawn_height"}
 

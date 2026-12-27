@@ -5,7 +5,10 @@ from dataclasses import replace
 
 import pytest
 
+from pwm.config.documents import ConfigFiles
 from pwm.config.recovery import inspect_point, resolve_recovery_points, valid_return
+from pwm.config.scenario import resolve_scenario
+from pwm.config.world import parse_options
 from pwm.db import visits
 from pwm.game.global_game import Scene
 from pwm.game.navigation import PoleGrid, wire_height
@@ -171,3 +174,59 @@ def test_exact_personal_spawn_can_restore_on_a_checked_upper_surface(personal):
     else:
         with pytest.raises(ValueError, match="additional navigation intervals"):
             resolve_recovery_points(None, [scene])
+
+
+@pytest.mark.parametrize(
+    "setting, expected, error",
+    (
+        (None, (3.25, 2.5, 0.25), None),
+        ('19 = "fallback"', (1.25, 2.5, 0.25), None),
+        ("19 = [0.25, 2.5, 0.25]", (0.25, 2.5, 0.25), None),
+        ("19 = [2.25, 2.5, 0.25]", None, "recovery_points for scene 19"),
+        ('20 = "fallback"', None, "scene 20"),
+    ),
+)
+def test_explicit_recovery_selection_preserves_the_catalog_default(monkeypatch, tmp_path, setting, expected, error):
+    """Select a checked point on the arrival side of a gap only when configured."""
+    header = struct.pack("<4sI4fii", b"POLE", 2, 0.5, 4.0, 0.5, 10.0, 8, 1)
+    floor = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+    gap = struct.pack("<IBB", 0, 0, 0)
+    grid = PoleGrid(header + floor * 3 + gap * 2 + floor * 3)
+    spawn = (0.75, 2.5, 0.25)
+    scene = Scene(
+        19, spawn, ground=grid, require_ground_contact=True, exit_to=17, safe_point_fallback=(1.25, 2.5, 0.25)
+    )
+    table = {19: {"Safe_x": 3.25, "Safe_y": 2.5, "Safe_z": 0.25}}
+    monkeypatch.setattr("pwm.config.recovery.localized_rows", lambda *args, **kwargs: table)
+    override = None
+    if setting is not None:
+        path = tmp_path / "recovery.toml"
+        (tmp_path / "frame.bin").write_bytes(b"synthetic")
+        path.write_text(
+            '[scenario.inputs]\nsend_mask_file = "frame.bin"\n'
+            "[scenario.profiles.scene]\nclass_id = 19\nspawn = [0.75, 2.5, 0.25]\n"
+            f"[scenario.profiles.recovery_points]\n{setting}\n",
+            encoding="utf-8",
+        )
+        _, args = parse_options(
+            [],
+            database=":memory:",
+            api_port=0,
+            game_port=0,
+            allow_registration=False,
+            require_game=False,
+            scenario=resolve_scenario(ConfigFiles.load([path])),
+        )
+        override = args.game_recovery_points
+    if error is not None:
+        with pytest.raises(ValueError, match=error):
+            resolve_recovery_points("mounted", [scene], overrides=override)
+    else:
+        (resolved,) = (
+            resolve_recovery_points("mounted", [scene])
+            if override is None
+            else resolve_recovery_points("mounted", [scene], overrides=override)
+        )
+        assert resolved.recovery_point == expected
+        assert resolved.spawn == spawn
+        assert resolved.supports_public_return is scene.supports_public_return is False

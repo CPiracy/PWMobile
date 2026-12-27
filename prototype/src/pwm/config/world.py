@@ -236,6 +236,7 @@ def option_parser(*, database=None, api_port=8060, game_port=None, allow_registr
         type=int,
         help="charge this backpack item for authored local channel 6 (requires bag, scene players and World cooldown)",
     )
+    parser.set_defaults(game_recovery_points=None)
     return parser
 
 
@@ -599,7 +600,9 @@ def game_options(args, *, report_recovery=False):
         scenes.extend(
             discover_scenes(args.game_profession_cdn_root, scenes, grids, derivatives=args.game_local_derivatives or ())
         )
-    scenes = resolve_recovery_points(args.game_profession_cdn_root, scenes, report_recovery=report_recovery)
+    scenes = resolve_recovery_points(
+        args.game_profession_cdn_root, scenes, overrides=args.game_recovery_points, report_recovery=report_recovery
+    )
     recovery_cast_ms = recovery_cast_time(
         args.game_profession_cdn_root, scenes, fallback=args.game_recovery_cast_fallback_ms
     )

@@ -8,7 +8,7 @@ from attach_quest_route_cases import attach
 from pwm.config.base import read_profile_document
 
 PACKS = Path(__file__).resolve().parents[1] / "prototype/config/acceptance"
-CASES = (4777, 3404)
+CASES = (4777, 3404, 3405)
 
 
 def route_repairs(cases):
@@ -27,10 +27,13 @@ def route_repairs(cases):
             row for row in trail["missions"] if row["mission_id"] in (4776, 4777)
         )
     actors, targets, approaches = [], [], []
-    if 3404 in cases:
+    hall_cases = {3404, 3405}.intersection(cases)
+    if hall_cases:
         routes = read_profile_document(PACKS / "quest-route-cases.toml")
-        (hunt,) = (row for row in routes["missions"] if row["mission_id"] == 3404)
-        missions.append(hunt)
+        missions.extend(
+            row for row in routes["missions"] if row["mission_id"] in hall_cases
+        )
+    if 3404 in hall_cases:
         targets = [
             row
             for row in routes["combat_targets"]
@@ -38,11 +41,7 @@ def route_repairs(cases):
         ]
         actor_ids = {row["server_id"] for row in targets} | {39306611}
         actors = [row for row in routes["actors"] if row["server_id"] in actor_ids]
-        approaches = [
-            row
-            for row in routes["approaches"]
-            if row["class_id"] == hunt["scene_class"]
-        ]
+        approaches = [row for row in routes["approaches"] if row["class_id"] == 393]
     return {
         "missions": missions,
         "actors": actors,

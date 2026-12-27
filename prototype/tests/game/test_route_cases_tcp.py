@@ -68,6 +68,9 @@ def test_mounted_movement_requires_jump_or_flight(tmp_path, composed_cases, firs
         entry = game.missions[first]
         public, scene = game.scenes[entry.scene_class], game.scenes[entry.arrival_scene or entry.scene_class]
         prepare_source(game, world, role, entry, entry.access.min_level)
+        if first == 3403:
+            with world.transaction(write=True) as db:
+                assert mission_store.accept(db, role, 3400, TURNED_IN, None)
         with case.connect(game, case.ticket(world, fixture.TEST_KEY)[1]) as client:
             case.take(client, 10003)
             client.send(11271, integer(1, role))
@@ -180,11 +183,45 @@ def clear_sacred_hall(case, client, world, game, role, scene, current):
         assert case.reply(client, 12550) == {1: quest.mission_id, 2: result}
     assert mission_stage(world, role, quest.mission_id) == TURNED_IN
     assert mission_stage(world, role, 3405) == ACCEPTED
+    finish_sacred_hall(case, client, world, game, role, scene, contact, moment)
+
+
+def finish_sacred_hall(case, client, world, game, role, scene, contact, moment):
+    """Report the final fight and finish the existing public follow-up."""
     opponent = next(actor for actor in scene.npcs if actor.data_id == 6617)
     next_spot = MissionArea(opponent.position, 0.65)
     walk(case, client, (*route_to(scene, contact.position, next_spot), next_spot.position))
     defeat(case, client, game, scene, 3405, moment)
+    assert mission_stage(world, role, 3405) == COMPLETED
+    client.send(12895, integer(1, 3405))
+    assert case.reply(client, 12550) == {1: 3405, 2: 0}
+    assert mission_stage(world, role, 3406) is None
+    walk(case, client, (*route_to(scene, next_spot.position, contact), contact.position))
+    for result in (1, 0):
+        client.send(12895, integer(1, 3405))
+        assert case.reply(client, 12550) == {1: 3405, 2: result}
     assert mission_stage(world, role, 3405) == TURNED_IN
+    assert game.role("local", role)["scene_class"] == scene.class_id
+    client.send(LEAVE_COPY_SCENE)
+    public = game.scenes[scene.exit_to]
+    assign(case, client, role, public.class_id)
+    next_quest = game.missions[3406]
+    giver = next_quest.npc.area
+    walk(case, client, (*route_to(public, scene.exit_position, giver), giver.position))
+    open_mission(case, client, next_quest.mission_id)
+    assert mission_stage(world, role, next_quest.mission_id) == ACCEPTED
+    area = next_quest.turn_in_npc.area
+    recipient = next(
+        actor
+        for actor in public.npcs
+        if actor.data_id == next_quest.turn_in_npc.data_id and public.reaches_objective(actor.position, area)
+    )
+    walk(case, client, (*route_to(public, giver.position, area), area.position))
+    client.send(10254, integer(1, next_quest.mission_id) + integer(3, 3) + integer(4, recipient.server_id))
+    case.barrier(client)
+    client.send(12895, integer(1, next_quest.mission_id))
+    assert case.reply(client, 12550) == {1: next_quest.mission_id, 2: 1}
+    assert mission_stage(world, role, next_quest.mission_id) == TURNED_IN
 
 
 def trial_move_points(scene, trail, origin, destination):

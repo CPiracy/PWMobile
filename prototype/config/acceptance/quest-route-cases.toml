@@ -348,7 +348,10 @@ scene_class = 393
 prerequisite_id = 3404
 npc = {json_null = true}
 action = {loot = {npc_data_id = 6617, count = 1, per_defeat = 1}}
-turn_in_on_defeat = true
+arrival_route = 3403
+turn_in_npc = {data_id = 6611, position = [49.71, 314.12, 143.41], radius = 0.8}
+native_defeat_count = 1
+native_defeat_model = 6617
 native_limit = {LowLevel = 215}
 
 [[missions]]

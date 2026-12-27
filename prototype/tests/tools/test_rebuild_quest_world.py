@@ -8,7 +8,7 @@ import pytest
 import rebuild_quest_world as replay
 
 
-def test_checked_in_recipe_reaches_the_last_portal_with_local_sources(tmp_path):
+def test_checked_in_recipe_reaches_the_lower_shore_with_local_sources(tmp_path):
     """Check all bundled compiler and policy references in the published recipe."""
     data = tomllib.loads(replay.RECIPE.read_text(encoding="utf-8"))
     packs = data.get("combined_packs", {})
@@ -20,7 +20,7 @@ def test_checked_in_recipe_reaches_the_last_portal_with_local_sources(tmp_path):
     required = {step["pack"] for step in steps if "pack" in step} - packs.keys()
     required.update(name for members in packs.values() for name in members)
     assert not [name for name in sorted(required) if not (replay.CONFIG / name).is_file()]
-    assert commands[-1].world.name == "maps-v7-quests-2815.toml"
+    assert commands[-1].world.name == "maps-v7-quests-2815-void-lower-shore.toml"
     assert commands[-1].combat.name == "lab-missions-v7-quests-2815.toml"
 
 
@@ -198,3 +198,27 @@ def test_ordered_copy_trials_keep_the_frost_combat(tmp_path):
     planned = replay.plan_commands(steps, tmp_path, (), Path("unused.apk"), Path("unused.schema"))
     after_ordered = next(command for command in planned if command.name == "2663")
     assert after_ordered.args[3].endswith("lab-missions-v7-quests-2653.toml")
+
+
+def test_void_shore_reuses_the_final_combat_and_support_layers(tmp_path):
+    """Plan the lower shore directly after 2815 without new combat or bag outputs."""
+    steps = tomllib.loads(replay.RECIPE.read_text(encoding="utf-8"))["step"]
+    support = tuple(tmp_path / filename for filename in ("mask.toml", "vendor.toml", "shops.toml", "stone.toml"))
+    planned = replay.plan_commands(steps, tmp_path, support, Path("unused.apk"), Path("unused.schema"))
+    index = next(i for i, stage in enumerate(planned) if stage.name == "2815")
+    assert len(planned) > index + 1, "The recipe omitted the lower Void shore"
+    previous, shore = planned[index : index + 2]
+    assert shore.name == "2815-void-lower-shore"
+    assert shore.tool == "attach_quest_field_maps"
+    assert shore.combat == previous.combat
+    assert shore.outputs == (tmp_path / "profiles/maps-v7-quests-2815-void-lower-shore.toml",)
+    configs = tuple(
+        value for layer in (previous.world, previous.combat, *support) for value in ("--config", str(layer))
+    )
+    assert shore.args == (
+        *configs,
+        "--pack",
+        str(replay.CONFIG / "quest-void-lower-shore.toml"),
+        "--output",
+        str(shore.world),
+    )

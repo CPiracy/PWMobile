@@ -8710,7 +8710,7 @@ class GameHandler(BaseRequestHandler):
         expected_player = self.scene_player
         if (
             refresh is None
-            or self.account.character_id != self.role_id
+            or self.server.active_handler(self.account, self.role_id) is not self
             or (self.scene_update_thread is not None and expected_player is None)
         ):
             return
@@ -8730,7 +8730,12 @@ class GameHandler(BaseRequestHandler):
                 if lot is None:
                     return
             if lot["closed_at"] is None and lot["expires_at"] <= now:
-                self.server.settle_viewed_bid(self.account, self.role_id, lot_id, guild_id=guild_id)
+                self.server.settle_viewed_bid(
+                    self.role_id,
+                    lot_id,
+                    guild_id=guild_id,
+                    role_selected=self.server.active_handler(self.account, self.role_id) is self,
+                )
             with self.server.world.transaction() as database:
                 if guild_auction:
                     member = local_guild.membership(database, self.role_id)
@@ -8801,7 +8806,7 @@ class GameHandler(BaseRequestHandler):
                 self.server.world.clock,
                 initial=self.server.test_bid_credits,
                 bag=self.server.bag,
-                role_selected=self.account.character_id == self.role_id,
+                role_selected=self.server.active_handler(self.account, self.role_id) is self,
                 expected_guild_id=guild_id,
                 guild_membership_24h=self.server.test_guild_auction_membership_24h,
             )
@@ -8832,10 +8837,16 @@ class GameHandler(BaseRequestHandler):
             self.write_reply(global_auction.LOT_UPDATE, body, expected_player=expected_player, guild_id=guild_id)
 
     def bid_on_world_auction(self, request):
-        """Apply a World type-1 bid to the opt-in synthetic credit ledger."""
+        """Apply a World type-1 bid to the opt-in synthetic credit ledger.
+
+        Args:
+            request: Validated fields from the active game session.
+        """
         guid, amount, item_id = request[2], request[3], request[5]
         lot_id = guid - local_auction_bid.WORLD_BID_GUID_BASE
-        role_selected = self.account.character_id == self.role_id
+        role_selected = self.server.active_handler(self.account, self.role_id) is self
+        if not role_selected:
+            return
         now = int(self.server.world.clock())
         try:
             lot = local_auction_bid.read_bid_lot_for(
@@ -23061,13 +23072,13 @@ class GlobalGameServer(ThreadingTCPServer):
             with suppress(OSError):
                 handler.publish_wallet({BOUND_INGOTS: balance})
 
-    def settle_viewed_bid(self, account, role_id, lot_id, *, guild_id=None, receipt_only=False):
+    def settle_viewed_bid(self, role_id, lot_id, *, role_selected, guild_id=None, receipt_only=False):
         """Apply the same deadline and delivery rules for list, receipt and history reads.
 
         Args:
-            account: Authenticated viewer.
             role_id: Character viewing the lot.
             lot_id: Candidate lot, checked again during settlement.
+            role_selected: Whether the calling game or HTTP session selected this character.
             guild_id: Required current guild for a guild listing refresh.
             receipt_only: Limit history recovery to this role's personal deliveries.
 
@@ -23084,7 +23095,7 @@ class GlobalGameServer(ThreadingTCPServer):
             bag=self.bag,
             required_guild_id=guild_id,
             receipt_only=receipt_only,
-            role_selected=account.character_id == role_id,
+            role_selected=role_selected,
             guild_storage_slots=self.guild_storage_slots,
             publish_delivery=self.publish_bid_delivery,
             sale_delivery=self.world.settings.economy.delivery.get("auction", "bag"),
@@ -23107,7 +23118,7 @@ class GlobalGameServer(ThreadingTCPServer):
             lots = local_auction_bid.pending_deliveries(database, role_id, int(clock()))
         for lot in lots:
             try:
-                self.settle_viewed_bid(account, role_id, lot, receipt_only=True)
+                self.settle_viewed_bid(role_id, lot, role_selected=account.character_id == role_id, receipt_only=True)
             except storage_errors.Error as error:
                 record("game_auction_delivery_storage_error", role_id=role_id, lot_id=lot, error=type(error).__name__)
             except RuleError as error:
@@ -23182,7 +23193,7 @@ class GlobalGameServer(ThreadingTCPServer):
         if action == "read":
             lot = local_auction_bid.read_bid_lot_for(store, lot_id, role_id, role_selected=role_selected)
             if lot["closed_at"] is None and lot["expires_at"] <= int(clock()):
-                self.settle_viewed_bid(account, role_id, lot_id)
+                self.settle_viewed_bid(role_id, lot_id, role_selected=account.character_id == role_id)
                 lot = local_auction_bid.read_bid_lot_for(store, lot_id, role_id, role_selected=role_selected)
             return lot
         if action == "bid":

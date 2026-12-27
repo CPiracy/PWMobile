@@ -383,7 +383,7 @@ def place_bid(
         clock: Callable returning Unix seconds after the write transaction begins.
         initial: Profile credits for a role without a wallet row.
         bag: Current catalogue used to verify an escrowed item is still offered.
-        role_selected: Whether the bidder is the session's selected HTTP role.
+        role_selected: Whether the calling HTTP or game session selected the bidder.
         guild_membership_24h: Whether Guild League bids require one full day of membership.
         expected_guild_id: Guild named by the listing, if this request requires a guild sale.
 

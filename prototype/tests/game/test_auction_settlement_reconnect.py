@@ -10,12 +10,14 @@ from threading import Event
 from unittest.mock import patch
 
 import test_global_game as fixture
+from acceptance_trade import exchange, rows
 from protocol.fixture_fields import integer, scalar_fields
 from test_local_world import request
 
 from pwm.api.local_world import WorldHandler
-from pwm.game import local_auction_bid, local_guild
+from pwm.game import global_auction, local_auction_bid, local_guild
 from pwm.game.global_game import GlobalGameServer
+from pwm.game.global_inventory import MAX_BAG_GUID
 
 ITEM = 820702
 THIRD_KEY = "third-synthetic-event-auction-test-key"
@@ -118,6 +120,25 @@ class AuctionSettlementReconnectTest(unittest.TestCase):
             self.assertEqual(len(lost), 1)
 
     @staticmethod
+    def form_guild(db, seller, member, clock):
+        """Join two roles in a guild before their first auction request.
+
+        Args:
+            db: Test world's current write transaction.
+            seller: Owner session and role.
+            member: Invited buyer session and role.
+            clock: Source of the membership start time.
+
+        Returns:
+            Guild ID used to create lots and event rewards.
+        """
+        local_guild.create(db, seller[1], "AuctionGuild", clock=clock)
+        local_guild.apply(db, seller[1], "local", {"action": "invite", "target": member[1]})
+        guild_id = local_guild.membership(db, seller[1])["id"]
+        local_guild.accept(db, member[1], guild_id, clock=clock)
+        return guild_id
+
+    @staticmethod
     def record_event(db, game, guild_id, seller, member):
         """Create or retry the same prize for its original participants."""
         return local_auction_bid.create_event_reward(
@@ -138,10 +159,7 @@ class AuctionSettlementReconnectTest(unittest.TestCase):
         with self.world(90) as (web, game):
             seller, buyer = self.create_participants(web, game, ("FormerSeller", "FormerBuyer"))
             with web.transaction(write=True) as db:
-                local_guild.create(db, seller[1], "AuctionGuild", clock=web.clock)
-                local_guild.apply(db, seller[1], "local", {"action": "invite", "target": buyer[1]})
-                guild_id = local_guild.membership(db, seller[1])["id"]
-                local_guild.accept(db, buyer[1], guild_id, clock=web.clock)
+                self.form_guild(db, seller, buyer, web.clock)
             self.assertTrue(game.grant_item("local", seller[1], ITEM, 1))
             (stack,) = self.inventory(web, seller)
             lot = local_auction_bid.create_bid_lot(
@@ -291,18 +309,51 @@ class AuctionSettlementReconnectTest(unittest.TestCase):
             self.assertEqual(self.action(web, seller, "balance")[1]["available"], 130)
             self.assertEqual(self.action(web, buyer, "balance")[1]["available"], 70)
 
+    def test_native_selection_allows_guild_bids_and_refresh_without_selecting_an_http_role(self):
+        """Use the acknowledged TCP role without granting access to the HTTP ledger."""
+        with self.world(90) as (web, game):
+            seller, member = self.create_participants(web, game, ("LotSeller", "LotBuyer"))
+            game.test_guild_auction = True
+            with web.transaction(write=True) as db:
+                self.form_guild(db, seller, member, web.clock)
+            self.assertTrue(game.grant_item("local", seller[1], ITEM, 1))
+            (stack,) = self.inventory(web, seller)
+            lot = local_auction_bid.create_bid_lot(
+                web.account_store, seller[1], 200, web.clock, bag=game.bag, item_guid=stack["guid"], guild_only=True
+            )
+            web.clock = lambda: 160
+            token, ticket = self.ticket(web, fixture.OTHER_KEY)
+            buyer = token, member[1]
+            row = integer(1, global_auction.GUILD_WAR_ACTIVITY) + integer(2, MAX_BAG_GUID + lot)
+            bid = row + integer(3, 30) + integer(4, 0) + integer(5, ITEM)
+            unavailable = (404, {"error": "auction_lot_unavailable"})
+            with self.connect(game, ticket) as client:
+                self.take(client, 10003)
+                client.send(11271, integer(1, member[1]))
+                self.take(client, 12354)
+                self.read_scene(client, member[1], config={587: 0, 484: 1})
+                exchange(client, 10276, integer(1, 1))
+                self.assertEqual(self.action(web, buyer, "bid", lot_id=lot, amount=20), unavailable)
+                (update,) = rows(exchange(client, global_auction.BUY, bid), global_auction.LOT_UPDATE)
+                self.assertEqual(dict(scalar_fields(update[2]))[11], member[1])
+                self.assertEqual(self.action(web, buyer, "read", lot_id=lot), unavailable)
+                web.clock = lambda: 200
+                for _ in range(2):
+                    (update,) = rows(exchange(client, global_auction.LOT_REFRESH, row), global_auction.LOT_UPDATE)
+                    result = dict(scalar_fields(update[2]))
+                    self.assertEqual((result[2], result[9], result[11]), (global_auction.FINISHED_STATE, 30, member[1]))
+            self.assertEqual(self.action(web, buyer, "balance"), (200, {"available": 70}))
+            (delivery,) = self.inventory(web, buyer)
+            self.assertEqual((delivery["item_id"], delivery["quantity"]), (ITEM, 1))
+
     def test_guild_bid_waiting_for_write_cannot_follow_lot_to_world(self):
         """Reject the original guild request when the item changes markets before the write."""
         from pwm.db.wallet import wallet_balance
-        from pwm.game.global_inventory import MAX_BAG_GUID
 
         with self.world(90) as (web, game):
             seller, member = self.create_participants(web, game, ("AuctionSeller", "AuctionMember"))
             with web.transaction(write=True) as db:
-                local_guild.create(db, seller[1], "AuctionGuild", clock=web.clock)
-                local_guild.apply(db, seller[1], "local", {"action": "invite", "target": member[1]})
-                guild_id = local_guild.membership(db, seller[1])["id"]
-                local_guild.accept(db, member[1], guild_id, clock=web.clock)
+                guild_id = self.form_guild(db, seller, member, web.clock)
                 lot = self.record_event(db, game, guild_id, seller, member)
 
             now = 199
@@ -344,10 +395,7 @@ class AuctionSettlementReconnectTest(unittest.TestCase):
             participants = self.create_participants(web, game, ("AuctionSeller", "AuctionMember", "AuctionWinner"))
             seller, member, winner = participants
             with web.transaction(write=True) as db:
-                local_guild.create(db, seller[1], "AuctionGuild", clock=web.clock)
-                local_guild.apply(db, seller[1], "local", {"action": "invite", "target": member[1]})
-                guild_id = local_guild.membership(db, seller[1])["id"]
-                local_guild.accept(db, member[1], guild_id, clock=web.clock)
+                guild_id = self.form_guild(db, seller, member, web.clock)
                 lot = self.record_event(db, game, guild_id, seller, member)
             self.assertFalse(
                 local_auction_bid.close_bid_lot(

@@ -322,7 +322,7 @@ def path_resources(
         path: Distinct ordinary mission profiles in expected settlement order.
         profession: Character profession for rewards and merchant restrictions.
         bag: Optional item catalog and slot budget.
-        snapshot: Initial balances, completed actions and saved stages.
+        snapshot: Initial balances, completed actions, saved stages and copy event indices.
         test_rewards: Missions with locally authored test amounts.
         include_ledger: Include the ordered debits and credits in the result.
         purchase_context: Optional supplier for manual silver purchases.
@@ -332,13 +332,14 @@ def path_resources(
         Cost and reward estimates, first shortfall and applicable manual alternatives.
 
     Raises:
-        ValueError: The path repeats a fixed receipt.
+        ValueError: The path repeats a fixed receipt or contains an invalid saved copy phase.
     """
     prices, rules = {}, {}
     unpriced, provenance = {}, {}
     stages = snapshot.get("stages", {}) if snapshot is not None else {}
     prior_operations = set(snapshot.get("item_operation_receipts", ())) if snapshot is not None else set()
     prior_pickups = set(snapshot.get("pickup_receipts", ())) if snapshot is not None else set()
+    copy_phases = snapshot.get("copy_event_phases", {}) if snapshot is not None else {}
     for mission in path:
         key = mission.mission_id
         if key in rules:
@@ -372,13 +373,20 @@ def path_resources(
             action["entry_costs"] = dict(mission.entry_cost)
         if mission.entry_items:
             action["entry_grants"] = dict(mission.entry_items)
-        if (copy := mission.copy_scene) is not None and stages.get(key) != COMPLETED:
+        copy = mission.copy_scene
+        phase = copy_phases.get(key, 0)
+        if key in copy_phases and (
+            stages.get(key) != ACCEPTED or copy is None or not copy.events
+            or type(phase) is not int or not 0 <= phase < len(copy.events) + bool(copy.defeat_targets)
+        ):
+            raise ValueError(f"Invalid saved copy phase for mission {key}")
+        if copy is not None and stages.get(key) != COMPLETED:
             if (recipe := copy.production) is not None:
                 action["event_costs"] = dict(recipe.ingredients)
                 action["event_grants"] = {recipe.product: 1}
             elif copy.events:
                 materials = Counter()
-                for event in copy.events:
+                for event in copy.events[phase:]:
                     if event.consume_item is not None:
                         materials[event.consume_item.item_id] += event.consume_item.quantity
                 if materials:
@@ -952,6 +960,8 @@ def read_saved_states(path):
 
     Optional life skill ranks, energy and action counters describe the current
     role. Missing balances stay unknown for manual production estimates.
+    Copy event phases are the zero-based indices of the next interaction in
+    active personal stories.
 
     Args:
         path: JSON document containing role states by profession and gender.
@@ -966,7 +976,7 @@ def read_saved_states(path):
     permitted = {
         "stages", "choices", "level", "scene_class", "position", "scene_acknowledged",
         "experience", "silver", "items", "world_day", "daily_attempts", "daily_payout_days", "trade", "item_operation_receipts",
-        "paid_trade_steps", "pickup_receipts", "vigor", "made", "gathered", "life_skill_ranks",
+        "paid_trade_steps", "pickup_receipts", "vigor", "made", "gathered", "life_skill_ranks", "copy_event_phases",
     }
     for model, snapshot in states.items():
         numbers = {"level", "scene_class", "experience", "silver", "world_day", "vigor", "made", "gathered"}
@@ -1007,6 +1017,15 @@ def read_saved_states(path):
             snapshot["stages"].get(parent) != TURNED_IN or choice <= 0 for parent, choice in snapshot["choices"].items()
         ):
             raise ValueError(f"Invalid saved mission stage or selected branch for {model}")
+        phases = snapshot.get("copy_event_phases", {})
+        if not isinstance(phases, dict) or any(
+            not key.isdecimal() or key != str(int(key)) or snapshot["stages"].get(int(key)) != ACCEPTED
+            or type(phase) is not int or phase < 0
+            for key, phase in phases.items()
+        ):
+            raise ValueError(f"Invalid saved copy_event_phases for {model}")
+        if "copy_event_phases" in snapshot:
+            snapshot["copy_event_phases"] = {int(key): phase for key, phase in phases.items()}
     return states
 
 

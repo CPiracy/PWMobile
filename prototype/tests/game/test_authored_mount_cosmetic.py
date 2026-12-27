@@ -5,7 +5,7 @@ import unittest
 from contextlib import closing, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import RLock
+from threading import Lock, RLock
 from time import monotonic
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
@@ -98,9 +98,11 @@ class AuthoredMountCosmeticTest(unittest.TestCase):
         handler.next_practice_counter_buff_deadline = None
         handler.copy_mount = None
         handler.selected_mount_skin = None
-        handler.bag_slots = set()
+        handler.bag_slots = {}
+        handler.scene_update_thread = None
+        handler.send_lock = Lock()
         handler.mail_expirations = {}
-        handler.reply = Mock()
+        handler.write_wire_frame = Mock()
         handler.sync_mount_wardrobe(int(game.world.clock()))
         return handler
 
@@ -127,14 +129,16 @@ class AuthoredMountCosmeticTest(unittest.TestCase):
             role = game.create_role("local", "LinenComet", {2: 0, 3: 4}, ())["id"]
             handler = self.handler(game, role)
             use, guid = self.use_request(game, role, 2)
-            handler.reply.reset_mock()
+            handler.write_wire_frame.reset_mock()
             handler.use_bag_item(use)
-            self.assertEqual([args[0] for args, _ in handler.reply.call_args_list], [UPDATE_ITEM, FASHION_ADD])
-            appearance = dict(scalar_fields(handler.reply.call_args.args[1]))[1]
+            self.assertEqual(
+                [args[0] for args, _ in handler.write_wire_frame.call_args_list], [UPDATE_ITEM, FASHION_ADD]
+            )
+            appearance = dict(scalar_fields(handler.write_wire_frame.call_args.args[1]))[1]
             self.assertEqual(list(scalar_fields(appearance)), [(1, FASHION_ID), (2, expires), (3, 1), (4, 100000012)])
-            handler.reply.reset_mock()
+            handler.write_wire_frame.reset_mock()
             handler.use_bag_item(use)
-            handler.reply.assert_not_called()
+            handler.write_wire_frame.assert_not_called()
             with closing(game.world.connect()) as database:
                 self.assertEqual(
                     database.execute("SELECT quantity FROM global_bag WHERE guid = ?", (guid,)).fetchone()[0], 1
@@ -143,18 +147,18 @@ class AuthoredMountCosmeticTest(unittest.TestCase):
         with self.game() as game:
             self.clock.return_value = expires - 1
             handler = self.handler(game, role)
-            message, payload = handler.reply.call_args.args
+            message, payload = handler.write_wire_frame.call_args.args
             self.assertEqual(message, FASHION_SYNC)
             self.assertEqual(dict(scalar_fields(payload))[1], appearance)
             self.clock.return_value = expires
-            handler.reply.reset_mock()
+            handler.write_wire_frame.reset_mock()
             handler.periodic_update()
-            message, payload = handler.reply.call_args_list[0].args
+            message, payload = handler.write_wire_frame.call_args_list[0].args
             self.assertEqual(message, FASHION_SYNC)
             self.assertNotIn(1, dict(scalar_fields(payload)))
-            self.assertNotIn(1, dict(scalar_fields(self.handler(game, role).reply.call_args.args[1])))
+            self.assertNotIn(1, dict(scalar_fields(self.handler(game, role).write_wire_frame.call_args.args[1])))
             handler.use_bag_item(use)
-            new_appearance = dict(scalar_fields(handler.reply.call_args.args[1]))[1]
+            new_appearance = dict(scalar_fields(handler.write_wire_frame.call_args.args[1]))[1]
             self.assertEqual(dict(scalar_fields(new_appearance))[2], expires + DURATION)
             with closing(game.world.connect()) as database:
                 self.assertIsNone(database.execute("SELECT 1 FROM global_bag WHERE guid = ?", (guid,)).fetchone())
@@ -186,7 +190,7 @@ class AuthoredMountCosmeticTest(unittest.TestCase):
             peer = Mock(scene_player=SimpleNamespace(room=22))
             stranger = Mock(scene_player=SimpleNamespace(room=23))
             game.connections.update((peer, stranger))
-            handler.reply.reset_mock()
+            handler.write_wire_frame.reset_mock()
             self.clock.return_value = expires
             handler.periodic_update()
             game.connections.clear()
@@ -195,8 +199,8 @@ class AuthoredMountCosmeticTest(unittest.TestCase):
             )
             stranger.write_reply.assert_not_called()
             self.assertIsNone(handler.selected_mount_skin)
-            handler.reply.assert_any_call(MOUNT_DATA, mount_data(role))
-            handler.reply.assert_any_call(MOUNT_COLLECTED_FLAG, mount_collected(NO_MOUNT))
+            handler.write_wire_frame.assert_any_call(MOUNT_DATA, mount_data(role))
+            handler.write_wire_frame.assert_any_call(MOUNT_COLLECTED_FLAG, mount_collected(NO_MOUNT))
             self.assertIsNone(game.restore_mount(database, owner, game.scene))
             self.assertIsNone(game.mark_mount("local", role, mount))
 
@@ -222,10 +226,10 @@ class AuthoredMountCosmeticTest(unittest.TestCase):
                     CREATE TRIGGER reject_cosmetic_debit BEFORE DELETE ON global_bag WHEN OLD.guid = {guid}
                     BEGIN SELECT RAISE(FAIL, 'test backpack debit failure'); END
                 """)
-            handler.reply.reset_mock()
+            handler.write_wire_frame.reset_mock()
             with self.assertRaisesRegex(sqlite3.IntegrityError, "test backpack debit failure"):
                 handler.use_bag_item(use)
-            handler.reply.assert_not_called()
+            handler.write_wire_frame.assert_not_called()
             with closing(game.world.connect()) as database:
                 self.assertEqual(database.execute("SELECT COUNT(*) FROM global_mount_skins").fetchone()[0], 0)
                 self.assertEqual(
@@ -240,17 +244,19 @@ class AuthoredMountCosmeticTest(unittest.TestCase):
             session_appearance = MountSkin(FASHION_ID, 0, 3, 1).packet(deadline=self.clock.return_value + DURATION * 2)
             handler.copy_mount = SimpleNamespace(fashion_id=FASHION_ID), session_appearance
             use, _ = self.use_request(game, role, 1)
-            handler.reply.reset_mock()
+            handler.write_wire_frame.reset_mock()
             handler.use_bag_item(use)
-            self.assertEqual([args[0] for args, _ in handler.reply.call_args_list], [UPDATE_ITEM])
+            self.assertEqual([args[0] for args, _ in handler.write_wire_frame.call_args_list], [UPDATE_ITEM])
             handler.sync_mount_wardrobe(int(game.world.clock()))
             self.assertEqual(
-                [value for field, value in scalar_fields(handler.reply.call_args.args[1]) if field == 1],
+                [value for field, value in scalar_fields(handler.write_wire_frame.call_args.args[1]) if field == 1],
                 [session_appearance],
             )
             self.clock.return_value += DURATION
             handler.periodic_update()
-            self.assertEqual(dict(scalar_fields(handler.reply.call_args_list[-2].args[1]))[1], session_appearance)
+            self.assertEqual(
+                dict(scalar_fields(handler.write_wire_frame.call_args_list[-2].args[1]))[1], session_appearance
+            )
             self.assertEqual(handler.sync_mount_wardrobe(int(game.world.clock())), [])
 
     def test_legacy_wardrobe_keeps_permanent_ownership(self):
@@ -265,10 +271,10 @@ class AuthoredMountCosmeticTest(unittest.TestCase):
 
         with self.game() as game:
             handler = self.handler(game, role)
-            message, payload = handler.reply.call_args.args
+            message, payload = handler.write_wire_frame.call_args.args
             self.assertEqual(message, FASHION_SYNC)
             self.assertEqual(dict(scalar_fields(payload))[1], permanent.packet())
-            handler.reply.reset_mock()
+            handler.write_wire_frame.reset_mock()
             self.clock.return_value += DURATION * 2
             handler.periodic_update()
-            self.assertNotIn(call(FASHION_SYNC, payload), handler.reply.call_args_list)
+            self.assertNotIn(call(FASHION_SYNC, payload), handler.write_wire_frame.call_args_list)

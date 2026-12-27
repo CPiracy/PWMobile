@@ -71,6 +71,27 @@ def scenes():
     )
 
 
+def test_private_grouped_battle_opens_after_the_local_area():
+    """Bind the encounter and manual report to the area's own private instance."""
+    plan = profiles()
+    setup = plan[-1]
+    setup["action"]["defeat_groups"] = [
+        {"npc_data_id": 650, "count": 2},
+        {"npc_data_id": 651, "count": 3},
+    ]
+    setup["turn_in_npc"] = {"scene_class": PRIVATE, "data_id": 604, "position": list(RECIPIENT), "radius": 0.2}
+    setup["area_in_arrival"] = True
+    setup["area_prerequisite"]["scene_class"] = PRIVATE
+    setup["area_prerequisite"]["ordered"] = True
+    for target in setup["area_prerequisite"]["areas"]:
+        target["seconds"] = 2
+    quest = parse_missions(plan)[NEXT]
+    assert quest.area_after_entry
+    assert quest.defeat_scene == PRIVATE
+    assert quest.defeat_group_sizes == (2, 3)
+    assert quest.turn_in_npc.scene_class == PRIVATE
+
+
 def test_area_gates_a_manual_combat_copy():
     """Allow one public receipt set to gate admission to a separately owned battle."""
     plan = profiles()

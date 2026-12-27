@@ -930,6 +930,13 @@ class MissionProfile:
         return bool(self.defeat_groups or (self.loot and self.loot.personal_targets))
 
     @property
+    def defeat_scene(self):
+        """Return the scene that owns the personal defeat roster."""
+        if self.copy_scene is not None:
+            return self.copy_scene.scene_class
+        return self.arrival_scene or self.scene_class
+
+    @property
     def defeat_group_sizes(self):
         """Return the ordered quotas of a personal field or copy battle."""
         if self.copy_scene is not None:
@@ -2860,6 +2867,7 @@ def parse_mission(profile, previous_mission_id):
         "return_area",
         "walk_area",
         "capture",
+        "defeat_groups",
     } == {"arrival_scene"}
     read_message = (
         isinstance(action, dict)
@@ -2924,6 +2932,7 @@ def parse_mission(profile, previous_mission_id):
         raise ValueError("An automatic station result requires dedicated private mission stations")
     manual_arrival_report = manual_trail_report or arrival_station_activity
     capture_report = arrival_objective and "capture" in action and "turn_in_npc" in profile
+    grouped_arrival = arrival_objective and "defeat_groups" in action
     turn_in_npc = (
         None
         if (
@@ -2932,6 +2941,7 @@ def parse_mission(profile, previous_mission_id):
             and not choice_trail_arrival
             and not manual_arrival_report
             and not capture_report
+            and not grouped_arrival
         )
         or (read_message and not deliver_on_arrival)
         or personal_level_report
@@ -3072,6 +3082,26 @@ def parse_mission(profile, previous_mission_id):
             ):
                 raise ValueError("A private capture requires an independent arrival and a consistent report")
             pickup = actor_capture_step(action["capture"], mission_id, destination_on_arrival)
+        if grouped_arrival:
+            groups = DefeatGroups.model_validate({"defeat_groups": action["defeat_groups"]}).defeat_groups
+            if (
+                action.keys() != {"arrival_scene", "defeat_groups"}
+                or "turn_in_npc" not in profile
+                or turn_in_npc.data_id is None
+                or turn_in_npc.scene_class != destination_on_arrival
+                or npc is None
+                or can_abandon
+                or repeat_daily
+                or turn_in_on_return
+                or turn_in_on_defeat
+                or checkpoint is not None
+                or "trail" in profile
+                or len({group.npc_data_id for group in groups}) != len(groups)
+            ):
+                raise ValueError(
+                    "A private grouped battle requires exact distinct targets and a report inside its room"
+                )
+            defeat_groups = tuple(groups)
         if "walk_area" in action:
             stop = action["walk_area"]
             if (
@@ -3109,6 +3139,7 @@ def parse_mission(profile, previous_mission_id):
                     turn_in_on_return
                     or manual_arrival_report
                     or capture_report
+                    or grouped_arrival
                     or choice_trail_arrival
                     and npc == turn_in_npc
                 )
@@ -3896,7 +3927,7 @@ def parse_mission(profile, previous_mission_id):
             )
         elif area_in_arrival:
             local_acceptance = all(area.seconds > 0 for area in area_prerequisite.areas) and (
-                trail is not None
+                (trail is not None or grouped_arrival)
                 and destination_on_arrival == area_prerequisite.scene_class
                 or accept_in_arrival
                 and scene_class == area_prerequisite.scene_class

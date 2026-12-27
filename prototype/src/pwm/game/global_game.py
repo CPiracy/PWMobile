@@ -6187,7 +6187,7 @@ class GameHandler(BaseRequestHandler):
                 inactive_battles = {
                     mission_id
                     for mission_id in self.server.copy_battle_missions.get(scene.class_id, ())
-                    if mission_stage(database, role_id, mission_id) != ACCEPTED
+                    if not self.server.battle_open(database, role_id, mission_id)
                 }
         for npc in scene.npcs:
             if npc.server_id == role_id or (npc_ids is not None and npc.server_id not in npc_ids):
@@ -11666,8 +11666,8 @@ class GameHandler(BaseRequestHandler):
                         quest.turn_in_on_public_move
                         or arrival_accept
                         or quest.remote_arrival_report
-                        or quest.captures_actors
-                        and quest.arrival_scene is not None
+                        or quest.arrival_scene is not None
+                        and (quest.captures_actors or quest.defeat_groups)
                         or quest.transfers_on_accept
                         or item_hand_in
                         or item_entry
@@ -12338,6 +12338,7 @@ class GameHandler(BaseRequestHandler):
                 or quest.turn_in_on_move
                 or quest.arrival_station_activity
                 or quest.captures_actors
+                or quest.defeat_groups
             ):
                 continue
             try:
@@ -12940,6 +12941,12 @@ class GameHandler(BaseRequestHandler):
                 mission_id=prerequisite.area_mission_id,
                 target_index=target_index,
             )
+            if quest.defeat_groups and quest.area_after_entry:
+                with self.server.world.transaction() as database:
+                    battle_open = quest.area_met(database, self.role_id)
+                if battle_open:
+                    groups = self.server.defeat_group_actors[quest.mission_id]
+                    self.publish_scene_npcs(npc_ids={actor for group in groups for actor in group})
             diagnose_request(self.server, MISSION_STATE_REQUEST, accepted_transition="area_confirmed")
         else:
             diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
@@ -17589,9 +17596,14 @@ class GlobalGameServer(ThreadingTCPServer):
                 if (
                     target.shared_respawn_ms is not None
                     or quest is None
-                    or not quest.turn_in_on_defeat
-                    or quest.scene_class != scene_class
-                    or actor.data_id not in quest.loot.target_kinds
+                    or not (
+                        quest.turn_in_on_defeat
+                        and quest.scene_class == scene_class
+                        and actor.data_id in quest.loot.target_kinds
+                        or quest.defeat_groups
+                        and quest.arrival_scene == scene_class
+                        and actor.data_id in {group.npc_data_id for group in quest.defeat_groups}
+                    )
                 ):
                     raise ValueError("A private arrival combat target requires its exact defeat mission")
             if target.shared_respawn_ms is None:
@@ -17662,7 +17674,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     raise ValueError("An active portal requires at least one remaining target")
         for quest in self.missions.values():
             if quest.personal_defeat:
-                scene = self.scenes[quest.scene_class]
+                scene = self.scenes[quest.defeat_scene]
                 targets = {
                     (scene_class, actor_id): target
                     for (scene_class, actor_id), target in self.combat_targets.items()
@@ -17675,7 +17687,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     else {quest.loot.npc_data_id: quest.loot.count}
                 )
                 if (
-                    not scene.supports_public_return
+                    not (scene.arrival_only if quest.arrival_scene is not None else scene.supports_public_return)
                     or Counter(actor_data.get(actor_id) for _, actor_id in targets) != expected
                     or any(
                         scene_class != scene.class_id or target.shared_respawn_ms is not None or target.experience
@@ -20075,11 +20087,17 @@ class GlobalGameServer(ThreadingTCPServer):
         self.mission_trials.setdefault(room.class_id, []).append(quest.mission_id)
 
     def grouped_defeat_counts(self, database, role_id, quest):
-        """Read each group's saved defeats across public lines for quest log restoration."""
-        scene_class = quest.copy_scene.scene_class if quest.copy_scene is not None else quest.scene_class
-        health = self.target_health(database, role_id, self.scenes[scene_class])
+        """Read each group's saved defeats for quest log restoration."""
+        health = self.target_health(database, role_id, self.scenes[quest.defeat_scene])
         return tuple(
             sum(health.get(actor) == 0 for actor in group) for group in self.defeat_group_actors[quest.mission_id]
+        )
+
+    def battle_open(self, database, role_id, mission_id):
+        """Check active enrollment and any private area evidence required to fight."""
+        quest = self.missions.get(mission_id)
+        return mission_stage(database, role_id, mission_id) == ACCEPTED and (
+            quest is None or not quest.area_after_entry or quest.area_met(database, role_id)
         )
 
     def combat_target_hp(self, database, role_id, scene, actor, health):
@@ -20089,8 +20107,7 @@ class GlobalGameServer(ThreadingTCPServer):
             or actor.server_id == role_id
             or not target.available(health)
             or (
-                target.requires_mission is not None
-                and mission_stage(database, role_id, target.requires_mission) != ACCEPTED
+                target.requires_mission is not None and not self.battle_open(database, role_id, target.requires_mission)
             )
         ):
             return 0
@@ -20882,7 +20899,10 @@ class GlobalGameServer(ThreadingTCPServer):
                 mission_stage(database, role["id"], quest.mission_id)
                 in (
                     (ACCEPTED, COMPLETED, TURNED_IN)
-                    if quest.arrival_report or quest.manual_arrival_report or quest.captures_actors
+                    if quest.arrival_report
+                    or quest.manual_arrival_report
+                    or quest.captures_actors
+                    or quest.defeat_groups
                     else (ACCEPTED, TURNED_IN)
                 )
                 and mission_store.mission_arrival(database, role["id"], quest.mission_id) == scene.class_id
@@ -23186,6 +23206,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     or from_interaction
                     or quest.turn_in_on_move
                     or quest.captures_actors
+                    or quest.defeat_groups
                 ):
                     return None
                 if (
@@ -23211,7 +23232,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 and not (quest.turn_in_on_move and from_move)
                 and not quest.arrival_station_activity
                 and not (
-                    quest.captures_actors
+                    (quest.captures_actors or quest.defeat_groups)
                     and role["hp"] != 0
                     and role["scene_class"] == quest.arrival_scene
                     and role["scene_instance"] == role_id
@@ -23639,11 +23660,11 @@ class GlobalGameServer(ThreadingTCPServer):
             quest: Newly accepted mission profile.
         """
         if quest.personal_defeat:
-            targets = self.open_defeat_actors.get(quest.scene_class, {})
+            targets = self.open_defeat_actors.get(quest.defeat_scene, {})
             combat_store.reset_personal_targets(
                 database,
                 role_id,
-                quest.scene_class,
+                quest.defeat_scene,
                 [actor_id for actor_id, mission_id in targets.items() if mission_id == quest.mission_id],
             )
         elif quest.repeat_daily and (copy := quest.copy_scene) is not None:

@@ -373,6 +373,7 @@ class Arrival(Model):
     return_area: Area | None = None
     walk_area: Area | None = None
     capture: CaptureGroup | None = None
+    defeat_groups: list[DefeatGroup] | None = Field(default=None, min_length=2, max_length=3)
     movement_checkpoint: MovementCheckpoint | None = None
 
 

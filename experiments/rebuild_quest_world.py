@@ -216,8 +216,35 @@ def run_stage(command, logs):
                 raise ValueError(f"{command.name} failed: {error}. See {log}") from error
     finally:
         sys.argv = original_argv
-    if not all(path.is_file() and path.stat().st_size for path in command.outputs):
+    verify_outputs(command, log)
+
+
+def verify_outputs(command, log):
+    """Check published files and any inherited bag linked from the world.
+
+    Route packs stage a new bag only when they add quest reward items. Their
+    world may therefore retain the previous bag even when given --bag-output.
+
+    Args:
+        command: The compiled command line and its declared outputs.
+        log: Compiler diagnostics to include in a failure.
+
+    Raises:
+        ValueError: A mandatory output or a referenced bag is missing.
+    """
+    route_bag = None
+    if command.tool == "attach_quest_route_cases":
+        route_bag = next((path for path in command.outputs if path.name.startswith("bag-")), None)
+    required = (path for path in command.outputs if path != route_bag or path.exists())
+    if not all(path.is_file() and path.stat().st_size for path in required):
         raise ValueError(f"{command.name} did not create its expected outputs. See {log}")
+    if route_bag is not None:
+        with command.world.open("rb") as source:
+            profiles = tomllib.load(source).get("scenario", {}).get("profiles", {})
+        if isinstance(bag := profiles.get("bag"), str):
+            bag_path = command.world.parent / bag
+            if not bag_path.is_file() or not bag_path.stat().st_size:
+                raise ValueError(f"{command.name} references a missing bag: {bag_path}. See {log}")
 
 
 def input_hashes(files):

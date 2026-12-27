@@ -156,3 +156,39 @@ def test_replay_shares_source_catalog_scope_between_steps(tmp_path, monkeypatch)
     assert [name for name, _ in observed] == ["one", "two"]
     assert len(active) == 1
     assert observed[0][1] is observed[1][1]
+
+
+@pytest.mark.parametrize("bag_link", ["seed-bag.toml", "missing-bag.toml"])
+def test_route_compiler_can_keep_the_inherited_bag(tmp_path, monkeypatch, bag_link):
+    """Allow omitted route bags only when the installed bag remains available."""
+    replay.prepare_output(tmp_path)
+    seed = tmp_path / "profiles/seed-bag.toml"
+    seed.write_text("[items]\n", encoding="utf-8")
+    tool = tmp_path / "attach_quest_route_cases.py"
+    document = f"[scenario.profiles]\nbag = {bag_link!r}\n"
+    tool.write_text(
+        "import sys\n"
+        "from pathlib import Path\n"
+        "path = Path(sys.argv[sys.argv.index('--world-output') + 1])\n"
+        f"path.write_text({document!r}, encoding='utf-8')\n",
+        encoding="utf-8",
+    )
+    command, = replay.plan_commands([
+        dict(name="route", tool=tool.stem, resources=False, bag=True, world_flag="--world-output"),
+    ], tmp_path, (), Path("unused.apk"), Path("unused.schema"))
+    monkeypatch.setattr(replay, "EXPERIMENTS", tmp_path)
+    if bag_link == seed.name:
+        replay.run_stage(command, tmp_path / "logs")
+        assert command.world.is_file()
+        assert not command.outputs[1].exists()
+    else:
+        with pytest.raises(ValueError, match="missing-bag"):
+            replay.run_stage(command, tmp_path / "logs")
+
+
+def test_ordered_copy_trials_keep_the_frost_combat(tmp_path):
+    """Keep combat 2653 when the next route pack stages no enemies."""
+    steps = tomllib.loads(replay.RECIPE.read_text(encoding="utf-8"))["step"]
+    planned = replay.plan_commands(steps, tmp_path, (), Path("unused.apk"), Path("unused.schema"))
+    after_ordered = next(command for command in planned if command.name == "2663")
+    assert after_ordered.args[3].endswith("lab-missions-v7-quests-2653.toml")

@@ -148,7 +148,6 @@ tool = "attach_quest_route_cases"
 pack = "quest-ordered-copy-trials.toml"
 world_flag = "--world-output"
 bag = true
-combat = true
 
 [[step]]
 name = "2663"

@@ -8,21 +8,16 @@ from time import time
 import tomlkit
 from attach_quest_defeats import staged_toml
 from attach_quest_progression_levels import publish_profiles
+
+from pwm.config.base import read_profile_document
 from pwm.config.documents import ConfigFiles
 from pwm.game.global_phoenix import DESTINATION, SOURCE
 
 FLOOR = 212
 TARGET = 80430001
 REWARD = 2301
-SCENE_REFERENCES = {
-    "class_id",
-    "exit_to",
-    "scene",
-    "destination_scene",
-    "source_scene",
-    "party_floors",
-    "scene_activation",
-}
+SCENE_REFERENCES = {"class_id", "exit_to", "scene", "enter_scene_on_turn_in"}
+SCENE_REFERENCE_LISTS = {"party_floors", "cleared_scenes", "local_derivatives"}
 
 
 def uses_floor(value):
@@ -36,19 +31,36 @@ def uses_floor(value):
     """
     if isinstance(value, dict):
         return any(
-            (
-                (key in SCENE_REFERENCES or key.endswith("scene_class"))
-                and entry == FLOOR
-            )
-            or (
-                key in {"party_floors", "scene_activation"}
-                and isinstance(entry, list)
-                and FLOOR in entry
-            )
+            ((key in SCENE_REFERENCES or key.endswith(("_scene", "scene_class", "scene_id"))) and entry == FLOOR)
+            or (key in SCENE_REFERENCE_LISTS and isinstance(entry, list) and FLOOR in entry)
+            or (key == "recovery_points" and isinstance(entry, dict) and str(FLOOR) in entry)
             or uses_floor(entry)
             for key, entry in value.items()
         )
     return isinstance(value, list) and any(map(uses_floor, value))
+
+
+def uses_linked_floor(document, owner):
+    """Check floor references in a launch layer and its authored profile files.
+
+    Args:
+        document: Parsed launch layer including embedded settings.
+        owner: Layer path used to resolve references to profile files.
+
+    Returns:
+        Whether any authored settings already use the prospective floor.
+    """
+    if uses_floor(document):
+        return True
+    scenario = document.get("scenario", {})
+    profiles = scenario.get("profiles", {})
+    rule_files = scenario.get("inputs", {}).get("mission_rules")
+    for profile in (*profiles.values(), rule_files):
+        entries = profile if isinstance(profile, list) else (profile,)
+        for entry in entries:
+            if isinstance(entry, str) and uses_floor(read_profile_document(owner.parent / entry)):
+                return True
+    return False
 
 
 def relocate_paths(document, owner):
@@ -62,9 +74,7 @@ def relocate_paths(document, owner):
     def absolute(value):
         """Resolve one profile reference or a list of profile references."""
         return (
-            [absolute(entry) for entry in value]
-            if isinstance(value, list)
-            else str((owner.parent / value).resolve())
+            [absolute(entry) for entry in value] if isinstance(value, list) else str((owner.parent / value).resolve())
         )
 
     server = document.get("server", {})
@@ -74,9 +84,7 @@ def relocate_paths(document, owner):
     for key, value in scenario.get("inputs", {}).items():
         scenario["inputs"][key] = absolute(value)
     for key, value in scenario["profiles"].items():
-        if isinstance(value, str) or (
-            key == "quest" and all(isinstance(row, str) for row in value)
-        ):
+        if isinstance(value, str) or (key == "quest" and all(isinstance(row, str) for row in value)):
             scenario["profiles"][key] = absolute(value)
             continue
         if key in {"scene", "extra_scene", "home_scene"}:
@@ -111,8 +119,10 @@ def prepare(world, combat, output_dir, *, deadline, support=()):
     """
     maps = tomlkit.parse(world.read_text(encoding="utf-8-sig"))
     battle = tomlkit.parse(combat.read_text(encoding="utf-8-sig"))
-    if uses_floor(maps) or uses_floor(battle):
-        raise ValueError(f"Scene {FLOOR} is already used by the selected profile")
+    layers = {world: maps, combat: battle, **{path: read_profile_document(path) for path in support}}
+    for path, layer in layers.items():
+        if uses_linked_floor(layer, path):
+            raise ValueError(f"Scene {FLOOR} is already used by {path}")
     relocate_paths(maps, world)
     relocate_paths(battle, combat)
     extra = maps["scenario"]["profiles"]["extra_scene"]
@@ -125,23 +135,11 @@ def prepare(world, combat, output_dir, *, deadline, support=()):
         or source.get("party_floors")
         or source.get("phoenix_admission_roles")
         or room.get("exit_to") != SOURCE
-        or any(
-            room.get(key)
-            for key in ("npcs", "copy_progress", "copy_deadline", "copy_reward")
-        )
-        or any(
-            row["scene_class"] == DESTINATION or row["server_id"] == TARGET
-            for row in targets
-        )
-        or any(
-            actor["server_id"] == TARGET
-            for scene in scenes.values()
-            for actor in scene.get("npcs", ())
-        )
+        or any(room.get(key) for key in ("npcs", "copy_progress", "copy_deadline", "copy_reward"))
+        or any(row["scene_class"] == DESTINATION or row["server_id"] == TARGET for row in targets)
+        or any(actor["server_id"] == TARGET for scene in scenes.values() for actor in scene.get("npcs", ()))
     ):
-        raise ValueError(
-            "The world must provide an unused Phoenix Vale room and live three-member admission"
-        )
+        raise ValueError("The world must provide an unused Phoenix Vale room and live three-member admission")
     source["party_floors"] = [FLOOR]
     room.update(
         {

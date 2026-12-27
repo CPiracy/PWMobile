@@ -7,13 +7,13 @@ from pwm.config.documents import ConfigFiles
 from pwm.config.scenario import resolve_scenario
 
 
-@pytest.mark.parametrize("collision", [False, True])
+@pytest.mark.parametrize("collision", [None, "map-exit", "support-arrival", "linked-quest", "recovery-point"])
 def test_attach_preserves_other_maps_and_rejects_a_used_second_floor(tmp_path, collision):
     """Apply the training room to a disposable copy and protect existing routes.
 
     Args:
         tmp_path: Directory for independent maps, combat and generated files.
-        collision: Whether an existing route uses the proposed floor's class.
+        collision: Existing use of the proposed floor, or None for a valid profile.
     """
     from prepare_group_visit_acceptance import prepare
 
@@ -26,7 +26,7 @@ def test_attach_preserves_other_maps_and_rejects_a_used_second_floor(tmp_path, c
                 "extra_scene": [
                     {"class_id": 6, "spawn": [0, 0, 0], "phoenix_readiness": True, "party_instance_size": 3},
                     {"class_id": 43, "spawn": [39.09, 300.01, 30.66], "exit_to": 6, "ground_poles": "map.poles"},
-                    {"class_id": 321, "spawn": [12, 4, 5], "exit_to": 212 if collision else 34},
+                    {"class_id": 321, "spawn": [12, 4, 5], "exit_to": 212 if collision == "map-exit" else 34},
                 ],
             },
         },
@@ -39,12 +39,24 @@ def test_attach_preserves_other_maps_and_rejects_a_used_second_floor(tmp_path, c
         "targets = []\n",
         encoding="utf-8",
     )
-    support.write_text("[scenario]\ntest_bid_credits = 100000\n", encoding="utf-8")
+    settings = "[scenario]\ntest_bid_credits = 100000\n"
+    if collision == "support-arrival":
+        settings += (
+            "[[scenario.profiles.quest]]\nmission_id = 9001\nscene_class = 321\naction = {arrival_scene = 212}\n"
+        )
+    elif collision == "linked-quest":
+        settings += '[scenario.profiles]\nquest = "route.json"\n'
+        (tmp_path / "route.json").write_text(
+            '{"mission_id": 9001, "scene_class": 321, "enter_scene_on_turn_in": 212}', encoding="utf-8"
+        )
+    elif collision == "recovery-point":
+        settings += '[scenario.profiles.recovery_points]\n"212" = [39.09, 300.01, 30.66]\n'
+    support.write_text(settings, encoding="utf-8")
     output = tmp_path / "copies"
     output.mkdir()
     if collision:
         with pytest.raises(ValueError, match="212"):
-            prepare(world, combat, output, deadline=2200)
+            prepare(world, combat, output, deadline=2200, support=(support,))
         assert not list(output.iterdir())
     else:
         maps, battle = prepare(world, combat, output, deadline=2200, support=(support,))

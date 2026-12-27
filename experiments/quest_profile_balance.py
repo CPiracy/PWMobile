@@ -40,6 +40,7 @@ from pwm.game.global_game import starting_routes, valid_position
 from pwm.game.global_inventory import parse_bag
 from pwm.game.global_missions import parse_missions
 from pwm.game.global_shop import MAX_BALANCE, parse_shop
+from pwm.game.global_world_time import DAY_SECONDS, calendar, day_offset
 
 
 def trade_budget(cycle, models):
@@ -164,11 +165,29 @@ def compare_profiles(previous, current):
     }
 
 
-def profile_gates(missions, stages=None, selections=None, *, paid_trade_steps=()):
-    """Project ordinary, optional and saved admission routes independently."""
+def profile_gates(missions, stages=None, selections=None, *, paid_trade_steps=(), blocked_offers=None):
+    """Project ordinary, optional and saved admission routes independently.
+
+    An unavailable offer prevents new acceptance and leaves saved payouts
+    available as evidence for later assignments.
+
+    Args:
+        missions: Mounted assignments by ID.
+        stages: Stored ordinary quest stages.
+        selections: Stored branch decisions by parent ID.
+        paid_trade_steps: Pairs of Trade family and paid mission.
+        blocked_offers: Closed or unresolved offers mapped to their reason.
+
+    Returns:
+        The primary gates, additional requirements, variants and refusal reasons.
+    """
     gates, alternatives, variants, refused = {}, {}, {}, {}
     stages, selections = stages or {}, selections or {}
+    blocked_offers = blocked_offers or {}
     for key, mission in missions.items():
+        if key in blocked_offers and stages.get(key) != TURNED_IN:
+            refused[key] = blocked_offers[key]
+            continue
         minimum, jobs = mission_numeric_gate(mission)
         if jobs is not None and not jobs:
             refused[key] = "profession_conflict"
@@ -539,6 +558,62 @@ def daily_availability(key, stage, snapshot, *, hunt_pool=()):
     return details | {"kind": "start"}
 
 
+def snapshot_world_day(snapshot, reset_offset):
+    """Derive the saved quota day from an exact timestamp and mounted reset.
+
+    Args:
+        snapshot: Current role state, if supplied.
+        reset_offset: Seconds between UTC midnight and the world's reset.
+
+    Returns:
+        The unchanged snapshot or a copy with its derived world day.
+
+    Raises:
+        ValueError: The explicitly supplied day disagrees with the timestamp.
+    """
+    if snapshot is None or "world_time" not in snapshot:
+        return snapshot
+    day = (snapshot["world_time"] - reset_offset) // DAY_SECONDS
+    if snapshot.get("world_day", day) != day:
+        raise ValueError("Saved world_time and world_day disagree")
+    return snapshot | {"world_day": day}
+
+
+def seasonal_availability(mission, stage, snapshot, reset_offset):
+    """Evaluate the native offer from exact seconds or a whole possible world day.
+
+    Args:
+        mission: Mounted assignment with a configured interval.
+        stage: Its saved progress, if any.
+        snapshot: Current role state after resolving the world day, if supplied.
+        reset_offset: Seconds between UTC midnight and the world's reset.
+
+    Returns:
+        The offer status and inclusive opening and exclusive closing timestamps.
+    """
+    window = mission.offer_window
+    details = {"starts_at": window.starts_at, "ends_at": window.ends_at}
+    if stage in (ACCEPTED, COMPLETED):
+        return details | {"kind": "resume"}
+    if stage == TURNED_IN and not mission.repeat_daily:
+        return details | {"kind": "settled"}
+    if snapshot is None:
+        return details | {"kind": "time_unverified"}
+    earliest = latest = snapshot.get("world_time")
+    if earliest is None and (day := snapshot.get("world_day")) is not None:
+        earliest = day * DAY_SECONDS + reset_offset
+        latest = earliest + DAY_SECONDS - 1
+    if earliest is None:
+        return details | {"kind": "time_unverified"}
+    if latest < window.starts_at:
+        return details | {"kind": "not_open_yet"}
+    if earliest >= window.ends_at:
+        return details | {"kind": "closed"}
+    if window.starts_at <= earliest and latest < window.ends_at:
+        return details | {"kind": "open"}
+    return details | {"kind": "time_unverified"}
+
+
 def target_histories(
     missions, models, targets, bag=None, *, saved_states=None, mounted=None,
     state_limit=4096, terrain_limit=0, trade_cycle=None, include_ledger=False,
@@ -572,9 +647,11 @@ def target_histories(
     purchase_context = None
     craft = None
     treasure_hunts = {}
+    reset_offset = day_offset()
     if mounted is not None:
         settings = mounted[1]
         treasure_hunts = settings.get("treasure_hunts", {})
+        reset_offset = settings.get("world_day_offset", reset_offset)
         guild = guild_base_route(scenarios[2], missions, scene_players=settings.get("scene_players"))
         economy = settings.get("purchase_economy")
         if economy is None or economy.delivery.get("craft", "bag") == "bag":
@@ -586,6 +663,7 @@ def target_histories(
             purchase_context = PurchaseContext(shop, scenarios[2], delivery)
     reward_kinds = nominal_reward_matches(missions) if mounted is not None else set()
     recurring = recurring_paths(trade_cycle)
+    windowed = {key: quest for key, quest in missions.items() if quest.offer_window is not None}
     scheduled_parents = {
         trade.mission_id: recurring[trade.mission_id]
         for quest in missions.values()
@@ -596,7 +674,7 @@ def target_histories(
     for model, state in models.items():
         profession = int(model.split(":")[0])
         bound = state["quest_xp_bound"]
-        snapshot = saved_states.get(model)
+        snapshot = snapshot_world_day(saved_states.get(model), reset_offset)
         context = (
             profession, id(bound), state.get("maximum"), state.get("unconditional_level"), state.get("reason"),
             tuple(sorted(state.get("experience_thresholds", {}).items())),
@@ -609,10 +687,20 @@ def target_histories(
             key: COMPLETED if quest.complete_on_accept else ACCEPTED
             for key, quest in missions.items() if profession in quest.start_professions
         }
+        offers = {
+            key: seasonal_availability(quest, model_stages.get(key), snapshot, reset_offset)
+            for key, quest in windowed.items()
+        }
+        blocked_offers = {
+            key: "offer_" + offer["kind"] for key, offer in offers.items()
+            if snapshot is not None and offer["kind"] not in {"open", "resume", "settled"}
+        }
         selections = snapshot.get("choices") if snapshot else None
         paid_trade_steps = {tuple(payment) for payment in snapshot.get("paid_trade_steps", ())} if snapshot else set()
         if snapshot or model_stages or projection is None:
-            model_projection = profile_gates(missions, model_stages, selections, paid_trade_steps=paid_trade_steps)
+            model_projection = profile_gates(
+                missions, model_stages, selections, paid_trade_steps=paid_trade_steps, blocked_offers=blocked_offers,
+            )
             if not snapshot and not model_stages:
                 projection = model_projection
         else:
@@ -626,10 +714,15 @@ def target_histories(
             daily = None
             if key in recurring:
                 schedule = recurring[key]
-                offer = recurring_offer(trade_cycle, schedule, snapshot, bound)
+                offer = recurring_offer(trade_cycle, schedule, snapshot, bound, reset_offset=reset_offset)
                 rows[key] = {"reason": "recurring_schedule", "schedule": schedule, "offer": offer}
                 continue
-            if snapshot and key in missions and missions[key].repeat_daily:
+            seasonal_offer = offers.get(key)
+            offer_block = blocked_offers.get(key)
+            if (
+                offer_block in (None, "offer_time_unverified")
+                and snapshot and key in missions and missions[key].repeat_daily
+            ):
                 daily = daily_availability(
                     key, stages.get(key), snapshot, hunt_pool=treasure_hunts if key in treasure_hunts else (),
                 )
@@ -637,12 +730,17 @@ def target_histories(
                     daily["treasure_map_item_id"] = treasure_hunts[key]
                 if daily["kind"] in {"used", "undated_payout", "attempt_state_unverified", "pool_active", "pool_paid"}:
                     rows[key] = {"reason": "daily_" + daily["kind"], "daily": daily}
+                    if seasonal_offer is not None:
+                        rows[key]["offer"] = seasonal_offer
                     continue
-                if daily["kind"] == "reopen":
+                if daily["kind"] == "reopen" and offer_block is None:
                     stages = {saved_key: stage for saved_key, stage in stages.items() if saved_key != key}
                     gates, alternatives, variants, refused = profile_gates(
-                        missions, stages, selections, paid_trade_steps=paid_trade_steps,
+                        missions, stages, selections, paid_trade_steps=paid_trade_steps, blocked_offers=blocked_offers,
                     )
+            if offer_block is not None:
+                rows[key] = {"reason": offer_block, "offer": seasonal_offer}
+                continue
             if key not in missions or key in refused or bound is None:
                 reason = (
                     "not_configured"
@@ -652,6 +750,8 @@ def target_histories(
                     else state["reason"]
                 )
                 rows[key] = {"reason": reason}
+                if seasonal_offer is not None:
+                    rows[key]["offer"] = seasonal_offer
                 continue
             level = max(bound["level"], snapshot.get("level", 1) if snapshot else 1)
             search_level = max(level, state.get("maximum", level)) if scenarios else level
@@ -666,6 +766,8 @@ def target_histories(
                     witnesses[witness_key] = path
             if path.reason:
                 rows[key] = {"reason": path.reason, "unresolved_parents": list(path.missing)}
+                if seasonal_offer is not None:
+                    rows[key]["offer"] = seasonal_offer
                 if path.level_blockers:
                     rows[key]["level_blockers"] = [
                         {"mission_id": mission_id, "minimum_level": minimum, "search_level": search_level}
@@ -744,6 +846,13 @@ def target_histories(
             }
             if daily is not None:
                 rows[key]["daily"] = daily
+            if seasonal_offer is not None:
+                rows[key]["offer"] = seasonal_offer
+            pending_offers = {
+                step: offers[step] for step in chosen if step in offers and offers[step]["kind"] == "time_unverified"
+            }
+            if pending_offers:
+                rows[key]["pending_offer_windows"] = pending_offers
             if chosen != path.steps:
                 rows[key]["supporting_turn_ins"] = [step for step in chosen if step not in path.steps]
             if scenarios:
@@ -833,7 +942,12 @@ def read_inputs(paths):
         _, scene, settings = load_profile(files)
     craft, _ = complete_craft(files.model.craft, settings.get("craft"), settings.get("item_combine"))
     treasure_hunts = {int(key): site.item_id for site in files.model.game.treasure_maps for key in site.hunts}
-    resolved = settings | {"purchase_economy": files.model.economy, "craft": craft, "treasure_hunts": treasure_hunts}
+    with calendar(files.model.game):
+        reset_offset = day_offset()
+    resolved = settings | {
+        "purchase_economy": files.model.economy, "craft": craft,
+        "treasure_hunts": treasure_hunts, "world_day_offset": reset_offset,
+    }
     return scene, resolved, parse_missions(settings.get("quest") or None)
 
 
@@ -875,21 +989,46 @@ def recurring_paths(cycle):
     return result
 
 
-def recurring_offer(cycle, schedule, snapshot, bound):
-    """Check a saved trade receipt without reissuing a token or merging another day."""
+def recurring_offer(cycle, schedule, snapshot, bound, *, reset_offset=0):
+    """Check a saved trade receipt without reissuing a token or merging another day.
+
+    Args:
+        cycle: Mounted Trade schedule and calendar.
+        schedule: Requested target's steps and variant root.
+        snapshot: Current role time, level and saved trade receipt, if supplied.
+        bound: Fresh career level projection when no state is available.
+        reset_offset: World reset in seconds relative to UTC midnight.
+
+    Returns:
+        The active Trade offer and the target's remaining steps when known.
+    """
+    snapshot = snapshot_world_day(snapshot, reset_offset)
     minimum = cycle.activity.minimum_level
     level = snapshot.get("level", 1) if snapshot else (bound or {}).get("level", 1)
     if not snapshot or "world_day" not in snapshot:
         return {"kind": "calendar_unverified" if level >= minimum else "level_unproven", "level": level}
+    timestamp = snapshot.get("world_time")
     day = date(1970, 1, 1) + timedelta(days=snapshot["world_day"])
-    now = datetime.combine(day, time(), tzinfo=UTC)
+    now = datetime.combine(day, time(), tzinfo=UTC) if timestamp is None else datetime.fromtimestamp(timestamp, UTC)
+    first_day = last_day = day
+    if cycle.policy.calendar == "utc_midnight":
+        if timestamp is None:
+            reset = now + timedelta(seconds=reset_offset)
+            first_day, last_day = reset.date(), (reset + timedelta(seconds=DAY_SECONDS - 1)).date()
+        else:
+            first_day = last_day = now.date()
     receipts = snapshot.get("trade")
     receipt = None
     if receipts:
         receipt = TradeHistory.model_validate({
             **receipts, "role_id": 1, "start_day": date.fromisoformat(receipts["start_day"]),
         })
-    offer = entry_offer(cycle, 1, level, now, receipt, day=day)
+    uncertain = {"kind": "calendar_unverified", "level": level}
+    if receipt is not None and first_day < receipt.start_day <= last_day:
+        return uncertain
+    offer = entry_offer(cycle, 1, level, now, receipt, day=first_day)
+    if last_day != first_day and offer != entry_offer(cycle, 1, level, now, receipt, day=last_day):
+        return uncertain
     result = offer.model_dump(exclude_none=True)
     if offer.kind == "resume" and offer.root_mission_id == schedule["variant_root"]:
         steps = schedule["turn_ins"]
@@ -928,6 +1067,7 @@ def balance_profile_id(primary, settings):
             "delivery": economy.delivery if economy is not None else None,
             "craft": settings.get("craft"),
             "treasure_hunts": settings.get("treasure_hunts", {}),
+            "world_day_offset": settings.get("world_day_offset", day_offset()),
             "shared": bool(settings.get("scene_players")),
             "home": home.class_id if home is not None else None,
             "travel": [
@@ -961,6 +1101,8 @@ def route_classification(row):
         return "model_unavailable"
     if reason := row.get("reason"):
         return reason
+    if row.get("pending_offer_windows"):
+        return "offer_time_unverified"
     if shortfall := row.get("first_unfunded_level"):
         return shortfall.get("reason", "example_needs_experience")
     if row.get("scene_route", {}).get("first_unverified") is not None:
@@ -996,7 +1138,7 @@ def read_saved_states(path):
     Optional life skill ranks, energy and action counters describe the current
     role. Missing balances stay unknown for manual production estimates.
     Copy event phases are the zero-based indices of the next interaction in
-    active personal stories.
+    active personal stories. An exact world clock is provided as Unix seconds.
 
     Args:
         path: JSON document containing role states by profession and gender.
@@ -1010,11 +1152,12 @@ def read_saved_states(path):
     states = read_json_profile(path)
     permitted = {
         "stages", "choices", "level", "scene_class", "position", "scene_acknowledged",
-        "experience", "silver", "items", "world_day", "daily_attempts", "daily_payout_days", "trade", "item_operation_receipts",
+        "experience", "silver", "items", "world_day", "world_time", "daily_attempts", "daily_payout_days", "trade",
+        "item_operation_receipts",
         "paid_trade_steps", "pickup_receipts", "vigor", "made", "gathered", "life_skill_ranks", "copy_event_phases",
     }
     for model, snapshot in states.items():
-        numbers = {"level", "scene_class", "experience", "silver", "world_day", "vigor", "made", "gathered"}
+        numbers = {"level", "scene_class", "experience", "silver", "world_day", "world_time", "vigor", "made", "gathered"}
         if (
             not isinstance(snapshot, dict)
             or snapshot.keys() - permitted

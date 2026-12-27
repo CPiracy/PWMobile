@@ -632,3 +632,41 @@ def test_recurring_route_retains_the_exact_paid_prefix_on_resume(cycle):
     snapshot["world_day"] = day
     snapshot["trade"]["next_mission_id"] = None
     assert recurring_offer(cycle, schedule, snapshot, None) == {"kind": "daily_limit"}
+
+
+
+@pytest.mark.parametrize("calendar_name,variant_index", [("utc_midnight", 0), ("world_day", -1)])
+def test_trade_calendar_resolves_midnight_independently_of_the_world_reset(cycle, calendar_name, variant_index):
+    """Distinguish two rotations in the hours between UTC midnight and world reset."""
+    cycle.policy.calendar = calendar_name
+    timestamp = int(EPOCH.timestamp()) + 3600
+    day = (timestamp - 4 * 3600) // 86400
+    root = cycle.variants[variant_index].root_mission_id
+    schedule = recurring_paths(cycle)[root]
+    current = {"world_day": day, "world_time": timestamp, "level": 1}
+    expected = {"kind": "start_candidate", "root_mission_id": root, "next_mission_id": root}
+    assert recurring_offer(cycle, schedule, current, None, reset_offset=4 * 3600) == expected
+    assert recurring_offer(cycle, schedule, {"world_time": timestamp}, None, reset_offset=4 * 3600) == expected
+    without_clock = current.copy()
+    without_clock.pop("world_time")
+    assert recurring_offer(cycle, schedule, without_clock, None, reset_offset=4 * 3600) == (
+        {"kind": "calendar_unverified", "level": 1} if calendar_name == "utc_midnight" else expected
+    )
+
+
+
+def test_older_open_utc_trade_is_certain_without_a_clock_on_the_current_day(cycle):
+    """Continue an active receipt when both possible calendar dates accept it."""
+    cycle.policy.calendar = "utc_midnight"
+    timestamp = int(EPOCH.timestamp())
+    world_day = timestamp // 86400
+    receipt_day = EPOCH.date() - timedelta(days=1)
+    variant = cycle.variants[-1]
+    root = variant.root_mission_id
+    schedule = recurring_paths(cycle)[root]
+    snapshot = {"world_day": world_day, "trade": {
+        "start_day": receipt_day.isoformat(), "root_mission_id": root, "next_mission_id": root,
+    }}
+    assert recurring_offer(cycle, schedule, snapshot, None, reset_offset=4 * 3600) == {
+        "kind": "resume", "root_mission_id": root, "next_mission_id": root, "remaining_turn_ins": [root],
+    }

@@ -7,13 +7,6 @@ from unittest.mock import patch
 
 import test_global_game as fixture
 from loopback_client import integer, position
-from pwm.db import activity_matches, guild, missions, roles
-from pwm.game import global_activity_matches as native
-from pwm.game import global_activity_play as play
-from pwm.game.global_game import ENTER_SCENE_OK, LEAVE_COPY_SCENE, MOVE, GlobalGameServer, SceneNpc
-from pwm.game.global_missions import MISSION_ACCEPT, MISSION_ACCEPT_RESULT, MISSION_COMMIT, MISSION_COMMIT_RESULT
-from pwm.protocol.catalog import command_type
-from pwm.protocol.global_wire import LOGIN_RESULT
 from test_growth_circle import ACCOUNTS
 from test_personal_copy_trials import (
     ARRIVAL,
@@ -26,6 +19,14 @@ from test_personal_copy_trials import (
     trial_profiles,
 )
 from test_read_message_quest import packets_through_heartbeat, request_result
+
+from pwm.db import activity_matches, guild, missions, roles
+from pwm.game import global_activity_matches as native
+from pwm.game import global_activity_play as play
+from pwm.game.global_game import ENTER_SCENE_OK, LEAVE_COPY_SCENE, MOVE, GlobalGameServer, SceneNpc
+from pwm.game.global_missions import MISSION_ACCEPT, MISSION_ACCEPT_RESULT, MISSION_COMMIT, MISSION_COMMIT_RESULT
+from pwm.protocol.catalog import command_type
+from pwm.protocol.global_wire import LOGIN_RESULT
 
 LESSON = 8161
 ROOM = 518

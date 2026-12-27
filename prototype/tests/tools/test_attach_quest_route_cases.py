@@ -6,6 +6,7 @@ from unittest.mock import Mock, patch
 import attach_quest_route_cases as cases
 import pytest
 from attach_quest_route_cases import authored_missions, prepare_scenes, route_awards
+from repair_quest_route_cases import route_repairs
 
 from pwm.config.base import read_profile_document
 
@@ -173,3 +174,18 @@ def test_f3_all_authored_objectives_have_explicit_admission(key, prior):
     assert authored[key]["prerequisite_id"] == (prior if prior is not None else {"json_null": True})
     assert authored[key]["action"]
     assert deck["flight_passages"][0]["mission_id"] == 3278
+
+
+def test_sacred_hall_repair_keeps_the_existing_opponent_and_installs_five_more():
+    """Mount only the added defenders and one recipient into the installed hall."""
+    deck = route_repairs((3404,))
+    assert deck["replacements"] == [{"mission_id": 3404, "scene_class": 393, "prerequisites": [3403]}]
+    (hunt,) = deck["missions"]
+    assert hunt["action"]["loot"]["count"] == hunt["native_defeat_count"] == 6
+    assert hunt["turn_in_npc"]["data_id"] == 6611
+    targets = {target["server_id"] for target in deck["combat_targets"]}
+    assert len(targets) == 5 and 39306622 not in targets
+    assert all(len(actor["position"]) == 3 for actor in deck["actors"])
+    assert {actor["server_id"] for actor in deck["actors"] if actor["data_id"] == 6622} == targets
+    (contact,) = (actor for actor in deck["actors"] if actor["data_id"] == 6611)
+    assert contact["position"] == hunt["turn_in_npc"]["position"]

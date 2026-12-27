@@ -8,6 +8,7 @@ from attach_quest_route_cases import attach
 from pwm.config.base import read_profile_document
 
 PACKS = Path(__file__).resolve().parents[1] / "prototype/config/acceptance"
+CASES = (4777, 3404)
 
 
 def route_repairs(cases):
@@ -25,8 +26,28 @@ def route_repairs(cases):
         missions.extend(
             row for row in trail["missions"] if row["mission_id"] in (4776, 4777)
         )
+    actors, targets, approaches = [], [], []
+    if 3404 in cases:
+        routes = read_profile_document(PACKS / "quest-route-cases.toml")
+        (hunt,) = (row for row in routes["missions"] if row["mission_id"] == 3404)
+        missions.append(hunt)
+        targets = [
+            row
+            for row in routes["combat_targets"]
+            if row["requires_mission"] == 3404 and row["server_id"] != 39306622
+        ]
+        actor_ids = {row["server_id"] for row in targets} | {39306611}
+        actors = [row for row in routes["actors"] if row["server_id"] in actor_ids]
+        approaches = [
+            row
+            for row in routes["approaches"]
+            if row["class_id"] == hunt["scene_class"]
+        ]
     return {
         "missions": missions,
+        "actors": actors,
+        "combat_targets": targets,
+        "approaches": approaches,
         "replacements": [
             {
                 "mission_id": row["mission_id"],
@@ -48,7 +69,7 @@ def main():
         "--case",
         type=int,
         action="append",
-        choices=(4777,),
+        choices=CASES,
         help="Defaults to all repairs",
     )
     for option in ("apk", "schema", "world-output"):
@@ -62,7 +83,7 @@ def main():
     }
     result = attach(
         [path.resolve() for path in args.config],
-        route_repairs(args.case or (4777,)),
+        route_repairs(args.case or CASES),
         args.apk,
         args.schema,
         outputs,

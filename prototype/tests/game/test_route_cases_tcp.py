@@ -6,16 +6,19 @@ from unittest.mock import patch
 import pytest
 import test_arrival_walk_quests as walk_fixture
 import test_global_game as fixture
+from acceptance_late_progression import fields
 from acceptance_navigation import route_to
 from acceptance_profile import load_profile, serve_profile
 from loopback_client import position
 from protocol.fixture_fields import integer
 from test_mission_movement_route import assign, perform_jump, prepare_source
+from test_read_message_quest import packets_through_heartbeat
 from test_travel_passages_tcp import mission_stage
 
+from pwm.db import missions as mission_store
 from pwm.game.global_flight import practice_surface
-from pwm.game.global_game import LEAVE_COPY_SCENE
-from pwm.game.global_missions import ACCEPTED, TURNED_IN
+from pwm.game.global_game import ENTER_SCENE, LEAVE_COPY_SCENE
+from pwm.game.global_missions import ACCEPTED, COMPLETED, MISSION_STATE, TURNED_IN, WAIT_ENTER_COPY_SCENE, MissionArea
 
 
 @pytest.fixture(scope="module")
@@ -104,12 +107,84 @@ def test_mounted_movement_requires_jump_or_flight(tmp_path, composed_cases, firs
                 assert mission_stage(world, role, key) == TURNED_IN
                 origin = target
             if first == 3403:
-                moment = [1000.0]
-                assert mission_stage(world, role, 3405) is None
-                for battle in (3404, 3405):
-                    assert mission_stage(world, role, battle) == ACCEPTED
-                    defeat(case, client, game, scene, battle, moment)
-                    assert mission_stage(world, role, battle) == TURNED_IN
+                clear_sacred_hall(case, client, world, game, role, scene, landing)
+
+
+def resume_hall_report(case, client, world, game, role, scene, stage):
+    """Retry the same private report from the qualified public entrance."""
+    client.send(LEAVE_COPY_SCENE)
+    waiting = case.reply(client, MISSION_STATE)
+    assert (waiting[1], waiting[3]) == (3404, WAIT_ENTER_COPY_SCENE)
+    assign(case, client, role, scene.exit_to)
+    if stage == ACCEPTED:
+        entrance = game.missions[3403].npc.area
+        outside = (entrance.position[0] + 1.5, *entrance.position[1:])
+        assert not game.scenes[scene.exit_to].reaches_objective(outside, entrance)
+        walk(case, client, (outside,))
+        client.send(11385, integer(1, 3404))
+        assert not fields(packets_through_heartbeat(client), ENTER_SCENE)
+        with world.transaction() as db:
+            assert mission_store.mission_arrival(db, role, 3403) is None
+            assert mission_store.active_objective_count(db, role, 3404) == 3
+        walk(case, client, (entrance.position,))
+    client.send(11385, integer(1, 3404))
+    state = case.reply(client, MISSION_STATE)
+    assert (state[1], state[3]) == (3404, stage)
+    assign(case, client, role, scene.class_id, instance=role)
+    with world.transaction() as db:
+        assert mission_store.mission_arrival(db, role, 3403) == scene.class_id
+    return scene.spawn
+
+
+def clear_sacred_hall(case, client, world, game, role, scene, current):
+    """Defeat six distinct defenders and report in the hall before the next fight."""
+    moment = [1000.0]
+    quest = game.missions[3404]
+    defenders = sorted(
+        (
+            actor
+            for actor in scene.npcs
+            if (target := game.combat_targets.get((scene.class_id, actor.server_id))) is not None
+            and target.requires_mission == quest.mission_id
+        ),
+        key=lambda actor: actor.server_id,
+    )
+    assert len(defenders) == 6
+    assert {actor.data_id for actor in defenders} == {6622}
+    assert mission_stage(world, role, quest.mission_id) == ACCEPTED
+    for count, actor in enumerate(defenders, start=1):
+        spot = MissionArea(actor.position, 0.65)
+        walk(case, client, (*route_to(scene, current, spot), spot.position))
+        current = spot.position
+        defeat(case, client, game, scene, quest.mission_id, moment, defender_id=actor.server_id)
+        client.send(12895, integer(1, quest.mission_id))
+        assert case.reply(client, 12550) == {1: quest.mission_id, 2: 0}
+        assert mission_stage(world, role, 3405) is None
+        if count < len(defenders):
+            with patch("pwm.game.global_game.time_ns", lambda: int(moment[0] * 1_000_000_000)):
+                client.send(12890, integer(1, 50101) + integer(2, actor.server_id))
+                case.barrier(client)
+            moment[0] += 1.1
+            if count == 3:
+                current = resume_hall_report(case, client, world, game, role, scene, ACCEPTED)
+            with world.transaction() as db:
+                assert mission_store.active_objective_count(db, role, quest.mission_id) == count
+        else:
+            assert mission_stage(world, role, quest.mission_id) == COMPLETED
+    contact = quest.turn_in_npc.area
+    assert not scene.reaches_objective(current, contact)
+    current = resume_hall_report(case, client, world, game, role, scene, COMPLETED)
+    walk(case, client, (*route_to(scene, current, contact), contact.position))
+    for result in (1, 0):
+        client.send(12895, integer(1, quest.mission_id))
+        assert case.reply(client, 12550) == {1: quest.mission_id, 2: result}
+    assert mission_stage(world, role, quest.mission_id) == TURNED_IN
+    assert mission_stage(world, role, 3405) == ACCEPTED
+    opponent = next(actor for actor in scene.npcs if actor.data_id == 6617)
+    next_spot = MissionArea(opponent.position, 0.65)
+    walk(case, client, (*route_to(scene, contact.position, next_spot), next_spot.position))
+    defeat(case, client, game, scene, 3405, moment)
+    assert mission_stage(world, role, 3405) == TURNED_IN
 
 
 def trial_move_points(scene, trail, origin, destination):
@@ -194,12 +269,14 @@ def test_mounted_trail_counts_only_real_movement(tmp_path, composed_cases, key):
             assert case.reply(client, 12550) == {1: key, 2: 0}
 
 
-def defeat(case, client, game, scene, mission_id, moment, *, auto_return=False):
+def defeat(case, client, game, scene, mission_id, moment, *, auto_return=False, defender_id=None):
     """Use mounted attacks until every eligible opponent is defeated."""
     targets = [
         (server_id, target)
         for (scene_id, server_id), target in game.combat_targets.items()
-        if scene_id == scene.class_id and target.requires_mission == mission_id
+        if scene_id == scene.class_id
+        and target.requires_mission == mission_id
+        and (defender_id is None or server_id == defender_id)
     ]
     assert targets
     hits = [server_id for server_id, target in targets for _ in range((target.hp + 19) // 20)]

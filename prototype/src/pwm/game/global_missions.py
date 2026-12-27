@@ -828,6 +828,7 @@ class MissionProfile:
     choice_deltas: tuple[tuple[int, ...], tuple[int, ...]] = ((), ())
     choice_notices: tuple[int, int] = (0, 0)
     refine_gear: MissionRefineGear | None = None
+    increase_rating: int | None = None
     refinement_prerequisite: MissionRefinementPrerequisite | None = None
     profession_items: dict[str, int] = field(default_factory=dict, hash=False)
     read_message: bool = False
@@ -1178,6 +1179,7 @@ class MissionProfile:
         confirmed_item_entry=False,
         require_record=False,
         scene_delivery=False,
+        rating=None,
     ):
         """Start an eligible mission and record its optional countdown.
 
@@ -1189,6 +1191,7 @@ class MissionProfile:
             confirmed_item_entry: The explicit NPC entry is issuing its items in this transaction.
             require_record: Roll back the enclosing action if eligible progress could not be stored.
             scene_delivery: The server has acknowledged the recipient on the configured public map.
+            rating: Authoritative battle rating at explicit acceptance.
 
         Returns:
             True if a new mission record was created.
@@ -1196,6 +1199,11 @@ class MissionProfile:
         Raises:
             IntegrityError: A required new mission record was not stored.
         """
+        rating_target = None
+        if self.increase_rating is not None:
+            if type(rating) is not int or rating < 0 or rating + self.increase_rating >= 2**31:
+                return False
+            rating_target = rating + self.increase_rating
         if self.offer_window is not None:
             now = time() if now is None else now
             if not self.offer_window.starts_at <= now < self.offer_window.ends_at:
@@ -1231,7 +1239,9 @@ class MissionProfile:
             deadline = (
                 next_world_reset(accepted_at) if self.wait_for_world_reset else accepted_at + self.countdown_seconds
             )
-        accepted = mission_store.accept(database, role_id, self.mission_id, stage, deadline)
+        accepted = mission_store.accept(
+            database, role_id, self.mission_id, stage, deadline, rating_target=rating_target
+        )
         if not accepted and (
             self.repeat_daily or require_record and mission_stage(database, role_id, self.mission_id) is None
         ):
@@ -2114,6 +2124,7 @@ def parse_missions(profile):
                 or target.client_accept is not None
                 or (target.choice_parents and not target.choice_alternative)
                 or (target.item_operation is not None and target.item_operation.has_entry)
+                or target.increase_rating is not None
                 or target.transfers_on_accept
                 or (target.area_prerequisite is not None and not target.arrival_station_activity)
                 or target.accept_in_arrival
@@ -3076,6 +3087,7 @@ def parse_mission(profile, previous_mission_id):
     cultivation_trial_id = None
     mount_ride = None
     refine_gear = None
+    increase_rating = None
     speak = False
     visit_before_speech = None
     destination_on_arrival = None
@@ -3493,6 +3505,19 @@ def parse_mission(profile, previous_mission_id):
         ):
             raise ValueError("A capture requires a prior report and a consistent delivery mode")
         pickup = actor_capture_step(action["capture"], mission_id, scene_class)
+    elif action.keys() == {"increase_rating"}:
+        increase_rating = action["increase_rating"]
+        if (
+            type(increase_rating) is not int
+            or not 0 < increase_rating < 2**31
+            or npc is None
+            or npc.scene_class != scene_class
+            or turn_in_npc != npc
+            or repeat_daily
+            or can_abandon
+            or turn_in_on_interaction
+        ):
+            raise ValueError("A rating increase requires a positive gain and one persistent manual NPC lesson")
     elif action.keys() == {"refine_gear"}:
         values = action["refine_gear"]
         if (
@@ -4283,6 +4308,7 @@ def parse_mission(profile, previous_mission_id):
         excluded_missions=tuple(excluded_missions),
         mount_ride=mount_ride,
         refine_gear=refine_gear,
+        increase_rating=increase_rating,
         refinement_prerequisite=refinement_prerequisite,
         profession_items=dict(profession_items),
         access=access,

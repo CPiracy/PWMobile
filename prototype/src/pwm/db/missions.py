@@ -38,6 +38,7 @@ class Progress(Base):
     loot_count: Mapped[int] = mapped_column(CheckConstraint("loot_count BETWEEN 0 AND 2147483647"), server_default="0")
     copy_event: Mapped[int] = mapped_column(CheckConstraint("copy_event >= 0"), server_default="0")
     dialogue_visit: Mapped[str | None]
+    rating_target: Mapped[int | None] = mapped_column(CheckConstraint("rating_target BETWEEN 1 AND 2147483647"))
     timer_deadline: Mapped[float | None] = mapped_column(REAL)
     copy_result_until: Mapped[int | None]
     copy_deadline: Mapped[int | None]
@@ -121,6 +122,8 @@ def initialize_missions(database):
         add_column(database, Progress.copy_event)
     if "dialogue_visit" not in columns:
         add_column(database, Progress.dialogue_visit)
+    if "rating_target" not in columns:
+        add_column(database, Progress.rating_target)
     if "timer_deadline" not in columns:
         add_column(database, Progress.timer_deadline)
     if "copy_deadline" not in columns:
@@ -189,12 +192,50 @@ def first_unfinished_mission(database, mission_ids):
     return execute(database, statement).scalar_one()
 
 
-def accept(database, role_id, mission_id, stage, deadline):
-    """Reject duplicate acceptance without changing the saved objective or timer."""
+def accept(database, role_id, mission_id, stage, deadline, *, rating_target=None):
+    """Preserve the initial objective, timer and rating threshold on duplicate acceptance.
+
+    Args:
+        database: Transaction recording acceptance.
+        role_id: Character starting the objective.
+        mission_id: Mission being accepted.
+        stage: Initial accepted or completed state.
+        deadline: Optional absolute timer deadline.
+        rating_target: Absolute rating to reach for a relative increase.
+
+    Returns:
+        True only for a newly persisted mission.
+    """
     row = upsert(database, Progress).values(
-        character_id=role_id, mission_id=mission_id, stage=stage, timer_deadline=deadline
+        character_id=role_id, mission_id=mission_id, stage=stage, timer_deadline=deadline, rating_target=rating_target
     )
     return execute(database, row.on_conflict_do_nothing(index_elements=["character_id", "mission_id"])).rowcount == 1
+
+
+def complete_rating_gains(database, role_id, mission_ids, rating):
+    """Latch eligible gains in the transaction changing the character's rating.
+
+    Args:
+        database: Write transaction for the equipment change.
+        role_id: Owner of the changed equipment.
+        mission_ids: Rating missions defined in the current world.
+        rating: New server rating clamped to the displayed range.
+
+    Returns:
+        Mission IDs whose progress changed from accepted to completed.
+    """
+    change = (
+        update(Progress.__table__)
+        .where(
+            Progress.character_id == role_id,
+            Progress.mission_id.in_(mission_ids),
+            Progress.stage == ACCEPTED,
+            Progress.rating_target <= rating,
+        )
+        .values(stage=COMPLETED)
+        .returning(Progress.mission_id)
+    )
+    return tuple(sorted(row[0] for row in execute(database, change)))
 
 
 def _last_daily_attempt(database, role_id, mission_id):

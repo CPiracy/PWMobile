@@ -9613,6 +9613,7 @@ class GameHandler(BaseRequestHandler):
                 role = owned_role(database, self.account.id, self.role_id)
                 if role is None or not pack.equip(database, role, position):
                     return
+                completed = self.server.record_rating_gains(database, self.role_id)
                 health = reconcile_artifact_health(database, self.role_id, pack.artifacts)
                 if health:
                     role = owned_role(database, self.account.id, self.role_id)
@@ -9623,6 +9624,8 @@ class GameHandler(BaseRequestHandler):
         self.reply(ARTIFACT_EQUIPPED, command_type(ARTIFACT_EQUIPPED)(f1=position))
         if health or pack.has_equipped_rating:
             self.sync_attributes(role)
+        for mission_id in completed:
+            self.publish_completed_mission(mission_id)
 
     def upgrade_artifact(self, payload, *, decoded=None):
         """Commit a base-level increase and publish its Bag and artifact updates.
@@ -9645,6 +9648,7 @@ class GameHandler(BaseRequestHandler):
                 )
                 if upgrade is None:
                     return
+                completed = self.server.record_rating_gains(database, self.role_id)
                 health = reconcile_artifact_health(database, self.role_id, pack.artifacts)
                 if health:
                     role = owned_role(database, self.account.id, self.role_id)
@@ -9659,6 +9663,8 @@ class GameHandler(BaseRequestHandler):
         self.reply(ARTIFACT_PACK, update)
         if health or pack.has_equipped_rating:
             self.sync_attributes(role)
+        for mission_id in completed:
+            self.publish_completed_mission(mission_id)
 
     def upgrade_artifact_sync(self, payload, *, decoded=None):
         """Commit an artifact Sync step before publishing its new level.
@@ -9685,6 +9691,7 @@ class GameHandler(BaseRequestHandler):
                 )
                 if upgrade is None:
                     return
+                completed = self.server.record_rating_gains(database, self.role_id)
         except storage_errors.IntegrityError:
             record("game_artifact_sync_rejected", role_id=self.role_id, data_id=request[0])
             return
@@ -9697,6 +9704,8 @@ class GameHandler(BaseRequestHandler):
         artifact = self.server.artifacts.artifacts[request[0]]
         if artifact.sync_physical_attack or artifact.sync_rating:
             self.sync_attributes(role)
+        for mission_id in completed:
+            self.publish_completed_mission(mission_id)
 
     def send_role_view(self, role):
         """Send the selected character's attributes for their own role view.
@@ -11436,6 +11445,8 @@ class GameHandler(BaseRequestHandler):
             artifact = self.server.artifacts.artifacts[role["acquired_artifact"]]
             if artifact.sync_rating or artifact.sync_physical_attack:
                 self.sync_attributes(role)
+            for mission_id in role["rating_gains"]:
+                self.publish_completed_mission(mission_id)
             return
         if "chat_frame_expires" in role.keys():
             expires = role["chat_frame_expires"]
@@ -16847,6 +16858,9 @@ class GlobalGameServer(ThreadingTCPServer):
                 f"and {MAX_BACKPACK_SLOTS_WITH_KITBAG}"
             )
         self.artifacts = ArtifactPack.parse(artifacts, self.bag)
+        self.rating_missions = tuple(m.mission_id for m in self.missions.values() if m.increase_rating is not None)
+        if self.rating_missions and (self.artifacts is None or not self.artifacts.has_rating):
+            raise ValueError("A rating increase mission requires a battle rating source")
         self.talismans = global_talismans.parse_profile(talismans, self.bag, self.level_limits)
         self.depot = depot
         self.craft = parse_craft(craft, self.bag)
@@ -21715,6 +21729,21 @@ class GlobalGameServer(ThreadingTCPServer):
             database, role_id, mission_id, entering=entering
         )
 
+    def record_rating_gains(self, database, role_id):
+        """Check saved objectives against a newly persisted equipment rating.
+
+        Args:
+            database: Transaction containing the equipment change.
+            role_id: Character whose rating may have changed.
+
+        Returns:
+            Newly completed rating missions to publish after commit.
+        """
+        if not self.rating_missions:
+            return ()
+        rating = min(MAX_STAT, self.artifacts.rating(database, role_id))
+        return mission_store.complete_rating_gains(database, role_id, self.rating_missions, rating)
+
     def artifact_rating(self, role_id):
         """Read the active and archived contributions in a single snapshot."""
         if self.artifacts is None or not self.artifacts.has_rating:
@@ -23450,7 +23479,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 now = self.world.clock()
                 if partnership is not None:
                     global_couple_trials.prepare_acceptance(database, account_id, role_id, quest, now)
-                if not quest.accept(database, role_id, now=now, confirmed_item_entry=item_entry):
+                rating = self.artifacts.rating(database, role_id) if quest.increase_rating is not None else None
+                if not quest.accept(database, role_id, now=now, confirmed_item_entry=item_entry, rating=rating):
                     return None
                 if partnership is not None:
                     global_couple_trials.reserve(database, partnership, role_id, quest)
@@ -25341,10 +25371,16 @@ class GlobalGameServer(ThreadingTCPServer):
                         return None
                     slots = consume_item_stack(database, role_id, slot, stack, count)
                     pack = self.artifacts.snapshot(database, role_id)
+                    gains = self.record_rating_gains(database, role_id)
                 except storage_errors.IntegrityError:
                     database.rollback()
                     return None
-                return dict(role, acquired_artifact=data_id, artifact_pack_update=pack), slots, item, {}
+                return (
+                    dict(role, acquired_artifact=data_id, artifact_pack_update=pack, rating_gains=gains),
+                    slots,
+                    item,
+                    {},
+                )
             if self.chat_frame and stack.item_id == global_chat_frames.CHAT_FRAME_ITEM:
                 try:
                     expires = global_chat_frames.grant_chat_frame(database, role_id, int(self.world.clock()))

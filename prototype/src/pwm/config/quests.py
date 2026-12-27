@@ -474,6 +474,12 @@ class RefinementTarget(Model):
     equipped_slots: Annotated[list[Count], Field(min_length=1), AfterValidator(require_distinct_ids)] | None = None
 
 
+class IncreaseRating(Model):
+    """Raise the character's battle rating relative to the accepted value."""
+
+    increase_rating: Id
+
+
 class RefineGear(Model):
     """Objective completed by refining eligible equipment to the required rank."""
 
@@ -843,6 +849,7 @@ class Quest(Model):
         | PaySilver
         | ItemOperation
         | RefineGear
+        | IncreaseRating
         | HomeAction
         | ChooseBranch
     )

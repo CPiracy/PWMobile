@@ -51,6 +51,22 @@ def test_one_profession_must_earn_levels_before_using_higher_quests(job, cap, xp
         assert bound["missions"] == ([1, 3, 4, 5] if cap == 3 else [1, 2])
 
 
+def test_budget_preserves_the_played_order_through_a_branch_fork():
+    """Keep unlocks before lower-numbered children and never splice two alternatives."""
+    missions = {
+        40: MissionProfile(1, 40, None, None, None, 4, None),
+        30: MissionProfile(1, 30, None, None, None, 6, 40, choice=(10, 20)),
+        10: MissionProfile(1, 10, None, None, None, 20, 30, choice_prerequisite=30),
+        20: MissionProfile(1, 20, None, None, None, 12, 30, choice_prerequisite=30),
+        5: MissionProfile(1, 5, None, None, None, 15, 20, access=MissionAccess(min_level=3)),
+    }
+    bound = live_progression_bound(missions, {1: 0, 2: 10, 3: 22}, 0, 3, include_order=True, include_candidates=True)
+    assert bound["ordered_turn_ins"] == [40, 30, 20, 5]
+    assert bound["missions"] == [5, 20, 30, 40]
+    assert bound["candidate_missions"] == [5, 10, 20, 30, 40]
+    assert bound["experience"] == 37
+
+
 def test_positive_history_allows_alternatives_and_never_uses_its_own_award():
     """Revisit earlier rows after a valid alternative but keep the first high-level reward unavailable."""
     missions = {

@@ -16,13 +16,6 @@ from audit_mission_limits import (
 from build_global_quest_reward_profile import fixed_rewards
 from compile_quest_access import GatePolicy, compile_gate, load_races
 from compile_quest_balance import BalancePlan
-from pwm.config.base import read_json_profile, read_profile_document
-from pwm.config.documents import ConfigFiles
-from pwm.config.mission_catalog import predecessor_links, read_mission_links
-from pwm.config.scenario import resolve_scenario
-from pwm.config.world import game_options, parse_options
-from pwm.db.missions import TURNED_IN
-from pwm.game.global_missions import parse_missions
 from quest_progression_routes import level_capacity
 from quest_xp_supply import (
     level_costs,
@@ -30,6 +23,14 @@ from quest_xp_supply import (
     read_xp_witnesses,
     verify_xp_supply,
 )
+
+from pwm.config.base import read_json_profile, read_profile_document
+from pwm.config.documents import ConfigFiles
+from pwm.config.mission_catalog import predecessor_links, read_mission_links
+from pwm.config.scenario import resolve_scenario
+from pwm.config.world import game_options, parse_options
+from pwm.db.missions import TURNED_IN
+from pwm.game.global_missions import parse_missions
 
 CAPS = (4, 59, 120, 165, 260, 599, 799)
 MAX_QUEST_BRANCH_STATES = 1024
@@ -154,12 +155,12 @@ def settle_budget(eligible, chosen, branches, costs, profession, ceiling, *, pre
             elif owner in branches and decision is None:
                 decision = owner
         if not ready:
-            return {"experience": experience, "missions": sorted(stages), "level": level}, decision
+            return {"experience": experience, "missions": list(stages), "level": level}, decision
         stages.update(dict.fromkeys(ready, TURNED_IN))
         experience += sum(eligible[key][0].experience for key in ready)
 
 
-def live_progression_bound(missions, costs, profession, ceiling, *, include_candidates=False):
+def live_progression_bound(missions, costs, profession, ceiling, *, include_candidates=False, include_order=False):
     """Bound one profession's quest XP without crediting its next level in advance.
 
     Every round starts with XP from earlier rounds. Explore explicit choices
@@ -173,6 +174,7 @@ def live_progression_bound(missions, costs, profession, ceiling, *, include_cand
         profession: Fixed profession of a new level-one role.
         ceiling: Maximum level allowed in this comparison.
         include_candidates: Include the union of possible IDs across the choices.
+        include_order: Retain the winning branch in settlement order for replay.
 
     Returns:
         Highest modeled XP, its candidate IDs and level. If search_limited is
@@ -199,6 +201,9 @@ def live_progression_bound(missions, costs, profession, ceiling, *, include_cand
         elif best is None or result["experience"] > best["experience"]:
             best = result
     best = best or result
+    if include_order:
+        best["ordered_turn_ins"] = best["missions"]
+    best["missions"] = sorted(best["missions"])
     if pending:
         best["search_limited"] = True
     if include_candidates:

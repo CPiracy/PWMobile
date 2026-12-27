@@ -14,6 +14,7 @@ from test_mission_movement_route import assign, prepare_source
 from pwm.db import missions as mission_store
 from pwm.game.global_game import LEAVE_COPY_SCENE
 from pwm.game.global_missions import ACCEPTED, TURNED_IN
+from pwm.game.global_shop import SILVER_COIN, wallet_balance
 
 
 @pytest.fixture(scope="module")
@@ -47,6 +48,8 @@ def mission_stage(world, role, key):
 )
 def test_composed_passage_requires_its_confirmed_private_assignment(tmp_path, travel_profile, key, destination):
     """Turn in only after checked entry or completion and return from the correct copy.
+
+    The composed flight variant of 3278 must remain active on early exit.
 
     Args:
         tmp_path: Isolated SQLite directory.
@@ -86,8 +89,20 @@ def test_composed_passage_requires_its_confirmed_private_assignment(tmp_path, tr
                     client.send(13032, position(point))
                     case.barrier(client)
                 assert mission_stage(world, role, key) == ACCEPTED
+            flight = key == 3278 and quest.movement_checkpoint is not None
+            if flight:
+                assert quest.movement_checkpoint.mode == "fly"
+                before = game.role("local", role)
+                with world.transaction() as database:
+                    silver = wallet_balance(database, role, SILVER_COIN, 0)
             client.send(LEAVE_COPY_SCENE)
             assign(case, client, role, source.class_id)
-            assert mission_stage(world, role, key) == TURNED_IN
+            expected = ACCEPTED if flight else TURNED_IN
+            assert mission_stage(world, role, key) == expected
             client.send(12895, integer(1, key))
             assert case.reply(client, 12550) == {1: key, 2: 0}
+            if flight:
+                assert mission_stage(world, role, key) == ACCEPTED
+                assert game.role("local", role)["experience"] == before["experience"]
+                with world.transaction() as database:
+                    assert wallet_balance(database, role, SILVER_COIN, 0) == silver

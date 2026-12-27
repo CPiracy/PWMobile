@@ -1,5 +1,6 @@
 """Exercise construction, a real artifact rating gain and both onward conversations."""
 
+import json
 from collections import Counter
 from functools import partial
 from unittest.mock import patch
@@ -9,6 +10,8 @@ from acceptance_late_progression import Clock, selected
 from acceptance_middle_reports import travel
 from acceptance_navigation import cache_route_searches
 from acceptance_profile import load_profile, serve_profile
+from quest_profile_balance import path_resources
+from quest_purchase_quote import PurchaseContext
 from test_global_game import ACCOUNTS, TEST_KEY
 
 from pwm.db import missions
@@ -19,6 +22,31 @@ from pwm.game.global_missions import MissionArea
 from pwm.game.global_shop import SHOP_BUY
 
 CONTRIBUTIONS = (4233, 4235, 4236, 4237, 4238, 4239)
+
+
+def barrier_purchase_quote(career):
+    """Price a specific missing keystone at the live role's saved shop position."""
+    game, role = career.game, career.role()
+    snapshot = {
+        "items": inventory(career),
+        "silver": career.holdings()[1],
+        "level": role["level"],
+        "scene_class": role["scene_class"],
+        "position": tuple(role[axis] for axis in "xyz"),
+        "scene_acknowledged": True,
+    }
+    context = PurchaseContext(game.shop, game.scenes, game.world.settings.economy.delivery.get("purchase", "bag"))
+    estimate = path_resources(
+        [game.missions[4233]], role["profession"], game.bag, snapshot=snapshot, purchase_context=context,
+    )
+    assert estimate["first_unfunded_operation"] == {
+        "mission_id": 4233, "kind": "item", "item_id": 2303, "need": 1, "available": 0,
+    }
+    quote = estimate["purchase_offer"]
+    assert quote["eligibility"]["near_vendor_at_snapshot"]
+    assert quote["eligibility"]["level_at_snapshot_meets_minimum"]
+    assert quote["wallet"]["covers_price"]
+    return quote
 
 
 def buy_materials(career):
@@ -37,8 +65,18 @@ def buy_materials(career):
     career.walk(MissionArea(tuple(actor.position), shop.radius))
     for item, amount in (required - inventory(career)).items():
         (slot,) = (key for key, offer in shop.catalogs[shop.shop_id].items() if offer.item_id == item)
+        quote = barrier_purchase_quote(career) if item == 2303 else None
         career.request(SHOP_BUY, (1, shop.shop_id), (2, slot), (3, amount))
         assert inventory(career)[item] == required[item], (item, amount, inventory(career))
+        if quote is not None:
+            assert quote["vendor"]["offer_index"] == slot
+            with career.game.world.transaction() as connection:
+                purchased = [stack for stack in load_bag(connection, career.role_id).values() if stack.item_id == item]
+            assert sum(stack.quantity for stack in purchased) == quote["units_received"] == amount
+            assert all(stack.bound == quote["bound"] for stack in purchased)
+            debit = quote["wallet"]["at_snapshot"] - career.holdings()[1]
+            assert debit == quote["total_price"]
+            print(json.dumps({"shop_quote": quote, "observed_silver_debit": debit}))
     travel(career, career.game.missions[CONTRIBUTIONS[0]].scene_class)
 
 

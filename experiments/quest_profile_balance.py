@@ -21,6 +21,7 @@ from quest_profile_routes import (
     trace_route,
 )
 from quest_progression_routes import level_capacity
+from quest_purchase_quote import quote_purchase
 from quest_reward_replay import price_history
 from quest_xp_budget import live_progression_bound
 from quest_xp_supply import mission_numeric_gate, xp_profile_id
@@ -33,6 +34,7 @@ from pwm.db.missions import ACCEPTED, COMPLETED, TURNED_IN
 from pwm.game.global_game import starting_routes, valid_position
 from pwm.game.global_inventory import parse_bag
 from pwm.game.global_missions import parse_missions
+
 
 
 def trade_budget(cycle, models):
@@ -226,12 +228,12 @@ def item_flows(step):
     """Replay the configured inventory mutation at each stage of the receipt."""
     debits = step.get("silver_debits", {})
     for flow in step.get("pickup_before_acceptance", ()):
-        yield 0, flow["costs"], flow["grants"]
-    yield debits.get("acceptance", 0), step.get("entry_costs", {}), step.get("entry_grants", {})
+        yield "pickup", 0, flow["costs"], flow["grants"]
+    yield "acceptance", debits.get("acceptance", 0), step.get("entry_costs", {}), step.get("entry_grants", {})
     for flow in step.get("pickup_at_objective", ()):
-        yield 0, flow["costs"], flow["grants"]
-    yield debits.get("activity", 0), step.get("event_costs", {}), step.get("event_grants", {})
-    yield debits.get("turn_in", 0), step["costs"], step["grants"]
+        yield "pickup", 0, flow["costs"], flow["grants"]
+    yield "activity", debits.get("activity", 0), step.get("event_costs", {}), step.get("event_grants", {})
+    yield "turn_in", debits.get("turn_in", 0), step["costs"], step["grants"]
 
 
 def settlement_ledger(steps, silver):
@@ -247,28 +249,30 @@ def settlement_ledger(steps, silver):
 
 
 def first_resource_shortfall(steps, snapshot, bag):
-    """Replay fixed operations before receipt payments from the given wallet and backpack."""
+    """Find the first unfunded debit, its phase and silver after earlier obligations."""
     silver = snapshot.get("silver")
     inventory = Counter(snapshot.get("items", {}))
     for step in steps:
         key = step["mission_id"]
-        for fee, costs, grants in item_flows(step):
+        for phase, fee, costs, grants in item_flows(step):
             if silver is not None:
                 if silver < fee:
-                    return {"mission_id": key, "kind": "silver", "need": fee, "available": silver}
+                    return {"mission_id": key, "kind": "silver", "need": fee, "available": silver}, phase, silver
                 silver -= fee
             for item, amount in sorted(costs.items()):
                 if inventory[item] < amount:
-                    return {"mission_id": key, "kind": "item", "item_id": item, "need": amount, "available": inventory[item]}
+                    return {
+                        "mission_id": key, "kind": "item", "item_id": item, "need": amount, "available": inventory[item],
+                    }, phase, silver
             inventory.subtract(costs)
             inventory.update(grants)
             if bag is not None and not (set(+inventory) - bag.items.keys()):
                 needed = retained_slots(bag, inventory)
                 if needed > bag.slots:
-                    return {"mission_id": key, "kind": "retained_backpack", "need": needed, "available": bag.slots}
+                    return {"mission_id": key, "kind": "retained_backpack", "need": needed, "available": bag.slots}, phase, silver
         if silver is not None:
             silver += step["silver"]
-    return None
+    return None, None, silver
 
 
 def pickup_flows(mission, stage, receipts):
@@ -291,7 +295,9 @@ def pickup_flows(mission, stage, receipts):
     return phases
 
 
-def path_resources(path, profession, bag, *, snapshot=None, test_rewards=(), include_ledger=False):
+def path_resources(
+    path, profession, bag, *, snapshot=None, test_rewards=(), include_ledger=False, purchase_context=None,
+):
     """Price configured receipts in order and mark actions beyond the fixed quest rule."""
     prices, rules = {}, {}
     unpriced, provenance = {}, {}
@@ -353,13 +359,26 @@ def path_resources(path, profession, bag, *, snapshot=None, test_rewards=(), inc
     if include_ledger:
         report["ledger"] = settlement_ledger(steps, snapshot.get("silver") if snapshot is not None else None)
     if snapshot is not None:
-        report["first_unfunded_operation"] = first_resource_shortfall(steps, snapshot, bag)
+        deficit, phase, silver = first_resource_shortfall(steps, snapshot, bag)
+        report["first_unfunded_operation"] = deficit
+        if (
+            purchase_context is not None
+            and phase == "turn_in"
+            and deficit["kind"] == "item"
+            and (operation := rules[deficit["mission_id"]]["action"].get("item_operation"))
+            and operation["kind"] == "deliver"
+            and operation["item_id"] == deficit["item_id"]
+            and not any(operation.get(field) for field in ("payment", "use_recipe", "forge_recipe"))
+        ):
+            offer = quote_purchase(purchase_context, bag, deficit, profession, snapshot, silver)
+            if offer is not None:
+                report["purchase_offer"] = offer
     unpriced.update(
         {step["mission_id"]: step["unpriced_item_operation"] for step in steps if "unpriced_item_operation" in step}
     )
     if bag is not None:
         used_items = {
-            item for step in steps for _, costs, grants in item_flows(step) for flow in (costs, grants) for item in flow
+            item for step in steps for _, _, costs, grants in item_flows(step) for flow in (costs, grants) for item in flow
         }
         absent = used_items - bag.items.keys()
         if absent:
@@ -367,7 +386,7 @@ def path_resources(path, profession, bag, *, snapshot=None, test_rewards=(), inc
         holdings = Counter(report["required_items"])
         peak = retained_slots(bag, holdings)
         for step in steps:
-            for _, costs, grants in item_flows(step):
+            for _, _, costs, grants in item_flows(step):
                 holdings.subtract(costs)
                 holdings.update(grants)
                 peak = max(peak, retained_slots(bag, holdings))

@@ -79,5 +79,7 @@ def test_native_tower_requires_all_three_floors_in_one_run(tmp_path):
             career.commit(CLIMB)
             career.commit(CLIMB, False)
             assert tuple(new - old for new, old in zip(career.holdings(), before, strict=True)) == (
-                quest.experience, quest.silver, quest.skill_soul,
+                quest.experience,
+                quest.silver,
+                quest.skill_soul,
             )

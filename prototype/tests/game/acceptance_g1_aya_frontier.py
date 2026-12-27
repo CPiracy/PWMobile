@@ -52,8 +52,7 @@ def test_native_aya_frontier_resumes_own_groups_and_requires_manual_report(tmp_p
         public, private = quest.npc, quest.turn_in_npc
         assert (public.data_id, private.data_id, quest.defeat_scene) == (9437, 9446, ROOM)
         first, second = (
-            [actor for actor in game.scenes[ROOM].npcs if actor.data_id == model]
-            for model in (9453, 9451)
+            [actor for actor in game.scenes[ROOM].npcs if actor.data_id == model] for model in (9453, 9451)
         )
         assert (len(first), len(second)) == (3, 3)
         opening, overlook = quest.area_prerequisite.areas
@@ -87,6 +86,8 @@ def test_native_aya_frontier_resumes_own_groups_and_requires_manual_report(tmp_p
             career.commit(BATTLE)
             career.commit(BATTLE, False)
             assert tuple(new - old for new, old in zip(career.holdings(), before, strict=True)) == (
-                quest.experience, quest.silver, quest.skill_soul,
+                quest.experience,
+                quest.silver,
+                quest.skill_soul,
             )
             career.acknowledge(career.request(LEAVE_COPY_SCENE), SOURCE)

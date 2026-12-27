@@ -1565,7 +1565,15 @@ def credit_item_operation(
 
 
 def mission_snapshot(
-    database, missions, role_id, *, scene_class=None, extra_entries=(), daily_day=None, defeat_counts=None
+    database,
+    missions,
+    role_id,
+    *,
+    scene_class=None,
+    extra_entries=(),
+    daily_day=None,
+    date_legacy=True,
+    defeat_counts=None,
 ):
     """Collect active mission entries and completed flags for the character.
 
@@ -1575,7 +1583,8 @@ def mission_snapshot(
         role_id: ID of the affected character.
         scene_class: Current scene for resolving objective locations, when known.
         extra_entries: Active entries persisted outside ordinary mission rows.
-        daily_day: World-day key when publishing daily availability in a write transaction.
+        daily_day: World-day key when publishing daily availability.
+        date_legacy: In a write transaction, record the first day of a previously undated payout.
         defeat_counts: Optional loader for the saved actor counts of a grouped defeat.
 
     Returns:
@@ -1592,7 +1601,7 @@ def mission_snapshot(
             if (
                 mission.repeat_daily
                 and daily_day is not None
-                and mission_store.can_start_daily(database, role_id, mission_id, daily_day, date_legacy=True)
+                and mission_store.can_start_daily(database, role_id, mission_id, daily_day, date_legacy=date_legacy)
             ):
                 continue
             word, bit = divmod(mission_id, 32)

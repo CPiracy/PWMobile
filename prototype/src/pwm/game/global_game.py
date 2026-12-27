@@ -6,7 +6,7 @@ import re
 import secrets
 import struct
 from collections import Counter, deque
-from contextlib import nullcontext, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from contextvars import copy_context
 from dataclasses import asdict, dataclass, field, replace
 from functools import partial
@@ -6100,7 +6100,9 @@ class GameHandler(BaseRequestHandler):
                     )
                 )
             ):
+                self.session_phase = "sync_scene_missions"
                 self.sync_missions(send_list=not self.mission_list_sent, restore_scene_missions=first_ack)
+                self.session_phase = "dispatch"
             if first_ack and role is not None:
                 if self.server.mission_function_unlocks or self.server.heavenfall_tower:
                     self.sync_mission_function_unlocks(role, snapshot=True)
@@ -12520,6 +12522,81 @@ class GameHandler(BaseRequestHandler):
                 ),
             )
 
+    def _mission_sync_may_update(self, database, recoverable, reports, daily_day):
+        """Check whether stored progress may need the mission writer.
+
+        The write path still evaluates the current objective rules before any
+        transition. This check only excludes work missing its saved prerequisites.
+
+        Args:
+            database: Read transaction holding the mission snapshot.
+            recoverable: Missions eligible for recovery at this acknowledged scene.
+            reports: Arrival reports available in this scene.
+            daily_day: World day to publish, or None without a mission list.
+
+        Returns:
+            Whether the role may require a mission or payout change.
+        """
+        server, role_id = self.server, self.role_id
+        if daily_day is not None:
+            dailies = mission_store.access_stages(database, role_id, server.daily_mission_ids)
+            if any(
+                stage == TURNED_IN and mission_store.current_daily_attempt(database, role_id, mission_id) is None
+                for mission_id, stage in dailies.items()
+            ):
+                return True
+        existing = (*server.progression_missions, *server.life_skill_missions, *reports)
+        if not existing and not recoverable:
+            return False
+        stages = mission_store.access_stages(
+            database, role_id, [quest.mission_id for quest in chain(existing, recoverable)]
+        )
+        if any(stages.get(quest.mission_id) == ACCEPTED for quest in existing) or any(
+            quest.mission_id not in stages and quest.prerequisite_met(database, role_id)
+            for quest in server.life_skill_missions
+        ):
+            return True
+        if recoverable:
+            role = owned_role(database, self.account.id, role_id)
+            return any(
+                quest.mission_id not in stages and server.personal_report_context_valid(database, role, quest, self)
+                for quest in recoverable
+            )
+        return False
+
+    @contextmanager
+    def _mission_sync_transaction(self, now, recoverable, reports, daily_day):
+        """Keep a read snapshot when none of the mission transitions requires writing.
+
+        Release the read snapshot before acquiring a writer. This lets SQLite
+        wait for a competing writer without upgrading an outdated WAL snapshot.
+
+        Args:
+            now: World time used to reconcile mission deadlines.
+            recoverable: Missions eligible for recovery at this acknowledged scene.
+            reports: Arrival reports available in this scene.
+            daily_day: World day to publish, or None without a mission list.
+
+        Yields:
+            The transaction, its read-only timers and whether writes are allowed.
+
+        Raises:
+            storage_errors.Error: A required snapshot or writer could not be acquired.
+        """
+        with self.server.world.transaction() as database:
+            timers = (
+                mission_store.active_mission_timers(database, self.role_id, mission_ids=self.server.timed_mission_ids)
+                if self.server.has_mission_timers
+                else ()
+            )
+            if not any(deadline <= now for _, deadline in timers) and not self._mission_sync_may_update(
+                database, recoverable, reports, daily_day
+            ):
+                yield database, timers, False
+                return
+        with self.server.world.transaction(write=True) as database:
+            yield database, (), True
+
     def sync_missions(self, *, send_list=False, restore_scene_missions=False):
         """Reconcile mission progress and optionally refresh the full quest log.
 
@@ -12532,7 +12609,7 @@ class GameHandler(BaseRequestHandler):
             restore_scene_missions: Recover locally eligible records after the scene is acknowledged.
         """
         now = self.server.world.clock()
-        completed, active = (), ()
+        completed = ()
         levels = rank_completed = ready_reports = ()
         office = self.server.trade_office
         recoverable = reports = ()
@@ -12544,12 +12621,11 @@ class GameHandler(BaseRequestHandler):
         restored = []
         can_update = bool(self.server.progression_missions or self.server.life_skill_missions or recoverable or reports)
         daily_day = global_world_time.world_day(now) if send_list and self.server.has_daily_missions else None
-        with self.server.world.transaction(
-            write=self.server.has_mission_timers or can_update or daily_day is not None
-        ) as database:
-            needs_role = can_update or (send_list and office is not None)
+        with self._mission_sync_transaction(now, recoverable, reports, daily_day) as (database, active, write):
+            reconcile = write and can_update
+            needs_role = reconcile or (send_list and office is not None)
             role = owned_role(database, self.account.id, self.role_id) if needs_role else None
-            if role is not None and can_update:
+            if role is not None and reconcile:
                 if objectives := self.server.progression_missions:
                     stages = mission_store.access_stages(
                         database, self.role_id, [mission.mission_id for mission in objectives]
@@ -12585,7 +12661,7 @@ class GameHandler(BaseRequestHandler):
                         )
                     ):
                         restored.append(mission)
-            if self.server.has_mission_timers:
+            if write and self.server.has_mission_timers:
                 completed, active = mission_timers(
                     database, self.role_id, now, mission_ids=self.server.timed_mission_ids
                 )
@@ -12600,6 +12676,7 @@ class GameHandler(BaseRequestHandler):
                     scene_class=self.scene.class_id,
                     extra_entries=extra_entries,
                     daily_day=daily_day,
+                    date_legacy=write,
                     defeat_counts=self.server.grouped_defeat_counts,
                 )
         self.next_mission_deadline = min((deadline for _, deadline in active), default=None)
@@ -17126,7 +17203,8 @@ class GlobalGameServer(ThreadingTCPServer):
                 if key in self.gesture_quests:
                     raise ValueError("Mission gestures must be distinct within a scene")
                 self.gesture_quests[key] = mission
-        self.has_daily_missions = any(mission.repeat_daily for mission in self.missions.values())
+        self.daily_mission_ids = tuple(mission.mission_id for mission in self.missions.values() if mission.repeat_daily)
+        self.has_daily_missions = bool(self.daily_mission_ids)
         self.has_couple_trials = any(mission.paired_mission_id is not None for mission in self.missions.values())
         self.shared_field_missions = {}
         for mission in self.missions.values():

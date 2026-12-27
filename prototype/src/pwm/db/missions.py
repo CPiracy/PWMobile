@@ -893,6 +893,37 @@ def clear_arrivals(database, role_id, scene_class, *, retain_selection=()):
     execute(database, statement.values(**values))
 
 
+def _mission_timer_scope(role_id, mission_ids):
+    """Select accepted countdown objectives for the requested role and profile.
+
+    Args:
+        role_id: Character whose countdowns are considered.
+        mission_ids: Configured countdown objectives, or None to consider all.
+
+    Returns:
+        SQL condition shared by countdown reads and completions.
+    """
+    pending = (Progress.character_id == role_id) & (Progress.stage == ACCEPTED)
+    return pending if mission_ids is None else pending & Progress.mission_id.in_(mission_ids)
+
+
+def active_mission_timers(database, role_id, *, mission_ids=None):
+    """Read the countdowns currently recorded for a character.
+
+    Args:
+        database: Transaction containing the character's mission snapshot.
+        role_id: Character whose timers are requested.
+        mission_ids: Configured countdown objectives, or None to read all of them.
+
+    Returns:
+        Mission IDs and saved deadlines ordered by mission ID.
+    """
+    remaining = select(Progress.mission_id, Progress.timer_deadline).where(
+        _mission_timer_scope(role_id, mission_ids), Progress.timer_deadline.is_not(None)
+    )
+    return execute(database, remaining.order_by(Progress.mission_id)).fetchall()
+
+
 def mission_timers(database, role_id, now, *, mission_ids=None):
     """Complete elapsed missions and reject a partial transition.
 
@@ -901,17 +932,17 @@ def mission_timers(database, role_id, now, *, mission_ids=None):
         role_id: Character whose timers are being reconciled.
         now: Current time in seconds.
         mission_ids: Currently configured countdown missions, or None to reconcile all.
+
+    Returns:
+        Completed mission IDs and remaining mission IDs with their deadlines.
+
+    Raises:
+        IntegrityError: A completed countdown could not be recorded.
     """
-    pending = (Progress.character_id == role_id) & (Progress.stage == ACCEPTED)
-    if mission_ids is not None:
-        pending = pending & Progress.mission_id.in_(mission_ids)
-    due = update(Progress.__table__).where(pending, Progress.timer_deadline <= now)
+    due = update(Progress.__table__).where(_mission_timer_scope(role_id, mission_ids), Progress.timer_deadline <= now)
     statement = due.values(stage=COMPLETED, timer_deadline=None).returning(Progress.mission_id)
     completed = tuple(row[0] for row in execute(database, statement))
-    remaining = select(Progress.mission_id, Progress.timer_deadline).where(
-        pending, Progress.timer_deadline.is_not(None)
-    )
-    active = execute(database, remaining.order_by(Progress.mission_id)).fetchall()
+    active = active_mission_timers(database, role_id, mission_ids=mission_ids)
     if any(deadline <= now for _, deadline in active):
         raise IntegrityError("Timed mission completion left an elapsed deadline active")
     return completed, active

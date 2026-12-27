@@ -1,0 +1,170 @@
+[[copies]]
+class_id = 688
+native_source = 592
+exit_to = 592
+exit_position = [91.95, 301.06, 182.4]
+spawn = [91.95, 301.06, 182.4]
+move_speed = 3.6
+arrival_only = true
+
+[[actors]]
+scene_class = 592
+server_id = 75409437
+data_id = 9437
+position = [91.95, 301.06, 182.4]
+level = 669
+force = 1
+
+[[actors]]
+scene_class = 688
+server_id = 75409448
+data_id = 9448
+position = [128.5, 301.02, 247.55]
+level = 669
+force = 1
+
+[[actors]]
+scene_class = 688
+server_id = 75409441
+data_id = 9441
+position = [125.58, 301.02, 313.32]
+level = 669
+force = 1
+
+[[actors]]
+scene_class = 688
+server_id = 75409446
+data_id = 9446
+position = [223.5, 301.29, 321.38]
+level = 669
+force = 1
+
+[[actors]]
+scene_class = 688
+server_id = 75410001
+data_id = 9453
+position = [128.08, 301.03, 313.32]
+level = 669
+force = 3
+
+[[actors]]
+scene_class = 688
+server_id = 75410002
+data_id = 9453
+position = [125.58, 301.02, 315.82]
+level = 669
+force = 3
+
+[[actors]]
+scene_class = 688
+server_id = 75410003
+data_id = 9453
+position = [123.08, 301.02, 313.32]
+level = 669
+force = 3
+
+[[actors]]
+scene_class = 688
+server_id = 75410004
+data_id = 9451
+position = [225.16, 301.2, 321.3]
+level = 669
+force = 3
+
+[[actors]]
+scene_class = 688
+server_id = 75410005
+data_id = 9451
+position = [222.66, 301.23, 323.8]
+level = 669
+force = 3
+
+[[actors]]
+scene_class = 688
+server_id = 75410006
+data_id = 9451
+position = [220.16, 301.86, 321.3]
+level = 669
+force = 3
+
+[[combat_targets]]
+scene_class = 688
+server_id = 75410001
+hp = 72
+experience = 0
+requires_mission = 2584
+
+[[combat_targets]]
+scene_class = 688
+server_id = 75410002
+hp = 72
+experience = 0
+requires_mission = 2584
+
+[[combat_targets]]
+scene_class = 688
+server_id = 75410003
+hp = 72
+experience = 0
+requires_mission = 2584
+
+[[combat_targets]]
+scene_class = 688
+server_id = 75410004
+hp = 72
+experience = 0
+requires_mission = 2584
+requires_defeated = [75410001, 75410002, 75410003]
+
+[[combat_targets]]
+scene_class = 688
+server_id = 75410005
+hp = 72
+experience = 0
+requires_mission = 2584
+requires_defeated = [75410001, 75410002, 75410003]
+
+[[combat_targets]]
+scene_class = 688
+server_id = 75410006
+hp = 72
+experience = 0
+requires_mission = 2584
+requires_defeated = [75410001, 75410002, 75410003]
+
+[[missions]]
+mission_id = 2584
+native_logic = 2
+scene_class = 592
+prerequisite_id = 2582
+npc = {data_id = 9437, position = [91.95, 301.06, 182.4], radius = 0.8}
+turn_in_npc = {scene_class = 688, data_id = 9446, position = [223.5, 301.29, 321.38], radius = 0.8}
+native_limit = {PreMisIDOr = [2583]}
+access = {min_level = 669}
+area_in_arrival = true
+fixed_only = true
+
+[missions.action]
+arrival_scene = 688
+defeat_groups = [{npc_data_id = 9453, count = 3}, {npc_data_id = 9451, count = 3}]
+
+[missions.area_prerequisite]
+area_mission_id = 2583
+scene_class = 688
+ordered = true
+areas = [
+    {position = [130.8, 301.02, 249.05], radius = 0.6, seconds = 4},
+    {position = [125.58, 301.02, 313.32], radius = 0.6, seconds = 1},
+]
+
+[[approaches]]
+class_id = 592
+areas = [[91.95, 301.06, 182.4, 0.8]]
+
+[[approaches]]
+class_id = 688
+areas = [
+    [130.8, 301.02, 249.05, 0.6],
+    [125.58, 301.02, 313.32, 0.6],
+    [223.5, 301.29, 321.38, 0.8],
+]

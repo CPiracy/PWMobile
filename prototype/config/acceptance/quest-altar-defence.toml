@@ -5,6 +5,7 @@ exit_to = 1305
 spawn = [230.47, 354.01, 148.81]
 move_speed = 3.6
 exact_spawn = true
+safe_point_fallback = [230.47, 354.01, 148.81]
 personal_copy = true
 
 [[actors]]

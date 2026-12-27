@@ -145,3 +145,25 @@ def test_personal_group_origin_requires_a_supported_assignment(fallback):
     assert visits.return_point(visit, scene) == (fallback or (wire_height(0.49), 2.5, 0.25))
     visit["x"] = 0.51
     assert visits.return_point(visit, scene) == fallback
+
+
+
+@pytest.mark.parametrize("personal", [True, False])
+def test_exact_personal_spawn_can_restore_on_a_checked_upper_surface(personal):
+    """Use the declared personal spawn only when movement verifies its neighboring floor."""
+    header = struct.pack("<4sI4fii", b"POLE", 2, 0.5, 1.0, 0.5, 10.0, 2, 1)
+    floor = struct.pack("<IBBHH", 0, 1, 0, 250, 200)
+    grid = PoleGrid(header + floor * 2)
+    grid.region_cells.update(((1, 1), (3, 1)))
+    point = (0.25, 2.5, 0.25)
+    scene = Scene(
+        19, point, ground=grid, require_ground_contact=True, exit_to=17,
+        safe_point_fallback=point, personal_copy=personal,
+    )
+    if personal:
+        (resolved,) = resolve_recovery_points(None, [scene])
+        assert resolved.recovery_point == point
+        assert inspect_point(resolved, point, catalog=False)["round_trip_steps"] == ["+x"]
+    else:
+        with pytest.raises(ValueError, match="additional navigation intervals"):
+            resolve_recovery_points(None, [scene])

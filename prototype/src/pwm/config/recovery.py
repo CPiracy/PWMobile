@@ -22,13 +22,14 @@ def valid_return(scene, start, centimetres):
     return scene.accepts_move(start, point) and scene.accepts_saved_position(point, scene.ground_profile)
 
 
-def exit_directions(scene, position, origin):
+def exit_directions(scene, position, origin, *, exact_surface=False):
     """Check reversible half-unit client steps from one transmitted position.
 
     Args:
         scene: Loaded terrain profile.
         position: Authoritative position saved by the server.
         origin: Position decoded by the client on entry or correction.
+        exact_surface: Verify exact neighboring heights for an authored personal spawn.
 
     Returns:
         Directions with exactly one compatible, restorable neighboring floor.
@@ -42,9 +43,13 @@ def exit_directions(scene, position, origin):
             low, high = wire_interval(height - scene.ground.step, height + scene.ground.step)
             if not low <= y <= high:
                 continue
+            point = (px, height, pz)
             try:
-                target = tuple(wire_height(value) for value in scene.ground.resolve_entry((px, height, pz)))
+                checked = point if exact_surface else scene.ground.resolve_entry(point)
             except ValueError:
+                continue
+            target = tuple(wire_height(value) for value in checked)
+            if exact_surface and not scene.ground.on_surface(target):
                 continue
             if (
                 target != origin
@@ -80,7 +85,16 @@ def inspect_point(scene, source, *, catalog):
     Raises:
         ValueError: The floor cannot be selected unambiguously.
     """
-    position = scene.ground.resolve_entry(source, recovery=catalog)
+    exact_surface = False
+    try:
+        position = scene.ground.resolve_entry(source, recovery=catalog)
+    except ValueError:
+        if (
+            catalog or not scene.personal_copy or tuple(source) != tuple(scene.spawn)
+            or not scene.ground.on_surface(source) or scene.ground.in_water(source)
+        ):
+            raise
+        position, exact_surface = tuple(source), True
     entry = tuple(wire_height(value) for value in position)
     centimetres = scene.ground_correction(position)
     correction = tuple(wire_height(value / 100) for value in centimetres)
@@ -88,8 +102,11 @@ def inspect_point(scene, source, *, catalog):
     valid = valid_return(scene, position, centimetres)
     steps = []
     if restorable and valid:
-        corrected_steps = set(exit_directions(scene, position, correction))
-        steps = [direction for direction in exit_directions(scene, position, entry) if direction in corrected_steps]
+        corrected_steps = set(exit_directions(scene, position, correction, exact_surface=exact_surface))
+        steps = [
+            direction for direction in exit_directions(scene, position, entry, exact_surface=exact_surface)
+            if direction in corrected_steps
+        ]
     return dict(
         scene=scene.class_id,
         source=source,

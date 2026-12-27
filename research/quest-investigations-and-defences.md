@@ -10,7 +10,7 @@ The two corrosive phases have separate stationary admission timers and their own
 
 ## Altar at the Molten Temple
 
-A Feitian marker in City of the Lost leads to Langford on the upper shore of scene 1305. The existing connection between the lower shore and scene 11 remains available. Mission 4527 begins at Langford and holds the altar against attackers in its native copy 562. The entrance uses the exact supported upper surface. It has no secondary Safe on that ledge.
+A Feitian marker in City of the Lost leads to Langford on the upper shore of scene 1305. The existing connection between the lower shore and scene 11 remains available. Mission 4527 begins at Langford and holds the altar against attackers in its native copy 562. The entrance and Safe use the same checked upper surface. Recovery verifies movement in both directions around the exact authored personal spawn.
 
 Each of 4528–4532 requires 40 individually defeated Wraiths of model 8849. A stage consists of five groups of eight. Each new group becomes targetable after the previous group dies. Only active enemies apply pressure to the altar. The altar regains its assigned initial health at the start of each new mission or retry. A failed stage stops the sequence, while a paid stage opens the next in the same room. Reconnecting resets only the unfinished stage and returns the role to Langford.
 

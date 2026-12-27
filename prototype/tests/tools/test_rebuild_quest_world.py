@@ -173,9 +173,15 @@ def test_route_compiler_can_keep_the_inherited_bag(tmp_path, monkeypatch, bag_li
         f"path.write_text({document!r}, encoding='utf-8')\n",
         encoding="utf-8",
     )
-    command, = replay.plan_commands([
-        dict(name="route", tool=tool.stem, resources=False, bag=True, world_flag="--world-output"),
-    ], tmp_path, (), Path("unused.apk"), Path("unused.schema"))
+    (command,) = replay.plan_commands(
+        [
+            dict(name="route", tool=tool.stem, resources=False, bag=True, world_flag="--world-output"),
+        ],
+        tmp_path,
+        (),
+        Path("unused.apk"),
+        Path("unused.schema"),
+    )
     monkeypatch.setattr(replay, "EXPERIMENTS", tmp_path)
     if bag_link == seed.name:
         replay.run_stage(command, tmp_path / "logs")

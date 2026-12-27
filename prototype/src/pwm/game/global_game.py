@@ -12892,7 +12892,7 @@ class GameHandler(BaseRequestHandler):
             scene_class != self.scene.class_id
             or actor is None
             or actor.data_id != contact.data_id
-            or actor.position[::2] != action.position[::2]
+            or not action.same_column(actor.position)
             or not self.scene.reaches_objective(actor.position, action)
         ):
             diagnose_request(self.server, MISSION_OPERATE_NPC, "wrong_contact")
@@ -17781,7 +17781,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     or not choice_scene.require_ground_contact
                     or not any(
                         npc.data_id == contact.data_id
-                        and npc.position[::2] == contact.area.position[::2]
+                        and contact.area.same_column(npc.position)
                         and choice_scene.reaches_objective(npc.position, contact.area)
                         for npc in choice_scene.npcs
                     )
@@ -18062,7 +18062,7 @@ class GlobalGameServer(ThreadingTCPServer):
                 or key in self.relocated_contacts
                 or (city.class_id, matches[0].server_id) in self.combat_targets
                 or matches[0].recovery_silver is not None
-                or matches[0].position[::2] == recipient.area.position[::2]
+                or recipient.area.same_column(matches[0].position)
                 or not city.reaches_objective(recipient.area.position, recipient.area)
             ):
                 raise ValueError(f"Invalid relocation for mission {quest.mission_id}")
@@ -18080,7 +18080,7 @@ class GlobalGameServer(ThreadingTCPServer):
                     or any(
                         contact is not None
                         and (contact.scene_class, contact.data_id) == key
-                        and contact.area.position[::2] == matches[0].position[::2]
+                        and contact.area.same_column(matches[0].position)
                         and contact.area.contains(recipient.area.position)
                         for other in self.missions.values()
                         if other is not quest
@@ -23575,7 +23575,7 @@ class GlobalGameServer(ThreadingTCPServer):
         point = tuple(role[axis] for axis in "xyz")
         return (
             active == (quest.mission_id if visiting else None)
-            and contact.area.position[::2] == position[::2]
+            and contact.area.same_column(position)
             and scene is not None
             and scene.class_id == contact.scene_class
             and bool(role["hp"])

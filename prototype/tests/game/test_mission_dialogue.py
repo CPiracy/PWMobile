@@ -11,6 +11,7 @@ from test_acceptance_reach_navigation import flat_scene
 from pwm.db import missions as mission_store
 from pwm.game.global_game import SceneNpc
 from pwm.game.global_missions import MISSION_STATE, parse_missions
+from pwm.game.navigation import wire_height
 
 
 def contact_profile(point, *, radius=0.5):
@@ -54,16 +55,18 @@ def dialogue_updates(client, *requests):
     return updates
 
 
-def test_dialogue_completes_once_before_and_after_reconnection(tmp_path):
+@pytest.mark.parametrize("route", ["stationary", "float32"])
+def test_dialogue_completes_once_before_and_after_reconnection(tmp_path, route):
     """Check stationary contact, independent turn-in and durable progress.
 
     Args:
         tmp_path: Isolated database reused after reconnecting.
+        route: Stored decimal or transmitted single-precision actor coordinates.
     """
-    check_contact(tmp_path, "stationary")
+    check_contact(tmp_path, route)
 
 
-@pytest.mark.parametrize("route", ["outside", "blocked", "disabled"])
+@pytest.mark.parametrize("route", ["outside", "blocked", "disabled", "adjacent"])
 def test_contact_requires_eligible_route(tmp_path, route):
     """Refuse contact where walking or dialogue is unavailable.
 
@@ -83,7 +86,11 @@ def check_contact(tmp_path, route):
     """
     scene = flat_scene(4, gap=route == "blocked")
     target = (1.25, 2.5, 0.25) if route in ("outside", "blocked") else (0.65, 2.5, 0.25)
-    scene = replace(scene, npcs=(SceneNpc(123, 42, target, 1, 0), SceneNpc(124, 99, target, 1, 0)))
+    same = route in ("stationary", "float32")
+    point = tuple(map(wire_height, target)) if route == "float32" else target
+    if route == "adjacent":
+        point = (wire_height(target[0] + 0.00001), *target[1:])
+    scene = replace(scene, npcs=(SceneNpc(123, 42, point, 1, 0), SceneNpc(124, 99, target, 1, 0)))
     quest = contact_profile(target, radius=1.5 if route == "blocked" else 0.5)
     if route == "disabled":
         del quest["action"]["allow_npc_talk"]
@@ -118,12 +125,12 @@ def check_contact(tmp_path, route):
                 assert mission_store.mission_stage(db, role, 731) == mission_store.ACCEPTED
             updates = dialogue_updates(client, message, message)
             expected = integer(1, 731) + integer(2, 0) + integer(3, 2)
-            assert updates == ([expected] if route == "stationary" else [])
+            assert updates == ([expected] if same else [])
             assert game.role("local", role)["experience"] == before
             with web.transaction() as db:
-                stage = mission_store.COMPLETED if route == "stationary" else mission_store.ACCEPTED
+                stage = mission_store.COMPLETED if same else mission_store.ACCEPTED
                 assert mission_store.mission_stage(db, role, 731) == stage
-        if route != "stationary":
+        if not same:
             return
         with case.connect(game, case.ticket(web, fixture.TEST_KEY)[1]) as client:
             case.take(client, 10003)

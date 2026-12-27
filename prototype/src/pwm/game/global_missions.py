@@ -45,6 +45,7 @@ from pwm.game.global_item_combine import CombineRecipe, parse_combine_recipe
 from pwm.game.global_mission_trials import Encounter
 from pwm.game.global_shop import MAX_BALANCE
 from pwm.game.global_world_time import next_world_reset, world_day
+from pwm.game.navigation import wire_height
 from pwm.game.trail_trials import Trail, parse_trail
 from pwm.protocol.catalog import command_type
 from pwm.protocol.messages import message_type, varint_request
@@ -94,6 +95,18 @@ class MissionArea:
     def contains(self, point, *, inclusive=True):
         distance = dist(self.position, point)
         return distance <= self.radius if inclusive else distance < self.radius
+
+    def same_column(self, point):
+        """Compare horizontal coordinates at the precision of the transmitted actor.
+
+        Args:
+            point: Candidate actor position in world units.
+
+        Returns:
+            Whether both horizontal coordinates encode identically. The caller
+            must still check the actor identity, vertical distance and terrain.
+        """
+        return all(wire_height(point[axis]) == wire_height(self.position[axis]) for axis in (0, 2))
 
     def blocks_move(self, start, end):
         """Check whether a step enters or crosses the closed passage.
@@ -2354,7 +2367,7 @@ def validate_arrival_walk(quest, scenes):
             or not destination.reaches_objective(contact.area.position, contact.area)
             or sum(
                 actor.data_id == contact.data_id
-                and actor.position[::2] == contact.area.position[::2]
+                and contact.area.same_column(actor.position)
                 and destination.reaches_objective(actor.position, contact.area)
                 for actor in destination.npcs
             )
@@ -2386,7 +2399,7 @@ def validate_public_walk(quest, scenes):
         or not scene.reaches_objective(quest.npc.area.position, quest.npc.area)
         or sum(
             npc.data_id == quest.npc.data_id
-            and npc.position[::2] == quest.npc.area.position[::2]
+            and quest.npc.area.same_column(npc.position)
             and scene.accepts_move(npc.position, quest.npc.area.position)
             for npc in scene.npcs
         )
@@ -2522,7 +2535,7 @@ def validate_transfer_scene(quest, scenes):
     for scene, contact in ((source, quest.npc), (destination, quest.turn_in_npc)):
         if not any(
             actor.data_id == contact.data_id
-            and actor.position[::2] == contact.area.position[::2]
+            and contact.area.same_column(actor.position)
             and scene.reaches_objective(actor.position, contact.area)
             for actor in scene.npcs
         ):

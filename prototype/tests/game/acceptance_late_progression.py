@@ -190,7 +190,7 @@ class Career:
             (actor,) = (
                 actor.server_id
                 for actor in self.scene().npcs
-                if actor.data_id == report.data_id and actor.position[::2] == report.area.position[::2]
+                if actor.data_id == report.data_id and report.area.same_column(actor.position)
             )
             self.request(MISSION_OPERATE_NPC, (1, quest.mission_id), (3, 3), (4, actor))
         elif quest.item_operation:

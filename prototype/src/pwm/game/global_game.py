@@ -22805,7 +22805,8 @@ class GlobalGameServer(ThreadingTCPServer):
         if self.pneuma_formation is not None:
             with self.world.transaction() as database:
                 for field, bonus in global_pneuma.role_view_bonuses(database, role, self.pneuma_formation).items():
-                    attributes[field] = min(MAX_STAT, attributes.get(field, 0) + bonus)
+                    limit = global_pneuma.VIEW_EVASION_MAX if field == global_pneuma.VIEW_EVASION else MAX_STAT
+                    attributes[field] = min(limit, attributes.get(field, 0) + bonus)
         if (attack := attack or self.physical_attack_report(role["id"])) is not None:
             attributes.update(zip(dict(ROLE_VIEW_ATTACK_ATTRIBUTES), attack["effective"]))
         if (gate := self.role_level_gate(role)) is not None:

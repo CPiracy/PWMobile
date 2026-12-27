@@ -54,6 +54,8 @@ class PneumaFormation(Model):
         """
         if any(int(formation) >= 10 or len(slots) != len(set(slots)) for formation, slots in self.slots.items()):
             raise ValueError("Pneuma formations require distinct slots in formations 0 through 9")
+        if any(int(key) >= 2**31 for key in self.cards.keys() | self.combinations.keys()):
+            raise ValueError("Pneuma card and combination IDs must fit a positive int32")
         for rule in self.combinations.values():
             if len(rule.cards) != len(set(rule.cards)) or any(str(card) not in self.cards for card in rule.cards):
                 raise ValueError("Pneuma combinations require distinct configured cards")

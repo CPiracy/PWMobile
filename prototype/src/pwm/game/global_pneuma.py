@@ -29,7 +29,9 @@ INITIAL, ACTIVATED, SHARDS_CHANGED = 0, 3, 4
 UNIVERSAL_CHANGED = 15
 DUPLICATE_SHARDS = 50
 DUST_PER_A_SHARD = 4
-VIEW_BONUS_FIELDS = {"max_hp": 7, "evasion": 102, "magical_critical_resistance": 72}
+VIEW_EVASION = 102
+VIEW_EVASION_MAX = 2**31 - 128
+VIEW_BONUS_FIELDS = {"max_hp": 7, "evasion": VIEW_EVASION, "magical_critical_resistance": 72}
 
 
 def enabled(missions, bag):

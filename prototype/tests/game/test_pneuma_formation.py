@@ -11,7 +11,7 @@ from test_global_game import LAB_STARTING_STATS, TEST_KEY
 
 from pwm.config.models import Settings
 from pwm.db import pneuma as store
-from pwm.game.global_game import Scene
+from pwm.game.global_game import MAX_STAT, Scene
 from pwm.protocol.catalog import command_type
 
 FORMATION = {
@@ -96,6 +96,10 @@ class PneumaFormationTest(unittest.TestCase):
             self.assertEqual(attributes(client), base)
             self.assertFalse(packets(change(client, 3), 11109))
             self.assertFalse(packets(change(client, 1, slot=4), 11109))
+            for arguments in ({"slot": -1}, {"slot": 5}, {"formation": -1}, {"formation": 10}):
+                with self.subTest(arguments=arguments):
+                    self.assertFalse(packets(change(client, 1, **arguments), 11109))
+            self.assertFalse(packets(change(client, 2**31), 11109))
             self.assert_layout(change(client, 1), {1: (0, 2)}, sync_type=6)
             self.assertFalse(packets(change(client, 1), 11109))
             self.assertFalse(packets(change(client, 1, slot=3), 11109))
@@ -151,3 +155,38 @@ class PneumaFormationTest(unittest.TestCase):
             with closing(web.connect()) as database:
                 self.assertEqual({card for card, _, _ in store.cards(database, role)}, {1, 3, 18})
                 self.assertEqual({card for card, _, _ in store.cards(database, other)}, {3})
+
+    def test_formation_saturates_signed_and_float_stat_fields(self):
+        """Cap native attributes after combining valid personal and set values."""
+        personal = dict.fromkeys(("max_hp", "evasion", "magical_critical_resistance"), [MAX_STAT])
+        combined = dict.fromkeys(personal, MAX_STAT)
+        profile = {
+            "slots": {"9": [3, 4]},
+            "cards": {"1": personal, str(MAX_STAT): personal},
+            "combinations": {str(MAX_STAT): {"cards": [1, MAX_STAT], "bonuses": combined}},
+        }
+        settings = Settings.model_validate({"game": {"pneuma_formation": profile}})
+        with (
+            self.serve(
+                Scene(41, (0, 0, 0)),
+                bag=fixture.BAG,
+                quest=fixture.QUEST,
+                starting_stats=LAB_STARTING_STATS,
+                settings=settings,
+            ) as (web, game),
+            self.connect(game, self.ticket(web, TEST_KEY)[1]) as client,
+        ):
+            self.take(client, 10003)
+            role = self.create(client, "BoundedPneuma")
+            self.read_scene(client, role, class_id=41, config={587: 0, 1445: 1})
+            exchange(client, 10276, integer(1, 1))
+            with closing(web.connect()) as database, database:
+                database.execute("UPDATE global_role_stats SET level = 40 WHERE character_id = ?", (role,))
+                for card in (1, MAX_STAT):
+                    store.activate(database, role, card)
+            for commit in (False, True):
+                self.assertIsNotNone(game.change_mission("local", role, game.missions[1938], commit=commit))
+            self.assertTrue(packets(change(client, 1, formation=9, slot=3), 11109))
+            pair = change(client, MAX_STAT, formation=9, slot=4)
+            self.assertEqual(list(packets(pair, 10769)[0].f1), [MAX_STAT])
+            self.assertEqual(attributes(client), (MAX_STAT, 2**31 - 128, MAX_STAT))

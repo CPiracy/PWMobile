@@ -207,6 +207,42 @@ def requirements(quest, state, *, day=None, daily_attempts=()):
         result.append({"kind": "home_operation", "operation": quest.home_objective.operation})
     if quest.airbus_prerequisite is not None:
         result.append({"kind": "airbus_arrival", "line_id": quest.airbus_prerequisite})
+    if quest.arrival_scene is not None and state != COMPLETED:
+        result.append({"kind": "scene_acknowledgement", "scene_class": quest.arrival_scene})
+    if quest.ready_for_ascension is not None:
+        result.append({"kind": "ascension_readiness", "level": quest.ready_for_ascension})
+    if quest.reach_cultivation is not None:
+        result.append({"kind": "cultivation_rank", "rank": quest.reach_cultivation})
+    if (operation := quest.character_objective) is not None and state != COMPLETED:
+        operation_details = {"kind": "character_operation", "operation": operation.kind, "target": operation.target}
+        if operation.item_id is not None:
+            operation_details["item_id"] = operation.item_id
+        result.append(operation_details)
+    result.extend(
+        {"kind": kind}
+        for kind, requirement in (
+            ("sworn_expedition", quest.sworn_expedition),
+            ("activity_match", quest.activity_match),
+            ("guild_circle", quest.guild_circle),
+        )
+        if requirement is not None
+    )
+    if state != COMPLETED:
+        result.extend(
+            {"kind": kind}
+            for kind, requirement in (
+                ("mount_ride", quest.mount_ride),
+                ("life_skill_rank", quest.life_skill_rank),
+                ("movement_checkpoint", quest.movement_checkpoint),
+                ("fireworks", quest.fireworks),
+                ("trail", quest.trail),
+            )
+            if requirement is not None
+        )
+        if quest.observe_sequence:
+            result.append({"kind": "ordered_observations", "count": len(quest.observe_sequence)})
+        if quest.wait_for_world_reset:
+            result.append({"kind": "world_day_reset"})
     if quest.refine_gear is not None or quest.refinement_prerequisite is not None:
         result.append({"kind": "verified_equipment_refinement"})
     if quest.area_prerequisite is not None and (state != COMPLETED or not quest.area_after_entry):

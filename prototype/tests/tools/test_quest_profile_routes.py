@@ -4,9 +4,9 @@ from dataclasses import replace
 from struct import pack
 
 from quest_profile_balance import profile_balance
-from quest_profile_routes import changed_rules, dependent_missions, trace_route, walk_public_path
+from quest_profile_routes import changed_rules, dependent_missions, requirements, trace_route, walk_public_path
 
-from pwm.config.quests import HomeObjective
+from pwm.config.quests import CharacterObjective, HomeObjective
 from pwm.db.missions import ACCEPTED, COMPLETED
 from pwm.game.global_game import Scene
 from pwm.game.global_missions import MissionArea, MissionClientAccept, MissionNpc, MissionProfile
@@ -167,3 +167,18 @@ def test_chosen_child_admission_is_automatically_saved_with_its_parent():
     assert trace["steps"][0]["choice"] == {"successor": 7101, "available": [7101, 7102]}
     assert trace["steps"][1]["admission"] == {"kind": "automatic", "mission_id": 7100}
     assert trace_route(missions, SCENES, (7100,), 11, {})["steps"][0]["choice"] == {"available": [7101, 7102]}
+
+
+def test_external_readiness_and_character_operation_have_independent_evidence():
+    """Name what the client or server must confirm beyond an ordinary paid predecessor."""
+    readiness = MissionProfile(11, 915, None, None, None, 0, None, ready_for_ascension=59)
+    transfer = MissionProfile(11, 916, None, None, None, 0, None, arrival_scene=38)
+    stone = MissionProfile(
+        11, 917, None, None, None, 0, None,
+        character_objective=CharacterObjective(kind="ascension", target=59, item_id=10001),
+    )
+    assert requirements(readiness, ACCEPTED) == [{"kind": "ascension_readiness", "level": 59}]
+    assert requirements(transfer, ACCEPTED) == [{"kind": "scene_acknowledgement", "scene_class": 38}]
+    assert requirements(stone, ACCEPTED) == [
+        {"kind": "character_operation", "operation": "ascension", "target": 59, "item_id": 10001}
+    ]

@@ -59,6 +59,16 @@ REPLIES = {
     10687: (11990, lambda m: m.HasField("f1") and m.f1 == 0),
     10701: (11176, lambda m: list(m.f1) == list(m.f2) == [1] and m.f5 > 0 and m.f6 == 1),
     10707: (11112, lambda m: m.f1.f1 > 0 and (m.f1.f3, m.f1.f4) == (1, 1)),
+    10750: (
+        12940,
+        lambda m: (
+            list(m.f1) == list(m.f2) == [*range(40, 30, -1), 41]
+            and list(m.f3) == list(m.f6) == [0] * 11
+            and list(m.f4) == [3 * item for item in m.f2]
+            and list(m.f5) == [1] * 10 + [2]
+            and list(m.f7) == [False] * 11
+        ),
+    ),
     10775: (11665, lambda m: m.f1 == -1 and not m.f5),
     10776: (10253, lambda m: m.f1.f1 == 6000 and m.f1.f4 == 1),
     10792: (10289, lambda m: m.f1 == 1),

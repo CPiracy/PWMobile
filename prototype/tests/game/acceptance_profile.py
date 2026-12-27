@@ -67,7 +67,7 @@ def load_profile(*, argv=()):
 
 
 @contextmanager
-def serve_profile(profile, database, accounts, *, clock=None, client_tls=None):
+def serve_profile(profile, database, accounts, *, clock=None, client_tls=None, send_mask=fixture.SERVER_MASK):
     """Start the selected profile on isolated loopback listeners and accounts.
 
     Args:
@@ -76,6 +76,7 @@ def serve_profile(profile, database, accounts, *, clock=None, client_tls=None):
         accounts: Synthetic diagnostic credentials, or None for pre-registered accounts.
         clock: Controlled time for the test world.
         client_tls: Disposable server TLS context enabling the restricted client API.
+        send_mask: Response mask to use on the isolated listener.
 
     Yields:
         The web and TCP listeners sharing the same database.
@@ -94,7 +95,7 @@ def serve_profile(profile, database, accounts, *, clock=None, client_tls=None):
             Configured TCP listener.
         """
         return GlobalGameServer(
-            web, 0, primary, startup_database=startup_database, **(options | {"send_mask": fixture.SERVER_MASK})
+            web, 0, primary, startup_database=startup_database, **(options | {"send_mask": send_mask})
         )
 
     with ExitStack() as stack:

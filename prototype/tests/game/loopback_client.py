@@ -95,18 +95,20 @@ def position(values, start=1):
 class Client:
     """Read the scene challenge and exchange test frames on one loopback socket."""
 
-    def __init__(self, socket, stream):
+    def __init__(self, socket, stream, *, send_mask=SERVER_MASK):
         """Read the challenge preceding sign-in and reset the sequence counter.
 
         Args:
             socket: Test connection for writes.
             stream: Binary stream for reads on the same connection.
+            send_mask: Configured server response mask.
 
         Raises:
             AssertionError: The first packet is not the challenge.
         """
         self.socket = socket
         self.stream = stream
+        self.send_mask = send_mask
         self.sequence = 0
         message, body = self.receive()
         if message != 10001:
@@ -162,7 +164,7 @@ class Client:
         if len(body) != size - HEADER.size:
             raise EOFError("Incomplete game response body")
         if is_crypto_packet(message):
-            body = xor_with_mask(body, SERVER_MASK)
+            body = xor_with_mask(body, self.send_mask)
         return message, body
 
     def receive_before_disconnect(self):
@@ -184,19 +186,20 @@ class LoopbackCase(unittest.TestCase):
     """Provide ticket admission and packet assertions for gameplay and wheel tests."""
 
     @contextmanager
-    def connect(self, game, ticket):
+    def connect(self, game, ticket, *, send_mask=SERVER_MASK):
         """Open the game socket and submit an issued ticket for admission.
 
         Args:
             game: Local TCP listener.
             ticket: Test ticket obtained from the matching local HTTPS or HTTP listener.
+            send_mask: Response mask of the isolated game listener.
 
         Yields:
             Test peer positioned just before the login result.
         """
         with socket.create_connection(("127.0.0.1", game.server_address[1]), timeout=3) as connection:
             with connection.makefile("rb") as stream:
-                client = Client(connection, stream)
+                client = Client(connection, stream, send_mask=send_mask)
                 client.send(10002, text(6, ticket))
                 yield client
 

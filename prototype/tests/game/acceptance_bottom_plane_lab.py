@@ -12,6 +12,8 @@ from acceptance_profile import load_profile, serve_profile
 from bottom_plane import recorded_walk
 from prepare_bottom_plane_lab import prepare_lab
 from protocol.fixture_fields import integer, scalar_fields
+from test_local_world import request
+
 from pwm.db import missions
 from pwm.game.global_game import CREATE_NPC, LEAVE_COPY_SCENE
 from pwm.game.global_missions import (
@@ -21,7 +23,6 @@ from pwm.game.global_missions import (
     WAIT_ENTER_COPY_SCENE,
     MissionSyncList,
 )
-from test_local_world import request
 
 ACCOUNT = "bottom-plane-test"
 PASSWORD = "bottom-plane-test-password"
@@ -29,7 +30,17 @@ ORIGIN = (193.39, 499.66, 212.15)
 
 
 def assignment(case, client, role, candidate):
-    """Confirm and return the assigned instance and wire position."""
+    """Verify the scene and actor before acknowledging the assignment.
+
+    Args:
+        case: Test fixture reading the assignment and creation packets.
+        client: Connected player's game socket.
+        role: Character selected by the owner.
+        candidate: Expected scene class.
+
+    Returns:
+        The assigned instance and three coordinates decoded from the wire.
+    """
     fields = case.reply(client, 10954)
     assert (fields[1], fields[5]) == (candidate, role)
     actor = dict(scalar_fields(case.reply(client, 12507)[1]))
@@ -41,7 +52,17 @@ def assignment(case, client, role, candidate):
 
 @contextmanager
 def select(case, web, game, role):
-    """Authenticate the prepared test account and select the requested role."""
+    """Authenticate the prepared test account and select the requested role.
+
+    Args:
+        case: Test fixture issuing the client packets.
+        web: Account server sharing the prepared database.
+        game: Game listener receiving the ticket.
+        role: Prepared character to select.
+
+    Yields:
+        The approved game connection before the first scene assignment.
+    """
     port = web.server_port
     status, session = request(port, "POST", "/session", body={"account_id": ACCOUNT, "password": PASSWORD})
     assert status == 201
@@ -55,7 +76,12 @@ def select(case, web, game, role):
 
 
 def test_prepared_bottom_plane_roles_admit_only_their_quests_and_restore(tmp_path, monkeypatch):
-    """Use one profile and database for the manual and preaccepted entry cases."""
+    """Use one profile and database for the manual and preaccepted entry cases.
+
+    Args:
+        tmp_path: Private directory for the two-role world.
+        monkeypatch: Selects the isolated profile for this test only.
+    """
     terrain = Path(os.environ["PWM_BOTTOM_PLANE_TERRAIN"])
     trace = Path(os.environ["PWM_BOTTOM_PLANE_TRACE"])
     mask = tmp_path / "test-mask.bin"

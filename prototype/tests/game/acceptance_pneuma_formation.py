@@ -7,11 +7,12 @@ import test_global_game as fixture
 from acceptance_profile import load_profile, serve_profile
 from acceptance_trade import exchange, rows
 from protocol.fixture_fields import integer
+from test_pneuma_formation import attributes, change, packets
+
 from pwm.config.world import load_object
 from pwm.db import missions, pneuma, roles
 from pwm.game.global_inventory import USE_ITEM, load_bag
 from pwm.game.global_item_data import read_selected_rows
-from test_pneuma_formation import attributes, change, packets
 
 SCROLLS = {13000: 1, 13040: 3, 13340: 18}
 
@@ -42,14 +43,25 @@ def prepare_profile(tmp_path):
 
 
 def test_prepare_pneuma_formation_role(tmp_path):
-    """Check production profile gating and leave an empty lineup for the Global APK."""
+    """Check the mounted lesson and leave an empty lineup for the Global APK.
+
+    Args:
+        tmp_path: Private directory for the new role and its extended inventory profile.
+    """
     profile, bag_path = prepare_profile(tmp_path)
     database = tmp_path / "pneuma-formation.sqlite3"
     serve = partial(serve_profile, profile, database, {"local": fixture.TEST_KEY})
     case = fixture.GlobalGameTest()
 
     def enter(client):
-        """Collect the feature switches and the first acknowledged scene updates."""
+        """Check the feature switch before acknowledging scene entry.
+
+        Args:
+            client: Authenticated owner of the prepared role.
+
+        Returns:
+            Initial updates from the acknowledged scene.
+        """
         case.take(client, 10003)
         selected = exchange(client, 11271, integer(1, role))
         assert rows(selected, 12354) == [{1: 0, 2: role}]

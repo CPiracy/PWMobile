@@ -113,6 +113,7 @@ REPLIES = {
     11557: (11962, lambda m: len(m.f6) == 1 and m.f6[0] > 0),
     11558: (12544, lambda m: not m.ListFields()),
     11566: (11370, lambda m: m.f1 == 40932),
+    11576: (11827, lambda m: m.HasField("f2") and (m.f1, m.f2, m.f3) == (2915, 0, 2)),
     11593: (10339, lambda m: m.HasField("f1") and (m.f1, m.f2, m.f3, m.f4, m.f5, m.f6) == (0, 0, 8, 0, 1, 0)),
     11596: (12432, lambda m: m.f10 == 97),
     11600: (10378, lambda m: list(m.f2) == [1, 0]),

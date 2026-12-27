@@ -81,6 +81,7 @@
   "test_guild_commissions::test_guild_commission_uses_shared_damage_but_individual_payouts": {"11758": {"f1": 1000}},
   "test_guild_supplies::test_daily_delivery_consumes_the_selected_stack_once_and_claims_only_unpaid_tiers": {"11001": {}, "11377": {"f1": 1, "f2": 1}, "11857": {}},
   "test_homestead_work::test_owner_unlock_credits_one_active_home_objective_over_tcp": {"10594": {}, "10701": {"f1": 1}, "10832": {}, "11049": {"f1": 1, "f2": 4}, "11532": {"f1": 1, "f2": 1, "f3": 24503, "f4": 0, "f5": 16100}, "12306": {"f1": 3, "f2": 1}, "13011": {"f1": 1}},
+  "test_mission_choices::test_dialog_buttons_allow_one_active_mission_and_cannot_rewrite_the_answer": {"11576": {"f1": 18, "f2": [2915]}},
   "test_mission_elixir::test_equip_elixir_requires_owned_item_and_persists": {"11242": {"f1": [6000]}},
   "test_mission_fireworks::test_accepted_launch_pays_once": {"12726": {"f1": 1, "f2": 5}},
   "test_mission_fireworks::test_accepted_watch_pays_once": {"12339": {}},

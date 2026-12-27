@@ -173,6 +173,59 @@ class MissionChoiceTest(unittest.TestCase):
         client.send(13032, position(point))
         self.barrier(client)
 
+    def test_dialog_buttons_allow_one_active_mission_and_cannot_rewrite_the_answer(self):
+        """Use both CommonCommand buttons, including malformed inputs and cross-route retries."""
+        with self.serve(flat_scene(), quest=profiles(), starting_stats=fixture.LAB_STARTING_STATS) as (web, game):
+            for button, opposite, selected in ((18, 19, LEFT), (19, 18, RIGHT)):
+                with self.subTest(button=button), self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                    self.take(client, 10003)
+                    role = self.create(client, f"NativeChoice{button}")
+                    self.assignment(client, role, CITY)
+                    selector = integer(1, button)
+                    target = integer(2, CHOICE)
+                    answer = selector + target
+                    client.send(11576, answer)
+                    self.barrier(client)
+                    self.assertEqual(self.state(game, role), ([None, None, None], None, 0))
+                    client.send(11257, integer(1, PRIOR))
+                    self.reply(client, 10482)
+                    client.send(12895, integer(1, PRIOR))
+                    self.assertEqual(self.reply(client, 12550), {1: PRIOR, 2: 1})
+                    self.move(client, RECIPIENT)
+                    client.send(11257, integer(1, CHOICE))
+                    self.assert_mission_entry(self.reply(client, 10482)[1], CHOICE, ACCEPTED)
+                    self.move(client, SPAWN)
+                    client.send(11576, answer)
+                    self.barrier(client)
+                    self.assertEqual(self.state(game, role), ([ACCEPTED, None, None], None, 0))
+                    self.move(client, RECIPIENT)
+                    for malformed in (
+                        selector,
+                        target,
+                        answer + target,
+                        selector + answer,
+                        answer + integer(3, 0),
+                        integer(1, 20) + target,
+                        selector + integer(2, PRIOR),
+                        selector + integer(2, CHOICE + 2**32),
+                    ):
+                        client.send(11576, malformed)
+                    self.barrier(client)
+                    self.assertEqual(self.state(game, role), ([ACCEPTED, None, None], None, 0))
+                    client.send(11576, answer)
+                    self.assertEqual(self.reply(client, 11827), {1: CHOICE, 2: 0, 3: COMPLETED})
+                    self.assert_mission_entry(self.reply(client, 10482)[1], selected, ACCEPTED)
+                    self.assertEqual(self.reply(client, 12550), {1: CHOICE, 2: 1})
+                    client.send(11576, integer(1, opposite) + target)
+                    self.choose(client, int(selected == LEFT))
+                    self.barrier(client)
+                    stages = [
+                        TURNED_IN,
+                        ACCEPTED if selected == LEFT else None,
+                        ACCEPTED if selected == RIGHT else None,
+                    ]
+                    self.assertEqual(self.state(game, role), (stages, selected, 11))
+
     def test_choice_notice_is_sent_only_for_the_successful_answer(self):
         """Publish the selected localized notice once after committing a response."""
         quests = profiles()
@@ -281,7 +334,7 @@ class MissionChoiceTest(unittest.TestCase):
                             self.barrier(client)
                             with game.world.transaction() as database:
                                 self.assertIsNone(mission_store.selected_choice_outcome(database, role, CHOICE))
-                            self.choose(client, index)
+                            client.send(11576, integer(1, (18, 19)[index]) + integer(2, CHOICE))
                             self.reply(client, 11827)
                             self.assert_mission_entry(self.reply(client, 10482)[1], LEFT, ACCEPTED)
                             self.assertEqual(self.reply(client, 12550), {1: CHOICE, 2: 1})

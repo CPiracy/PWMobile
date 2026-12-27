@@ -9,7 +9,7 @@ from acceptance_navigation import cache_route_searches
 from acceptance_profile import load_profile, serve_profile
 
 from pwm.db import missions
-from pwm.game.global_missions import MISSION_STATE_REQUEST
+from pwm.game.global_missions import COMMON_COMMAND
 
 BRANCHES = ((5652, 5654), (5653, 5655))
 
@@ -26,7 +26,7 @@ def choose(career, menu, index, report):
     before = career.holdings()
     career.accept(menu)
     for answer in (index, 1 - index):
-        career.request(MISSION_STATE_REQUEST, (1, menu), (2, answer), (3, missions.COMPLETED))
+        career.request(COMMON_COMMAND, (1, (18, 19)[answer]), (2, menu))
         assert career.stage(menu) == missions.TURNED_IN
         assert career.stage(report) == missions.ACCEPTED
         with career.game.world.transaction() as db:

@@ -481,6 +481,8 @@ from pwm.game.global_mission_forge import (
 )
 from pwm.game.global_missions import (
     ACCEPTED,
+    CHOICE_BUTTONS,
+    COMMON_COMMAND,
     COMPLETED,
     COPY_SCENE_EVENT_REQUESTS,
     COPY_SCENE_EVENTS,
@@ -3474,6 +3476,7 @@ def diagnose_request(server, message, reason=None, *, accepted_transition=None, 
         MISSION_COMMIT: "mission_commit",
         MISSION_OPERATE_NPC: "mission_dialogue",
         MISSION_STATE_REQUEST: "mission_interaction",
+        COMMON_COMMAND: "common_command",
         OPEN_MARKET: "open_market",
         CLOSE_MARKET: "close_market",
         RESERVE_MARKET_ITEM: "reserve_market_item",
@@ -4774,6 +4777,15 @@ class GameHandler(BaseRequestHandler):
         if decoded is None:
             diagnose_request(self.server, message)
             return
+        if message == COMMON_COMMAND and first_argument(decoded) in CHOICE_BUTTONS:
+            arguments = catalog.unsigned_arguments(message, payload, 2, decoded=decoded)
+            if arguments is None or not 1 <= arguments[1] <= MAX_MISSION_ID:
+                return diagnose_request(self.server, message, "invalid_request")
+            button, mission_id = arguments
+            quest = self.server.choice_quests.get(mission_id)
+            if quest is None:
+                return diagnose_request(self.server, message, "mission_not_available")
+            return self.select_mission_choice(quest, CHOICE_BUTTONS[button], message)
         if message == FIRM_LIST_REQUEST and self.server.system_market is not None:
             snapshot = self.server.system_market.firm_packet
             if snapshot is not None:
@@ -13340,8 +13352,14 @@ class GameHandler(BaseRequestHandler):
         else:
             diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
 
-    def select_mission_choice(self, quest, index):
-        """Apply one explicit local choice at the acknowledged dialogue NPC."""
+    def select_mission_choice(self, quest, index, message):
+        """Commit a menu response through the same contact and reward checks for both routes.
+
+        Args:
+            quest: Active menu definition resolved from the server profile.
+            index: Validated left or right option, including shared successors.
+            message: Request number to attribute in the optional diagnostic log.
+        """
         if (
             not self.scene_acknowledged
             or self.role_selection_pending
@@ -13352,7 +13370,7 @@ class GameHandler(BaseRequestHandler):
             or self.server.active_handler(self.account, self.role_id) is not self
             or not self.scene.reaches_objective(self.position, quest.turn_in_npc.area)
         ):
-            return diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
+            return diagnose_request(self.server, message, "mission_not_available")
         try:
             result = self.server.change_mission(
                 self.account.id,
@@ -13368,7 +13386,8 @@ class GameHandler(BaseRequestHandler):
             record("game_mission_choice_failed", role_id=self.role_id, reason=type(error).__name__)
             return
         if result is None:
-            return diagnose_request(self.server, MISSION_STATE_REQUEST, "mission_not_available")
+            return diagnose_request(self.server, message, "mission_not_available")
+        diagnose_request(self.server, message, accepted_transition="choice_committed")
         self.publish_completed_mission(quest.mission_id)
         record(
             "game_mission_turned_in",
@@ -13654,7 +13673,7 @@ class GameHandler(BaseRequestHandler):
         choice_quests = getattr(self.server, "choice_quests", {})
         if choice_quests and (selection := choice_interaction(payload)) is not None:
             if (owner := choice_quests.get(selection[0])) is not None:
-                return self.select_mission_choice(owner, selection[1])
+                return self.select_mission_choice(owner, selection[1], MISSION_STATE_REQUEST)
         if (request := area_interaction(payload, target_count=5)) is not None:
             owner = self.server.missions.get(request[0])
             if owner is not None and (owner.interaction_seconds is not None or owner.quiz_answer is not None):

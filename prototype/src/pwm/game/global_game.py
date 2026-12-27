@@ -3552,6 +3552,7 @@ class GameHandler(BaseRequestHandler):
         self.area_attempt = None
         self.pickup_attempt = None
         self.observation_attempts = ()
+        self.copy_event_attempt = None
         self.couple_gesture_proof = None
         self.trail_attempts = {}
         self.trail_guides = {}
@@ -4722,9 +4723,12 @@ class GameHandler(BaseRequestHandler):
             releasing the account lock, or None.
         """
         if message == HEARTBEAT:
-            if self.observation_attempts:
+            if self.observation_attempts or self.copy_event_attempt:
                 try:
-                    self.finish_observations()
+                    if self.observation_attempts:
+                        self.finish_observations()
+                    if self.copy_event_attempt:
+                        self.finish_timed_copy_event()
                 except storage_errors.OperationalError as error:
                     if not write_contention(error, include_locked=False):
                         raise
@@ -12285,14 +12289,13 @@ class GameHandler(BaseRequestHandler):
             for actor in (*copy.defeat_targets, copy.encounter.protected_actor):
                 if actor is not None:
                     self.reply(DELETE_OBJECT, command_type(DELETE_OBJECT)(f1=actor))
-            self.begin_mission_trial()
-            self.publish_scene_npcs(
-                npc_ids={
-                    actor
-                    for key in self.server.mission_trials[self.scene.class_id]
-                    for actor in self.server.missions[key].copy_scene.defeat_targets
-                }
-            )
+            if self.begin_mission_trial() or self.active_mission_trial is None:
+                return True
+            following = self.server.missions[self.active_mission_trial.mission_id].copy_scene
+            actors = set(following.defeat_targets)
+            if following.encounter.protected_actor is not None:
+                actors.add(following.encounter.protected_actor)
+            self.publish_scene_npcs(npc_ids=actors)
         return True
 
     def story_timeout_due(self, now):
@@ -12662,12 +12665,22 @@ class GameHandler(BaseRequestHandler):
         if include_start and phase < len(copy.events) and (start := copy.events[phase].start) is not None:
             self.reply(*start)
 
-    def advance_copy_event(self, message, payload):
+    def finish_timed_copy_event(self):
+        """Settle a due stationary interval using the same branch and connection."""
+        quest, phase, position, deadline = self.copy_event_attempt
+        if not self.scene_acknowledged or self.role_selection_pending or position != self.position:
+            self.copy_event_attempt = None
+        elif self.server.world.clock() >= deadline:
+            self.advance_copy_event(*quest.copy_scene.events[phase].request, timed_phase=phase)
+            self.copy_event_attempt = None
+
+    def advance_copy_event(self, message, payload, *, timed_phase=None):
         """Apply the next copy interaction and publish its committed results.
 
         Args:
             message: Native command identifying the expected event.
             payload: Canonical encoded event arguments.
+            timed_phase: Phase whose interval already elapsed on this connection.
         """
         quest = self.server.scripted_quest(self.scene.class_id, self.role_id)
         if quest is None:
@@ -12677,8 +12690,26 @@ class GameHandler(BaseRequestHandler):
             self.role_selection_pending or self.server.active_handler(self.account, self.role_id) is not self
         ):
             return
+        if timed_phase is not None and (self.copy_event_attempt is None or self.copy_event_attempt[0] is not quest):
+            return
+        if timed_phase is None and any(event.seconds for event in quest.copy_scene.events):
+            with self.server.world.transaction() as database:
+                phase = current_copy_event(database, self.role_id, quest.mission_id)
+            if phase is None or phase >= len(quest.copy_scene.events):
+                return
+            event = quest.copy_scene.events[phase]
+            if event.seconds:
+                if (
+                    event.request == (message, payload)
+                    and self.copy_event_attempt is None
+                    and self.scene.reaches_objective(self.position, event.interaction, inclusive=False)
+                ):
+                    self.copy_event_attempt = (quest, phase, self.position, self.server.world.clock() + event.seconds)
+                return
         try:
-            progress = self.server.advance_copy_event(self.account.id, self.role_id, quest, (message, payload))
+            progress = self.server.advance_copy_event(
+                self.account.id, self.role_id, quest, (message, payload), timed_phase=timed_phase
+            )
         except storage_errors.Error as error:
             if not production:
                 raise
@@ -15957,6 +15988,7 @@ class GameHandler(BaseRequestHandler):
         self.pickup_attempt = None
         self.couple_gesture_proof = None
         self.observation_attempts = ()
+        self.copy_event_attempt = None
         self.trail_attempts = {}
         self.trail_guides = {}
         self.role_id = role["id"]
@@ -16542,6 +16574,7 @@ class GameHandler(BaseRequestHandler):
             self.pickup_attempt = None
             self.couple_gesture_proof = None
             self.observation_attempts = ()
+            self.copy_event_attempt = None
         if moved and self.pending_cast is not None and isinstance(self.pending_cast[0], RecoveryCast):
             self.publish_cast_break(self.clear_pending_cast())
         self.position = position
@@ -20577,7 +20610,7 @@ class GlobalGameServer(ThreadingTCPServer):
         if any(
             target is None
             or target.shared_respawn_ms is not None
-            or target.requires_defeated
+            or not set(target.requires_defeated).issubset(targets)
             or actors[actor].force not in (2, 3)
             or target.experience
             for actor, target in targets.items()
@@ -21062,7 +21095,10 @@ class GlobalGameServer(ThreadingTCPServer):
                         if result is None:
                             raise storage_errors.IntegrityError("Could not save an accepted grouped defeat")
                         stage = result[1]
-                    progress.append((bound, count, stage, (slot, count == len(roster))))
+                    target_done = count == len(roster) and (
+                        quest.copy_scene is None or quest.copy_scene.encounter is None
+                    )
+                    progress.append((bound, count, stage, (slot, target_done)))
                     if owner_quest is not None:
                         continue
                 for mission in defeat_quests:
@@ -24778,7 +24814,7 @@ class GlobalGameServer(ThreadingTCPServer):
         mission_store.clear_arrivals(database, role["id"], scene.class_id)
         mission_store.record_arrival(database, role["id"], mission_id, scene.class_id, role)
 
-    def advance_copy_event(self, account_id, role_id, quest, request):
+    def advance_copy_event(self, account_id, role_id, quest, request, *, timed_phase=None):
         """Commit the next expected event and save the return on completion.
 
         Args:
@@ -24786,6 +24822,7 @@ class GlobalGameServer(ThreadingTCPServer):
             role_id: Selected character ID from the game session.
             quest: Scripted copy mission assigned to the role's scene.
             request: Message ID and the normalized action or exact event acknowledgement.
+            timed_phase: Phase with a verified interval, supplied only by the game handler.
 
         Returns:
             The acknowledged event index, role on final return, and changed
@@ -24798,6 +24835,8 @@ class GlobalGameServer(ThreadingTCPServer):
         with self.world.transaction(write=True) as database:
             phase = current_copy_event(database, role_id, quest.mission_id)
             if phase is None or phase >= len(copy.events) or request != copy.events[phase].request:
+                return None
+            if timed_phase != (phase if copy.events[phase].seconds else None):
                 return None
             role = owned_role(database, account_id, role_id)
             if (

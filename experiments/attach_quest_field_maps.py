@@ -26,6 +26,7 @@ class FieldMap(Model):
     scene: Id
     entrance: Point
     landing: Point
+    exact_landing: bool = False
 
 
 class FieldMaps(Model):
@@ -65,7 +66,12 @@ def mount_map(root, profiles, scenes, layout_index, entry):
         )
     if not field.supports_public_return or field.ground.payload != terrain.payload:
         raise ValueError(f"Field {field.class_id} has incompatible mounted terrain")
-    landing = grounded_position(field, entry.landing)
+    if entry.exact_landing:
+        landing = entry.landing
+        if not field.ground.on_surface(landing) or not field.accepts_entry_position(landing, field.ground_profile):
+            raise ValueError(f"Field {field.class_id} lacks the selected landing surface")
+    else:
+        landing = grounded_position(field, entry.landing)
     source_routes = layout_index[entry.source].setdefault("feitian_routes", [])
     if entry.scene not in layout_index:
         profiles["extra_scene"].append(

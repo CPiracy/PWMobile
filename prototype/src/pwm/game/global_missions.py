@@ -572,6 +572,11 @@ class MissionCopyEvent:
     consume_item: ItemAmount | None = field(default=None, hash=False)
     wardrobe: tuple[tuple[int, int], ...] = ()
 
+    @property
+    def seconds(self):
+        """Return the stationary action interval for a timed copy interaction."""
+        return self.interaction.seconds if isinstance(self.interaction, AreaTarget) else 0
+
 
 @dataclass(frozen=True)
 class MissionCopyMount:
@@ -2513,6 +2518,8 @@ def register_copy_route(quest, scenes, scripted_quests, leave_positions):
         or source.arrival_only
         or destination.requires_solo_admission
         or destination.copy_deadline is not None
+        or (copy.events or len(copy.defeat_targets) > 1)
+        and not destination.personal_copy
         or not source.accepts_entry_position(copy.return_position, source.ground_profile)
         or not source.reaches_objective(copy.return_position, quest.npc.area)
         or not (
@@ -2544,8 +2551,11 @@ def register_copy_route(quest, scenes, scripted_quests, leave_positions):
         not checked_events or not destination.personal_copy
     ):
         raise ValueError("Copy gestures and automatic event reports require checked personal stations")
-    if any(event.consume_item is not None or event.wardrobe for event in copy.events) and not destination.personal_copy:
-        raise ValueError("A copy item interaction requires a personal instance")
+    if (
+        any(event.seconds or event.wardrobe or event.consume_item is not None for event in copy.events)
+        and not destination.personal_copy
+    ):
+        raise ValueError("Timed copy actions and item interactions require a personal instance")
     if destination.personal_copy and (
         not (copy.production is not None or copy.defeat_targets and not copy.events or checked_events)
         or quest.start_professions
@@ -2679,9 +2689,14 @@ def parse_copy_events(config, mission_id):
                 raise ValueError("Mission production uses one material type")
         if kind == "interaction":
             area = event[kind]
-            if not isinstance(area, dict) or area.keys() != {"position", "radius"}:
+            if not isinstance(area, dict) or area.keys() - {"seconds"} != {"position", "radius"}:
                 raise ValueError("A copy interaction requires a position and radius")
             interaction = parse_area(area["position"], area["radius"])
+            if "seconds" in area:
+                seconds = area["seconds"]
+                if type(seconds) is not int or not 1 <= seconds <= 60 or recipe or consume_item or gesture:
+                    raise ValueError("A timed copy interaction requires a short independent action")
+                interaction = AreaTarget(interaction.position, interaction.radius, seconds)
             if any(
                 dist(interaction.position, other.position) < interaction.radius + other.radius for other in interactions
             ):
@@ -3444,14 +3459,14 @@ def parse_mission(profile, previous_mission_id):
         target_groups = values.get("target_groups")
         if "target_groups" in values and (
             not isinstance(target_groups, list)
-            or not 2 <= len(target_groups) <= 3
+            or not 1 <= len(target_groups) <= 3
             or any(
                 not isinstance(group, list) or not group or not all(map(positive_item_integer, group))
                 for group in target_groups
             )
             or Counter(actor for group in target_groups for actor in group) != Counter(defeat_targets)
-            or "encounter" in values
-            or "events" in values
+            or values.keys() & {"encounter", "events"}
+            and len(target_groups) != 1
         ):
             raise ValueError("Copy target groups require an exact partition of the defeat roster")
         events = parse_copy_events(values["events"], mission_id) if "events" in values else ()
@@ -3953,14 +3968,14 @@ def parse_mission(profile, previous_mission_id):
             raise ValueError("Automatic return turn-in requires its source NPC")
         if destination_on_arrival is None and (
             copy_scene is None
-            or len(copy_scene.defeat_targets) != 1
-            or copy_scene.events
+            or not copy_scene.defeat_targets
+            or copy_scene.encounter is not None
             or copy_scene.return_position is None
             or copy_scene.victory_exit_seconds is not None
             or copy_scene.time_limit_seconds is not None
             or "client_accept" in profile
         ):
-            raise ValueError("Automatic return turn-in requires one untimed copy target or a private arrival")
+            raise ValueError("Automatic return turn-in requires an untimed copy battle or a private arrival")
     if turn_in_on_interaction and not requires_interaction:
         raise ValueError("Mission turn_in_on_interaction requires an interaction objective")
     client_accept = None

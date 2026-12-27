@@ -162,10 +162,16 @@ class MakeoverOutfit(Model):
     visual_id: Id
 
 
+class CopyInteractionArea(Area):
+    """Checked position with an optional stationary event interval."""
+
+    seconds: Annotated[int, Field(ge=1, le=60)] | None = None
+
+
 class Interaction(Event):
     """Interaction area for the current event."""
 
-    interaction: Area
+    interaction: CopyInteractionArea
     gesture: Id | None = None
     recipe: Combine | None = None
     consume_item: ItemAmount | None = None

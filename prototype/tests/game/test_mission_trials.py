@@ -232,6 +232,52 @@ class TimedEncounterConnectionTest(TestCase):
                 self.assertEqual(self.stage(game, role, FOLLOW_UP), missions.TURNED_IN)
                 self.assertEqual(game.role("local", role)["scene_class"], PUBLIC)
 
+    def test_defence_orders_batches_counts_defeats_and_pressures_only_visible_enemies(self):
+        defend = {
+            "goal": "eliminate",
+            "seconds": 30,
+            "pulse_seconds": 5,
+            "damage": 3,
+            "protected_actor": WARD,
+            "protected_hp": 10,
+        }
+        quest = assignment(DEFEND, [ENEMY1, ENEMY2], encounter=defend)
+        quest["action"]["copy_scene"]["target_groups"] = [[ENEMY1, ENEMY2]]
+        skills = combat(DEFEND, DEFEND)
+        skills["targets"][1]["requires_defeated"] = [ENEMY1]
+        clock = Clock(100_000)
+        with (
+            patch("pwm.game.global_game.time_ns", side_effect=lambda: int(clock.value * 1_000_000_000)),
+            self.serve(
+                SOURCE,
+                extra_scenes=(COPY,),
+                quest=[quest],
+                combat=skills,
+                starting_stats=fixture.LAB_STARTING_STATS,
+            ) as (web, game),
+        ):
+            web.clock = clock
+            role = self.role(game, "BatchDefender")
+            with self.connect(game, self.ticket(web, fixture.TEST_KEY)[1]) as client:
+                self.open(client, role, selecting=True)
+                client.send(MISSION_ACCEPT, integer(1, DEFEND))
+                self.take(client, 10482)
+                self.open(client, role, ROOM)
+                client.send(USE_SKILL, integer(1, 42001) + integer(2, ENEMY2))
+                self.assertEqual(fields(self.replies(client), TARGET_HP), [])
+                clock.value += 5
+                game.service_actions()
+                self.assertIn({1: WARD, 2: 7}, fields(self.replies(client), TARGET_HP))
+                client.send(USE_SKILL, integer(1, 42001) + integer(2, ENEMY1))
+                self.replies(client)
+                with game.world.transaction() as database:
+                    self.assertEqual(game.grouped_defeat_counts(database, role, game.missions[DEFEND]), (1,))
+                self.assertEqual(self.stage(game, role, DEFEND), missions.ACCEPTED)
+                clock.value += 1
+                client.send(USE_SKILL, integer(1, 42001) + integer(2, ENEMY2))
+                self.assertEqual(fields(self.replies(client), COPY_SCENE_RESULT)[0][1], 1)
+                self.assertEqual(self.stage(game, role, DEFEND), missions.COMPLETED)
+
     def test_lost_ward_forces_retry_even_if_player_survives(self):
         defend = {
             "goal": "eliminate",

@@ -15,7 +15,6 @@ from attach_quest_movement_routes import SCENE_FIELDS, rebase_owner_paths
 from attach_quest_progression_levels import publish_profiles
 from audit_mission_limits import limit_fields, load_tables
 from build_global_quest_reward_profile import fixed_rewards
-
 from pwm.config.base import read_profile_document
 from pwm.config.documents import ConfigFiles
 from pwm.config.mission_catalog import (
@@ -112,6 +111,7 @@ def authored_missions(rows, references, links, tables, limits=None):
                 "native_copy",
                 "native_copy_table",
                 "native_defeat_count",
+                "native_defeat_model",
                 "client_choice",
                 "client_bridge",
                 "verify_client_area",
@@ -290,22 +290,24 @@ def copy_profile(root, row):
     path, ground = mounted_ground(root, native, key)
     position = row.get("spawn") or [float(native[f"Entry_{axis}"]) for axis in "xyz"]
     try:
-        spawn = (
-            tuple(position)
-            if row.get("allow_pole_swim") and ground.in_water(position)
-            else ground.resolve_entry(position)
-        )
+        if row.get("exact_spawn"):
+            spawn = tuple(position)
+            if not ground.on_surface(spawn):
+                raise ValueError("Selected spawn is not on a dry surface")
+        else:
+            spawn = (
+                tuple(position)
+                if row.get("allow_pole_swim") and ground.in_water(position)
+                else ground.resolve_entry(position)
+            )
     except ValueError as error:
         raise ValueError(
             f"Route scene {key} has an invalid entry hint: {position}"
         ) from error
-    layout = {key: value for key, value in row.items() if key != "native_source"}
-    layout.update(
-        spawn=list(spawn),
-        ground_poles=str(path),
-        require_ground_contact=True,
-        safe_point_fallback=row.get("safe_point_fallback", list(spawn)),
-    )
+    layout = {key: value for key, value in row.items() if key not in {"native_source", "exact_spawn"}}
+    layout.update(spawn=list(spawn), ground_poles=str(path), require_ground_contact=True)
+    if not row.get("exact_spawn"):
+        layout.setdefault("safe_point_fallback", list(spawn))
     return layout
 
 
@@ -421,9 +423,9 @@ def verify_geometry(routes, missions, added, options, scenes):
             position = destination.spawn
             for event in quest.copy_scene.events:
                 if event.interaction is not None:
-                    position = route_to(
-                        destination, position, event.interaction, dry_only=not destination.allow_pole_swim
-                    )[-1]
+                    steps = route_to(destination, position, event.interaction, dry_only=not destination.allow_pole_swim)
+                    if steps:
+                        position = steps[-1]
     for route in routes:
         scene = scenes[route["class_id"]]
         for area in route["areas"]:
@@ -509,6 +511,56 @@ def stage_abyssal_roster(root, pack):
         preceding = [target_id]
 
 
+def stage_battle_batches(root, pack):
+    """Expand authored waves into individually tracked native enemies."""
+    batches = pack.get("battle_batches", ())
+    if not batches:
+        return
+    models = {batch["npc_data_id"] for batch in batches}
+    attributes = localized_rows(root, "NpcAttr", models, ("Level", "CombatNPC", "ForceId"), integers=True)
+    missions = {row["mission_id"]: row for row in pack["missions"]}
+    for batch in batches:
+        model = batch["npc_data_id"]
+        native = {key: int(value) for key, value in attributes[model].items()}
+        if native["CombatNPC"] != 1 or native["ForceId"] not in (2, 3):
+            raise ValueError(f"Battle wave model {model} is not a native enemy")
+        for mission_id in batch["missions"]:
+            row = missions[mission_id]
+            copy = row["action"]["copy_scene"]
+            if "defeat_targets" in copy:
+                raise ValueError(f"Battle wave {mission_id} already has a roster")
+            roster = []
+            preceding = []
+            for index in range(batch["rounds"]):
+                wave = []
+                for slot, location in enumerate(batch["positions"]):
+                    actor = batch["actor_base"] + mission_id * 100 + index * len(batch["positions"]) + slot
+                    pack.setdefault("actors", []).append({
+                        "scene_class": copy["scene_class"],
+                        "server_id": actor,
+                        "data_id": model,
+                        "position": location,
+                        "level": native["Level"],
+                        "force": native["ForceId"],
+                    })
+                    pack.setdefault("combat_targets", []).append({
+                        "scene_class": copy["scene_class"],
+                        "server_id": actor,
+                        "hp": batch["hp"],
+                        "experience": 0,
+                        "requires_mission": mission_id,
+                        "requires_defeated": preceding,
+                    })
+                    wave.append(actor)
+                preceding = wave
+                roster.extend(wave)
+            if not roster or len(roster) > 100 or row.get("native_defeat_model", model) != model:
+                raise ValueError(f"Invalid staged battle wave {mission_id}")
+            copy["defeat_targets"] = roster
+            if row.get("native_defeat_count"):
+                copy["target_groups"] = [roster]
+
+
 @cache_catalog_reads()
 def attach(configs, pack, apk, schema, outputs):
     """Install verified route actions without altering previous effective quests."""
@@ -524,6 +576,7 @@ def attach(configs, pack, apk, schema, outputs):
         "flight_passages",
         "choice_attachments",
         "abyssal_roster",
+        "battle_batches",
     }:
         raise ValueError("Unsupported authored route section")
     owner, output = configs[0], outputs["world"]
@@ -539,6 +592,8 @@ def attach(configs, pack, apk, schema, outputs):
         table_names.append("MisMultiCopyScene")
     if any(row.get("client_bridge") and row["native_logic"] == 18 for row in pack["missions"]):
         table_names.append("MisTakePhoto")
+    if any("native_defeat_model" in row for row in pack["missions"]):
+        table_names.append("MisKillMonster")
     tables = {
         name: rows
         for name, (rows, _) in load_tables(
@@ -547,6 +602,7 @@ def attach(configs, pack, apk, schema, outputs):
             table_names,
         ).items()
     }
+    stage_battle_batches(root, pack)
     references, links = read_mission_server_rows(root), read_mission_links(root)
     verify_client_actions(root, pack["missions"], links, references, tables)
     verify_client_bridges(root, pack["missions"], links, references, tables)
@@ -555,9 +611,15 @@ def attach(configs, pack, apk, schema, outputs):
         counts = progress_counts(root, defeats.keys())
         for key, row in defeats.items():
             expected = row["native_defeat_count"]
-            loot = row["action"].get("loot", {})
-            if counts.get(key) != [expected] or loot.get("count") != expected:
+            action = row["action"]
+            actual = len(action["copy_scene"]["defeat_targets"]) if "copy_scene" in action else action.get("loot", {}).get("count")
+            if counts.get(key) != [expected] or actual != expected:
                 raise ValueError(f"Mission {key} has a different native defeat count")
+            if model := row.get("native_defeat_model"):
+                native = tables["MisKillMonster"][int(references[key]["LogicID0"])]
+                roster = {actor["data_id"] for actor in pack["actors"] if actor["server_id"] in action["copy_scene"]["defeat_targets"]}
+                if native["m_MonsterDataID"] != model or roster != {model}:
+                    raise ValueError(f"Mission {key} has a different native enemy")
     rows = authored_missions(pack["missions"], references, links, tables)
     previous = parse_missions(options["quest"])
     added = {row["mission_id"] for row in rows}

@@ -16926,10 +16926,10 @@ class GlobalGameServer(ThreadingTCPServer):
                 self.gesture_quests[key] = mission
         self.has_daily_missions = any(mission.repeat_daily for mission in self.missions.values())
         self.has_couple_trials = any(mission.paired_mission_id is not None for mission in self.missions.values())
-        self.daily_field_missions = {}
+        self.shared_field_missions = {}
         for mission in self.missions.values():
             if source := mission.shared_defeat_source:
-                self.daily_field_missions.setdefault(source, []).append(mission)
+                self.shared_field_missions.setdefault(source, []).append(mission)
         self.craft_missions = {
             key: mission
             for key, mission in sorted(self.missions.items())
@@ -18126,6 +18126,14 @@ class GlobalGameServer(ThreadingTCPServer):
                 if item is None or item.pickup_bound is None or drop.quantity > item.max_stack:
                     raise ValueError("A victory drop requires a pickup-enabled bag item and a valid stack size")
             self.shared_targets.setdefault(scene_class, {})[actor_id] = target
+        for (scene_id, model), hunts in self.shared_field_missions.items():
+            if any(hunt.loot.auto_report for hunt in hunts):
+                source = self.scenes[scene_id]
+                roster = self.shared_targets.get(scene_id, {})
+                if not source.supports_public_return or not any(
+                    npc.server_id in roster and npc.data_id == model for npc in source.npcs
+                ):
+                    raise ValueError("A shared field report requires a respawning enemy in a public scene")
         self.couple_rooms = global_couple_battles.register_rooms(self)
         commissions = [quest for quest in self.missions.values() if quest.guild_commission is not None]
         if not commissions and any(quest.guild_circle is not None for quest in self.missions.values()):
@@ -21082,7 +21090,7 @@ class GlobalGameServer(ThreadingTCPServer):
                             raise storage_errors.IntegrityError("Could not allocate a victory drop object ID")
                         if drop.party_id is None:
                             drops.append(drop)
-                    defeat_quests = self.daily_field_missions.get((scene.class_id, actor.data_id), ())
+                    defeat_quests = self.shared_field_missions.get((scene.class_id, actor.data_id), ())
                 else:
                     defeat_quests = self.missions.values()
                     if activity is not None:
@@ -21117,6 +21125,7 @@ class GlobalGameServer(ThreadingTCPServer):
                         and actor.data_id in mission.loot.target_kinds
                         and (owner_quest is None or owner_quest == mission.mission_id)
                         and (not mission.loot.personal_targets or owner_quest == mission.mission_id)
+                        and (shared_target is not None or not mission.loot.auto_report or mission.loot.personal_targets)
                         and (
                             not mission.turn_in_on_defeat
                             or self.combat_targets[scene.class_id, actor.server_id].requires_mission
@@ -23578,7 +23587,7 @@ class GlobalGameServer(ThreadingTCPServer):
             from_mount: Newly mounted skin when completing an automatic training ride.
             from_move: Whether a validated saved walk, jump, or flight completes the movement objective.
             from_defeat: Whether a verified final defeat completes the private objective.
-            from_open_defeat: Whether the last personal open target was defeated.
+            from_open_defeat: Whether the last required field enemy was defeated.
             database: Optional existing write transaction for a checked movement, mount transition or defeat.
             contact_scene: Acknowledged live scene for a checked contact or transfer.
             choice_selection: Explicit successor selected for a branch-choice mission.

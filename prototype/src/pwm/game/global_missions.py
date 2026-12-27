@@ -1404,8 +1404,12 @@ class MissionProfile:
 
     @property
     def shared_defeat_source(self):
-        """Return the public population eligible for this daily objective, if any."""
-        if self.repeat_daily and self.loot is not None and not self.loot.personal_targets:
+        """Return the public population for a daily hunt or a one-time field report.
+
+        Returns:
+            The scene and NPC model that produce shared credit, or None.
+        """
+        if self.loot is not None and not self.loot.personal_targets and (self.repeat_daily or self.loot.auto_report):
             return self.scene_class, self.loot.npc_data_id
         return None
 
@@ -3048,6 +3052,8 @@ def parse_mission(profile, previous_mission_id):
     dungeon_thresholds = ()
     dungeon_clear = isinstance(action, dict) and action.keys() == {"dungeon_thresholds"}
     grouped_arrival = arrival_objective and "defeat_groups" in action
+    loot_action = action.get("loot") if isinstance(action, dict) else None
+    auto_report_defeat = isinstance(loot_action, dict) and loot_action.get("auto_report") is True
     turn_in_npc = (
         None
         if (
@@ -3061,7 +3067,7 @@ def parse_mission(profile, previous_mission_id):
         or (read_message and not deliver_on_arrival)
         or dungeon_clear
         or personal_level_report
-        or (public_move and "turn_in_npc" not in profile)
+        or ((public_move or auto_report_defeat) and "turn_in_npc" not in profile)
         or (home_objective is not None and home_objective.operation == "visit_self" and "turn_in_npc" not in profile)
         else (
             parse_mission_npc(profile["turn_in_npc"], scene_class, allow_area=True) if "turn_in_npc" in profile else npc
@@ -3082,8 +3088,6 @@ def parse_mission(profile, previous_mission_id):
     if type(turn_in_on_interaction) is not bool:
         raise ValueError("Mission turn_in_on_interaction must be a boolean")
     arrival_scene = profile.get("enter_scene_on_turn_in")
-    loot_action = action.get("loot") if isinstance(action, dict) else None
-    auto_report_defeat = isinstance(loot_action, dict) and loot_action.get("auto_report") is True
     if "enter_scene_on_turn_in" in profile and (
         not (turn_in_on_interaction or auto_report_defeat)
         or type(arrival_scene) is not int
@@ -3327,15 +3331,21 @@ def parse_mission(profile, previous_mission_id):
         if values.get("personal_targets") and (values["per_defeat"] != 1 or turn_in_on_defeat):
             raise ValueError("An open personal defeat requires one credit per target and ordinary turn-in")
         if auto_report_defeat and (
-            not values.get("personal_targets")
-            or repeat_daily
-            or npc is not None
+            repeat_daily
             or not prerequisites
+            or values["per_defeat"] != 1
             or turn_in_npc is not None
+            or turn_in_on_defeat
             or turn_in_on_interaction
             or turn_in_on_move
         ):
-            raise ValueError("Automatic open defeat reporting needs a one-time personal battle after a prerequisite")
+            raise ValueError("Automatic field reports require a one-time hunt after a prerequisite")
+        if auto_report_defeat:
+            if values.get("personal_targets"):
+                if npc is not None:
+                    raise ValueError("A personal automatic hunt requires an automatic entry")
+            elif npc is None or npc.scene_class != scene_class or arrival_scene is not None:
+                raise ValueError("A shared automatic hunt requires a local contact and no scene transfer")
         kinds = values.get("additional_npc_data_ids", [])
         if (
             not isinstance(kinds, list)

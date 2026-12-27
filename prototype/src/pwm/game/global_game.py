@@ -631,7 +631,7 @@ from pwm.game.local_rules import RuleError, require
 from pwm.game.mesh_navigation import GroundMesh
 from pwm.game.mission_trade import TradeOffice
 from pwm.game.navigation import PoleGrid, wire_height
-from pwm.game.system_market import parse_system_market
+from pwm.game.system_market import FIRM_LIST_REQUEST, FIRM_LIST_RESPONSE, parse_system_market
 from pwm.game.trail_trials import check_trail_scene
 from pwm.protocol import catalog
 from pwm.protocol.catalog import command_type, exact_arguments, first_argument
@@ -3481,6 +3481,7 @@ def diagnose_request(server, message, reason=None, *, accepted_transition=None, 
         GET_MARKET: "get_market",
         VISIT_MARKET: "visit_market",
         BUY_MARKET_ITEM: "buy_market_item",
+        FIRM_LIST_REQUEST: "list_firm",
         global_limit_shop.REQUEST: "list_limit_shop",
         global_limit_shop.BUY: "buy_limit_shop",
         global_currency_exchange.REQUEST: "exchange_coins",
@@ -4772,6 +4773,18 @@ class GameHandler(BaseRequestHandler):
         if decoded is None:
             diagnose_request(self.server, message)
             return
+        if message == FIRM_LIST_REQUEST and self.server.system_market is not None:
+            snapshot = self.server.system_market.firm_packet
+            if snapshot is not None:
+                if (
+                    self.scene_acknowledged
+                    and not self.role_selection_pending
+                    and self.server.active_handler(self.account, self.role_id) is self
+                    and exact_arguments(decoded, payload, -1)
+                ):
+                    self.reply(FIRM_LIST_RESPONSE, snapshot)
+                    diagnose_request(self.server, message, accepted_transition="catalog_sent")
+                return
         if message == REQUEST_PRE_SEASON_INFO:
             if (
                 self.role_id is not None

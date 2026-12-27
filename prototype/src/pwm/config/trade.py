@@ -83,6 +83,7 @@ class MountedSystemMarket(Model):
 
     page_size: Id
     firm_items: list[Id]
+    native_prices: dict[IdKey, Id] | None = None
 
     @field_validator("firm_items")
     @classmethod

@@ -1,7 +1,7 @@
 {
-  "test_activity_matches::test_native_flag_round_credits_contestants_and_requires_the_briefing": {"10308": {"f1": 1, "f2": 103}, "11311": {}, "11400": {"f1": 1}, "12446": {"f1": 1, "f2": 518, "f3": 1, "f4": 1, "f5": 2}},
-  "test_activity_matches::test_void_war_native_lobby_and_ticket_keep_allied_guilds_together": {"10517": {}, "12488": {}, "12707": {}},
-  "test_activity_matches::test_werewolf_native_meeting_resolves_the_living_vote": {"10529": {"f1": 1}, "10830": {}, "11558": {"f1": 1, "f2": 4, "f3": 20}, "12121": {}},
+  "test_activity_matches::test_native_flag_round_credits_contestants_and_requires_the_briefing": {"10308": {"f1": 1, "f2": 103}, "10905": {"f1": 1}, "11270": {"f1": 1}, "11311": {}, "11400": {"f1": 1}, "12446": {"f1": 1, "f2": 518, "f3": 1, "f4": 1, "f5": 2}},
+  "test_activity_matches::test_void_war_native_lobby_and_ticket_keep_allied_guilds_together": {"10517": {}, "10687": {}, "12488": {}, "12707": {}},
+  "test_activity_matches::test_werewolf_native_meeting_resolves_the_living_vote": {"10529": {"f1": 4}, "10830": {}, "10938": {}, "11558": {"f1": 1, "f2": 4, "f3": 20}, "12121": {}, "12671": {}},
   "test_authored_cultivation::test_trial_completion_promotes_before_the_single_reward_and_survives_restart": {"11637": {"f1": 1, "f2": 1}, "12692": {"f1": 1}},
   "test_authored_guild_alliance::test_authored_guild_list_shows_public_fields_only_to_an_accepted_member": {"12474": {}},
   "test_authored_guild_alliance::test_guild_info_reports_only_one_active_alliance_to_its_members": {"12064": {"f1": {"f1": 41, "f2": 1}, "f2": 1}, "12136": {"f1": 1, "f2": 1}},

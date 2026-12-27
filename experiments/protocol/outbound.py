@@ -7,7 +7,7 @@ from pathlib import Path
 from types import ModuleType
 
 from pwm import game, protocol
-from pwm.game import global_auto_sell, global_missions
+from pwm.game import global_activity_play, global_auto_sell, global_missions
 from pwm.protocol.catalog import COMMANDS
 
 
@@ -73,5 +73,10 @@ def outgoing_sites():
     for event, (_, number) in global_missions.COPY_SCENE_EVENTS.items():
         if number is not None:
             sites[number].append(f"global_missions.COPY_SCENE_EVENTS.{event}")
+    for mode, channels in global_activity_play.SCORE_CHANNELS.items():
+        for number in channels:
+            sites[number].append(f"global_activity_play.SCORE_CHANNELS.{mode}")
+    for mode, number in global_activity_play.RESULT_CHANNELS.items():
+        sites[number].append(f"global_activity_play.RESULT_CHANNELS.{mode}")
     sites[global_auto_sell.SELECTED].append("global_auto_sell.update")
     return dict(sites), dict(dynamic)

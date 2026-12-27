@@ -18,6 +18,11 @@ MEETING_START, MEETING_STOP = 10059, 12861
 FLAG_RESULT, FLAG_SCORE, FLAG_STATE, FLAG_UPDATE = 10398, 10848, 11161, 10513
 VOID_RESULT, VOID_SCORE, VOID_STATE = 11616, 10330, 12492
 VOID_FLAG_STATE = 10307
+SCORE_CHANNELS = {
+    "heavenfall_war": (FLAG_STATE, FLAG_SCORE),
+    "void_war": (VOID_STATE, VOID_SCORE),
+}
+RESULT_CHANNELS = {"heavenfall_war": FLAG_RESULT, "void_war": VOID_RESULT, "werewolf": WOLF_RESULT}
 MATCH_HEALTH = 100
 DELIVERY_RADIUS = 0.9
 
@@ -353,7 +358,7 @@ def publish(board, handler, match, quest, roster, member, now):
         )
     else:
         is_void = rule.kind == "void_war"
-        state_op, score_op = (VOID_STATE, VOID_SCORE) if is_void else (FLAG_STATE, FLAG_SCORE)
+        state_op, score_op = SCORE_CHANNELS[rule.kind]
         handler.reply(
             state_op, command_type(state_op)(f1=state, f2=max(0, match["deadline"] - now), f3=match["deadline"])
         )
@@ -377,7 +382,7 @@ def publish(board, handler, match, quest, roster, member, now):
                 FLAG_UPDATE, command_type(FLAG_UPDATE)(f1={"f1": match["flag_owner"] or 0, "f2": x, "f3": y, "f4": z})
             )
     if result is not None and (previous is None or previous[3] is None or previous[0] != instance):
-        opcode = {"heavenfall_war": FLAG_RESULT, "void_war": VOID_RESULT, "werewolf": WOLF_RESULT}[rule.kind]
+        opcode = RESULT_CHANNELS[rule.kind]
         handler.reply(opcode, command_type(opcode)(f1=result))
         if member["qualified"]:
             handler.reply(MISSION_STATE, mission_target_state(quest.mission_id, missions.COMPLETED))

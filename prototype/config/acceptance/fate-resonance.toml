@@ -1,0 +1,13 @@
+native_wire = true
+strength = 3
+resonance_strength = 5
+resonance_items = [150040, 150041]
+
+[slots]
+"0" = [150000, 150040, 150041]
+"1" = [150000, 150040, 150041]
+
+[upgrade]
+item_id = 150220
+quantity = 3
+strength = 7

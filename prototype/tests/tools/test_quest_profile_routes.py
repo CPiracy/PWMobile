@@ -159,6 +159,96 @@ def test_public_walk_uses_the_real_landing_floor_and_checked_route_length():
     assert walk_public_path({11: one, 38: two}, (11, 38), one.spawn, distant, 1)["status"] == "walk_search_limited"
 
 
+@pytest.fixture
+def island_routes():
+    """Mount a direct northern landing and a southern one reached through a third public map."""
+    flat = pack("<IBBHH", 0, 1, 0, 250, 200)
+    cliff = pack("<IBBHH", 0, 1, 0, 750, 200)
+    floor = pack("<4sI4fii", b"POLE", 2, 0.5, 2.5, 0.5, 10.0, 5, 1)
+    land = PoleGrid(floor + flat * 5)
+    split = PoleGrid(floor + flat * 2 + cliff + flat * 2)
+    north, south = (0.25, 2.5, 0.25), (2.25, 2.5, 0.25)
+    north_gate = {"source": list(north), "radius": 0.2, "destination_scene": 213, "destination": list(north)}
+    relay = dict(north_gate, destination_scene=11)
+    island = Scene(
+        213,
+        north,
+        ground=split,
+        require_ground_contact=True,
+        feitian_routes=(dict(relay, destination_scene=6), dict(relay, source=list(south))),
+    )
+    city = Scene(6, north, ground=land, require_ground_contact=True, feitian_routes=(north_gate, relay))
+    bridge = Scene(
+        11,
+        north,
+        ground=land,
+        require_ground_contact=True,
+        feitian_routes=(dict(north_gate, destination=list(south)), dict(relay, destination_scene=6)),
+    )
+    return {scene.class_id: scene for scene in (city, island, bridge)}
+
+
+@pytest.mark.parametrize(("origin", "route"), [(6, [6, 11, 213]), (213, [213, 6, 11, 213])])
+@pytest.mark.parametrize("contact", ["npc", "objective"])
+def test_profile_uses_a_checked_detour_for_an_isolated_landing(island_routes, origin, route, contact):
+    """Use a different landing for a grounded contact or an automatic photo on the isolated shore."""
+    area = MissionArea((1.75, 2.5, 0.25), 0.2)
+    npc = MissionNpc(6919, 213, area) if contact == "npc" else None
+    quest = MissionProfile(213, 4226, npc, None, None if npc else area, 0, None)
+    stages = {} if npc else {4226: ACCEPTED}
+    paths = {}
+    trace = trace_route({4226: quest}, island_routes, [4226], origin, stages, routes=paths, terrain_limit=32)
+    assert trace["first_unverified"] is None
+    (row,) = trace["steps"]
+    assert row["public_route"] == route
+    assert row["terrain"]["end"] == area.position
+    assert row["terrain"]["entrance"]["legs"][-1]["landing"] == [2.25, 2.5, 0.25]
+    assert paths[origin, 213] == ((6, 213) if origin == 6 else (213,))
+
+
+def test_profile_requires_access_to_the_marker_before_any_public_detour(island_routes):
+    """The direct exit is on the other shore, so walk to the local outbound marker."""
+    actor = MissionNpc(9014, 6, MissionArea(CITY.spawn, 0.2))
+    quest = MissionProfile(6, 4232, actor, actor, None, 1, 4230)
+    position = (2.25, 2.5, 0.25)
+    trace = trace_route(
+        {4232: quest},
+        island_routes,
+        [4232],
+        213,
+        {},
+        position=position,
+        terrain_limit=32,
+    )
+    assert trace["first_unverified"] is None
+    assert trace["steps"][0]["public_route"] == [213, 11, 6]
+    island_routes[213] = replace(island_routes[213], feitian_routes=island_routes[213].feitian_routes[:1])
+    blocked = trace_route(
+        {4232: quest},
+        island_routes,
+        [4232],
+        213,
+        {},
+        position=position,
+        terrain_limit=32,
+    )
+    assert blocked["first_unverified"] == {"mission_id": 4232, "reason": "walk_search_limited"}
+
+
+def test_different_landing_needs_real_public_routes_and_ground(island_routes):
+    """Do not use a disconnected exit, invalid landing or personal copy as a public bridge."""
+    actor = MissionNpc(6919, 213, MissionArea((1.75, 2.5, 0.25), 0.2))
+    quest = MissionProfile(213, 4344, actor, None, None, 1, 4343)
+    bridge = island_routes[11]
+    for unusable in (
+        replace(bridge, feitian_routes=()),
+        replace(bridge, feitian_routes=(replace(bridge.feitian_routes[0], destination=(2.25, 9.0, 0.25)),)),
+        replace(bridge, feitian_routes=(), arrival_only=True, exit_to=6, exit_position=CITY.spawn),
+    ):
+        trace = trace_route({4344: quest}, island_routes | {11: unusable}, [4344], 6, {}, terrain_limit=32)
+        assert trace["first_unverified"] == {"mission_id": 4344, "reason": "walk_search_limited"}
+
+
 def test_changed_predecessor_covers_unchanged_follow_ups_and_route_exclusions():
     """Find regressions in unchanged descendants through either mounted graph."""
 

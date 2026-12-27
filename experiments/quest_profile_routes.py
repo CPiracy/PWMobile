@@ -107,12 +107,94 @@ def walk_to_contact(scene, start, area, limit):
 
 
 def walk_public_path(scenes, path, start, target, limit):
-    """Verify each chosen Feitian marker, its landing and the destination contact."""
+    """Check the proposed route first, then try distinct public landings.
+
+    A scene can have disconnected shores. A failed walk from one landing does
+    not rule out a different entrance to that same map. Only a public marker
+    reached on foot can introduce another landing into the search.
+
+    Args:
+        scenes: Mounted scenes by class.
+        path: Preferred public scene sequence, including both endpoints.
+        start: Last confirmed position on the starting map.
+        target: Contact area on the final map, or None for transit only.
+        limit: Search budget for each grounded approach.
+
+    Returns:
+        A verified itinerary or the first failure on the preferred route.
+    """
+    attempts = {}
+
+    def approach(key, position, area):
+        """Reuse identical walking attempts across candidate itineraries.
+
+        Args:
+            key: Source scene class.
+            position: Verified starting point in that scene.
+            area: Marker or final contact to reach.
+
+        Returns:
+            Walk evidence for this exact position and contact.
+        """
+        signature = (key, tuple(position), tuple(area.position), area.radius)
+        if signature not in attempts:
+            attempts[signature] = walk_to_contact(scenes[key], position, area, limit)
+        return attempts[signature]
+
+    first = check_itinerary(scenes, path, start, target, approach)
+    if first["status"] == "checked_walk" or not scenes[path[0]].supports_public_return:
+        return first
+    destination = path[-1]
+    pending = deque([(path[0], start, [])])
+    visited = {(path[0], tuple(start))}
+    while pending:
+        source, position, legs = pending.popleft()
+        for route in sorted(
+            scenes[source].feitian_routes,
+            key=lambda rule: (rule.destination_scene != destination, rule.destination_scene),
+        ):
+            key = route.destination_scene
+            landing = (key, route.destination)
+            if landing in visited or key not in scenes or not scenes[key].supports_public_return:
+                continue
+            if not scenes[key].accepts_entry_position(route.destination, scenes[key].ground_profile):
+                continue
+            walk = approach(source, position, route.entrance)
+            if walk["status"] == "checked_walk":
+                visited.add(landing)
+                leg = walk | {"destination_scene": key, "landing": list(route.destination)}
+                path_legs = [*legs, leg]
+                if key == destination:
+                    finish = (
+                        approach(key, route.destination, target)
+                        if target
+                        else {"status": "checked_walk", "end": route.destination}
+                    )
+                    if finish["status"] == "checked_walk":
+                        itinerary = [path[0], *(step["destination_scene"] for step in path_legs)]
+                        return finish | {"legs": path_legs, "public_route": itinerary}
+                pending.append((key, route.destination, path_legs))
+    return first
+
+
+def check_itinerary(scenes, path, start, target, approach):
+    """Verify the preferred sequence before considering any alternate landings.
+
+    Args:
+        scenes: Public scene registry.
+        path: Scene classes in the proposed order.
+        start: Last position on the first scene.
+        target: Optional final contact.
+        approach: Bounded walking check for one scene, position and contact.
+
+    Returns:
+        Ordered legs with the checked endpoint or first failed transition.
+    """
     legs, position = [], start
     for origin, destination in pairwise(path):
         source = scenes[origin]
         transfer = next(route for route in source.feitian_routes if route.destination_scene == destination)
-        walk = walk_to_contact(source, position, transfer.entrance, limit)
+        walk = approach(origin, position, transfer.entrance)
         legs.append(walk | {"destination_scene": destination, "landing": list(transfer.destination)})
         if walk["status"] != "checked_walk":
             return walk | {"legs": legs}
@@ -122,7 +204,7 @@ def walk_public_path(scenes, path, start, target, limit):
             return {"status": "landing_unverified", "scene_class": destination, "legs": legs}
     if target is None:
         return {"status": "checked_walk", "legs": legs, "end": position}
-    finish = walk_to_contact(scenes[path[-1]], position, target, limit)
+    finish = approach(path[-1], position, target)
     return finish | {"legs": legs}
 
 
@@ -184,6 +266,8 @@ def terrain_step(quest, scenes, movement, position, entry, report, stage, limit)
     entry_area = entrance.area if entrance is not None and entrance.scene_class == entry else None
     if quest.arrival_scene is not None and stage != COMPLETED and entry == quest.scene_class:
         entry_area = quest.arrival_contact
+    if entry_area is None and stage != COMPLETED and not quest.airborne_survey and quest.scene_class == entry:
+        entry_area = quest.action
     checked = walk_public_path(scenes, movement, position, entry_area, limit)
     observations = {"entrance": checked}
     if checked["status"] != "checked_walk":
@@ -500,6 +584,7 @@ def commission_trip(scenes, guild, origin, rule, limit):
             return leg, origin, "guild_origin_unverified"
         walk = walk_public_path(scenes, path, point, contact.area, limit)
         leg["entrance"] = walk
+        leg["public_route"] = walk.get("public_route", leg["public_route"])
         if walk["status"] != "checked_walk":
             return leg, origin, walk["status"]
         if not room.accepts_entry_position(tuple(rule.spawn), room.ground_profile):
@@ -607,6 +692,7 @@ def trace_route(
                 if terrain_limit and not unverified:
                     walk = walk_public_path(scenes, approach, position, None, terrain_limit)
                     arrival["approach"] = walk
+                    arrival["public_route"] = walk.get("public_route", arrival["public_route"])
                     if walk["status"] != "checked_walk":
                         unverified = {"mission_id": key, "reason": walk["status"]}
                 origin, position = entry, house.spawn
@@ -672,6 +758,7 @@ def trace_route(
             row["terrain"] = evidence
             if evidence["status"] == "checked_walk":
                 position = evidence["end"]
+                row["public_route"] = evidence["entrance"].get("public_route", row["public_route"])
             else:
                 unverified = {"mission_id": key, "reason": evidence["status"]}
         selected = None

@@ -4,7 +4,7 @@ import struct
 from contextlib import ExitStack
 from dataclasses import replace
 from functools import partial
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -165,7 +165,9 @@ def test_copy_reward_requires_confirmed_return_and_only_pays_once(tmp_path, rest
         try:
             handler.scene_acknowledged = True
             assert handler.position == AWAY
-            handler.complete_return_missions()
+            with patch.object(world, "transaction", wraps=world.transaction) as transactions:
+                handler.complete_return_missions()
+            assert not any(call.kwargs.get("write") for call in transactions.call_args_list)
             handler.publish_mission_turn_in.assert_not_called()
             assert game.role(ACCOUNT, first)["experience"] == 0
         finally:

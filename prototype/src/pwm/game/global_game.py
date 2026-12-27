@@ -12696,8 +12696,14 @@ class GameHandler(BaseRequestHandler):
                 self.publish_mission_turn_in(quest, result)
 
     def complete_return_missions(self):
-        """Claim completed journeys and copies at their acknowledged public return contact."""
+        """Claim completed journeys and copies at the acknowledged return contact.
+
+        Skip distant NPCs before requesting the writer. The transaction still
+        verifies the live session, terrain, saved position and completion.
+        """
         for quest in self.server.return_quests.get(self.scene.class_id, ()):
+            if not quest.turn_in_npc.area.contains(self.position):
+                continue
             try:
                 result = self.server.change_mission(
                     self.account.id, self.role_id, quest, commit=True, return_handler=self

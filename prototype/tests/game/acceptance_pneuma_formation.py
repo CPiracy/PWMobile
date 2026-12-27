@@ -7,18 +7,24 @@ import test_global_game as fixture
 from acceptance_profile import load_profile, serve_profile
 from acceptance_trade import exchange, rows
 from protocol.fixture_fields import integer
-from test_pneuma_formation import attributes, change, packets
-
 from pwm.config.world import load_object
 from pwm.db import missions, pneuma, roles
 from pwm.game.global_inventory import USE_ITEM, load_bag
 from pwm.game.global_item_data import read_selected_rows
+from test_pneuma_formation import attributes, change, packets
 
 SCROLLS = {13000: 1, 13040: 3, 13340: 18}
 
 
 def prepare_profile(tmp_path):
-    """Use CDN item definitions for the control scrolls in a disposable inventory profile."""
+    """Use CDN item definitions for the control scrolls in a disposable inventory profile.
+
+    Args:
+        tmp_path: Private directory for the derived inventory selection.
+
+    Returns:
+        Validated acceptance profile with the additional scrolls and the inventory file path.
+    """
     files, args, _, _ = load_profile()
     assert files.model.game.pneuma_formation is not None, "Mount prototype/config/acceptance/pneuma-formation.toml"
     wanted = {str(item): str(card) for item, card in SCROLLS.items()}
@@ -52,6 +58,9 @@ def test_prepare_pneuma_formation_role(tmp_path):
 
     with serve() as (web, game):
         assert not game.recharge_catalog and game.test_recharges is None
+        lesson = game.missions[1939]
+        assert game.pneuma and (lesson.unlock_function, lesson.unlock_function_min_level) == (108, 40)
+        assert lesson.pickup_prerequisite.pickup_mission_id == 1938
         role = game.create_role("local", "PneumaReady", {2: 0, 3: 1}, [])["id"]
         with web.transaction(write=True) as db:
             roles.save_stats(db, role, level=55)
@@ -101,4 +110,7 @@ def test_prepare_pneuma_formation_role(tmp_path):
             )
             assert not list(pneuma.deployments(db, role))
             assert not {stack.item_id for stack in load_bag(db, role).values()} & SCROLLS.keys()
-    print(f"PneumaReady account=local role={role} level=55 base={base} database={database} bag={bag_path}")
+    print(
+        f"PneumaReady account=local role={role} level=55 base={base} "
+        f"lesson=1939 prerequisite=1938 function=108 option=12035[1445] database={database} bag={bag_path}"
+    )

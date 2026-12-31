@@ -1,0 +1,6005 @@
+"""Persistent loopback game sessions for the isolated Global 1.799.0 client."""
+
+from collections import Counter, deque
+from contextlib import closing, nullcontext, suppress
+from dataclasses import asdict, dataclass, field, replace
+from hashlib import sha256
+from itertools import chain
+import json
+import math
+from pathlib import Path
+import secrets
+from socketserver import BaseRequestHandler, ThreadingTCPServer
+import sqlite3
+import struct
+from threading import Condition, Lock, Thread
+from time import monotonic, time, time_ns
+
+import global_auction
+import global_chat_frames
+import global_duels
+import global_party
+import lab_gem_socket
+import lab_refinement
+import lab_test_recharges
+import lab_vouchers
+import local_auction_bid
+import local_friends
+import local_guild
+import local_party
+from global_activeness import (
+    ACTIVENESS_CLAIM, ACTIVENESS_REQUEST, ACTIVENESS_SCHEMA, ACTIVENESS_UPDATE,
+    ADDITIONAL_ACTIVENESS_CLAIMS_SCHEMA, parse_activeness,
+)
+from global_airbus import AIRBUS_DATA, BEGIN_AIRBUS, boarding_line, boarding_message, parse_airbus
+from global_flight import (
+    FLIGHT_DATA, FLIGHT_SCHEMA, LAND, TAKEOFF, PracticeFlight, flight_data, flight_request, flight_state,
+    practice_air_move, practice_air_position, practice_surface,
+)
+from global_combat import (
+    ASSIGN_SKILL_BAR, COMBAT_COOLDOWN_SCHEMA, COMBAT_TARGET_SCHEMA, DELETE_OBJECT, NORMAL_FINISH,
+    PRACTICE_SKILL_RANK_SCHEMA, PRACTICE_SKILL_UPGRADE, SHARED_SPAWN_SCHEMA, SHOW_DAMAGE,
+    SKILL_BAR_SCHEMA, SKILL_BAR_SIZE, SKILL_FINISH, SYNC_SKILLS, SYNC_SKILL_BAR,
+    TARGET_DAMAGE_FROM_PLAYER, TARGET_HP, USE_SKILL, USE_SKILL_RESULT, SharedSpawn, apply_attack, attack_arguments,
+    known_skill_message, load_practice_skill_ranks, load_shared_spawns, load_target_health, parse_combat,
+    practice_skill_upgrade_argument, restore_due_shared_spawns, save_practice_skill_rank, shared_spawn_rooms_due,
+    skill_bar_arguments, skill_bar_slots, skill_result_message,
+)
+from global_craft import (
+    COOKING, CREATE_GATHER, DELETE_GATHER, GATHER, GATHER_COUNT, GATHER_LIMIT_FIELD, GUILD_CONTRIBUTION_FIELD,
+    HERB_GATHERING, LIFE_SKILL_COUNT, LIFE_SKILL_LEVELS, LIFE_SKILL_LEVEL_UP, LIFE_SKILL_LEVEL_UP_RESULT,
+    MAKE, MAKE_COUNT, MAKE_LIMIT_FIELD, PRODUCT_DRUG, VIGOR_FIELD, advance_craft_rank, craft_ranks, craft_request,
+    craft_state, gather_once, initialize_craft, make_recipe, parse_craft, save_craft_contribution, save_craft_state,
+    source_available,
+)
+from global_depot import (
+    ACCOUNT_STORAGE_SCHEMA, DEPOT_PACK, DEPOT_SCHEMA, PUT_DEPOT_ITEM, TAKE_DEPOT_ITEM,
+    depot_item_guid, load_account_storage, load_depot, move_account_storage, move_depot,
+)
+from global_equipment import (
+    EQUIPMENT_PACK, EQUIPMENT_SCHEMA, EQUIPPED_CONTAINER_SCHEMA, EQUIP_ITEM, UNEQUIP_ITEM, WEAPON_SLOT,
+    equipment_guid, load_equipped_container, load_equipment, move_container_stack, move_equipment, weapon_visual_id,
+)
+from global_exchange import EXCHANGE_BUY, EXCHANGE_COUNT, EXCHANGE_SCHEMA, exchange_count_message, parse_exchange
+from global_ground_items import (
+    DROP_ITEM_INFO, GROUND_DROP_SCHEMA, PICKUP_ITEM, PICKUP_RESULT, claim_ground_drop, load_ground_drops,
+    pickup_object_id, place_ground_drop,
+)
+from global_homestead import (
+    FREE_SETTLEMENT, MAP_REQUESTS, OPEN_HOME_FIELD, OPEN_HOME_LEVEL, OPEN_HOME_LEVEL_FIELD, empty_map_reply,
+)
+from global_inventory import (
+    BAG_SCHEMA, BAG_SPLIT_RECEIPTS_SCHEMA, COOLDOWN_SCHEMA, DEFAULT_BACKPACK_SLOTS, DISCARD_ITEM,
+    EQUIPPED_CONTAINER_SLOT, KITBAG, KITBAG_SCHEMA, KITBAG_SLOTS,
+    MAX_BACKPACK_SLOTS_WITH_KITBAG, MAX_BAG_GUID, MAX_ITEM_INTEGER, MERGE_ITEM, RESIZE_BAG, SORT_BAG,
+    UPDATE_COOLDOWN, UPDATE_ITEM, USE_ITEM,
+    add_items, consume_item_stack, consume_restorative, cooldown_message, is_backpack_sort, item_for_use,
+    item_message, item_use_arguments,
+    load_bag, load_cooldowns, merge_stacks, move_bag_stack, owned_bag_stack, parse_bag, positive_item_integer,
+    reserve_bag_guids, resize_message, sort_bag, split_stack, stack_request_guid,
+)
+from global_item_combine import ITEM_COMBINE, combine_items, item_combine_request, parse_item_combine
+from global_mail import (
+    CLAIM as CLAIM_MAIL, DELETE as DELETE_MAIL, READ as READ_MAIL, STORE as STORE_MAIL,
+    MAIL_DELETE, MAIL_OPERATION, OPEN_MAIL_STORE,
+    MAIL_UPDATE, claim as claim_mail, delete as delete_mail, deliver as deliver_mail, inbox as mail_inbox,
+    find_mail, initialize_mail, mail_arguments, parse_mail, read as read_mail, send_player_attachment, toggle_favorite,
+)
+from global_mall import MALL_BUY, mall_arguments, parse_mall
+from global_market import (
+    approve as approve_market_purchase, cancel as cancel_market_listing, close_market,
+    initialize_market, load_lots, market_for_owner, market_quota, open_market, open_markets,
+    purchase as purchase_market_item,
+    reserve as reserve_market_item,
+)
+from global_market_profile import parse_market_lab
+from global_market_wire import (
+    BUY_MARKET_ITEM, CLOSE_MARKET, GET_MARKET, MARKET_INFO, MARKET_OBJECT_DATA_ID, MARKET_OBJECT_GROUP,
+    MY_MARKET_INFO, OPEN_MARKET, REQUEST_FIELDS, RESERVE_MARKET_ITEM, RETURN_MARKET_ITEM, VISIT_MARKET,
+    closed_market_message, market_arguments, own_market_message, public_market_message,
+)
+from global_missions import (
+    ACCEPTED, COMPLETED, COPY_SCENE_EVENT_REQUESTS, MAX_EXPERIENCE, MISSION_ABANDON, MISSION_ABANDON_RESULT,
+    MISSION_ACCEPT, MISSION_ACCEPT_RESULT, MISSION_COMMIT, MISSION_COMMIT_RESULT, MISSION_LIST, MISSION_PARAM,
+    MISSION_SPECIAL_OPERATE, MISSION_STATE, MISSION_STATE_REQUEST, TURNED_IN, WAIT_ENTER_COPY_SCENE,
+    current_copy_event, initialize_missions, interaction_mission_id, mission_is_turned_in, mission_snapshot,
+    mission_stage, mission_timers, parse_missions,
+    requested_mission_id,
+)
+from global_mount_skins import (
+    FASHION_ADD, FASHION_COLOR, FASHION_DELETE, FASHION_SYNC, MOUNT_COLLECTED_FLAG, MOUNT_DATA,
+    MOUNT_FASHION_PART, MOUNT_MARK, MOUNT_MARK_RESULT, MOUNT_MOUNT, MOUNT_UNMOUNT, NO_MOUNT, SYNC_CHARM,
+    charm_sync, collect_mount_skin, create_mount_skin_schema, fashion_sync, load_mount_skins, mark_owned_mount,
+    mount_appearance, mount_collected, mount_data, riding_mount_id, transient_mount_fashion, update_mount_riding,
+)
+from global_personal_chat import (
+    RECEIVE_PERSONAL_CHAT, SEND_PERSONAL_CHAT, chat_actor, personal_chat_delivery, personal_chat_request,
+    tell_chat_delivery, tell_chat_request,
+)
+from global_shop import (
+    ACCOUNT_DAILY_PURCHASE_SCHEMA, BOUND_INGOTS, BUYBACK_PACK, BUYBACK_SCHEMA, DAILY_PURCHASE_SCHEMA, GLORY_COIN,
+    MAX_BALANCE, SHOP_BUY, SHOP_BUYBACK, SHOP_SELL, SILVER_COIN,
+    WALLET_FIELDS, YUANBAO, initialize_wallet, load_buyback, parse_shop, save_wallet_balance, shop_arguments, wallet_balance,
+)
+from global_titles import (
+    BROADCAST_CURRENT_TITLE, EQUIP_TITLE, SYNC_TITLE_INFO, TITLE_SCHEMA, TITLE_SELECTION_SCHEMA, UNEQUIP_TITLE,
+    UPDATE_TITLE, award_title, current_title, load_titles, parse_title_luck_bonuses, selected_title,
+    title_choice_request, title_info,
+    title_state, title_update,
+)
+from global_token_shop import (
+    OPEN_TOKEN_SHOP, TOKEN_COUNT_SCHEMA, TOKEN_SHOP_BUY, TOKEN_SHOP_BUY_COINS, TOKEN_SHOP_REQUEST, TOKEN_SHOP_STATE,
+    TOKEN_WALLET_SCHEMA, parse_token_shop, token_shop_arguments,
+)
+from global_wire import (
+    CREATE_ROLE, CREATE_ROLE_RESULT, HEADER, LOGIN, LOGIN_RESULT, SESSION, blob, close_game_socket, creation_result,
+    integer, read_frame, real, scalar_fields, send_frame, transform, xor_with_mask,
+)
+from inspect_poles import PoleGrid
+from local_endpoints import record
+from local_rules import RuleError, require
+
+
+ENTER_SCENE = 10954
+CREATE_PLAYER = 12507
+CREATE_NPC = 10870
+ENTER_SCENE_OK = 10276
+PRACTICE_RECOVERY_REQUEST = 12399
+AUTO_COMBAT_UPDATE = 11214
+LEAVE_COPY_SCENE = 10449
+ENTER_COPY_ENVIRONMENT = 12908
+BUFF_CLEAR = 10272
+SEND_IMPACT = 10263
+BUFF_SYNC_INFO = 11412
+BUFF_REMOVE_INFO = 11858
+COPY_MOUNT_BUFF_UID = 1
+FORCE_POSITION = 12856
+FACE_DIRECTION = 10534
+SCENE_NOTICE = 10111
+EXIT_COPY_ENVIRONMENT = 10167
+SELECT_ROLE = 11271
+SELECT_ROLE_RESULT = 12354
+QUIT_GAME = 11386
+QUIT_GAME_RESULT = 12737
+QUIT_TO_ROLE_LIST = 2
+GAME_CONFIG = 12035
+SEASON_PREPARE_START_LEVEL = 2084
+OPEN_ZHIBO = 587
+OPEN_FASHION = 801
+OPEN_KITBAG = 1946
+OPEN_WORLD_CHAT = 223
+WORLD_CHAT_ENERGY_COST = 592
+WORLD_CHAT_COOLDOWN = 733
+SEND_WORLD_CHAT = 10879
+RECEIVE_WORLD_CHAT = 12560
+REQUEST_CHAT_PLAYER_INFO = 11926
+CHAT_PLAYER_INFO = 11820
+ADD_FRIEND = 12433
+FRIEND_APPLICATION = 10149
+FRIEND_APPLICATION_REMOVED = 11407
+FULL_FRIEND_LIST = 10615
+FRIEND_ADDED = 12714
+REMOVE_FRIEND = 12920
+FRIEND_REMOVED = 10800
+FRIEND_LIST_UPDATE = 10889
+WORLD_CHAT_CHANNEL = 1
+TEAM_CHAT_CHANNEL = 2
+GUILD_CHAT_CHANNEL = 3
+WORLD_CHAT_WIRE_TYPES = {1: 2, 2: 0, 9: 0}
+TEAM_CHAT_WIRE_TYPES = WORLD_CHAT_WIRE_TYPES | {7: 0}
+MAX_WORLD_CHAT_BYTES = 512
+ASK_SELF_ROLE_VIEW = 12356
+SELF_ROLE_VIEW = 10333
+SYNC_ATTRIBUTES = 12432
+RECHARGE_CATALOG_REQUEST = 10792
+RECHARGE_CATALOG_VISIBILITY = 10289
+SYNC_RECHARGE_DATA = 12229
+MANUAL_LEVEL_UP = 10381
+BROADCAST_ATTRIBUTES = 10716
+BROADCAST_WEAPON_VISUAL = 9
+GET_EXPERIENCE = 11468
+MOVE = 13032
+PLAYER_MOVE = 11542
+MAX_PENDING_SCENE_MOVES = 64
+MAX_PENDING_SCENE_REPLIES = 1024
+MAX_PENDING_SCENE_REPLY_BYTES = 2 * 1024 * 1024
+UPDATE_POSITION = 10049
+HEARTBEAT = 1
+HEARTBEAT_RESULT = 2
+HEARTBEAT_SECONDS = 5
+TICKET_SECONDS = 120
+DEFAULT_VISUAL_MARKERS = (1, 1, 1)
+DEFAULT_HAIR_VISUAL = 77
+DEFAULT_FACE_VISUAL = 71
+PROFESSION_BODY_VISUAL = -1
+NO_WEAPON_VISUAL = -2
+NO_TRANSFORMATION = -1
+NO_TEAM_BIND_PARENT = -1
+SKILL_SOUL_FIELD = 15
+PHYSICAL_ATTACK_FIELD = 39
+ROLE_VIEW_ATTRIBUTES = (
+    (1, "id"), (2, "profession"), (3, "level"),
+    (6, "hp"), (7, "max_hp"), (8, "mp"), (9, "max_mp"), (12, "experience"),
+    (13, "strength"), (14, "dexterity"), (15, "vitality"), (16, "magic"), (104, "luck"),
+    (113, "skill_soul"), (160, "mount_charm_value"),
+)
+ROLE_VIEW_LEVEL_ATTRIBUTES = (
+    (35, "server_level"), (37, "server_level"), (112, "max_auto_level"),
+    (116, "unlock_time"), (117, "required_mission"), (118, "required_mission_complete"),
+)
+LIVE_ATTRIBUTES = (
+    (1, "id"), (2, "hp"), (3, "mp"), (5, "max_hp"), (6, "max_mp"), (9, "experience"), (55, "luck"),
+    (SKILL_SOUL_FIELD, "skill_soul"),
+)
+LIVE_LEVEL_ATTRIBUTES = ((8, "max_auto_level"), (79, "server_level"))
+PROGRESSION_STATS = ("max_hp", "max_mp", "strength", "dexterity", "vitality", "magic")
+MAX_STAT = 2**31 - 1
+STAT_FIELDS = json.loads(Path(__file__).with_name("global-stat-fields.json").read_text(encoding="utf-8"))
+
+
+@dataclass(frozen=True)
+class ManualLevelGate:
+    max_auto_level: int
+    server_level: int
+    season_prepare_start_level: int
+    unlock_time: int
+    required_mission: int | None
+
+    @classmethod
+    def parse(cls, config, progression, missions):
+        if config is None:
+            return None
+        fields = {"max_auto_level", "server_level", "season_prepare_start_level", "unlock_time", "required_mission"}
+        if not isinstance(config, dict) or config.keys() != fields:
+            raise ValueError("A manual level gate requires three levels, an unlock time and an optional mission ID")
+        auto, server, season = (config[field] for field in ("max_auto_level", "server_level",
+                                                           "season_prepare_start_level"))
+        unlock = config["unlock_time"]
+        mission = config["required_mission"]
+        if (not all(type(level) is int and 0 < level <= MAX_STAT for level in (auto, server, season))
+                or not auto < min(server, season) or auto not in progression
+                or type(unlock) is not int or not 1 <= unlock <= MAX_EXPERIENCE
+                or (mission is not None and (type(mission) is not int or mission not in missions))):
+            raise ValueError("Invalid manual level gate")
+        return cls(**config)
+
+    def is_mission_complete(self, database, role_id):
+        return self.required_mission is None or mission_is_turned_in(database, role_id, self.required_mission)
+
+    def view_fields(self, database, role_id):
+        return {35: self.server_level, 37: self.server_level, 112: self.max_auto_level,
+                116: self.unlock_time, 117: self.required_mission or 0, 118: self.is_mission_complete(database, role_id)}
+
+
+def plain_chat_request(payload, channel):
+    wire_types = TEAM_CHAT_WIRE_TYPES if channel == TEAM_CHAT_CHANNEL else WORLD_CHAT_WIRE_TYPES
+    try:
+        fields = list(scalar_fields(payload, wire_types=wire_types))
+        values = dict(fields)
+        content = values.get(1, b"")
+        if len(values) != len(fields) or values.get(2) != channel or not 1 <= len(content) <= MAX_WORLD_CHAT_BYTES:
+            return None
+        decoded = content.decode("utf-8")
+    except (IndexError, ValueError):
+        return None
+    if not decoded.isprintable() or not decoded.strip():
+        return None
+    if any(MAX_STAT < values.get(field, 0) < 2**64 - 2**31 for field in (7, 9)):
+        return None
+    return content, values.get(9)
+
+
+def parse_starting_stats(config):
+    if config is None:
+        return {}
+    if not isinstance(config, dict) or not config:
+        raise ValueError("Starting stats require a nonempty object keyed by profession and sex")
+    profiles = {}
+    for key, stats in config.items():
+        parts = key.split(":") if isinstance(key, str) else []
+        if len(parts) != 2 or not all(part.isascii() and part.isdecimal() and len(part) <= 10 for part in parts):
+            raise ValueError("Invalid profession and sex in starting stats")
+        profile = tuple(map(int, parts))
+        if list(map(str, profile)) != parts or any(value > MAX_STAT for value in profile):
+            raise ValueError("Invalid profession and sex in starting stats")
+        if (not isinstance(stats, dict) or stats.keys() - {"hp"} != set(PROGRESSION_STATS)
+                or any(type(value) is not int or not 0 <= value <= MAX_STAT for value in stats.values())
+                or not 0 < stats.get("hp", stats["max_hp"]) <= stats["max_hp"]):
+            raise ValueError("Invalid starting stats for profile " + key)
+        profiles[profile] = {"hp": stats["max_hp"]} | stats
+    return profiles
+
+
+def parse_progression(config):
+    if config is None:
+        return {}
+    if not isinstance(config, dict) or not config:
+        raise ValueError("Progression requires a nonempty object keyed by level")
+    rules = {}
+    for level, rule in config.items():
+        if (not isinstance(level, str) or not level.isascii() or not level.isdecimal()
+                or not 1 <= len(level) <= 10 or level.startswith("0") or not 1 <= int(level) < MAX_STAT):
+            raise ValueError("Invalid progression level")
+        if not isinstance(rule, dict) or rule.keys() != {"exp_required", "stat_increases"}:
+            raise ValueError("A progression rule requires exp_required and stat_increases")
+        needed, increases = rule["exp_required"], rule["stat_increases"]
+        if type(needed) is not int or not 1 <= needed <= MAX_EXPERIENCE:
+            raise ValueError("Invalid progression experience threshold")
+        if not isinstance(increases, dict) or not all(
+            name in PROGRESSION_STATS and type(value) is int and 0 <= value <= MAX_STAT
+            for name, value in increases.items()
+        ):
+            raise ValueError("Invalid progression stat increases")
+        rules[int(level)] = needed, increases.copy()
+    return rules
+
+
+@dataclass(frozen=True)
+class AutomaticProgression:
+    max_auto_level: int
+    server_level: int
+    rules: dict
+
+    @classmethod
+    def parse(cls, config):
+        if not isinstance(config, dict) or config.keys() != {"max_auto_level", "server_level", "levels"}:
+            raise ValueError("Automatic progression requires two level limits and level rules")
+        auto, server, levels = config["max_auto_level"], config["server_level"], config["levels"]
+        if (type(auto) is not int or type(server) is not int or not 1 < auto <= server <= MAX_STAT
+                or not isinstance(levels, dict) or not levels):
+            raise ValueError("Invalid automatic progression limits or levels")
+        by_profession = {}
+        for level, row in levels.items():
+            if not isinstance(row, dict) or row.keys() != {"exp_required", "stat_increases_by_profession"}:
+                raise ValueError("An automatic level requires exp_required and stat_increases_by_profession")
+            increases = row["stat_increases_by_profession"]
+            if not isinstance(increases, dict) or not increases:
+                raise ValueError("An automatic level requires at least one profession")
+            for profession, stats in increases.items():
+                if (not isinstance(profession, str) or not profession.isascii() or not profession.isdecimal()
+                        or len(profession) > 10 or str(int(profession)) != profession or int(profession) > MAX_STAT):
+                    raise ValueError("Invalid profession in automatic progression")
+                by_profession.setdefault(int(profession), {})[level] = {
+                    "exp_required": row["exp_required"], "stat_increases": stats,
+                }
+        rules = {profession: parse_progression(rows) for profession, rows in by_profession.items()}
+        if any(max(rows) >= auto for rows in rules.values()):
+            raise ValueError("An automatic transition must start below max_auto_level")
+        return cls(auto, server, rules)
+
+
+def valid_position(position):
+    return (isinstance(position, (list, tuple)) and len(position) == 3
+            and all(type(value) in (float, int) and math.isfinite(value) and abs(value) <= 1e7
+                    for value in position))
+
+
+@dataclass(frozen=True)
+class SceneNpc:
+    server_id: int
+    data_id: int
+    position: tuple[float, float, float]
+    level: int
+    force: int
+
+    def __post_init__(self):
+        if not all(type(value) is int and 0 < value < 2**31 for value in (self.server_id, self.data_id)):
+            raise ValueError("Invalid NPC ID")
+        if not valid_position(self.position):
+            raise ValueError("Invalid NPC position")
+        if not all(type(value) is int and 0 <= value < 2**31 for value in (self.level, self.force)):
+            raise ValueError("Invalid NPC level or force")
+        object.__setattr__(self, "position", tuple(self.position))
+
+
+@dataclass(frozen=True)
+class Scene:
+    class_id: int
+    spawn: tuple[float, float, float]
+    instance: int = 1
+    player_data_ids: dict[str, int] = field(default_factory=dict)
+    move_speed: float | None = None
+    ground: PoleGrid | None = None
+    require_ground_contact: bool = False
+    exit_to: int | None = None
+    npcs: tuple[SceneNpc, ...] = ()
+    environment_id: int | None = None
+    mount_min_level: int | None = None
+    duel: global_duels.DuelTiming | dict[str, int] | None = None
+    practice_recovery: bool = False
+    practice_flight: PracticeFlight | dict[str, int] | None = None
+    ground_profile: str | None = field(init=False, default=None, repr=False)
+
+    def __post_init__(self):
+        if not all(type(value) is int and 0 < value < 2**31 for value in (self.class_id, self.instance)):
+            raise ValueError("Invalid scene class or instance")
+        if not valid_position(self.spawn):
+            raise ValueError("Invalid scene spawn")
+        if len({npc.server_id for npc in self.npcs}) != len(self.npcs):
+            raise ValueError("Duplicate NPC ID in scene profile")
+        if not isinstance(self.player_data_ids, dict) or not all(
+            type(value) is int and 0 <= value < 2**31 for value in self.player_data_ids.values()
+        ):
+            raise ValueError("Invalid player data IDs")
+        if self.move_speed is not None and (
+            type(self.move_speed) not in (float, int) or not 0 < self.move_speed <= 1e5
+        ):
+            raise ValueError("Invalid movement speed")
+        if type(self.require_ground_contact) is not bool:
+            raise ValueError("Invalid ground contact setting")
+        if type(self.practice_recovery) is not bool or (
+            self.practice_recovery and (self.instance != 1 or self.exit_to is not None
+                                        or self.environment_id is not None)
+        ):
+            raise ValueError("Practice recovery requires a standalone scene")
+        if self.practice_flight is not None:
+            if (not self.require_ground_contact or self.instance != 1 or self.exit_to is not None
+                    or self.environment_id is not None or self.mount_min_level is not None or self.practice_recovery):
+                raise ValueError("Practice flight requires a standalone ground-checked scene")
+            if not isinstance(self.practice_flight, PracticeFlight):
+                object.__setattr__(self, "practice_flight", PracticeFlight.parse(self.practice_flight))
+        if self.mount_min_level is not None and not positive_item_integer(self.mount_min_level):
+            raise ValueError("Invalid mount level requirement")
+        if self.duel is not None and not isinstance(self.duel, global_duels.DuelTiming):
+            object.__setattr__(self, "duel", global_duels.DuelTiming.parse(self.duel))
+        if self.exit_to is not None and (
+            type(self.exit_to) is not int or not 0 < self.exit_to < 2**31 or self.exit_to == self.class_id
+        ):
+            raise ValueError("Invalid scene exit destination")
+        if self.environment_id is not None and (
+            type(self.environment_id) is not int or not (self.environment_id == -1 or 0 < self.environment_id < 2**31)
+        ):
+            raise ValueError("Invalid scene environment ID")
+        if self.require_ground_contact:
+            if self.ground is None or not self.ground.on_surface(self.spawn):
+                raise ValueError("Ground-contact scene requires a spawn on a base surface")
+            digest = sha256(self.ground.payload)
+            digest.update(struct.pack("<ii3d", self.class_id, self.instance, *self.spawn))
+            object.__setattr__(self, "ground_profile", digest.hexdigest())
+        elif self.ground is not None and not self.ground.allows_walk(self.spawn):
+            raise ValueError("Scene spawn is outside the ground or below it")
+
+    def accepts_saved_position(self, position, ground_profile):
+        if self.require_ground_contact:
+            return ground_profile == self.ground_profile and self.ground.on_surface(position)
+        return self.ground is None or self.ground.allows_walk(position)
+
+    def accepts_legacy_saved_position(self, position):
+        if not self.require_ground_contact:
+            return False
+        try:
+            x, _, z = self.ground.resolve_entry(position)
+        except ValueError:
+            return False
+        return len(self.ground.surfaces_at(x, z)) == 1
+
+    def accepts_move(self, start, end):
+        if self.require_ground_contact:
+            return self.ground.supports_grounded_move(start, end)
+        return self.ground is None or self.ground.allows_walk(end)
+
+    def allows_mount(self, role):
+        return self.mount_min_level is not None and role["level"] >= self.mount_min_level and bool(role["hp"])
+
+
+def load_scene(path):
+    profile = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(profile, dict):
+        raise ValueError("Expected a scene profile object")
+    poles = profile.pop("ground_poles", None)
+    npcs = profile.pop("npcs", [])
+    if poles is not None and (not isinstance(poles, str) or not poles):
+        raise ValueError("Expected a path for ground_poles")
+    if not isinstance(npcs, list):
+        raise ValueError("Expected an NPC list")
+    ground = PoleGrid((path.parent / poles).read_bytes()) if poles is not None else None
+    derive_spawn = profile.pop("derive_spawn_height", False)
+    if type(derive_spawn) is not bool:
+        raise ValueError("Invalid derive_spawn_height setting")
+    if derive_spawn:
+        if ground is None:
+            raise ValueError("derive_spawn_height requires ground_poles")
+        profile["spawn"] = ground.resolve_entry(profile.get("spawn"))
+    try:
+        return Scene(**profile, ground=ground, npcs=tuple(SceneNpc(**npc) for npc in npcs))
+    except TypeError as error:
+        raise ValueError("Invalid fields in scene profile") from error
+
+
+def world_position(role, first):
+    return b"".join(real(first + index, role[axis]) for index, axis in enumerate(("x", "y", "z")))
+
+
+def appearance_values(role):
+    return (value for (value,) in struct.iter_unpack("<I", role["appearance"]))
+
+
+def visual_ids(role):
+    hair, face, body = (role[part] for part in ("hair", "face", "body"))
+    if (hair, face, body) == DEFAULT_VISUAL_MARKERS:
+        return DEFAULT_HAIR_VISUAL, DEFAULT_FACE_VISUAL, PROFESSION_BODY_VISUAL
+    return hair, face, body
+
+
+def login_roles(roles, *, weapon_visuals=None):
+    """Encode a successful GC_LOGIN_RET for the local home world."""
+    body = bytearray(integer(1, 0))
+    weapon_visuals = weapon_visuals or {}
+    for role in roles:
+        hair, face, outfit = visual_ids(role)
+        body.extend(integer(6, role["id"]) + blob(7, role["name"].encode("utf-8")))
+        for field, value in (
+            (8, role["profession"]), (9, role["level"]), (10, role["sex"]), (11, hair),
+            (12, face), (13, weapon_visuals.get(role["id"], NO_WEAPON_VISUAL)), (14, outfit), (15, 0),
+        ):
+            body.extend(integer(field, value))
+        body.extend(blob(21, b"".join(integer(1, value) for value in appearance_values(role))) + blob(22, b""))
+    body.extend(integer(38, 1))
+    return body
+
+
+def scene_message(scene, role):
+    return (
+        integer(1, scene.class_id) + integer(2, scene.instance) + integer(3, 1)
+        + integer(5, role["id"]) + world_position(role, 6)
+    )
+
+
+def friend_info(role, *, online=None):
+    """Encode a role entry for Global's friendship and application lists.
+
+    The client reads an empty reward-status entry along with the relationship.
+    A character created over HTTP can lack the optional Global role attributes.
+
+    Args:
+        role: The saved character to include in a relationship update.
+        online: Presence of a confirmed friend, or None for an application.
+
+    Returns:
+        The encoded OneFriendInfo payload.
+    """
+    values = ((3, role["level"]), (4, role["profession"]), (6, online), (12, role["sex"]))
+    attributes = b"".join(integer(tag, value) for tag, value in values if value is not None)
+    return integer(1, role["id"]) + blob(2, role["name"].encode("utf-8")) + attributes + blob(18, integer(1, 0))
+
+
+def confirmed_friend_roles(database, role_id):
+    """Load stable entries for the selected role's confirmed friends.
+
+    Args:
+        database: Connection to the local game database.
+        role_id: ID of the character whose friend list is visible.
+
+    Returns:
+        Friend records ordered by character ID, with optional native attributes.
+    """
+    return database.execute("""
+        SELECT c.id, c.name, g.sex, g.profession,
+               CASE WHEN g.character_id IS NOT NULL THEN COALESCE(s.level, 1) END AS level
+        FROM local_friendships AS link
+        JOIN characters AS c ON c.id = CASE
+            WHEN link.first_id = :role THEN link.second_id ELSE link.first_id
+        END
+        LEFT JOIN global_roles AS g ON g.character_id = c.id
+        LEFT JOIN global_role_stats AS s ON s.character_id = c.id
+        WHERE link.accepted = 1 AND (link.first_id = :role OR link.second_id = :role)
+        ORDER BY c.id
+    """, {"role": role_id}).fetchall()
+
+
+def player_message(scene, role, *, weapon_visual=NO_WEAPON_VISUAL, title_id=None, membership=None, mount_skin=None):
+    """Encode a role's initial scene object.
+
+    An explicit team-follow sentinel lets the client apply movement updates
+    to a role that is not following another player.
+
+    Args:
+        scene: Scene supplying the instance, role appearance, and move speed.
+        role: Saved role attributes and coordinates.
+        weapon_visual: Display identifier for the equipped weapon.
+        title_id: Equipped title identifier, if any.
+        membership: Current party membership, if any.
+        mount_skin: Current visible mount skin, if any.
+
+    Returns:
+        The encoded GC_CREATE_PLAYER payload.
+    """
+    hair, face, body = visual_ids(role)
+    attributes = (
+        integer(1, role["id"]) + world_position(role, 3)
+        + blob(7, role["name"].encode("utf-8")) + integer(11, role["level"])
+    )
+    data_id = scene.player_data_ids.get(f"{role['profession']}:{role['sex']}")
+    if data_id is not None:
+        attributes += integer(2, data_id)
+    if scene.move_speed is not None:
+        attributes += real(10, scene.move_speed)
+    title = integer(8, title_id) if title_id is not None else b""
+    team_id = membership["id"] if membership is not None else global_party.NO_TEAM
+    team = integer(22, NO_TEAM_BIND_PARENT) + integer(35, team_id)
+    if membership is not None:
+        team += integer(36, membership["leader_id"] == role["id"])
+    return (
+        blob(1, attributes) + integer(2, scene.instance) + integer(3, scene.class_id)
+        + integer(4, role["id"]) + integer(5, role["profession"]) + title + integer(10, role["sex"])
+        + integer(11, body) + integer(12, weapon_visual) + integer(13, face) + integer(29, hair)
+        + team + integer(21, NO_TRANSFORMATION) + integer(45, NO_TRANSFORMATION)
+        + integer(46, NO_TRANSFORMATION) + integer(52, global_party.NO_ARMY)
+        + b"".join(integer(44, value) for value in appearance_values(role))
+        + mount_appearance(mount_skin)
+    )
+
+
+@dataclass(frozen=True, eq=False)
+class ScenePlayer:
+    scene: Scene
+    role: dict
+    weapon_visual: int
+
+    @property
+    def room(self):
+        return self.scene.class_id, self.scene.instance
+
+    def packet(self, position, level, world_id, membership, mount_skin=None):
+        """Encode a visible player with their current position and committed level."""
+        role = self.role | dict(zip("xyz", position), level=level)
+        return (player_message(self.scene, role, weapon_visual=self.weapon_visual,
+                               membership=membership, mount_skin=mount_skin)
+                + integer(43, world_id))
+
+
+def attribute_values(role, fields):
+    return {field: role[name] for field, name in fields if role[name] is not None}
+
+
+def encode_attributes(values):
+    return b"".join(integer(field, value) for field, value in values.items())
+
+
+def npc_message(npc, *, hp=None, max_hp=None, name=None, owner_id=None):
+    attributes = (integer(1, npc.server_id) + integer(2, npc.data_id)
+                  + b"".join(real(field, value) for field, value in enumerate(npc.position, 3))
+                  + integer(6, npc.force) + integer(11, npc.level))
+    if name is not None:
+        attributes += blob(7, name.encode())
+    if hp is not None:
+        attributes += integer(12, hp) + integer(15, max_hp)
+    packet = blob(1, attributes)
+    return packet if owner_id is None else packet + integer(14, owner_id)
+
+
+def live_attributes(role, limits):
+    """Return the attributes available for a role's immediate update.
+
+    Roles without a progression profile can still have earned Spirit.
+    Include only that value when the role does not have configured stats.
+
+    Args:
+        role: Saved role attributes read from the world database.
+        limits: Configured progression level limits, if any.
+
+    Returns:
+        The wire-tag mapping, or None when no live attributes are available.
+    """
+    if role["hp"] is not None:
+        attributes = attribute_values(role, LIVE_ATTRIBUTES)
+    elif role["skill_soul"] is not None:
+        attributes = {1: role["id"], SKILL_SOUL_FIELD: role["skill_soul"]}
+    else:
+        return None
+    if limits is not None:
+        attributes.update({8: limits.max_auto_level, 79: limits.server_level})
+    return attributes
+
+
+def describe_attributes(fields, mappings, values):
+    sources = dict(mappings)
+    result = {}
+    for tag, definition in fields.items():
+        number = int(tag)
+        item = definition.copy()
+        if number not in sources:
+            item["status"] = "unimplemented"
+        else:
+            item["server_property"] = sources[number]
+            if values is None:
+                item["status"] = "packet_omitted"
+            elif number not in values:
+                item["status"] = "unset"
+            else:
+                item.update(status="sent", value=values[number])
+        result[tag] = item
+    return result
+
+
+def role_property_report(role, attributes, current):
+    """Describe the same attribute values serialized to the current client.
+
+    Args:
+        role: The saved role that owns the report.
+        attributes: The Stats response values indexed by wire tag.
+        current: The HUD update values indexed by wire tag, or None.
+
+    Returns:
+        The role attributes and a per-message summary of field availability.
+    """
+    view = STAT_FIELDS[str(SELF_ROLE_VIEW)]
+    live = STAT_FIELDS[str(SYNC_ATTRIBUTES)]
+    messages = {
+        str(SELF_ROLE_VIEW): {
+            "name": view["name"], "will_send": True, "container_tag": 1,
+            "fields": describe_attributes(view["fields"], ROLE_VIEW_ATTRIBUTES + ROLE_VIEW_LEVEL_ATTRIBUTES,
+                                          attributes),
+            "envelope_fields": describe_attributes(view["envelope_fields"], (), {}),
+        },
+        str(SYNC_ATTRIBUTES): {
+            "name": live["name"], "will_send": current is not None,
+            "fields": describe_attributes(live["fields"], LIVE_ATTRIBUTES + LIVE_LEVEL_ATTRIBUTES
+                                          + ((PHYSICAL_ATTACK_FIELD, "physical_attack"),), current),
+        },
+    }
+    for message in messages.values():
+        fields = (*message["fields"].values(), *message.get("envelope_fields", {}).values())
+        message["status_counts"] = dict(Counter(item["status"] for item in fields))
+    return {
+        "character": {"id": role["id"], "name": role["name"]},
+        "client_build": 17990,
+        "messages": messages,
+    }
+
+
+class GameHandler(BaseRequestHandler):
+    def handle(self):
+        """Serve the game session and refresh party presence when it closes.
+
+        Detach the role from the scene before notifying remaining party members.
+        """
+        self.account = None
+        self.role_id = None
+        self.scene_acknowledged = False
+        self.role_selection_pending = False
+        self.entry_friend_list = None
+        self.friend_presence_role = None
+        self.scene_player = None
+        self.selected_mount_skin = None
+        self.next_mount_skin_deadline = None
+        self.scene_move_serial = 0
+        self.visible_scene_players = {}
+        self.visible_shared_targets = {}
+        self.scene_update_condition = Condition()
+        self.scene_updates_closed = False
+        self.scene_refresh_pending = False
+        self.scene_tick_pending = False
+        self.scene_replies = deque()
+        self.scene_reply_bytes = 0
+        self.scene_moves = {}
+        self.scene_update_thread = None
+        self.world_chat_author = None
+        self.mission_list_sent = False
+        self.next_mission_deadline = None
+        self.bag_slots = set()
+        self.bag_capacity = 0
+        self.kitbag_slots = set()
+        self.depot_slots = set()
+        self.buyback_slots = set()
+        self.equipment_slots = set()
+        self.mail_expirations = {}
+        self.attack_sequence = None
+        self.airbus_boarded = False
+        self.store_trade_sequence = None
+        self.craft_sequence = None
+        self.item_combine_sequence = None
+        self.exchange_day = None
+        self.activeness_day = None
+        self.copy_mount = None
+        self.send_lock = Lock()
+        self.nonce = secrets.randbelow(2**30 - 1) + 1
+        self.request.settimeout(8)
+        try:
+            with self.request.makefile("rb") as stream:
+                self.reply(SESSION, integer(1, self.nonce) + integer(2, self.server.world_id))
+                if self.login(read_frame(stream)):
+                    self.request.settimeout(None)
+                    with self.server.connections_lock:
+                        if self.server.scene_connections_closed:
+                            return
+                        if self.server.scene_players:
+                            self.scene_update_thread = Thread(target=self.send_scene_updates, daemon=True)
+                            self.scene_update_thread.start()
+                        self.server.connections.add(self)
+                    self.serve_session(stream)
+        except (IndexError, ValueError, OSError, struct.error, sqlite3.Error) as error:
+            record("game_session_closed", reason=type(error).__name__)
+        finally:
+            if self.account is not None:
+                departing_player = self.scene_player
+                with self.server.connections_lock:
+                    self.server.connections.discard(self)
+                self.set_scene_player(None)
+                if self.scene_update_thread is not None:
+                    self.stop_scene_updates()
+                    self.scene_update_thread.join()
+                with self.account.lock:
+                    if self.account.game_socket is self.request:
+                        self.account.game_socket = None
+                self.set_friend_presence(None)
+                if departing_player is not None:
+                    self.server.refresh_team(departing_player.role["id"])
+
+    def reply(self, message, body):
+        """Send a message, gating World chat on the selected role's scene.
+
+        Args:
+            message: Native server packet ID.
+            body: Protobuf payload bytes.
+        """
+        with self.send_lock:
+            if message == RECEIVE_WORLD_CHAT and (
+                self.role_selection_pending or not self.scene_acknowledged
+                or self.account.game_socket is not self.request
+                or not self.server.session_valid(self.account, self.token)
+            ):
+                return
+            self.write_reply(message, body)
+
+    def write_reply(self, message, body, *, expected_player=None, echo=None, visible_player=None, guild_id=None,
+                    expected_friend_role=None):
+        if self.scene_update_thread is None:
+            self.write_wire_frame(message, body)
+            return
+        size = HEADER.size + len(body)
+        with self.scene_update_condition:
+            if self.scene_updates_closed:
+                return
+            if (len(self.scene_replies) >= MAX_PENDING_SCENE_REPLIES
+                    or self.scene_reply_bytes + size > MAX_PENDING_SCENE_REPLY_BYTES):
+                self.stop_scene_updates()
+                return
+            self.scene_replies.append(
+                (message, body, size, expected_player, echo, visible_player, guild_id, expected_friend_role)
+            )
+            self.scene_reply_bytes += size
+            self.scene_update_condition.notify()
+
+    def write_wire_frame(self, message, body):
+        if message not in (SESSION, LOGIN_RESULT, HEARTBEAT, HEARTBEAT_RESULT):
+            body = xor_with_mask(body, self.server.send_mask)
+        send_frame(self.request, message, body)
+
+    def set_scene_player(self, player):
+        if not self.server.scene_players:
+            return
+        with self.server.connections_lock:
+            previous = self.scene_player
+            if previous is not None and previous is not player:
+                self.server.duels.detach(previous)
+            self.scene_player = player
+            if player is None and previous is None:
+                return
+            room = (player or previous).room
+            listeners = [peer for peer in self.server.connections if peer is not self
+                         and peer.scene_player is not None and peer.scene_player.room == room]
+        for peer in listeners:
+            peer.queue_scene_update(refresh=True)
+        if player is not None:
+            self.sync_scene_players()
+
+    def sync_scene_players(self):
+        """Send the appearance and disappearance of other players in the room."""
+        with self.send_lock:
+            if (not self.scene_acknowledged or self.account.game_socket is not self.request
+                    or not self.server.session_valid(self.account, self.token)):
+                return
+            with self.server.connections_lock:
+                if self.scene_player is None:
+                    return
+                room = self.scene_player.room
+                peers = {player.role["id"]: (player, peer) for peer in self.server.connections
+                         if peer is not self and (player := peer.scene_player) is not None and player.room == room
+                         and peer.account.game_socket is peer.request
+                         and self.server.session_valid(peer.account, peer.token)}
+            for role_id in sorted(self.visible_scene_players):
+                if role_id not in peers or self.visible_scene_players[role_id] is not peers[role_id][0]:
+                    with self.scene_update_condition:
+                        del self.visible_scene_players[role_id]
+                        self.scene_moves.pop(role_id, None)
+                    self.write_reply(DELETE_OBJECT, integer(1, role_id))
+            if room[0] in self.server.shared_targets:
+                self.sync_shared_targets_locked(peers.keys() | {self.role_id})
+            newcomers = sorted(peers.keys() - self.visible_scene_players.keys())
+            if not newcomers:
+                return
+            with closing(self.server.world.connect()) as database:
+                memberships = {role_id: local_party.party_for(database, role_id) for role_id in newcomers}
+                placeholders = ", ".join("?" for _ in newcomers)
+                levels = dict(database.execute(f"""
+                    SELECT character_id, level FROM global_role_stats WHERE character_id IN ({placeholders})
+                """, newcomers))
+            for role_id in newcomers:
+                player, peer = peers[role_id]
+                with self.server.connections_lock:
+                    if peer.scene_player is not player:
+                        continue
+                    with self.scene_update_condition:
+                        self.visible_scene_players[role_id] = player
+                        self.write_reply(CREATE_PLAYER, player.packet(
+                            peer.position, levels.get(role_id, 1), self.server.world_id, memberships[role_id],
+                            peer.selected_mount_skin,
+                        ))
+
+    def queue_scene_update(self, *, refresh=False, tick=False, move=None):
+        with self.scene_update_condition:
+            if self.scene_updates_closed:
+                return
+            if move is not None:
+                player, _ = move
+                role_id = player.role["id"]
+                if self.visible_scene_players.get(role_id) is not player:
+                    return
+                if role_id not in self.scene_moves and len(self.scene_moves) == MAX_PENDING_SCENE_MOVES:
+                    del self.scene_moves[next(iter(self.scene_moves))]
+                self.scene_moves[role_id] = move
+            self.scene_refresh_pending |= refresh
+            self.scene_tick_pending |= tick
+            self.scene_update_condition.notify()
+
+    def send_scene_updates(self):
+        """Publish scene updates and validate queued private chat before delivery."""
+        try:
+            while True:
+                with self.scene_update_condition:
+                    self.scene_update_condition.wait_for(
+                        lambda: self.scene_updates_closed or self.scene_refresh_pending
+                        or self.scene_tick_pending or self.scene_replies or self.scene_moves,
+                    )
+                    if self.scene_updates_closed:
+                        return
+                    refresh, tick = self.scene_refresh_pending, self.scene_tick_pending
+                    self.scene_refresh_pending = self.scene_tick_pending = False
+                    frame = None
+                    expected_player = echo = visible_player = guild_id = expected_friend_role = None
+                    if not (refresh or tick):
+                        if self.scene_replies:
+                            message, body, size, expected_player, echo, visible_player, guild_id, expected_friend_role = (
+                                self.scene_replies.popleft()
+                            )
+                            self.scene_reply_bytes -= size
+                            frame = message, body
+                        else:
+                            role_id = next(iter(self.scene_moves))
+                            player, body = self.scene_moves.pop(role_id)
+                            if self.scene_acknowledged and self.visible_scene_players.get(role_id) is player:
+                                frame = PLAYER_MOVE, body
+                if refresh:
+                    self.sync_scene_players()
+                if tick:
+                    self.periodic_update()
+                if frame is not None:
+                    if (self.account.game_socket is not self.request
+                            or not self.server.session_valid(self.account, self.token)):
+                        return
+                    if expected_player is not None and not self.owns_scene_player(expected_player):
+                        continue
+                    if (visible_player is not None
+                            and self.visible_scene_players.get(visible_player.role["id"]) is not visible_player):
+                        continue
+                    if echo is not None:
+                        sender, sender_player = echo
+                        if not sender.owns_scene_player(sender_player):
+                            continue
+                        recipient_id = expected_player.role["id"]
+                        sender_id = sender_player.role["id"]
+                        with closing(self.server.world.connect()) as database:
+                            if local_friends.blocks_private_chat(database, recipient_id, sender_id):
+                                continue
+                    if guild_id is not None and not self.server.has_guild_membership(expected_player.role["id"],
+                                                                                     guild_id):
+                        continue
+                    check_player = (echo is not None or guild_id is not None
+                                    or message in (FRIEND_APPLICATION, FRIEND_APPLICATION_REMOVED,
+                                                   FRIEND_ADDED)
+                                    or (expected_player is not None and message in (CREATE_NPC, TARGET_HP,
+                                                                                    DELETE_OBJECT)))
+                    with self.send_lock if check_player or expected_friend_role is not None else nullcontext():
+                        if check_player and (
+                            self.role_selection_pending or not self.owns_scene_player(expected_player)
+                        ):
+                            continue
+                        if expected_friend_role is not None and self.friend_presence_role != expected_friend_role:
+                            continue
+                        self.write_wire_frame(*frame)
+                    if echo is not None:
+                        sender.write_reply(*frame, expected_player=sender_player)
+        except (OSError, sqlite3.Error):
+            pass
+        finally:
+            self.stop_scene_updates()
+
+    def stop_scene_updates(self):
+        with self.scene_update_condition:
+            if self.scene_updates_closed:
+                return
+            self.scene_updates_closed = True
+            self.scene_replies.clear()
+            self.scene_reply_bytes = 0
+            self.scene_moves.clear()
+            self.scene_update_condition.notify()
+        close_game_socket(self.request)
+
+    def periodic_update(self):
+        """Publish the session heartbeat and reconcile due character effects."""
+        with self.account.lock:
+            if (self.role_id is None or self.account.game_socket is not self.request
+                    or not self.server.session_valid(self.account, self.token)):
+                return
+            wall_time = int(time())
+            if self.scene_acknowledged:
+                effect_time = self.server.world.clock()
+                if self.mission_timer_due(effect_time):
+                    self.sync_missions()
+                if self.next_mount_skin_deadline is not None and effect_time >= self.next_mount_skin_deadline:
+                    self.sync_mount_wardrobe(int(effect_time))
+                self.expire_mail(wall_time)
+                self.sync_exchange_count(wall_time)
+                self.sync_activeness(wall_time)
+            self.reply(HEARTBEAT, integer(1, wall_time))
+
+    def publish_scene_movement(self):
+        player = self.scene_player
+        if player is None:
+            return
+        role_id = player.role["id"]
+        self.scene_move_serial = (self.scene_move_serial + 1) & 0x7FFFFFFF
+        body = (integer(1, role_id) + integer(2, 1) + integer(3, self.scene_move_serial)
+                + b"".join(real(field, value) for field, value in enumerate(self.position, 4)))
+        with self.server.connections_lock:
+            listeners = [peer for peer in self.server.connections if peer is not self
+                         and peer.scene_player is not None and peer.scene_player.room == player.room]
+        for peer in listeners:
+            peer.queue_scene_update(move=(player, body))
+
+    def handle_mount_mark(self, payload):
+        if (mount_id := riding_mount_id(payload)) is None:
+            return
+        skin = self.server.mark_mount(self.account.id, self.role_id, mount_id)
+        if skin is not None:
+            with self.server.connections_lock:
+                self.selected_mount_skin = skin
+            self.reply(MOUNT_MARK_RESULT, integer(1, mount_id) + integer(2, 0))
+
+    def handle_mount_request(self, payload, *, riding):
+        if (mount_id := riding_mount_id(payload)) is None:
+            return
+        skin = self.server.change_mount(self.account.id, self.role_id, self.scene, mount_id, riding=riding)
+        if skin is None:
+            selected = self.selected_mount_skin
+            if not riding and selected is not None and not selected.riding and selected.auto_mount_id == mount_id:
+                self.reply(MOUNT_DATA, mount_data(self.role_id))
+            return
+        packet = mount_data(self.role_id, skin if riding else None)
+        with self.server.connections_lock:
+            self.selected_mount_skin = skin
+            player = self.scene_player
+            listeners = [(peer, peer.scene_player) for peer in self.server.connections if peer is not self
+                         and player is not None and peer.scene_player is not None
+                         and peer.scene_player.room == player.room]
+        self.reply(MOUNT_DATA, packet)
+        for peer, receiver in listeners:
+            peer.write_reply(MOUNT_DATA, packet, expected_player=receiver, visible_player=player)
+        record("game_mount_changed", role_id=self.role_id, mount_id=mount_id, riding=riding)
+
+    def login(self, frame):
+        if frame is None or frame[0] != LOGIN:
+            return False
+        ticket = dict(scalar_fields(frame[1])).get(6)
+        principal = self.server.redeem_ticket(ticket, self.request)
+        if principal is None:
+            self.reply(LOGIN_RESULT, integer(1, 1))
+            record("game_login_rejected")
+            return False
+        self.account, self.token = principal
+        roles = self.server.roles(self.account.id)
+        visuals = {role["id"]: self.server.weapon_visual(role["id"]) for role in roles}
+        self.reply(LOGIN_RESULT, login_roles(roles, weapon_visuals=visuals))
+        record("game_login_accepted", roles=len(roles))
+        return True
+
+    def serve_session(self, stream):
+        while frame := read_frame(stream, include_sequence=True):
+            message, body, sequence = frame
+            with self.account.lock:
+                if (self.account.game_socket is not self.request or
+                        not self.server.session_valid(self.account, self.token)):
+                    return
+                chat = self.dispatch(message, body, sequence=sequence)
+            if chat is not None:
+                self.server.broadcast_world_chat(chat)
+
+    def dispatch(self, message, body, *, sequence=None):
+        if message == HEARTBEAT:
+            self.reply(HEARTBEAT_RESULT, b"")
+            return
+        if (message == PRACTICE_RECOVERY_REQUEST and self.scene_acknowledged and not self.role_selection_pending
+                and self.scene.practice_recovery and transform(body, self.nonce) == integer(1, 2)):
+            recovered = self.server.recover_practice_role(self.account.id, self.role_id, self.scene)
+            if recovered is not None:
+                self.enter_scene(recovered, destination=self.scene)
+            return
+        if (message in (TAKEOFF, LAND) and self.scene_acknowledged and not self.role_selection_pending
+                and self.server.has_practice_flight and self.scene.practice_flight is not None):
+            self.change_practice_flight(message, transform(body, self.nonce))
+            return
+        if self.role_id is not None and self.role_id == self.server.auto_probe_role_id:
+            if message == AUTO_COMBAT_UPDATE:
+                self.journal_auto_state(transform(body, self.nonce))
+                return
+            if message == USE_SKILL:
+                arguments = attack_arguments(transform(body, self.nonce))
+                record("game_auto_probe_attack_attempt", role_id=self.role_id,
+                       target_id=arguments[1] if arguments is not None else None)
+        if message == SEND_WORLD_CHAT and (self.server.scene_players or self.server.world_chat_cooldown is not None):
+            payload = transform(body, self.nonce)
+            if self.server.scene_players and (tell := tell_chat_request(payload)) is not None:
+                self.deliver_addressed_chat(*tell, message=RECEIVE_WORLD_CHAT)
+            elif self.server.scene_players and (team_chat := plain_chat_request(payload, TEAM_CHAT_CHANNEL)) is not None:
+                self.server.send_team_chat(self, team_chat[0])
+            elif self.server.scene_players and (guild_chat := plain_chat_request(payload, GUILD_CHAT_CHANNEL)) is not None:
+                self.server.send_guild_chat(self, guild_chat[0])
+            elif self.server.world_chat_cooldown is not None:
+                return self.prepare_world_chat(payload)
+            return
+        if message == global_chat_frames.SET_CHAT_FRAME:
+            if self.server.chat_frame and self.scene_acknowledged:
+                self.change_chat_frame(transform(body, self.nonce))
+            return
+        if message == ADD_FRIEND:
+            if self.scene_acknowledged:
+                self.change_friend_application(transform(body, self.nonce))
+            return
+        if message == REMOVE_FRIEND:
+            if self.scene_acknowledged:
+                self.remove_friend(transform(body, self.nonce))
+            return
+        if message == SEND_PERSONAL_CHAT and self.server.scene_players:
+            self.send_personal_chat(transform(body, self.nonce))
+            return
+        if message in (global_party.INVITE, global_party.RESPOND, global_party.LEAVE) and self.server.scene_players:
+            self.server.update_team(self, message, transform(body, self.nonce))
+            return
+        if (message in (global_duels.START_DUEL, global_duels.DUEL_REPLY)
+                and self.scene_acknowledged and self.scene.duel is not None):
+            self.server.update_duel(self, message, transform(body, self.nonce))
+            return
+        if message == REQUEST_CHAT_PLAYER_INFO and self.server.world_chat_cooldown is not None:
+            self.send_chat_player_info(transform(body, self.nonce))
+            return
+        if message in (EQUIP_TITLE, UNEQUIP_TITLE):
+            if (self.scene_acknowledged
+                    and (choice := title_choice_request(message, transform(body, self.nonce))) is not None):
+                with suppress(RuleError):
+                    self.server.role_title_state(self.account, self.role_id, choice)
+            return
+        if message in (PUT_DEPOT_ITEM, TAKE_DEPOT_ITEM) and self.server.depot is not None and self.scene_acknowledged:
+            self.transfer_depot_item(transform(body, self.nonce), deposit=message == PUT_DEPOT_ITEM)
+            return
+        if message in REQUEST_FIELDS and self.server.market is not None and self.scene_acknowledged:
+            self.trade_at_market(message, transform(body, self.nonce))
+            return
+        if (message in global_auction.REQUEST_FIELDS and self.server.auction is not None
+                and self.scene_acknowledged):
+            self.use_world_auction(message, transform(body, self.nonce))
+            return
+        if (message in (SHOP_BUY, SHOP_SELL, SHOP_BUYBACK, MALL_BUY, EXCHANGE_BUY, TOKEN_SHOP_BUY, TOKEN_SHOP_BUY_COINS)
+                and self.scene_acknowledged):
+            self.trade_at_store(message, transform(body, self.nonce), sequence)
+            return
+        if message in (GATHER, MAKE, LIFE_SKILL_LEVEL_UP) and self.server.craft is not None and self.scene_acknowledged:
+            self.use_life_skill(message, transform(body, self.nonce), sequence)
+            return
+        if message == ITEM_COMBINE and self.server.item_combine and self.scene_acknowledged:
+            self.combine_bag_items(transform(body, self.nonce), sequence)
+            return
+        if message == TOKEN_SHOP_REQUEST and self.server.token_shop is not None and self.scene_acknowledged:
+            if not transform(body, self.nonce):
+                self.sync_token_shop()
+            return
+        if (message in (ACTIVENESS_REQUEST, ACTIVENESS_CLAIM)
+                and self.server.activeness is not None and self.scene_acknowledged):
+            payload = transform(body, self.nonce)
+            if message == ACTIVENESS_REQUEST and not payload:
+                self.sync_activeness(time(), force=True)
+            elif message == ACTIVENESS_CLAIM:
+                self.claim_activeness(payload)
+            return
+        if message == RECHARGE_CATALOG_REQUEST and self.scene_acknowledged:
+            if not transform(body, self.nonce):
+                self.reply(RECHARGE_CATALOG_VISIBILITY, integer(1, int(self.server.recharge_catalog)))
+            return
+        if message == MAIL_OPERATION and self.server.mail is not None and self.scene_acknowledged:
+            self.update_mailbox(transform(body, self.nonce))
+            return
+        if message == USE_SKILL and self.server.attacks and self.scene_acknowledged:
+            self.use_skill(transform(body, self.nonce), sequence)
+            return
+        if message == ASSIGN_SKILL_BAR and self.server.skill_bars and self.scene_acknowledged:
+            self.assign_skill_bar(transform(body, self.nonce))
+            return
+        if message == PRACTICE_SKILL_UPGRADE and self.server.has_practice_upgrades and self.scene_acknowledged:
+            self.upgrade_practice_skill(transform(body, self.nonce))
+            return
+        if message == BEGIN_AIRBUS and self.server.airbus and self.scene_acknowledged:
+            self.board_airbus(transform(body, self.nonce))
+            return
+        if message in COPY_SCENE_EVENT_REQUESTS and self.scene_acknowledged:
+            self.advance_copy_event(message, transform(body, self.nonce))
+            return
+        if message == MOUNT_MARK:
+            if self.scene_acknowledged and self.copy_mount is None:
+                self.handle_mount_mark(transform(body, self.nonce))
+            return
+        if message in (MOUNT_MOUNT, MOUNT_UNMOUNT) and self.scene_acknowledged and self.copy_mount is None:
+            self.handle_mount_request(transform(body, self.nonce), riding=message == MOUNT_MOUNT)
+            return
+        if message in MAP_REQUESTS and self.server.homestead_map and self.scene_acknowledged:
+            if (response := empty_map_reply(message, transform(body, self.nonce))) is not None:
+                self.reply(*response)
+            return
+        if message not in (
+            CREATE_ROLE, SELECT_ROLE, QUIT_GAME, ENTER_SCENE_OK, LEAVE_COPY_SCENE, ASK_SELF_ROLE_VIEW,
+            MOVE, MANUAL_LEVEL_UP,
+            MISSION_ACCEPT, MISSION_COMMIT, MISSION_ABANDON, MISSION_SPECIAL_OPERATE, MISSION_STATE_REQUEST,
+            SORT_BAG, MERGE_ITEM, DISCARD_ITEM, USE_ITEM, PICKUP_ITEM,
+            EQUIP_ITEM, UNEQUIP_ITEM, lab_refinement.REFINE_EQUIPMENT,
+        ):
+            return
+        payload = transform(body, self.nonce)
+        if message == CREATE_ROLE:
+            self.create_role(payload)
+        elif message == SELECT_ROLE:
+            self.select_role(dict(scalar_fields(payload)).get(1))
+        elif message == QUIT_GAME and self.role_id is not None and payload == integer(1, QUIT_TO_ROLE_LIST):
+            self.return_to_role_list()
+        elif message == ENTER_SCENE_OK and self.role_id is not None:
+            first_ack = False
+            role = self.server.role(self.account.id, self.role_id)
+            if dict(scalar_fields(payload)).get(1) == 1:
+                with self.send_lock:
+                    first_ack = not self.scene_acknowledged
+                    self.scene_acknowledged = True
+                    self.role_selection_pending = False
+                record("game_scene_acknowledged", role_id=self.role_id, scene=self.scene.class_id)
+                if first_ack:
+                    copy_quest = self.server.copy_event_quests.get(self.scene.class_id)
+                    if copy_quest is not None:
+                        with closing(self.server.world.connect()) as database:
+                            phase = current_copy_event(database, self.role_id, copy_quest.mission_id)
+                        copy = copy_quest.copy_scene
+                        if phase is not None and phase < len(copy.events):
+                            early_announcement = phase == 0 and copy.announce_first_event_on_assignment
+                            self.publish_copy_event(copy.events[phase], include_start=not early_announcement)
+                    environment_id = self.scene.environment_id
+                    if environment_id is not None:
+                        self.reply(ENTER_COPY_ENVIRONMENT, integer(1, environment_id))
+                        record("game_environment_sent", role_id=self.role_id, scene=self.scene.class_id,
+                               environment_id=environment_id)
+                    if copy_quest is None:
+                        self.publish_scene_npcs()
+                    if self.server.market is not None and self.scene.class_id == self.server.market.scene_class:
+                        with closing(self.server.world.connect()) as database:
+                            stalls = open_markets(database)
+                        for stall in stalls:
+                            self.publish_market_stall(stall)
+                    if role is not None:
+                        self.sync_combat_skills(role)
+                    if self.server.bag is not None:
+                        self.sync_bag()
+                        if self.server.bag.mount_skins_enabled:
+                            skins = self.sync_mount_wardrobe(int(self.server.world.clock()))
+                            auto_mount = next((skin.auto_mount_id for skin in skins if skin.auto_mount_id), 0)
+                            if self.copy_mount is None and (
+                                    auto_mount or any(item.mount_skin and item.mount_skin.auto_mount_id
+                                                      for item in self.server.bag.items.values())):
+                                selected = self.selected_mount_skin
+                                current = selected.auto_mount_id if selected is not None and selected.riding else NO_MOUNT
+                                self.reply(MOUNT_COLLECTED_FLAG, mount_collected(auto_mount, current))
+                            if auto_mount:
+                                self.reply(SYNC_CHARM, charm_sync(sum(skin.charm_value for skin in skins)))
+                    if self.server.craft is not None and role is not None:
+                        self.sync_life_skills(role)
+                    if self.server.wallet_defaults:
+                        with closing(self.server.world.connect()) as database:
+                            balances = {
+                                currency: wallet_balance(database, self.role_id, currency, initial)
+                                for currency, initial in sorted(self.server.wallet_defaults.items())
+                            }
+                        self.publish_wallet(balances)
+                    now = time()
+                    self.sync_exchange_count(now)
+                    self.sync_activeness(now)
+                    if self.server.recharge_catalog:
+                        self.reply(SYNC_RECHARGE_DATA, integer(36, 1))
+                    if self.server.mail is not None:
+                        self.sync_mail()
+                    if self.server.market is not None and self.scene.class_id == self.server.market.scene_class:
+                        self.reply(MY_MARKET_INFO, self.market_snapshot(int(time())))
+            if first_ack and self.practice_aircraft is not None:
+                self.reply(FLIGHT_DATA, flight_data(self.role_id, True, self.position, self.practice_aircraft))
+            self.sync_attributes(role)
+            if (self.server.missions and role is not None and self.scene_acknowledged
+                    and (not self.mission_list_sent or (first_ack and self.server.has_mission_timers))):
+                self.sync_missions(send_list=not self.mission_list_sent)
+            if first_ack and self.server.scene_players and role is not None:
+                visual = self.server.weapon_visual(self.role_id)
+                self.set_scene_player(ScenePlayer(self.scene, dict(role), visual))
+                self.server.refresh_team(self.role_id)
+            if first_ack:
+                if role is not None:
+                    self.set_friend_presence(self.role_id)
+                self.refresh_entry_friend_list()
+        elif message == LEAVE_COPY_SCENE and not payload and self.scene_acknowledged:
+            self.leave_scene()
+        elif message == ASK_SELF_ROLE_VIEW and not payload and self.role_id is not None:
+            role = self.server.role(self.account.id, self.role_id)
+            if role is not None:
+                self.send_role_view(role)
+        elif (message == MANUAL_LEVEL_UP and payload == integer(1, 0)
+              and self.role_id is not None and self.scene_acknowledged):
+            role = self.server.advance_level(self.account.id, self.role_id)
+            if role is not None:
+                self.publish_level(role)
+                self.sync_attributes(role)
+                if self.server.level_gate is not None:
+                    self.send_role_view(role)
+        elif (message == MOVE and self.role_id is not None
+              and (self.scene_acknowledged or len(self.server.scenes) == 1)):
+            self.move(payload)
+        elif message in (MISSION_ACCEPT, MISSION_COMMIT) and self.server.missions:
+            self.mission_request(message, payload)
+        elif message == MISSION_ABANDON and self.server.missions:
+            self.abandon_mission(payload)
+        elif message == MISSION_SPECIAL_OPERATE and self.scene_acknowledged:
+            self.enter_mission_copy_scene(payload)
+        elif message == MISSION_STATE_REQUEST and self.scene_acknowledged and self.role_id is not None:
+            self.complete_mission_interaction(payload)
+        elif (message == SORT_BAG and self.scene_acknowledged and self.server.bag is not None
+              and is_backpack_sort(payload)):
+            self.sort_backpack()
+        elif message == MERGE_ITEM and self.scene_acknowledged and self.server.bag is not None:
+            self.merge_bag_item(payload)
+        elif message == DISCARD_ITEM and self.scene_acknowledged and self.server.bag is not None:
+            self.discard_bag_item(payload)
+        elif message == USE_ITEM and self.scene_acknowledged and self.server.bag is not None:
+            self.use_bag_item(payload)
+        elif message == PICKUP_ITEM and self.scene_acknowledged and self.server.bag is not None:
+            self.pickup_item(payload)
+        elif message in (EQUIP_ITEM, UNEQUIP_ITEM) and self.scene_acknowledged and self.server.bag is not None:
+            self.change_equipment(payload, equip=message == EQUIP_ITEM)
+        elif message == lab_refinement.REFINE_EQUIPMENT and self.scene_acknowledged and self.server.bag is not None:
+            self.refine_equipment(payload)
+
+    def publish_scene_npcs(self, *, npc_ids=None):
+        """Publish the current scene's NPCs with their saved combat state.
+
+        Full scene sync and scripted event transitions use the same path so a
+        reappearing combat target keeps its saved health and availability.
+
+        Args:
+            npc_ids: Actor IDs to publish, or None for the full scene.
+
+        Raises:
+            OSError: An update could not be sent to the client.
+        """
+        health = {}
+        if self.server.combat_targets:
+            with closing(self.server.world.connect()) as database:
+                health = load_target_health(database, self.role_id, self.scene)
+        for npc in self.scene.npcs:
+            if npc.server_id == self.role_id or (npc_ids is not None and npc.server_id not in npc_ids):
+                continue
+            target = self.server.combat_targets.get((self.scene.class_id, npc.server_id))
+            if target is None:
+                self.reply(CREATE_NPC, npc_message(npc))
+            elif (target.shared_respawn_ms is None and target.available(health)
+                  and (hp := min(target.hp, health.get(npc.server_id, target.hp))) > 0):
+                self.reply(CREATE_NPC, npc_message(npc, hp=hp, max_hp=target.hp))
+
+    def sync_shared_targets_locked(self, occupied_ids):
+        """Publish the latest shared targets for the acknowledged scene.
+
+        The caller holds the send lock and has retired departed players. Clear
+        colliding NPC objects before new players are announced on the same IDs.
+
+        Args:
+            occupied_ids: Live player IDs in this room, including the receiver.
+        """
+        player = self.scene_player
+        for npc, current in self.server.shared_target_snapshot(self.scene):
+            previous = self.visible_shared_targets.get(npc.server_id)
+            if npc.server_id in occupied_ids:
+                if previous is not None and previous.hp:
+                    self.write_reply(DELETE_OBJECT, integer(1, npc.server_id), expected_player=player)
+                self.visible_shared_targets.pop(npc.server_id, None)
+                continue
+            if previous == current:
+                continue
+            same_life = previous is not None and previous.generation == current.generation
+            if previous is not None and previous.hp and (not same_life or not current.hp):
+                self.write_reply(DELETE_OBJECT, integer(1, npc.server_id), expected_player=player)
+            if current.hp:
+                if same_life and previous.hp:
+                    state = integer(1, npc.server_id) + integer(2, current.hp)
+                    self.write_reply(TARGET_HP, state, expected_player=player)
+                else:
+                    state = npc_message(npc, hp=current.hp, max_hp=current.max_hp)
+                    self.write_reply(CREATE_NPC, state, expected_player=player)
+            self.visible_shared_targets[npc.server_id] = current
+
+    def sync_combat_skills(self, role):
+        if role["id"] == self.server.empty_probe_skills_role_id:
+            self.reply(SYNC_SKILLS, b"")
+            self.reply(SYNC_SKILL_BAR, integer(1, -1) * SKILL_BAR_SIZE)
+            return
+        attack = self.server.basic_attack_for(role)
+        profile = self.server.skill_bars.get(role["profession"])
+        basic_skill = attack.skill_id if attack is not None else -1
+        if profile is not None:
+            with closing(self.server.world.connect()) as database:
+                if profile.unlocked(database, self.role_id):
+                    bar = skill_bar_slots(database, self.role_id, profile, basic_skill)
+                    levels = profile.known_skills | load_practice_skill_ranks(database, self.role_id, profile)
+                else:
+                    profile = None
+        if profile is None:
+            if attack is not None:
+                self.reply(SYNC_SKILLS, known_skill_message(attack.skill_id, 0))
+                self.reply(SYNC_SKILL_BAR, integer(1, attack.skill_id))
+            return
+        known_skills = ((basic_skill, 1),) if basic_skill > 0 else ()
+        known_skills += tuple(levels.items())
+        self.reply(SYNC_SKILLS, b"".join(known_skill_message(skill, index, level)
+                                        for index, (skill, level) in enumerate(known_skills)))
+        self.reply(SYNC_SKILL_BAR, b"".join(integer(1, skill) for skill in bar))
+
+    def upgrade_practice_skill(self, payload):
+        """Buy the second rank of an explicitly configured local skill.
+
+        The rank and its configured costs are saved before publishing either
+        the new skill state or the resulting balances.
+
+        Args:
+            payload: Encoded request containing the skill ID and active form.
+
+        Raises:
+            sqlite3.IntegrityError: A balance or the new rank could not be saved.
+        """
+        skill = practice_skill_upgrade_argument(payload)
+        if skill is None or self.role_id == self.server.empty_probe_skills_role_id:
+            return
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+            if role is None or not role["hp"] or self.server.basic_attack_for(role) is None:
+                return
+            profile = self.server.skill_bars.get(role["profession"])
+            if profile is None or (upgrade := profile.practice_upgrades.get(skill)) is None:
+                return
+            if not profile.unlocked(database, self.role_id):
+                return
+            if skill in load_practice_skill_ranks(database, self.role_id, profile):
+                return
+            balance = wallet_balance(database, self.role_id, SILVER_COIN, self.server.wallet_defaults[SILVER_COIN])
+            if balance < upgrade.silver_cost:
+                record("game_practice_skill_upgrade_denied", role_id=self.role_id, skill_id=skill,
+                       reason="insufficient_silver")
+                return
+            spirit = (role["skill_soul"] or 0) - upgrade.spirit_cost
+            if spirit < 0:
+                record("game_practice_skill_upgrade_denied", role_id=self.role_id, skill_id=skill,
+                       reason="insufficient_spirit")
+                return
+            remaining = balance - upgrade.silver_cost
+            save_wallet_balance(database, self.role_id, SILVER_COIN, remaining)
+            if upgrade.spirit_cost:
+                saved = database.execute("UPDATE global_roles SET skill_soul = ? WHERE character_id = ?",
+                                         (spirit, self.role_id))
+                if saved.rowcount != 1:
+                    raise sqlite3.IntegrityError("Could not save practice skill Spirit cost")
+            save_practice_skill_rank(database, self.role_id, skill)
+        record("game_practice_skill_upgraded", role_id=self.role_id, skill_id=skill, rank=2)
+        attributes = {1: self.role_id, WALLET_FIELDS[SILVER_COIN]: remaining}
+        if upgrade.spirit_cost:
+            attributes[SKILL_SOUL_FIELD] = spirit
+        self.reply(SYNC_ATTRIBUTES, encode_attributes(attributes))
+        self.sync_combat_skills(role)
+
+    def journal_auto_state(self, payload):
+        """Record the selected probe role's reported Auto state."""
+        try:
+            fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0}))
+        except (IndexError, ValueError):
+            return
+        values = dict(fields)
+        if len(values) == len(fields) and 1 in values and all(value in (0, 1) for value in values.values()):
+            record("game_auto_probe_state", role_id=self.role_id, active=bool(values[1]))
+
+    def assign_skill_bar(self, payload):
+        """Assign or move a known skill to an empty editable slot.
+
+        Replace hidden saved assignments in the same transaction so the
+        previous configuration can be restored if the new assignment fails.
+        A profile can also allow moves from a visible editable slot.
+
+        Args:
+            payload: Protobuf body containing the requested slot and skill.
+
+        Raises:
+            sqlite3.IntegrityError: The new assignment was not saved.
+        """
+        if self.role_id == self.server.empty_probe_skills_role_id:
+            return
+        arguments = skill_bar_arguments(payload)
+        if arguments is None:
+            return
+        role = self.server.role(self.account.id, self.role_id)
+        if role is None:
+            return
+        slot, skill_id = arguments
+        profile = self.server.skill_bars.get(role["profession"])
+        if profile is None or not profile.allows(slot, skill_id):
+            return
+        attack = self.server.basic_attack_for(role)
+        basic_skill = attack.skill_id if attack is not None else -1
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            if not profile.unlocked(database, self.role_id):
+                return
+            bar = skill_bar_slots(database, self.role_id, profile, basic_skill)
+            if bar[slot] != -1:
+                return
+            if skill_id in bar:
+                previous = bar.index(skill_id)
+                if not profile.allow_slot_moves or previous not in profile.editable_slots:
+                    return
+                bar[previous] = -1
+            conflicts = database.execute("""
+                SELECT slot, skill_id FROM global_skill_bar WHERE character_id = ? AND (slot = ? OR skill_id = ?)
+            """, (self.role_id, slot, skill_id)).fetchall()
+            if conflicts:
+                database.executemany("DELETE FROM global_skill_bar WHERE character_id = ? AND slot = ?",
+                                     ((self.role_id, old_slot) for old_slot, _ in conflicts))
+            saved = database.execute("INSERT INTO global_skill_bar (character_id, slot, skill_id) VALUES (?, ?, ?)",
+                                     (self.role_id, slot, skill_id))
+            if saved.rowcount != 1:
+                raise sqlite3.IntegrityError("Could not save the skill bar assignment")
+            bar[slot] = skill_id
+        self.reply(SYNC_SKILL_BAR, b"".join(integer(1, skill) for skill in bar))
+
+    def use_skill(self, payload, sequence):
+        """Resolve one selected role's attack and publish its committed effects.
+
+        Shared authored targets publish committed health to their scene. Other
+        targets, rewards and quest changes keep their existing scope.
+
+        Args:
+            payload: Encoded attack arguments from the acting role.
+            sequence: The client's current attack sequence, or None if absent.
+        """
+        if sequence is None or (self.attack_sequence is not None
+                                and not 0 < (sequence - self.attack_sequence) % (2**32) < 2**31):
+            return
+        self.attack_sequence = sequence
+        if (arguments := attack_arguments(payload)) is None:
+            return
+        skill_id, target_id = arguments
+        shared = self.server.shared_targets.get(self.scene.class_id, {})
+        seen = None
+        if shared:
+            with self.send_lock:
+                seen = {actor_id: state.generation for actor_id, state in self.visible_shared_targets.items()
+                        if state.hp}
+        result = self.server.attack(self.account.id, self.role_id, self.scene, skill_id, target_id, visible_shared=seen)
+        if result is None:
+            return
+        impacts, direction, position, progress, activeness, unlocked, return_scene, award, changed_role = result
+        animation = skill_result_message(skill_id, self.role_id, target_id, direction, position)
+        self.reply(USE_SKILL_RESULT, animation)
+        changed_shared = False
+        for npc, hp, damage in impacts:
+            record("game_skill_hit", role_id=self.role_id, skill_id=skill_id, target_id=npc.server_id, hp=hp,
+                   damage=damage)
+            if npc.server_id in shared:
+                changed_shared = True
+            else:
+                self.reply(TARGET_HP, integer(1, npc.server_id) + integer(2, hp))
+            self.reply(SHOW_DAMAGE, integer(1, npc.server_id) + integer(2, TARGET_DAMAGE_FROM_PLAYER)
+                       + integer(3, damage))
+        completed = integer(1, self.role_id) + integer(2, NORMAL_FINISH) + integer(3, skill_id)
+        self.reply(SKILL_FINISH, completed)
+        self.publish_skill_animation(animation, completed)
+        if changed_shared:
+            self.server.refresh_shared_rooms({(self.scene.class_id, self.scene.instance)})
+        for npc, hp, _ in impacts:
+            if hp == 0 and npc.server_id not in shared:
+                self.reply(BROADCAST_ATTRIBUTES, integer(1, npc.server_id) + integer(6, 1))
+                self.reply(DELETE_OBJECT, integer(1, npc.server_id))
+        for mission_id, count, stage in progress:
+            if count is not None:
+                self.reply(MISSION_PARAM, integer(1, mission_id) + integer(2, 0) + integer(3, 0) + integer(4, count))
+            if stage == COMPLETED:
+                self.publish_completed_mission(mission_id)
+
+        if activeness is not None:
+            self.reply(ACTIVENESS_UPDATE, activeness)
+        for npc, hp in unlocked:
+            self.reply(CREATE_NPC, npc_message(npc, hp=hp, max_hp=hp))
+        if award is not None:
+            role, amount, advanced = award
+            self.publish_experience(role, amount, advanced=advanced)
+        elif changed_role is not None:
+            self.sync_attributes(changed_role)
+        if return_scene is not None and (role := self.server.role(self.account.id, self.role_id)) is not None:
+            self.enter_scene(role, destination=return_scene)
+
+    def publish_skill_animation(self, animation, completed):
+        """Queue both animation events for peers that can see the acting role.
+
+        The scene reply queue checks sender and receiver visibility again when
+        sending. Personal story copies can have different targets in the same
+        room, so their NPC animations stay with the acting role.
+
+        Args:
+            animation: The already accepted skill animation payload.
+            completed: The corresponding animation completion payload.
+        """
+        with self.server.connections_lock:
+            player = self.scene_player
+            if player is None or player.scene.class_id in self.server.copy_event_quests:
+                return
+            listeners = [(peer, peer.scene_player) for peer in self.server.connections if peer is not self
+                         and peer.scene_player is not None and peer.scene_player.room == player.room]
+        for peer, receiver in listeners:
+            peer.write_reply(USE_SKILL_RESULT, animation, expected_player=receiver, visible_player=player)
+            peer.write_reply(SKILL_FINISH, completed, expected_player=receiver, visible_player=player)
+
+    def trade_at_shop(self, message, payload):
+        """Resolve a nearby NPC trade before publishing its committed changes.
+
+        Args:
+            message: Game message identifier selecting the trade operation.
+            payload: Encoded arguments specific to the operation.
+        """
+        shop = self.server.shop
+        if not shop.nearby(self.scene, self.position):
+            return
+        arguments = shop_arguments(message, payload)
+        if arguments is None:
+            return
+        operation = {SHOP_BUY: "buy", SHOP_SELL: "sell", SHOP_BUYBACK: "buyback"}[message]
+        shop_id = shop.shop_id if message == SHOP_SELL else arguments[0]
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            if message == SHOP_BUY:
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                if role is None:
+                    return
+                result = shop.buy(database, role, self.server.bag, *arguments,
+                                  account_id=self.account.id, clock=self.server.world.clock)
+            elif message == SHOP_SELL:
+                result = shop.sell(database, self.role_id, *arguments)
+            else:
+                result = shop.repurchase(database, self.role_id, self.server.bag, *arguments)
+        if result is not None:
+            record("game_shop_trade", role_id=self.role_id, shop_id=shop_id,
+                   operation=operation, slots=list(result.bag_slots))
+            self.publish_bag_slots(result.bag_slots)
+            if result.buyback_slots is not None:
+                self.publish_buyback_slots(result.buyback_slots)
+            self.publish_wallet({result.currency: result.balance})
+
+    def trade_at_store(self, message, payload, sequence):
+        if (sequence is None or (self.store_trade_sequence is not None
+                                 and not 0 < (sequence - self.store_trade_sequence) % (2**32) < 2**31)):
+            return
+        if message in (SHOP_BUY, SHOP_SELL, SHOP_BUYBACK) and self.server.shop is not None:
+            self.store_trade_sequence = sequence
+            self.trade_at_shop(message, payload)
+        elif message == MALL_BUY and self.server.mall is not None:
+            self.store_trade_sequence = sequence
+            self.buy_at_mall(payload)
+        elif message == EXCHANGE_BUY and self.server.exchange is not None:
+            self.store_trade_sequence = sequence
+            self.buy_at_exchange(payload)
+        elif message in (TOKEN_SHOP_BUY, TOKEN_SHOP_BUY_COINS) and self.server.token_shop is not None:
+            self.store_trade_sequence = sequence
+            self.buy_at_token_shop(message, payload)
+
+    def sync_life_skills(self, role):
+        profile = self.server.craft
+        source = profile.source
+        ranks_available = role["level"] >= profile.min_role_level
+        with self.server.craft_lock, closing(self.server.world.connect()) as database:
+            if ranks_available or role["level"] in profile.ap_caps:
+                vigor, gathered, made = craft_state(database, self.role_id, profile.starting_vigor)
+                attributes = {1: self.role_id, VIGOR_FIELD: vigor}
+                if ranks_available:
+                    levels, contribution = craft_ranks(database, self.role_id, profile)
+                    if profile.rank_up is not None:
+                        attributes[GUILD_CONTRIBUTION_FIELD] = contribution
+                self.reply(SYNC_ATTRIBUTES, encode_attributes(attributes))
+            if ranks_available:
+                fields = {2: levels[HERB_GATHERING], 4: levels[COOKING], 8: gathered, 9: made}
+                if levels[PRODUCT_DRUG] or profile.recipe.skill_type == PRODUCT_DRUG:
+                    fields[3] = levels[PRODUCT_DRUG]
+                self.reply(LIFE_SKILL_LEVELS, encode_attributes(fields))
+            if self.scene.class_id == source.scene_class and source_available(
+                    database, source, self.scene.instance, self.server.world.clock()):
+                self.reply(CREATE_GATHER, source.spawn_packet())
+
+    def use_life_skill(self, message, payload, sequence):
+        if (sequence is None or self.craft_sequence is not None
+                and not 0 < (sequence - self.craft_sequence) % (2**32) < 2**31):
+            return
+        self.craft_sequence = sequence
+        profile = self.server.craft
+        if message == LIFE_SKILL_LEVEL_UP:
+            arguments = craft_request(payload, 1)
+            if profile.rank_up is not None and arguments in ((HERB_GATHERING,), (COOKING,), (PRODUCT_DRUG,)):
+                self.raise_life_skill(arguments[0])
+            return
+        source = profile.source
+        recipe = profile.recipe
+        gather = message == GATHER
+        arguments = craft_request(payload, 2 if gather else 3)
+        if arguments is None:
+            return
+        if gather:
+            if (arguments != (source.pos_id, source.index) or self.scene.class_id != source.scene_class
+                    or math.dist(self.position, source.position) > source.radius):
+                return
+            cost = source.vigor
+        else:
+            if arguments != (recipe.item_id, recipe.material_id, 1):
+                return
+            cost = recipe.vigor
+
+        with self.server.craft_lock:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                if role is None or not role["hp"] or role["level"] < profile.min_role_level:
+                    return
+                vigor, gathered, made = craft_state(database, self.role_id, profile.starting_vigor)
+                count, limit = (gathered, profile.gather_limit) if gather else (made, profile.make_limit)
+                if limit is not None and count >= limit:
+                    return
+                levels, _ = craft_ranks(database, self.role_id, profile)
+                skill, requirement = ((HERB_GATHERING, source.skill_level) if gather
+                                      else (recipe.skill_type, recipe.skill_level))
+                if vigor < cost or levels[skill] < requirement:
+                    return
+                if gather:
+                    slots = gather_once(database, self.role_id, self.server.bag, source, self.scene.instance,
+                                        self.server.world.clock())
+                    gathered += 1
+                else:
+                    slots = make_recipe(database, self.role_id, self.server.bag, recipe)
+                    made += 1
+                if slots is None:
+                    database.rollback()
+                    return
+                save_craft_state(database, self.role_id, (vigor - cost, gathered, made))
+            operation = source if gather else recipe
+            record("game_gathered" if gather else "game_crafted", role_id=self.role_id,
+                   item_id=operation.item_id, quantity=operation.quantity, vigor=vigor - cost)
+            self.publish_bag_slots(slots)
+            self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id, VIGOR_FIELD: vigor - cost}))
+            self.reply(LIFE_SKILL_COUNT, integer(1, GATHER_COUNT if gather else MAKE_COUNT)
+                       + integer(2, gathered if gather else made))
+            if gather:
+                self.server.broadcast_gather_removed(self.scene, source)
+
+    def raise_life_skill(self, skill):
+        profile = self.server.craft
+        with self.server.craft_lock:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                if role is None or not role["hp"] or role["level"] < profile.min_role_level:
+                    return
+                result = advance_craft_rank(database, role, profile, skill, self.server.wallet_defaults[SILVER_COIN])
+            if result is None:
+                return
+            level, contribution, silver = result
+            record("game_life_skill_raised", role_id=self.role_id, skill=skill, level=level,
+                   guild_contribution=contribution, silver=silver)
+            self.publish_wallet({SILVER_COIN: silver})
+            self.reply(LIFE_SKILL_LEVEL_UP_RESULT, encode_attributes({1: skill, 2: level, 3: contribution}))
+
+    def buy_at_mall(self, payload):
+        arguments = mall_arguments(payload)
+        if arguments is None:
+            return
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            result = self.server.mall.buy(database, self.role_id, self.server.bag, *arguments, now=time())
+        if result is not None:
+            record("game_mall_purchase", role_id=self.role_id, goods_id=arguments[0], count=arguments[1],
+                   cost=arguments[3], slots=list(result.bag_slots))
+            self.publish_bag_slots(result.bag_slots)
+            self.publish_wallet({result.currency: result.balance})
+
+    def buy_at_exchange(self, payload):
+        arguments = shop_arguments(EXCHANGE_BUY, payload)
+        if arguments is None:
+            return
+        exchange = self.server.exchange
+        day = exchange.day(time())
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+            if role is None:
+                return
+            result = exchange.buy(database, role, self.server.bag, *arguments, day)
+        if result is not None:
+            trade, purchased = result
+            record("game_exchange_purchase", role_id=self.role_id, goods_id=arguments[0], count=arguments[1],
+                   purchased=purchased, slots=list(trade.bag_slots))
+            self.publish_bag_slots(trade.bag_slots)
+            self.publish_wallet({trade.currency: trade.balance})
+            self.reply(EXCHANGE_COUNT, exchange_count_message(purchased))
+            self.exchange_day = day
+
+    def sync_exchange_count(self, now):
+        if (exchange := self.server.exchange) is None or self.exchange_day == (day := exchange.day(now)):
+            return
+        with closing(self.server.world.connect()) as database:
+            purchased = exchange.purchased(database, self.role_id, day)
+        self.reply(EXCHANGE_COUNT, exchange_count_message(purchased))
+        self.exchange_day = day
+
+
+    def sync_token_shop(self):
+        shop = self.server.token_shop
+        role = self.server.role(self.account.id, self.role_id)
+        if role is not None and shop.open(role["level"], time()):
+            with closing(self.server.world.connect()) as database:
+                self.reply(TOKEN_SHOP_STATE, shop.status(database, self.role_id))
+
+    def buy_at_token_shop(self, message, payload):
+        arguments = token_shop_arguments(message, payload)
+        if arguments is None:
+            return
+        shop = self.server.token_shop
+        coins = message == TOKEN_SHOP_BUY_COINS
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+            if role is None or not shop.open(role["level"], time()):
+                return
+            result = (shop.buy_coins(database, self.role_id, *arguments) if coins
+                      else shop.buy_offer(database, role, self.server.bag, *arguments))
+            if result is None:
+                return
+            state = shop.status(database, self.role_id)
+        if coins:
+            record("game_token_shop_coins", role_id=self.role_id, count=arguments[0])
+            self.publish_wallet({YUANBAO: result})
+        else:
+            record("game_token_shop_purchase", role_id=self.role_id, goods_id=arguments[0], count=arguments[1],
+                   cost=arguments[2], slots=list(result))
+            self.publish_bag_slots(result)
+        self.reply(TOKEN_SHOP_STATE, state)
+
+    def sync_activeness(self, now, *, force=False):
+        if (activity := self.server.activeness) is None:
+            return
+        day = activity.day(now)
+        if not force and self.activeness_day == day:
+            return
+        with closing(self.server.world.connect()) as database:
+            state = activity.progress(database, self.role_id, day)
+        self.reply(ACTIVENESS_UPDATE, activity.packet(*state))
+        self.activeness_day = day
+
+    def claim_activeness(self, payload):
+        activity = self.server.activeness
+        reward = activity.claim_for_payload(payload)
+        if reward is None:
+            return
+        day = activity.day(time())
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+            if role is None:
+                return
+            result = activity.claim(database, role, day, self.server.bag, reward)
+        if result is not None:
+            slots, state = result
+            record("game_activeness_claim", role_id=self.role_id, claim_id=reward.claim_id,
+                   award_index=reward.award_index, item_id=reward.item_id, slots=list(slots))
+            self.publish_bag_slots(slots)
+            self.reply(ACTIVENESS_UPDATE, state)
+            self.activeness_day = day
+
+    def publish_wallet(self, balances):
+        fields = {WALLET_FIELDS[currency]: balance for currency, balance in balances.items()}
+        self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id} | fields))
+
+    def publish_market_stall(self, market):
+        object_id = MARKET_OBJECT_GROUP + market.id
+        npc = SceneNpc(object_id, MARKET_OBJECT_DATA_ID, self.scene.spawn, 10, 1)
+        self.reply(CREATE_NPC, npc_message(npc, name=market.name, owner_id=market.owner_id))
+
+    def market_snapshot(self, now, owner_id=None):
+        lab = self.server.market
+        with closing(self.server.world.connect()) as database:
+            database.execute("BEGIN")
+            market = market_for_owner(database, self.role_id if owner_id is None else owner_id)
+            lots = load_lots(database, market.id) if market else ()
+            if owner_id is not None:
+                if market is None:
+                    return closed_market_message(owner_id)
+                owner_name = database.execute("SELECT name FROM characters WHERE id = ?", (owner_id,)).fetchone()[0]
+                return public_market_message(market, owner_name, lab.catalog, self.scene.class_id,
+                                             self.scene.spawn, lots)
+            quota, quota_max = market_quota(database, self.role_id, lab.seller_quotas.get(self.role_id, 0))
+            return own_market_message(market, quota, quota_max, lab.catalog, self.scene.class_id,
+                                      self.scene.spawn, lots, available=lab.is_open(now))
+
+    def trade_at_market(self, message, payload):
+        lab = self.server.market
+        request = market_arguments(message, payload)
+        now = int(time())
+        if request is None or self.scene.class_id != lab.scene_class or not lab.is_open(now):
+            return
+        if message in (GET_MARKET, VISIT_MARKET, BUY_MARKET_ITEM):
+            if math.dist(self.position, self.scene.spawn) > 2:
+                return
+        elif not any(npc.data_id == lab.npc_data_id and math.dist(self.position, npc.position) <= lab.radius
+                     for npc in self.scene.npcs):
+            return
+        if message == GET_MARKET:
+            self.reply(MARKET_INFO, self.market_snapshot(now, request[0]))
+            return
+        if message == VISIT_MARKET:
+            with closing(self.server.world.connect()) as database:
+                owner = database.execute("SELECT owner_id FROM global_markets WHERE id = ? AND closed = 0",
+                                         (request[0] - MARKET_OBJECT_GROUP,)).fetchone()
+            if owner is not None:
+                self.reply(MARKET_INFO, self.market_snapshot(now, owner[0]))
+            return
+        quota = lab.seller_quotas.get(self.role_id, 0)
+        if message != BUY_MARKET_ITEM and not quota:
+            return
+
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            if message == OPEN_MARKET:
+                result = open_market(database, self.role_id, request[0], quota=quota)
+            elif message == RESERVE_MARKET_ITEM:
+                result = reserve_market_item(database, lab.catalog, self.role_id, *request, now)
+            elif message == BUY_MARKET_ITEM:
+                result = purchase_market_item(database, lab.catalog, self.role_id, *request, now)
+                if result is not None:
+                    owner_id = database.execute(
+                        "SELECT owner_id FROM global_markets WHERE id = ?", (request[0],)
+                    ).fetchone()[0]
+            elif message == RETURN_MARKET_ITEM:
+                result = cancel_market_listing(database, self.role_id, request[0], now)
+            else:
+                closing_market = market_for_owner(database, self.role_id)
+                result = close_market(database, self.role_id, now)
+        if result is None:
+            return
+
+        if message == RESERVE_MARKET_ITEM:
+            self.publish_bag_slots(result.bag_slots)
+            self.publish_wallet({SILVER_COIN: result.silver})
+        elif message == BUY_MARKET_ITEM:
+            self.publish_wallet({result.currency: result.balance})
+            self.sync_deliveries([result.mail], now)
+            self.reply(MARKET_INFO, self.market_snapshot(now, owner_id))
+            return
+        elif message in (RETURN_MARKET_ITEM, CLOSE_MARKET):
+            self.sync_deliveries([result] if message == RETURN_MARKET_ITEM else result, now)
+        self.reply(MY_MARKET_INFO, self.market_snapshot(now))
+        if message == OPEN_MARKET:
+            self.server.broadcast_market_stall(self.scene, result, opened=True)
+        elif message == CLOSE_MARKET:
+            self.server.broadcast_market_stall(self.scene, closing_market, opened=False)
+
+    def use_world_auction(self, message, payload):
+        """Update auctions and publish committed changes to the current role.
+
+        A seller refreshing the local fixed-price list collects unsold
+        lots whose display windows have ended. Other auction profiles
+        continue using their ordinary presentation and cancellation flow.
+
+        Args:
+            message: Auction command received from the active session.
+            payload: Encoded arguments for the command.
+        """
+        request = global_auction.arguments(message, payload)
+        if request is None:
+            return
+        profile = self.server.auction
+        local_fixed_price = profile.buyout_starting_balance is not None
+        if message == global_auction.BUY:
+            if not local_fixed_price:
+                return
+            try:
+                receipt = self.server.buy_out_auction(self.account, self.role_id, request[2], request[3],
+                                                      item_id=request[5])
+            except RuleError:
+                return
+            except sqlite3.Error as error:
+                record("game_auction_buyout_failed", role_id=self.role_id, error=type(error).__name__)
+                return
+            self.reply(global_auction.BUY_RESULT, integer(1, receipt["lot_id"]))
+            return
+        if message == global_auction.ASK_HISTORY:
+            if local_fixed_price:
+                with closing(self.server.world.connect()) as database, database:
+                    database.execute("BEGIN")
+                    role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                    if role is None:
+                        return
+                    history = global_auction.sale_history_message(database, self.role_id)
+                self.reply(global_auction.HISTORY_RESULT, history)
+            return
+        auction_clock = self.server.world.clock if local_fixed_price else time
+        if message in (global_auction.SELL_INFO, global_auction.LOOK):
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN")
+                if message == global_auction.SELL_INFO:
+                    location = global_auction.eligible_stack(database, profile, self.role_id, request[1])
+                    response = (global_auction.SELL_QUOTE, profile.quote(location[1].item_id)) if location else None
+                else:
+                    now = int(auction_clock())
+                    response = global_auction.LOOK_RESULT, global_auction.look_message(database, request, now)
+            if response is not None:
+                self.reply(*response)
+            return
+        reserved = returned = None
+        expired = []
+        collect_expired = message == global_auction.ASK_SELL_LIST and local_fixed_price
+        writes = collect_expired or message in (global_auction.SELL, global_auction.CANCEL)
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE" if writes else "BEGIN")
+            now = int(auction_clock())
+            if collect_expired:
+                expired = global_auction.expire_local_listings(database, self.role_id, now)
+            if message == global_auction.SELL:
+                reserved = global_auction.list_stack(database, profile, self.role_id, request[1], request[2],
+                                                      request[3], now)
+                if reserved is None:
+                    return
+            elif message == global_auction.CANCEL:
+                returned = global_auction.cancel_listing(database, self.role_id, request[1], now)
+                if returned is None:
+                    return
+            lots = global_auction.owned_lots(database, self.role_id)
+        if reserved is not None:
+            slots, balance = reserved
+            self.publish_bag_slots(slots)
+            self.publish_wallet({SILVER_COIN: balance})
+            record("game_auction_listed", role_id=self.role_id, source_guid=request[1],
+                   base_price=request[2], buyout_price=request[3])
+        if returned is not None:
+            self.publish_mail(returned)
+            record("game_auction_cancelled", role_id=self.role_id, lot_guid=request[1], mail_guid=returned.guid)
+        if expired:
+            self.sync_deliveries(expired, now)
+        self.reply(global_auction.SYNC_QUOTA, integer(1, len(lots)) + integer(2, profile.max_lots))
+        self.reply(global_auction.SELL_LIST, b"".join(blob(1, global_auction.lot_message(lot, now)) for lot in lots))
+
+    def sync_deliveries(self, deliveries, now):
+        with closing(self.server.world.connect()) as database:
+            for delivery in deliveries:
+                mail = find_mail(database, self.role_id, delivery.guid, now)
+                if mail is not None:
+                    self.publish_mail(mail)
+
+    def publish_mail(self, mail):
+        self.reply(MAIL_UPDATE, mail.packet())
+        if mail.expires_at is not None:
+            self.mail_expirations[mail.guid] = mail.expires_at
+
+    def sync_mail(self):
+        now = int(time())
+        self.expire_mail(now)
+        with closing(self.server.world.connect()) as database:
+            inbox = mail_inbox(database, self.role_id, now)
+        for mail in inbox:
+            self.publish_mail(mail)
+
+    def expire_mail(self, now):
+        for guid, expires_at in tuple(self.mail_expirations.items()):
+            if now >= expires_at:
+                self.reply(MAIL_DELETE, integer(1, guid))
+                del self.mail_expirations[guid]
+
+    def update_mailbox(self, payload):
+        args = mail_arguments(payload)
+        if args is None or self.role_id is None:
+            return
+        operation, guids = args
+        if operation not in (READ_MAIL, CLAIM_MAIL, DELETE_MAIL, STORE_MAIL):
+            return
+        now = int(time())
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            if operation in (READ_MAIL, STORE_MAIL):
+                update_mail = read_mail if operation == READ_MAIL else toggle_favorite
+                updates = [update_mail(database, self.role_id, guid, now) for guid in guids]
+            elif operation == CLAIM_MAIL:
+                updates = [
+                    claim_mail(database, self.role_id, guid, now, self.server.bag, self.server.wallet_defaults)
+                    for guid in guids
+                ]
+            else:
+                updates = [guid for guid in guids if delete_mail(database, self.role_id, guid, now)]
+        for update in updates:
+            if update is None:
+                continue
+            if operation in (READ_MAIL, STORE_MAIL):
+                self.reply(MAIL_UPDATE, update.packet())
+            elif operation == CLAIM_MAIL:
+                self.publish_bag_slots(update.slots)
+                if update.balances:
+                    self.publish_wallet(update.balances)
+                self.reply(MAIL_UPDATE, update.mail.packet())
+            else:
+                self.reply(MAIL_DELETE, integer(1, update))
+                self.mail_expirations.pop(update, None)
+
+    def sync_bag(self):
+        """Publish the selected role's inventory and active item cooldowns."""
+        buyback = None
+        depot = None
+        kitbag = None
+        with closing(self.server.world.connect()) as database:
+            database.execute("BEGIN")
+            slots = load_bag(database, self.role_id)
+            equipment = load_equipment(database, self.role_id)
+            refinement_levels = self.refinement_levels(chain(slots.values(), equipment.values()), database=database)
+            cooldowns = load_cooldowns(database, self.role_id, time_ns() // 1_000_000)
+            drops = load_ground_drops(database, self.role_id, self.scene)
+            if self.server.shop is not None and self.server.shop.buyback:
+                buyback = load_buyback(database, self.role_id)
+            if self.server.depot is not None:
+                depot = load_depot(database, self.role_id)
+            if self.server.kitbag_items is not None:
+                kitbag = load_bag(database, self.role_id, kitbag=True)
+        capacity = max(self.server.bag.slots, max(slots, default=-1) + 1)
+        if kitbag is not None:
+            self.bag_capacity = capacity = max(capacity, self.bag_capacity)
+        self.reply(RESIZE_BAG, resize_message(capacity))
+        if kitbag is not None:
+            self.reply(RESIZE_BAG, resize_message(KITBAG_SLOTS, pack_type=KITBAG))
+        slots.update(dict.fromkeys(self.bag_slots - slots.keys()))
+        self.publish_bag_slots(slots, refinement_levels=refinement_levels)
+        if kitbag is not None:
+            kitbag.update(dict.fromkeys(self.kitbag_slots - kitbag.keys()))
+            self.publish_bag_slots(kitbag, kitbag=True)
+        if depot is not None:
+            capacity = max(self.server.depot.slots, max(depot, default=-1) + 1)
+            self.reply(RESIZE_BAG, resize_message(capacity, pack_type=DEPOT_PACK))
+            depot.update(dict.fromkeys(self.depot_slots - depot.keys()))
+            for slot, stack in sorted(depot.items()):
+                self.publish_depot_slot(slot, stack)
+        if buyback is not None:
+            buyback.update(dict.fromkeys(self.buyback_slots - buyback.keys()))
+            self.publish_buyback_slots(buyback)
+        for slot in sorted(self.equipment_slots | equipment.keys()):
+            stack = equipment.get(slot)
+            level = refinement_levels.get(stack.guid, 0) if stack is not None else 0
+            self.publish_equipment_slot(slot, stack, refinement_level=level)
+        for cooldown_id, milliseconds in cooldowns:
+            self.reply(UPDATE_COOLDOWN, cooldown_message(cooldown_id, milliseconds))
+        for drop in drops:
+            self.reply(DROP_ITEM_INFO, drop.packet())
+
+    def refinement_levels(self, stacks, *, database=None):
+        """Read saved refinement once for a set of inventory updates.
+
+        Args:
+            stacks: Item stacks being published, including any cleared slots.
+            database: Existing connection when publishing a transactional snapshot.
+
+        Returns:
+            The saved refinement ranks keyed by eligible item GUID.
+        """
+        if self.server.bag is None or (rule := self.server.bag.refinement) is None:
+            return {}
+        if not any(stack is not None and stack.item_id == rule.item_id for stack in stacks):
+            return {}
+        with (nullcontext(database) if database is not None else closing(self.server.world.connect())) as reader:
+            return lab_refinement.refinement_levels(reader, self.role_id, rule.item_id)
+
+    def publish_bag_slots(self, slots, *, kitbag=False, refinement_levels=None):
+        """Send changed slots from the selected role's backpack or Knapsack.
+
+        Args:
+            slots: Changed stacks keyed by slot, with None for cleared slots.
+            kitbag: Whether these slots belong to Knapsack.
+            refinement_levels: Previously read refinement ranks by GUID for the main backpack.
+        """
+        occupied = self.kitbag_slots if kitbag else self.bag_slots
+        offset = self.bag_capacity if kitbag else 0
+        if refinement_levels is None:
+            refinement_levels = {} if kitbag else self.refinement_levels(slots.values())
+        for slot, stack in sorted(slots.items()):
+            level = refinement_levels.get(stack.guid, 0) if stack is not None else 0
+            self.reply(UPDATE_ITEM, item_message(offset + slot, stack, refinement_level=level))
+            if stack is None:
+                occupied.discard(slot)
+            else:
+                occupied.add(slot)
+
+    def publish_equipment_slot(self, slot, stack, *, refinement_level=0):
+        """Send one changed slot from the selected role's equipment pack.
+
+        Args:
+            slot: Zero-based equipment slot index.
+            stack: Equipped item or None to clear the slot.
+            refinement_level: Saved rank, or zero for an unrefined item.
+        """
+        self.reply(UPDATE_ITEM, item_message(slot, stack, pack_type=EQUIPMENT_PACK, refinement_level=refinement_level))
+        if stack is None:
+            self.equipment_slots.discard(slot)
+        else:
+            self.equipment_slots.add(slot)
+
+    def publish_depot_slot(self, slot, stack):
+        self.reply(UPDATE_ITEM, item_message(slot, stack, pack_type=DEPOT_PACK))
+        if stack is None:
+            self.depot_slots.discard(slot)
+        else:
+            self.depot_slots.add(slot)
+
+    def transfer_depot_item(self, payload, *, deposit):
+        guid = depot_item_guid(payload)
+        if guid is None or not self.server.depot.nearby(self.scene.npcs, self.position):
+            return
+        source_kitbag = False
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            result = move_depot(database, self.role_id, self.server.bag, self.server.depot, guid, deposit=deposit)
+            if result is None and deposit and self.server.kitbag_items is not None:
+                source_kitbag = True
+                result = move_depot(database, self.role_id, self.server.bag, self.server.depot, guid, deposit=True,
+                                    source_kitbag=True)
+        if result is None:
+            return
+        source, destination, stack = result
+        if deposit:
+            self.publish_bag_slots({source: None}, kitbag=source_kitbag)
+            self.publish_depot_slot(destination, stack)
+        else:
+            self.publish_depot_slot(source, None)
+            self.publish_bag_slots({destination: stack})
+        record("game_depot_transfer", role_id=self.role_id, deposit=deposit, guid=guid, item_id=stack.item_id)
+
+    def publish_buyback_slots(self, slots):
+        for slot, stack in sorted(slots.items()):
+            self.reply(UPDATE_ITEM, item_message(slot, stack, pack_type=BUYBACK_PACK))
+            if stack is None:
+                self.buyback_slots.discard(slot)
+            else:
+                self.buyback_slots.add(slot)
+
+    def change_equipment(self, payload, *, equip):
+        """Move an instance between the backpack and equipment and publish the saved slots.
+
+        Args:
+            payload: Encoded request containing the existing item GUID.
+            equip: Whether to equip rather than unequip the item.
+        """
+        if (guid := equipment_guid(payload, equip=equip)) is None:
+            return
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+            if role is None:
+                return
+            change = move_equipment(database, self.server.bag, role, guid, equip=equip)
+            if change is not None:
+                refinement_levels = self.refinement_levels(change[2:], database=database)
+        if change is not None:
+            self.publish_equipment_change(change, equip=equip, refinement_levels=refinement_levels)
+
+    def publish_equipment_change(self, change, *, equip, refinement_levels=None):
+        """Publish the result of a committed equipment transaction.
+
+        The native path reads refinement ranks in the movement transaction.
+        Local callers can let the publisher read the committed ranks.
+
+        Args:
+            change: Source, destination, moved stack and any replaced stack.
+            equip: Whether the moved item entered the equipment pack.
+            refinement_levels: Previously read refinement ranks by GUID.
+        """
+        source, destination, stack, replaced = change
+        if refinement_levels is None:
+            refinement_levels = self.refinement_levels((stack, replaced))
+        level = refinement_levels.get(stack.guid, 0)
+        equip_slot = destination if equip else source
+        record("game_equipment_changed", role_id=self.role_id, guid=stack.guid,
+               operation="equip" if equip else "unequip", slot=equip_slot)
+        if not equip:
+            self.publish_equipment_slot(source, None)
+            self.publish_bag_slots({destination: stack}, refinement_levels=refinement_levels)
+        elif replaced is None:
+            self.publish_bag_slots({source: None})
+            self.publish_equipment_slot(destination, stack, refinement_level=level)
+        if equip_slot == WEAPON_SLOT:
+            visual = weapon_visual_id(self.server.bag, stack.item_id)
+            if visual is not None or replaced is not None:
+                active_visual = visual if equip and visual is not None else NO_WEAPON_VISUAL
+                self.reply(BROADCAST_ATTRIBUTES, encode_attributes({
+                    1: self.role_id, BROADCAST_WEAPON_VISUAL: active_visual,
+                }))
+        if replaced is not None:
+            self.publish_equipment_slot(destination, stack, refinement_level=level)
+            self.publish_bag_slots({source: replaced}, refinement_levels=refinement_levels)
+        if equip_slot == WEAPON_SLOT and self.server.has_fixed_weapon_attack:
+            self.sync_attributes(self.server.role(self.account.id, self.role_id))
+
+    def refine_equipment(self, payload):
+        """Handle an authored refinement step at its configured NPC.
+
+        Require the selected refiner or one unambiguous nearby refiner for
+        the Bag route. Reuse the transactional equipment and material update.
+
+        Args:
+            payload: Encoded request containing the NPC and item identifiers.
+        """
+        rule = self.server.bag.refinement
+        if rule is None or rule.npc_data_id is None or (request := lab_refinement.refine_request(payload)) is None:
+            return
+        refiners = [
+            npc for npc in self.scene.npcs
+            if npc.data_id == rule.npc_data_id and npc.server_id != self.role_id
+            and request.npc_id in (None, npc.server_id)
+            and math.dist(self.position, npc.position) <= rule.npc_radius
+        ]
+        if len(refiners) != 1:
+            return
+        with suppress(RuleError):
+            self.server.item_refinement(self.account, self.role_id, request.guid, improve=True, request=request)
+
+    def send_role_view(self, role):
+        self.reply(SELF_ROLE_VIEW, blob(1, encode_attributes(self.server.role_view_attributes(role))))
+
+    def sync_attributes(self, role):
+        """Send the effective live attributes for a saved role.
+
+        Args:
+            role: Stored role attributes, or None if the role is unavailable.
+        """
+        if role is not None and (attributes := self.server.role_live_attributes(role)) is not None:
+            self.reply(SYNC_ATTRIBUTES, encode_attributes(attributes))
+
+    def sort_backpack(self):
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+            if role is None:
+                return
+            slots = sort_bag(database, self.role_id)
+        self.publish_bag_slots(slots)
+        record("game_bag_sorted", role_id=self.role_id, slots=sorted(slots))
+
+    def merge_bag_item(self, payload):
+        """Merge the selected stack with a compatible stack owned by this role.
+
+        Args:
+            payload: Encoded request containing a single stack GUID.
+        """
+        if (guid := stack_request_guid(payload)) is None:
+            return
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+            if role is None:
+                return
+            slots = merge_stacks(database, self.role_id, self.server.bag, guid)
+        if slots is not None:
+            record("game_bag_merged", role_id=self.role_id, guid=guid, slots=sorted(slots))
+            self.publish_bag_slots(slots)
+
+    def discard_bag_item(self, payload):
+        """Remove an opted-in item stack from the selected role's backpack.
+
+        The practice profile permits permanent removal of the whole stack.
+        Keep the lookup and removal in one transaction and update the client
+        only after the removal succeeds.
+
+        Args:
+            payload: Encoded request containing a single stack GUID.
+
+        Raises:
+            sqlite3.IntegrityError: The validated stack could not be removed.
+        """
+        if (guid := stack_request_guid(payload)) is None:
+            return
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+            if role is None or (selected := owned_bag_stack(database, self.role_id, guid)) is None:
+                return
+            slot, stack = selected
+            item = self.server.bag.items.get(stack.item_id)
+            if item is None or not item.discardable:
+                return
+            slots = consume_item_stack(database, self.role_id, slot, stack, stack.quantity)
+        record("game_bag_discarded", role_id=self.role_id, guid=guid, slot=slot, quantity=stack.quantity)
+        self.publish_bag_slots(slots)
+
+    def combine_bag_items(self, payload, sequence):
+        """Commit a configured Combine cycle and publish the resulting slots.
+
+        Args:
+            payload: Encoded Combine request.
+            sequence: The client's current sequence, or None if absent.
+        """
+        if (sequence is None or self.item_combine_sequence is not None
+                and not 0 < (sequence - self.item_combine_sequence) % (2**32) < 2**31):
+            return
+        if (request := item_combine_request(payload)) is None:
+            return
+        recipe_id, non_bound_only = request
+        if (recipe := self.server.item_combine.get(recipe_id)) is None:
+            return
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                if role is None:
+                    return
+                changes = combine_items(database, self.role_id, self.server.bag, recipe, non_bound_only=non_bound_only)
+                if changes is None:
+                    database.rollback()
+                    return
+        except sqlite3.IntegrityError:
+            record("game_bag_combine_write_rejected", role_id=self.role_id, recipe_id=recipe_id)
+            return
+        self.item_combine_sequence = sequence
+        record("game_bag_combined", role_id=self.role_id, recipe_id=recipe_id, product_id=recipe.product)
+        self.publish_bag_slots(changes)
+
+    def pickup_item(self, payload):
+        if (obj_id := pickup_object_id(payload)) is None:
+            return
+        pickup = None
+        with closing(self.server.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+            if role is not None:
+                pickup = claim_ground_drop(database, self.role_id, self.scene, self.position, self.server.bag,
+                                           obj_id, kitbag_items=self.server.kitbag_items)
+        if pickup is not None:
+            slots, kitbag = pickup
+            record("game_bag_drop_picked_up", role_id=self.role_id, obj_id=obj_id, slots=sorted(slots), kitbag=kitbag)
+            self.publish_bag_slots(slots, kitbag=kitbag)
+        self.reply(PICKUP_RESULT, integer(1, obj_id) + integer(2, pickup is None))
+
+    def sync_mount_wardrobe(self, now):
+        """Publish the active wardrobe and track its next expiration.
+
+        Args:
+            now: Current time in seconds from the world clock.
+
+        Returns:
+            Active wardrobe entries used to publish the selected mount.
+        """
+        with closing(self.server.world.connect()) as database:
+            skins = load_mount_skins(database, self.role_id, now=now)
+        self.next_mount_skin_deadline = min((skin.expires_at for skin in skins if skin.expires_at), default=None)
+        transient_fashion = self.copy_mount[1] if self.copy_mount is not None else None
+        visible = skins
+        if transient_fashion is not None:
+            visible = [skin for skin in skins if skin.fashion_id != self.copy_mount[0].fashion_id]
+        self.reply(FASHION_SYNC, fashion_sync(visible, transient_fashion=transient_fashion))
+        return skins
+
+    def use_bag_item(self, payload):
+        """Publish the backpack and effect updates after a committed use.
+
+        Args:
+            payload: Encoded request containing the bag, stack and quantity.
+        """
+        if (arguments := item_use_arguments(payload)) is None:
+            return
+        guid, count = arguments
+        result = self.server.use_inventory_item(self.account.id, self.role_id, guid, count)
+        if result is None:
+            return
+        role, slots, item, balances = result
+        if "chat_frame_expires" in role.keys():
+            expires = role["chat_frame_expires"]
+            record("game_chat_frame_unlocked", role_id=self.role_id, guid=guid, expires_at=expires)
+            self.publish_bag_slots(slots)
+            self.reply(global_chat_frames.SYNC_CHAT_FRAME, global_chat_frames.server_chat_frame_info(
+                global_chat_frames.DEFAULT_STYLE, expires, newly_unlocked=True,
+            ))
+            return
+        if balances:
+            record("game_wallet_item_used", role_id=self.role_id, guid=guid, count=count, balances=balances)
+            self.publish_bag_slots(slots)
+            self.publish_wallet(balances)
+            return
+        if (skin := item.mount_skin) is not None:
+            record("game_mount_skin_collected", role_id=self.role_id, fashion_id=skin.fashion_id,
+                   color_index=skin.color_index, auto_mount_id=skin.auto_mount_id)
+            if skin.expires_at and (self.next_mount_skin_deadline is None
+                                    or skin.expires_at < self.next_mount_skin_deadline):
+                self.next_mount_skin_deadline = skin.expires_at
+            if skin.auto_mount_id:
+                if self.scene.mount_min_level is not None:
+                    with self.server.connections_lock:
+                        self.selected_mount_skin = skin
+                self.reply(MOUNT_DATA, mount_data(self.role_id, skin, default_color=True))
+                self.reply(MOUNT_COLLECTED_FLAG, mount_collected(skin.auto_mount_id))
+                self.reply(FASHION_ADD, blob(1, skin.packet()))
+                self.reply(SYNC_CHARM, charm_sync(role["mount_charm_value"]))
+                self.publish_bag_slots(slots)
+            else:
+                self.publish_bag_slots(slots)
+                if (self.copy_mount is None or self.copy_mount[1] is None
+                        or self.copy_mount[0].fashion_id != skin.fashion_id):
+                    self.reply(FASHION_ADD, blob(1, skin.packet()))
+            return
+        resource = item.restore_resource
+        record("game_item_used", role_id=self.role_id, guid=guid, slots=list(slots), **{resource: role[resource]})
+        self.publish_bag_slots(slots)
+        if resource == "vigor":
+            self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id, VIGOR_FIELD: role[resource]}))
+        elif resource == "contribution":
+            self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id, GUILD_CONTRIBUTION_FIELD: role[resource]}))
+        else:
+            self.sync_attributes(role)
+            self.reply(UPDATE_COOLDOWN, cooldown_message(item.cooldown_id, item.cooldown_ms))
+
+    def mission_request(self, message, payload):
+        """Apply a mission action and publish its result to the client.
+
+        Preserve the ordering of the turn-in result, reward updates, and any
+        automatic follow-up. Include Spirit in the existing attribute packet.
+
+        Args:
+            message: Native request ID for acceptance or turn-in.
+            payload: Protobuf request containing the mission ID.
+        """
+        if (mission_id := requested_mission_id(payload)) is None:
+            return
+        quest = self.server.missions.get(mission_id)
+        commit = message == MISSION_COMMIT
+        result = None
+        if quest is not None and self.scene_acknowledged:
+            npc = quest.turn_in_npc if commit else quest.npc
+            near_npc = npc is not None and self.scene.class_id == npc.scene_class and npc.area.contains(self.position)
+            client_accept = not commit and quest.client_accept is not None and self.scene.class_id == quest.scene_class
+            if near_npc or client_accept:
+                if commit and quest.countdown_seconds and self.mission_timer_due(self.server.world.clock()):
+                    self.sync_missions()
+                result = self.server.change_mission(self.account.id, self.role_id, quest, commit=commit)
+                if result is not None:
+                    source = ({"logic_id": quest.client_accept.logic_id} if client_accept
+                              else {"npc_data_id": npc.data_id})
+                    record("game_mission_turned_in" if commit else "game_mission_accepted",
+                           role_id=self.role_id, mission_id=mission_id, **source)
+        if not commit:
+            if result is not None and quest.copy_scene is not None and quest.copy_scene.events:
+                self.publish_mission_acceptance(quest, entering_copy=True)
+                self.enter_scene(result, destination=self.server.scenes[quest.copy_scene.scene_class],
+                                 copy_mission_id=mission_id)
+                return
+            self.publish_mission_acceptance(quest if result is not None else None)
+            return
+        response = integer(1, mission_id) + integer(2, result is not None)
+        if result is None:
+            self.reply(MISSION_COMMIT_RESULT, response)
+            return
+        role, slots, balances, follow_up, advanced, title_acquired_at = result
+        experience_only = quest.experience and not advanced
+        sends_full_attributes = advanced or (experience_only and quest.auto_accept_next is None)
+        if title_acquired_at is not None:
+            record("game_title_awarded", role_id=role["id"], mission_id=mission_id, title_id=quest.title_id)
+            self.reply(UPDATE_TITLE, title_update(quest.title_id, title_acquired_at))
+            with closing(self.server.world.connect()) as database:
+                follows_latest_award = selected_title(database, role["id"]) is None
+            if follows_latest_award:
+                self.reply(BROADCAST_CURRENT_TITLE, current_title(role["id"], quest.title_id))
+                if self.server.title_luck_bonuses and not sends_full_attributes:
+                    self.sync_attributes(role)
+        if advanced:
+            self.publish_experience(role, quest.experience, advanced=True)
+        attributes = {WALLET_FIELDS[currency]: balance for currency, balance in balances.items()}
+        if quest.skill_soul and not sends_full_attributes:
+            attributes[SKILL_SOUL_FIELD] = role["skill_soul"]
+        if quest.auto_accept_next is None:
+            self.reply(MISSION_COMMIT_RESULT, response)
+            if experience_only:
+                self.publish_experience(role, quest.experience)
+            self.publish_bag_slots(slots)
+            if attributes:
+                self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id} | attributes))
+            return
+        if experience_only:
+            self.reply(GET_EXPERIENCE, integer(1, quest.experience))
+        self.publish_bag_slots(slots)
+        if follow_up is not None:
+            record("game_mission_accepted", role_id=self.role_id, mission_id=follow_up.mission_id,
+                   predecessor_mission_id=mission_id)
+            self.publish_mission_acceptance(follow_up)
+        if experience_only:
+            attributes = {9: role["experience"]} | attributes
+        if attributes:
+            self.reply(SYNC_ATTRIBUTES, encode_attributes({1: self.role_id} | attributes))
+        self.reply(MISSION_COMMIT_RESULT, response)
+
+    def abandon_mission(self, payload):
+        """Reply to a native request to abandon a quest.
+
+        The client removes the entry only on success, so send the result
+        after the removal has been committed.
+
+        Args:
+            payload: Protobuf body of the abandonment request.
+
+        Raises:
+            sqlite3.Error: The mission change could not be committed.
+        """
+        if (mission_id := requested_mission_id(payload)) is None:
+            return
+        quest = self.server.missions.get(mission_id)
+        abandoned = False
+        if quest is not None and self.scene_acknowledged and self.role_id is not None:
+            with closing(self.server.world.connect()) as database, database:
+                abandoned = quest.abandon(database, self.account.id, self.role_id)
+        self.reply(MISSION_ABANDON_RESULT, integer(1, mission_id) + integer(2, abandoned))
+        if abandoned:
+            record("game_mission_abandoned", role_id=self.role_id, mission_id=mission_id)
+            if quest.countdown_seconds is not None:
+                self.sync_missions()
+
+    def publish_mission_acceptance(self, quest, *, include_state=False, entering_copy=False):
+        scene_class = quest.copy_scene.scene_class if entering_copy else self.scene.class_id
+        entry = blob(1, quest.entry(ACCEPTED, scene_class=scene_class)) if quest is not None else b""
+        self.reply(MISSION_ACCEPT_RESULT, entry + integer(2, quest is not None))
+        if quest is not None and (include_state or entering_copy or quest.complete_on_accept
+                                  or quest.countdown_seconds or quest.client_accept is not None):
+            state = integer(1, quest.mission_id) + integer(2, 0)
+            self.reply(MISSION_STATE, state + integer(3, ACCEPTED))
+        if entering_copy:
+            self.reply(MISSION_STATE, state + integer(3, WAIT_ENTER_COPY_SCENE))
+        elif quest is not None and quest.complete_on_accept:
+            self.publish_completed_mission(quest.mission_id)
+        elif quest is not None and quest.countdown_seconds and self.scene_acknowledged:
+            self.sync_missions()
+
+    def mission_timer_due(self, now):
+        return (self.scene_acknowledged and self.next_mission_deadline is not None
+                and now >= self.next_mission_deadline)
+
+    def sync_missions(self, *, send_list=False):
+        now = self.server.world.clock()
+        completed, active = (), ()
+        with closing(self.server.world.connect()) as database, database:
+            if self.server.has_mission_timers:
+                database.execute("BEGIN IMMEDIATE")
+                completed, active = mission_timers(database, self.role_id, now)
+            if send_list:
+                snapshot = mission_snapshot(database, self.server.missions, self.role_id, scene_class=self.scene.class_id)
+        self.next_mission_deadline = min((deadline for _, deadline in active), default=None)
+        if send_list:
+            self.reply(MISSION_LIST, snapshot)
+            self.mission_list_sent = True
+        for mission_id in completed:
+            self.reply(MISSION_PARAM, integer(1, mission_id) + integer(2, 0) + integer(3, 0) + integer(4, 0))
+            self.publish_completed_mission(mission_id)
+        for mission_id, deadline in active:
+            self.reply(MISSION_PARAM, integer(1, mission_id) + integer(2, 0) + integer(3, 0)
+                       + integer(4, math.ceil(deadline - now)))
+
+    def enter_mission_copy_scene(self, payload):
+        """Enter an accepted copy from its configured source scene.
+
+        Check the NPC radius for NPC routes and the role requirements for
+        client-accepted routes that do not have an entrance NPC.
+
+        Args:
+            payload: Protobuf request containing the accepted mission ID.
+
+        Raises:
+            sqlite3.Error: The role state could not be read or saved.
+        """
+        mission_id = requested_mission_id(payload)
+        quest = self.server.missions.get(mission_id)
+        if (quest is None or quest.copy_scene is None or self.scene.class_id != quest.copy_source_scene_class
+                or (quest.npc is not None and not quest.npc.area.contains(self.position))):
+            return
+        with closing(self.server.world.connect()) as database:
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+            if (role is None or role["scene_class"] != self.scene.class_id
+                    or (self.scene.practice_recovery and role["hp"] == 0)
+                    or (quest.client_accept is not None and not quest.client_accept.admits(role))
+                    or not quest.copy_scene.admits(database, role) or not quest.prerequisite_met(database, self.role_id)
+                    or mission_stage(database, self.role_id, mission_id) != ACCEPTED):
+                return
+        self.enter_scene(role, destination=self.server.scenes[quest.copy_scene.scene_class], copy_mission_id=mission_id)
+
+    def publish_copy_event(self, event, previous_npc_ids=(), *, include_start=True):
+        """Publish the scripted actor changes and, when needed, the event start.
+
+        Args:
+            event: The scripted event now pending for the selected role.
+            previous_npc_ids: Actor IDs already visible in the previous event.
+            include_start: Whether to send the start message with the actor changes.
+
+        Raises:
+            OSError: An update could not be sent to the client.
+        """
+        new_npc_ids = set(event.npc_ids).difference(previous_npc_ids)
+        if new_npc_ids:
+            self.publish_scene_npcs(npc_ids=new_npc_ids)
+        for npc_id in previous_npc_ids:
+            if npc_id not in event.npc_ids:
+                self.reply(DELETE_OBJECT, integer(1, npc_id))
+        if include_start and event.start is not None:
+            self.reply(*event.start)
+
+    def advance_copy_event(self, message, payload):
+        quest = self.server.copy_event_quests.get(self.scene.class_id)
+        if quest is None:
+            return
+        progress = self.server.advance_copy_event(self.account.id, self.role_id, quest, (message, payload))
+        if progress is None:
+            return
+        phase, role = progress
+        copy = quest.copy_scene
+        record("game_copy_event", role_id=self.role_id, mission_id=quest.mission_id,
+               scene=self.scene.class_id, phase=phase, message=message)
+        if role is None:
+            self.publish_copy_event(copy.events[phase + 1], copy.events[phase].npc_ids)
+        else:
+            self.publish_completed_mission(quest.mission_id)
+            self.enter_scene(role, destination=self.server.scenes[self.scene.exit_to],
+                             entry_position=copy.return_position)
+
+    def begin_copy_mount(self, quest, mount):
+        """Publish a session-only mount for an active copy event.
+
+        Args:
+            quest: Mission containing the active copy event.
+            mount: Temporary scene mount and appearance settings.
+        """
+        with closing(self.server.world.connect()) as database:
+            phase = current_copy_event(database, self.role_id, quest.mission_id)
+            if phase is None or phase >= len(quest.copy_scene.events):
+                return
+            owned = (self.server.bag is not None and self.server.bag.mount_skins_enabled
+                     and any(skin.fashion_id == mount.fashion_id and not skin.expires_at
+                             for skin in load_mount_skins(database, self.role_id,
+                                                          now=int(self.server.world.clock()))))
+        deadline = min(MAX_ITEM_INTEGER, int(time()) + mount.fashion_lifetime_seconds)
+        appearance = None if owned else transient_mount_fashion(mount.fashion_id, deadline)
+        self.copy_mount = mount, appearance
+        self.server.save_position(self.account.id, self.role_id, mount.position, scene=self.scene,
+                                  ground_profile=self.scene.ground_profile)
+        self.position = mount.position
+        role = integer(1, self.role_id)
+        self.reply(MOUNT_COLLECTED_FLAG, mount_collected(mount.mount_id))
+        self.reply(SEND_IMPACT, role + integer(2, self.role_id) + integer(3, mount.impact_id))
+        self.reply(BUFF_SYNC_INFO, role + integer(2, mount.buff_id) + integer(3, COPY_MOUNT_BUFF_UID)
+                   + integer(4, 1) + integer(5, -1) + integer(6, -1) + integer(9, -99)
+                   + integer(10, 1) + integer(13, self.role_id) + integer(14, 1))
+        self.reply(MOUNT_DATA, role + integer(2, mount.mount_id) + integer(3, mount.fashion_id) + integer(4, -1))
+        if appearance is not None:
+            self.reply(FASHION_ADD, blob(1, appearance) + integer(3, 1))
+            self.reply(FASHION_COLOR, integer(1, mount.fashion_id) + blob(2, appearance))
+        coords = b"".join(real(field, value) for field, value in enumerate(mount.position, 2))
+        self.reply(FORCE_POSITION, role + coords + integer(5, 0) + integer(6, -1))
+        self.reply(FACE_DIRECTION, role + real(2, mount.facing) + integer(3, 1))
+        self.reply(SCENE_NOTICE, integer(1, self.scene.class_id) + integer(2, mount.notice_event) + integer(3, 1)
+                   + real(4, 0) * 3 + blob(5, b"") + integer(6, -1))
+
+    def clear_copy_mount(self):
+        mount, appearance = self.copy_mount
+        self.copy_mount = None
+        role = integer(1, self.role_id)
+        self.reply(BUFF_REMOVE_INFO, role + integer(3, COPY_MOUNT_BUFF_UID) + integer(4, 1))
+        self.reply(MOUNT_DATA, role + integer(2, -1))
+        self.reply(MOUNT_COLLECTED_FLAG, mount_collected(-1))
+        if appearance is not None:
+            self.reply(FASHION_DELETE, integer(1, MOUNT_FASHION_PART) + integer(2, mount.fashion_id) + integer(3, 2))
+        self.reply(BUFF_CLEAR, b"")
+
+    def complete_mission_interaction(self, payload):
+        quest = self.server.missions.get(interaction_mission_id(payload))
+        if (quest is None or not quest.requires_interaction or quest.scene_class != self.scene.class_id
+                or not quest.action.contains(self.position, inclusive=False)):
+            return
+        with closing(self.server.world.connect()) as database, database:
+            updated = quest.advance(database, self.role_id, ACCEPTED, COMPLETED)
+        if updated:
+            self.publish_completed_mission(quest.mission_id)
+
+    def publish_completed_mission(self, mission_id):
+        record("game_mission_completed", role_id=self.role_id, mission_id=mission_id)
+        self.reply(MISSION_STATE, integer(1, mission_id) + integer(2, 0) + integer(3, COMPLETED))
+        if any(bar.unlock_mission == mission_id for bar in self.server.skill_bars.values()):
+            role = self.server.role(self.account.id, self.role_id)
+            profile = self.server.skill_bars.get(role["profession"]) if role is not None else None
+            if profile is not None and profile.unlock_mission == mission_id:
+                self.sync_combat_skills(role)
+
+    def publish_level(self, role):
+        """Publish the committed public level to the owner and visible scene peers.
+
+        Args:
+            role: Committed role row with the new level.
+        """
+        record("game_level_advanced", role_id=role["id"], level=role["level"], experience=role["experience"])
+        announcement = integer(1, role["id"]) + integer(20, role["level"])
+        self.reply(BROADCAST_ATTRIBUTES, announcement)
+        with self.server.connections_lock:
+            player = self.scene_player
+            if player is None:
+                return
+            listeners = [(peer, peer.scene_player) for peer in self.server.connections if peer is not self
+                         and peer.scene_player is not None and peer.scene_player.room == player.room]
+        for peer, receiver in listeners:
+            peer.write_reply(BROADCAST_ATTRIBUTES, announcement, expected_player=receiver, visible_player=player)
+
+    def publish_experience(self, role, amount, *, advanced=False):
+        self.sync_attributes(role)
+        if advanced:
+            self.publish_level(role)
+        self.reply(GET_EXPERIENCE, integer(1, amount))
+
+    def prepare_world_chat(self, payload):
+        """Prepare a World message from the current role in a confirmed scene.
+
+        Args:
+            payload: Encoded request containing the message and channel.
+
+        Returns:
+            The broadcast payload, or None if the request was rejected.
+        """
+        cooldown = self.server.world_chat_cooldown
+        now = monotonic()
+        if not self.scene_acknowledged or (cooldown and now < self.account.world_chat_deadline):
+            return None
+        request = plain_chat_request(payload, WORLD_CHAT_CHANNEL)
+        if request is None:
+            return None
+        content, style = request
+        role = self.server.role(self.account.id, self.role_id)
+        if role is None:
+            return None
+        if self.server.chat_frame:
+            with closing(self.server.world.connect()) as database:
+                style, _ = global_chat_frames.load_chat_frame(database, self.role_id, int(self.server.world.clock()))
+        message = blob(1, content) + integer(2, WORLD_CHAT_CHANNEL) + blob(5, chat_actor(role))
+        if style is not None:
+            message += integer(9, style)
+        self.world_chat_author = (role["id"], role["level"])
+        self.account.world_chat_deadline = now + cooldown
+        return message
+
+    def change_chat_frame(self, payload):
+        """Apply a valid frame selection for the active role and acknowledge it.
+
+        Args:
+            payload: Encoded frame selection request.
+        """
+        if (style := global_chat_frames.request_chat_frame_style(payload)) is None:
+            return
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                saved = global_chat_frames.select_chat_frame(database, self.role_id, style,
+                                                            int(self.server.world.clock()))
+        except sqlite3.Error:
+            return
+        if saved:
+            record("game_chat_frame_selected", role_id=self.role_id, style=style)
+            self.reply(global_chat_frames.SYNC_CHAT_FRAME, global_chat_frames.server_chat_frame_info(style))
+
+    def owns_scene_player(self, player):
+        return (player is not None and self.scene_acknowledged and self.scene_player is player
+                and self.account.game_socket is self.request and self.server.session_valid(self.account, self.token))
+
+    def send_personal_chat(self, payload):
+        if (request := personal_chat_request(payload)) is not None:
+            recipient, content, _ = request
+            self.deliver_addressed_chat(recipient, content, message=RECEIVE_PERSONAL_CHAT)
+
+    def deliver_addressed_chat(self, recipient, content, *, message):
+        sender = self.scene_player
+        if not self.owns_scene_player(sender):
+            return
+        if not content.isprintable() or not content.strip() or len(content.encode("utf-8")) > MAX_WORLD_CHAT_BYTES:
+            return
+
+        with self.server.connections_lock:
+            for peer in self.server.connections:
+                player = peer.scene_player
+                if (peer is not self and player is not None and player.role["id"] == recipient
+                        and peer.owns_scene_player(player)):
+                    break
+            else:
+                return
+        if message == RECEIVE_PERSONAL_CHAT:
+            body = personal_chat_delivery(sender.role, player.role, content)
+        else:
+            author = self.server.role(self.account.id, sender.role["id"])
+            target = self.server.role(peer.account.id, player.role["id"])
+            if author is None or target is None:
+                return
+            body = tell_chat_delivery(author, target, content)
+        peer.write_reply(message, body, expected_player=player, echo=(self, sender))
+
+    def available_world_author(self, role_id):
+        """Return the published World author while this session owns the role.
+
+        Require a confirmed scene and no role selection in progress.
+
+        Args:
+            role_id: Requested author role GUID.
+
+        Returns:
+            The published GUID and level, or None if the author is unavailable.
+        """
+        author = self.world_chat_author
+        if (author is not None and author[0] == role_id and self.role_id == role_id
+                and not self.role_selection_pending and self.scene_acknowledged
+                and self.account.game_socket is self.request
+                and self.server.session_valid(self.account, self.token)):
+            return author
+        return None
+
+    def change_friend_application(self, payload):
+        """Invite a friend or respond to an incoming application.
+
+        Commit the relationship change before notifying the affected characters.
+
+        Args:
+            payload: Encoded request containing the other role and add mode.
+        """
+        try:
+            fields = list(scalar_fields(payload, wire_types={1: 0, 2: 0, 4: 2, 5: 0}))
+        except (IndexError, ValueError):
+            return
+        values = dict(fields)
+        target, mode = values.get(1, 0), values.get(2)
+        if (len(values) != len(fields) or not 0 < target < 2**63 or mode not in (0, 1, 2)
+                or values.get(4, b"") or values.get(5, 1) != 1):
+            return
+        try:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                author = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                recipient = database.execute("SELECT account_id FROM characters WHERE id = ?", (target,)).fetchone()
+                if author is None or recipient is None:
+                    return
+                if mode == 2:
+                    local_friends.decline(database, author["id"], target)
+                elif mode == 0:
+                    peer = self.server.active_friend_handler(recipient["account_id"], target)
+                    if peer is None:
+                        return
+                    local_friends.apply(database, author["id"], self.account.id, {"action": "invite", "target": target})
+                else:
+                    inviter = database.execute(ROLE_COLUMNS + " AND c.id = ?",
+                                               (recipient["account_id"], target)).fetchone()
+                    if inviter is None:
+                        return
+                    local_friends.apply(database, author["id"], self.account.id, {"action": "accept", "target": target})
+        except RuleError:
+            return
+        except sqlite3.Error as error:
+            record("game_friend_application_failed", role_id=self.role_id, target_id=target,
+                   error=type(error).__name__)
+            return
+
+        if mode == 2:
+            self.send_friend_updates(author["id"], (FRIEND_APPLICATION_REMOVED, integer(1, target)))
+        elif mode == 0:
+            peer.send_friend_updates(target, (FRIEND_APPLICATION, blob(1, friend_info(author))))
+        else:
+            peer = self.server.active_friend_handler(recipient["account_id"], target)
+            self.send_friend_updates(author["id"], (FRIEND_APPLICATION_REMOVED, integer(1, target)),
+                                     accepted_friend=(1, inviter))
+            if peer is not None:
+                peer.send_friend_updates(target, accepted_friend=(3, author), covered_by_entry=True)
+
+    def send_friend_updates(self, role_id, *updates, accepted_friend=None, covered_by_entry=False):
+        """Queue committed friendship updates for the active role.
+
+        Bind the updates to the ready scene player and resolve accepted
+        friends' presence in the same queue order as presence changes.
+
+        Args:
+            role_id: The intended recipient's character ID.
+            *updates: Ordered pairs of native message ID and encoded payload.
+            accepted_friend: Optional pair of acceptance type and friend role.
+            covered_by_entry: Whether the entry refresh can deliver the committed update.
+        """
+        with self.send_lock:
+            if covered_by_entry and self.entry_friend_list is not None:
+                return
+            if not self.role_selection_pending and self.server.active_handler(self.account, role_id) is self:
+                with suppress(OSError):
+                    for message, body in updates:
+                        self.write_reply(message, body, expected_player=self.scene_player)
+                    if accepted_friend is not None:
+                        mode, friend = accepted_friend
+                        if not self.friendship_confirmed(role_id, friend["id"]):
+                            return
+                        online = self.server.friend_presence_handler(friend["id"]) is not None
+                        body = integer(1, mode) + blob(2, friend_info(friend, online=online))
+                        self.write_reply(FRIEND_ADDED, body, expected_player=self.scene_player)
+
+    def remove_friend(self, payload):
+        """Remove the confirmed friendship and notify both roles after commit.
+
+        The native confirmation applies to an existing friend. Pending requests
+        remain available through the existing relationship actions.
+
+        Args:
+            payload: Protobuf body containing the friend's character ID.
+        """
+        try:
+            (_, target), = scalar_fields(payload, wire_types={1: 0})
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (self.account.id, self.role_id)).fetchone()
+                if role is None:
+                    return
+                local_friends.apply(database, self.role_id, self.account.id, {"action": "remove", "target": target},
+                                    confirmed_removal_only=True)
+        except (IndexError, ValueError, RuleError):
+            return
+        except sqlite3.Error as error:
+            record("game_friend_removal_failed", role_id=self.role_id, reason=type(error).__name__)
+            return
+        self.send_friend_removal(role["id"], target)
+        if (peer := self.server.friend_presence_handler(target)) is not None:
+            peer.send_friend_removal(target, role["id"])
+
+    def send_friend_removal(self, observer_id, friend_id):
+        """Remove one friend from the current observer's live role list.
+
+        Scope the notification to the role across scene changes. Use the send
+        lock to keep it ordered with later acceptance and presence updates.
+
+        Args:
+            observer_id: The intended recipient's character ID.
+            friend_id: ID of the character removed from the list.
+        """
+        with self.send_lock:
+            if (self.server.friend_presence_handler(observer_id) is self
+                    and self.friendship_confirmed(observer_id, friend_id) is False):
+                with suppress(OSError):
+                    self.write_reply(FRIEND_REMOVED, integer(1, friend_id), expected_friend_role=observer_id)
+
+    def send_chat_player_info(self, payload):
+        """Report an online World chat author's current party in their menu data.
+
+        Args:
+            payload: Protobuf request containing the author's role GUID.
+        """
+        if not self.scene_acknowledged:
+            return
+        try:
+            fields = list(scalar_fields(payload, wire_types={1: 0}))
+        except (IndexError, ValueError):
+            return
+        if len(fields) != 1:
+            return
+        _, target = fields[0]
+        if target == self.role_id:
+            return
+
+        with self.server.connections_lock:
+            connections = tuple(self.server.connections)
+        for peer in connections:
+            if peer.available_world_author(target) is None:
+                continue
+            team_id = global_party.NO_TEAM
+            if self.server.scene_players:
+                with closing(self.server.world.connect()) as database:
+                    membership = local_party.party_for(database, target)
+                if membership is not None:
+                    team_id = membership["id"]
+            with self.server.connections_lock:
+                author = peer.available_world_author(target) if peer in self.server.connections else None
+            if author is None:
+                continue
+            self.reply(CHAT_PLAYER_INFO, encode_attributes({
+                1: target, 2: team_id, 3: -1, 4: author[1], 13: -1, 16: 1, 17: 1, 18: 1,
+            }))
+            return
+
+    def create_role(self, payload):
+        """Create and enter a new role with an empty friend list.
+
+        Args:
+            payload: Encoded character name and appearance request.
+        """
+        try:
+            data = list(scalar_fields(payload))
+            fields = dict(data)
+            name = fields.get(1)
+            if not isinstance(name, bytes) or len(name) > 128:
+                raise ValueError("Invalid role name")
+            appearance = [value for field, value in data if field == 7]
+            if len(appearance) > 4096 or any(type(value) is not int or value >= 2**32 for value in appearance):
+                raise ValueError("Invalid role appearance")
+            role = self.server.create_role(self.account.id, name.decode("utf-8"), fields, appearance)
+        except sqlite3.IntegrityError:
+            self.reply(CREATE_ROLE_RESULT, integer(1, 2))
+            return
+        except ValueError:
+            self.reply(CREATE_ROLE_RESULT, integer(1, 1))
+            return
+        adjusted_fields = fields | {
+            tag: value for tag, value in zip((4, 5, 6), visual_ids(role)) if tag in fields
+        }
+        result = creation_result(role, adjusted_fields, appearance)
+        with self.send_lock:
+            self.role_selection_pending = True
+        self.set_friend_presence(None)
+        self.set_scene_player(None)
+        self.reply(CREATE_ROLE_RESULT, result)
+        record("game_role_created", role_id=role["id"], profession=role["profession"])
+        self.enter_scene(role, starting_missions=self.server.starting_missions(role["profession"]))
+        self.entry_friend_list = b""
+        self.reply(FULL_FRIEND_LIST, self.entry_friend_list)
+
+    def select_role(self, role_id):
+        """Enter an owned role and synchronize its confirmed friends.
+
+        Args:
+            role_id: ID of the character requested by the client.
+        """
+        if type(role_id) is not int or not 0 < role_id < 2**31:
+            self.reply(SELECT_ROLE_RESULT, integer(1, 1))
+            return
+        role = self.server.role(self.account.id, role_id)
+        if role is None:
+            self.reply(SELECT_ROLE_RESULT, integer(1, 1))
+            return
+        if self.server.shop is not None and self.server.shop.buyback:
+            with closing(self.server.world.connect()) as database, database:
+                database.execute("DELETE FROM global_shop_buyback WHERE character_id = ?", (role_id,))
+        with self.send_lock:
+            self.role_selection_pending = True
+        if self.friend_presence_role != role_id:
+            self.set_friend_presence(None)
+        self.set_scene_player(None)
+        self.reply(SELECT_ROLE_RESULT, integer(1, 0) + integer(2, role_id))
+        record("game_role_selected", role_id=role_id)
+        self.enter_scene(role)
+        self.entry_friend_list = self.full_friend_list(role_id)
+        self.reply(FULL_FRIEND_LIST, self.entry_friend_list)
+
+    def full_friend_list(self, role_id):
+        """Encode the selected role's complete confirmed friend list.
+
+        Args:
+            role_id: ID of the character entering the assigned scene.
+
+        Returns:
+            The full friend-list payload, including an empty snapshot if needed.
+        """
+        with closing(self.server.world.connect()) as database:
+            friends = confirmed_friend_roles(database, role_id)
+        payload = bytearray()
+        for friend in friends:
+            peer = self.server.friend_presence_handler(friend["id"])
+            payload.extend(blob(1, friend_info(friend, online=peer is not None)))
+        return bytes(payload)
+
+    def refresh_entry_friend_list(self):
+        """Publish friendship changes committed while the selected role entered.
+
+        Read after registering this role's presence, so a change after the
+        snapshot can still reach it. The send lock orders both updates.
+        """
+        with self.send_lock:
+            if self.entry_friend_list is not None:
+                latest = self.full_friend_list(self.role_id)
+                if latest != self.entry_friend_list:
+                    self.write_reply(FULL_FRIEND_LIST, latest)
+                self.entry_friend_list = None
+
+    def set_friend_presence(self, role_id):
+        """Notify confirmed friends when this session enters or leaves a role.
+
+        Keep presence across scene changes. Publish after committing the role
+        change and release the sender lock before notifying other sessions.
+
+        Args:
+            role_id: Role that has entered the game, or None when leaving it.
+        """
+        with self.send_lock:
+            previous = self.friend_presence_role
+            if previous == role_id:
+                return
+            self.friend_presence_role = role_id
+        for changed in (previous, role_id):
+            if changed is None:
+                continue
+            try:
+                role = self.server.role(self.account.id, changed)
+                if role is None:
+                    continue
+                with closing(self.server.world.connect()) as database:
+                    friends = confirmed_friend_roles(database, changed)
+                for friend in friends:
+                    observer = self.server.friend_presence_handler(friend["id"])
+                    if observer is not None:
+                        observer.send_presence_update(friend["id"], role)
+            except sqlite3.Error as error:
+                record("game_friend_presence_failed", role_id=changed, error=type(error).__name__)
+
+    def send_presence_update(self, observer_id, friend):
+        """Refresh one relationship while its observer still owns the session.
+
+        Resolve the latest presence under the observer's send lock so that a
+        delayed notification cannot restore an older online state.
+
+        Args:
+            observer_id: The intended recipient's character ID.
+            friend: Saved role attributes to include in the updated entry.
+        """
+        with self.send_lock:
+            if self.server.friend_presence_handler(observer_id) is not self:
+                return
+            if self.friendship_confirmed(observer_id, friend["id"]):
+                online = self.server.friend_presence_handler(friend["id"]) is not None
+                body = integer(1, 0) + blob(2, friend_info(friend, online=online))
+                with suppress(OSError):
+                    self.write_reply(FRIEND_LIST_UPDATE, body, expected_friend_role=observer_id)
+
+    def friendship_confirmed(self, role_id, friend_id):
+        """Read whether the current relationship is an accepted friendship.
+
+        Read under the recipient's send lock so stale notifications can be
+        discarded without racing a newer notification in the same queue.
+
+        Args:
+            role_id: ID of one role in the pair.
+            friend_id: ID of the other role.
+
+        Returns:
+            Whether the friendship is accepted, or None if the read failed.
+        """
+        first, second = sorted((role_id, friend_id))
+        try:
+            with closing(self.server.world.connect()) as database:
+                return database.execute("""
+                    SELECT 1 FROM local_friendships WHERE first_id = ? AND second_id = ? AND accepted = 1
+                """, (first, second)).fetchone() is not None
+        except sqlite3.Error as error:
+            record("game_friend_notification_failed", role_id=role_id, friend_id=friend_id, reason=type(error).__name__)
+            return None
+
+    def return_to_role_list(self):
+        """Return to the list and update the departing role's party presence.
+
+        Keep the game connection and detach the role before refreshing the
+        party roster for the remaining members.
+        """
+        role_id = self.role_id
+        had_scene_player = self.scene_player is not None
+        with self.send_lock:
+            self.scene_acknowledged = False
+            self.entry_friend_list = None
+            self.role_id = None
+            self.world_chat_author = None
+            self.selected_mount_skin = None
+            self.next_mount_skin_deadline = None
+            self.copy_mount = None
+            with self.scene_update_condition:
+                self.visible_scene_players.clear()
+                self.scene_moves.clear()
+        self.set_scene_player(None)
+        self.set_friend_presence(None)
+        self.reply(QUIT_GAME_RESULT, integer(1, QUIT_TO_ROLE_LIST))
+        if had_scene_player:
+            self.server.refresh_team(role_id)
+        record("game_role_returned_to_list", role_id=role_id)
+
+    def leave_scene(self):
+        """Return the active role to the current scene's configured exit.
+
+        Keep accepted copy missions waiting for reentry. Use the validated
+        return position when the profile specifies one for the Leave action.
+        """
+        if self.scene.exit_to is None:
+            return
+        role = self.server.role(self.account.id, self.role_id)
+        if role is None:
+            return
+        destination = self.server.scenes[self.scene.exit_to]
+        copy_missions = [
+            mission.mission_id for mission in self.server.missions.values()
+            if mission.copy_scene is not None and mission.copy_scene.scene_class == self.scene.class_id
+            and mission.copy_source_scene_class == destination.class_id
+        ]
+        waiting_missions = ()
+        if copy_missions:
+            with closing(self.server.world.connect()) as database:
+                waiting_missions = tuple(mission_id for mission_id in copy_missions
+                                         if mission_stage(database, self.role_id, mission_id) == ACCEPTED)
+        copy_quest = self.server.copy_event_quests.get(self.scene.class_id)
+        entry_position = self.server.copy_leave_positions.get(self.scene.class_id)
+        if copy_quest is not None:
+            entry_position = (copy_quest.npc.area.position if copy_quest.npc is not None
+                              else copy_quest.copy_scene.return_position)
+        self.enter_scene(role, destination=destination, waiting_missions=waiting_missions, entry_position=entry_position)
+
+    def board_airbus(self, payload):
+        line_id = boarding_line(payload)
+        if self.airbus_boarded or line_id is None:
+            return
+        points = self.server.airbus.get((self.scene.class_id, line_id), ())
+        nearby = [point for point in points if point.area.contains(self.position)]
+        if not nearby:
+            return
+        with closing(self.server.world.connect()) as database:
+            if not any(point.available(database, self.role_id) for point in nearby):
+                return
+        self.airbus_boarded = True
+        self.reply(AIRBUS_DATA, boarding_message(self.role_id, line_id, self.position))
+        record("game_airbus_boarded", role_id=self.role_id, scene=self.scene.class_id, line_id=line_id,
+               position=self.position)
+
+    def enter_scene(self, role, *, destination=None, copy_mission_id=None, waiting_missions=(),
+                    entry_position=None, starting_missions=()):
+        """Persist the scene entry and publish it to the client.
+
+        A copy that announces its first event during assignment sends the
+        pending start after the scene and role. Actor updates wait for the
+        scene acknowledgement.
+
+        Args:
+            role: Character entering the scene.
+            destination: Explicit destination, if changing scenes.
+            copy_mission_id: Accepted mission for a copy scene.
+            waiting_missions: Missions returned to waiting on exit.
+            entry_position: Explicit arrival position, if supplied.
+            starting_missions: Missions to publish on entry.
+        """
+        saved_class = role["scene_class"]
+        scene = destination or self.server.scenes.get(saved_class, self.server.scene)
+        arrival = entry_position or scene.spawn
+        position = tuple(role[axis] for axis in "xyz")
+        aircraft, clear_flight = self.server.scene_entry_flight(role, scene, transfer=destination is not None)
+        wrong_scene = saved_class is not None and saved_class != scene.class_id
+        already_at_destination = saved_class == scene.class_id and position == tuple(arrival)
+        position_to_save = None
+        previous_position = None
+        if (destination is None and saved_class == scene.class_id and role["ground_profile"] is None
+                and scene.accepts_legacy_saved_position(position)):
+            position_to_save = position
+        elif aircraft is None and (wrong_scene or not scene.accepts_saved_position(position, role["ground_profile"])
+                                   or (destination is not None and not already_at_destination)):
+            position_to_save = arrival
+            previous_position = position
+            position = arrival
+            role = dict(role) | dict(zip("xyz", position))
+        selected_mount_skin = self.server.persist_scene_entry(
+            self.account.id, role, scene, position=position_to_save, clear_flight=clear_flight,
+        )
+        with self.send_lock:
+            clear_environment = self.scene_acknowledged and self.scene.environment_id is not None
+            self.scene_acknowledged = False
+            self.visible_shared_targets.clear()
+            with self.scene_update_condition:
+                previous_peers = sorted(self.visible_scene_players)
+                self.visible_scene_players.clear()
+                self.scene_moves.clear()
+            for peer_id in previous_peers:
+                self.write_reply(DELETE_OBJECT, integer(1, peer_id))
+            self.exchange_day = None
+            self.activeness_day = None
+            if role["id"] != self.role_id:
+                self.world_chat_author = None
+                self.mail_expirations.clear()
+        self.set_scene_player(None)
+        if destination is None and previous_position is not None:
+            record("game_position_restored", role_id=role["id"], previous=previous_position, position=position)
+        if destination is not None:
+            record("game_scene_transition", role_id=role["id"], source=self.scene.class_id,
+                   destination=scene.class_id, position=arrival)
+        if self.copy_mount is not None:
+            self.clear_copy_mount()
+        for mission_id in waiting_missions:
+            waiting = integer(1, mission_id) + integer(2, 0) + integer(3, WAIT_ENTER_COPY_SCENE)
+            self.reply(MISSION_STATE, waiting)
+            self.reply(MISSION_STATE, waiting)
+        if clear_environment or waiting_missions:
+            self.reply(EXIT_COPY_ENVIRONMENT, b"")
+        copy_state = None
+        if copy_mission_id is not None:
+            copy_state = integer(1, copy_mission_id) + integer(2, 0) + integer(3, ACCEPTED)
+            if scene.class_id not in self.server.copy_event_quests:
+                self.reply(MISSION_STATE, copy_state)
+        self.role_id = role["id"]
+        self.scene = scene
+        self.position = position
+        self.practice_aircraft = aircraft
+        self.selected_mount_skin = selected_mount_skin
+        self.next_mount_skin_deadline = None
+        self.airbus_boarded = False
+        self.next_mission_deadline = None
+        for quest in starting_missions:
+            record("game_mission_accepted", role_id=self.role_id, mission_id=quest.mission_id)
+            self.publish_mission_acceptance(quest, include_state=True)
+        copy_quest = self.server.copy_event_quests.get(scene.class_id)
+        early_event = None
+        frame = None
+        with closing(self.server.world.connect()) as database:
+            titles = load_titles(database, role["id"])
+            title_id = selected_title(database, role["id"], titles)
+            membership = local_party.party_for(database, role["id"])
+            if destination is None and self.server.chat_frame:
+                frame = global_chat_frames.load_chat_frame(database, self.role_id, int(self.server.world.clock()))
+            if copy_quest is not None and copy_quest.copy_scene.announce_first_event_on_assignment:
+                if current_copy_event(database, role["id"], copy_quest.mission_id) == 0:
+                    early_event = copy_quest.copy_scene.events[0].start
+        if destination is None:
+            config = integer(OPEN_ZHIBO, 0)
+            if self.server.bag is not None and self.server.bag.mount_skins_enabled:
+                config += integer(OPEN_FASHION, 1)
+            if self.server.kitbag_items is not None:
+                config += integer(OPEN_KITBAG, 1)
+            if self.server.world_chat_cooldown is not None:
+                config += integer(OPEN_WORLD_CHAT, 1) + integer(WORLD_CHAT_ENERGY_COST, 0)
+                config += integer(WORLD_CHAT_COOLDOWN, self.server.world_chat_cooldown)
+            if self.server.chat_frame:
+                config += integer(global_chat_frames.OPEN_CHAT_FRAME, 1)
+            if (gate := self.server.level_gate) is not None:
+                config += integer(SEASON_PREPARE_START_LEVEL, gate.season_prepare_start_level)
+            if self.server.token_shop is not None:
+                config += integer(OPEN_TOKEN_SHOP, 1)
+            if self.server.auction is not None:
+                config += integer(global_auction.OPEN_WORLD_AUCTION, 1)
+            if self.server.mail is not None:
+                config += integer(OPEN_MAIL_STORE, 1)
+            if self.server.has_duels:
+                config += (integer(global_duels.OPEN_DUEL_FIELD, 1)
+                           + integer(global_duels.OPEN_DUEL_LEVEL_FIELD, global_duels.OPEN_DUEL_LEVEL))
+            if (craft := self.server.craft) is not None:
+                config += b"".join(integer(field, limit) for field, limit in (
+                    (GATHER_LIMIT_FIELD, craft.gather_limit), (MAKE_LIMIT_FIELD, craft.make_limit),
+                ) if limit is not None)
+            if self.server.homestead_map:
+                config += integer(OPEN_HOME_FIELD, 1) + integer(OPEN_HOME_LEVEL_FIELD, OPEN_HOME_LEVEL)
+            self.reply(GAME_CONFIG, config)
+            if self.server.homestead_map:
+                self.reply(FREE_SETTLEMENT, integer(1, 0))
+            if titles or self.server.has_title_rewards:
+                self.reply(SYNC_TITLE_INFO, title_info(titles, title_id))
+            self.mission_list_sent = False
+        self.reply(ENTER_SCENE, scene_message(scene, role))
+        visual = self.server.weapon_visual(role["id"])
+        self.reply(CREATE_PLAYER, player_message(
+            scene, role, weapon_visual=visual, title_id=title_id, membership=membership,
+            mount_skin=self.selected_mount_skin,
+        ))
+        if frame is not None:
+            self.reply(global_chat_frames.SYNC_CHAT_FRAME, global_chat_frames.server_chat_frame_info(*frame))
+        if early_event is not None:
+            self.reply(*early_event)
+        if copy_quest is not None:
+            if (mount := copy_quest.copy_scene.transient_mount) is not None:
+                self.begin_copy_mount(copy_quest, mount)
+            if copy_state is not None:
+                self.reply(MISSION_STATE, copy_state)
+        record("game_scene_assigned", role_id=self.role_id, scene=scene.class_id, instance=scene.instance,
+               position=self.position)
+
+    def send_position_correction(self):
+        """Send the current position when the client has confirmed its scene.
+
+        Returns:
+            The authoritative position sent, or None before scene confirmation.
+        """
+        if not self.scene_acknowledged:
+            return None
+        correction = self.position
+        body = integer(1, self.role_id) + b"".join(
+            integer(field, round(coordinate * 100))
+            for field, coordinate in enumerate(correction, 2)
+        )
+        self.reply(UPDATE_POSITION, body)
+        return correction
+
+    def change_practice_flight(self, message, payload):
+        """Publish the new flight state after the position and mode commit."""
+        request = flight_request(payload)
+        if request is None:
+            return
+        aircraft, requested_position = request
+        takeoff = message == TAKEOFF
+        position = self.server.change_practice_flight(
+            self.account.id, self.role_id, self.scene, aircraft, requested_position, takeoff=takeoff,
+        )
+        if position is not None:
+            self.position = position
+            self.practice_aircraft = aircraft if takeoff else None
+            self.reply(FLIGHT_DATA, flight_data(self.role_id, takeoff, position, aircraft))
+
+    def move(self, payload):
+        """Save valid movement before updating the player and notifying peers.
+
+        A busy database leaves the position unchanged and allows the client to
+        send another move on the same connection.
+
+        Args:
+            payload: Unmasked movement request containing the proposed coordinates.
+
+        Raises:
+            sqlite3.Error: The move could not be saved for a reason other than contention.
+        """
+        if self.scene.practice_recovery:
+            role = self.server.role(self.account.id, self.role_id)
+            if role is not None and role["hp"] == 0:
+                self.send_position_correction()
+                return
+        fields = dict(scalar_fields(payload))
+        encoded = tuple(fields.get(field) for field in (1, 2, 3))
+        if not all(isinstance(value, bytes) and len(value) == 4 for value in encoded):
+            return
+        position = tuple(struct.unpack("<f", value)[0] for value in encoded)
+        if not all(math.isfinite(value) and abs(value) <= 1e7 for value in position):
+            return
+        scene = self.scene
+        allowed = (practice_air_move(scene.ground, self.position, position) if self.practice_aircraft is not None
+                   else scene.accepts_move(self.position, position))
+        if not allowed:
+            correction = self.send_position_correction()
+            record("game_position_rejected", role_id=self.role_id, scene=scene.class_id,
+                   position=position, corrected_to=correction)
+            return
+        moved = position != self.position
+        try:
+            completed = self.server.save_position(
+                self.account.id, self.role_id, position, scene=scene, ground_profile=scene.ground_profile,
+                mission_progress=self.scene_acknowledged and moved,
+            )
+        except sqlite3.OperationalError as error:
+            if (getattr(error, "sqlite_errorcode", 0) & 0xFF) != sqlite3.SQLITE_BUSY:
+                raise
+            correction = self.send_position_correction()
+            record("game_position_storage_busy", role_id=self.role_id, scene=scene.class_id,
+                   position=position, corrected_to=correction, sqlite_error=error.sqlite_errorname)
+            return
+        self.position = position
+        if moved and fields.get(5, 0) == 0:
+            self.publish_scene_movement()
+        for mission_id in completed:
+            self.publish_completed_mission(mission_id)
+        record("game_position_saved", role_id=self.role_id, scene=scene.class_id, position=position)
+
+
+ROLE_COLUMNS = """
+SELECT c.id, c.name, g.sex, g.profession, g.hair, g.face, g.body, g.x, g.y, g.z, g.appearance,
+       g.ground_profile, g.scene_class, g.skill_soul,
+       COALESCE(s.level, 1) AS level, s.hp, s.max_hp, s.mp, s.max_mp, s.experience,
+       s.strength, s.dexterity, s.vitality, s.magic, s.luck
+FROM characters c JOIN global_roles g ON c.id = g.character_id
+LEFT JOIN global_role_stats s ON c.id = s.character_id
+WHERE c.account_id = ?
+"""
+
+
+def update_role_position(database, account_id, role_id, position, scene, ground_profile):
+    return database.execute("""
+        UPDATE global_roles SET x = ?, y = ?, z = ?, ground_profile = ?, scene_class = ?
+        WHERE character_id = ?
+            AND EXISTS (SELECT 1 FROM characters WHERE id = ? AND account_id = ?)
+    """, (*position, ground_profile, scene.class_id, role_id, role_id, account_id)).rowcount
+
+
+def grow_role(role, rule, *, restore=False):
+    needed, increases = rule
+    if role["experience"] < needed:
+        return None
+    grown = {name: role[name] + increases.get(name, 0) for name in PROGRESSION_STATS}
+    if any(value > MAX_STAT for value in grown.values()):
+        return None
+    updated = dict(role, level=role["level"] + 1, experience=role["experience"] - needed, **grown)
+    if restore and role["hp"] > 0:
+        updated.update(hp=updated["max_hp"], mp=updated["max_mp"])
+    return updated
+
+
+def save_role_progression(database, role):
+    """Persist the level and base attributes of an existing role.
+
+    Args:
+        database: SQLite connection in the caller's write transaction.
+        role: The updated role fields, including its identifier.
+
+    Raises:
+        sqlite3.IntegrityError: The role's progression row was not updated.
+    """
+    saved = database.execute("""
+        UPDATE global_role_stats SET level = :level, experience = :experience, hp = :hp, mp = :mp,
+            max_hp = :max_hp, max_mp = :max_mp, strength = :strength, dexterity = :dexterity,
+            vitality = :vitality, magic = :magic
+        WHERE character_id = :id
+    """, role)
+    if saved.rowcount != 1:
+        raise sqlite3.IntegrityError("Could not save role progression")
+
+
+def pack_view(capacity, slots):
+    """Describe occupied slots and total capacity for a JSON response.
+
+    Args:
+        capacity: Total number of slots in the pack.
+        slots: Stacks keyed by their stored slot numbers.
+
+    Returns:
+        A JSON-compatible inventory view.
+    """
+    return {"capacity": capacity, "items": [{"slot": slot, **asdict(stack)} for slot, stack in slots.items()]}
+
+
+class GlobalGameServer(ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def __init__(self, world, port, scene, *, send_mask, world_id=9999, extra_scenes=(), progression=None, quest=None,
+                 starting_stats=None, world_chat_cooldown=None, homestead_map=False, bag=None, shop=None,
+                 level_gate=None, combat=None,
+                 mail=None, market=None, mall=None, exchange=None, token_shop=None, craft=None, activeness=None,
+                 recharge_catalog=False, depot=None, airbus=None, scene_players=False, kitbag_items=None,
+                 item_combine=None, auction=None, auction_tables=None, vouchers=None, account_storage_slots=None,
+                 title_luck_bonuses=None, test_recharges=None, nearby_chat_radius=None, test_bid_credits=None):
+        """Initialize the game service with scene and feature profiles.
+
+        Validate referenced maps and positions before opening the listener.
+        Missions sharing a copy scene must agree on its Leave position.
+
+        Args:
+            world: Account and persistence service for this game world.
+            port: Local game port, or zero to allocate an available port.
+            scene: Default world scene.
+            send_mask: Configured encoding mask for outgoing game frames.
+            world_id: Identifier advertised to clients for this game world.
+            extra_scenes: Additional entrances, destinations, and copies.
+            progression: Role progression rule profile.
+            quest: Mission and copy-scene configuration.
+            starting_stats: Initial role attributes by profession and profile.
+            world_chat_cooldown: Minimum interval between World messages.
+            homestead_map: Enable the homestead map branch on this server.
+            bag: Backpack catalog and capacity.
+            shop: NPC shop configuration.
+            level_gate: Manual promotion rules.
+            combat: Encounter and combat rules.
+            mail: Initial mailbox deliveries and availability.
+            market: Riverside market rules.
+            mall: Mall offers and supported currencies.
+            exchange: Currency exchange profile.
+            token_shop: Token shop offers.
+            craft: Crafting recipes.
+            activeness: Daily objectives and rewards.
+            recharge_catalog: Enable the local Recharge catalog.
+            depot: Personal storage rules.
+            airbus: Configured transit lines.
+            scene_players: Enable visibility of other actors and native parties.
+            kitbag_items: Item IDs eligible for Knapsack.
+            item_combine: Supported stack combination recipes.
+            auction: Auction availability and listing rules.
+            auction_tables: Client table directory for auction rules.
+            vouchers: Authored test wallet credits by voucher code.
+            account_storage_slots: Optional capacity for the account storage API.
+            title_luck_bonuses: Optional luck bonuses keyed by authored title ID.
+            test_recharges: Authored test checkout catalog and optional bonus, or None to disable checkout.
+            nearby_chat_radius: Optional maximum distance for authored local Nearby chat.
+            test_bid_credits: Starting credits for the standalone local bidding profile, or None to disable it.
+
+        Raises:
+            ValueError: A profile conflicts with the active maps or rules.
+        """
+        if not 0 < world_id < 2**31:
+            raise ValueError("Invalid game world ID")
+        if not isinstance(send_mask, bytes) or not 1 <= len(send_mask) <= 256:
+            raise ValueError("Invalid game packet send mask")
+        if world_chat_cooldown is not None and (
+            type(world_chat_cooldown) is not int or not 0 <= world_chat_cooldown <= MAX_STAT
+        ):
+            raise ValueError("World chat cooldown must be between 0 and 2147483647 seconds")
+        if nearby_chat_radius is not None and (
+            not scene_players or type(nearby_chat_radius) not in (int, float)
+            or not 0 < nearby_chat_radius < math.inf
+        ):
+            raise ValueError("Nearby chat requires scene players and a positive finite radius")
+        self.world = world
+        self.scene = scene
+        self.scene_players = scene_players
+        self.nearby_chat_radius = nearby_chat_radius
+        self.scene_connections_closed = False
+        self.automatic_progression = None
+        if isinstance(progression, dict) and "automatic" in progression:
+            self.automatic_progression = AutomaticProgression.parse(progression["automatic"])
+            progression = {key: rule for key, rule in progression.items() if key != "automatic"} or None
+        self.progression = parse_progression(progression)
+        self.starting_stats = parse_starting_stats(starting_stats)
+        self.title_luck_bonuses = parse_title_luck_bonuses(title_luck_bonuses, MAX_STAT)
+        self.missions = parse_missions(quest)
+        self.has_mission_timers = any(mission.countdown_seconds for mission in self.missions.values())
+        self.has_title_rewards = any(mission.title_id is not None for mission in self.missions.values())
+        self.level_gate = ManualLevelGate.parse(level_gate, self.progression, self.missions)
+        self.level_limits = self.level_gate or self.automatic_progression
+        self.bag = parse_bag(bag)
+        attack_base = self.bag.physical_attack_base if self.bag is not None else None
+        self.has_fixed_weapon_attack = (
+            attack_base is not None and attack_base[0] == attack_base[1]
+            and all(rule.physical_attack_bonus[0] == rule.physical_attack_bonus[1]
+                    for rule in self.bag.equipment.values())
+        )
+        self.gem_socket = self.bag.gem_socket if self.bag is not None else None
+        if self.gem_socket is not None and self.gem_socket.item_id not in self.bag.equipment:
+            raise ValueError("Gem socket requires a supported equipment item")
+        self.chat_frame = self.bag is not None and self.bag.chat_frame
+        if self.chat_frame:
+            item = self.bag.items.get(global_chat_frames.CHAT_FRAME_ITEM)
+            if (world_chat_cooldown is None or item is None or item.restore_resource is not None
+                    or item.wallet_credit is not None or item.mount_skin is not None):
+                raise ValueError("Chat frames require World chat and the dedicated unlock item in the backpack")
+        if account_storage_slots is not None and (self.bag is None or not positive_item_integer(account_storage_slots)):
+            raise ValueError("Account storage needs a backpack and a positive capacity")
+        self.account_storage_slots = account_storage_slots
+        self.item_combine = parse_item_combine(item_combine, self.bag)
+        self.kitbag_items = kitbag_items
+        if kitbag_items is not None and (self.bag is None or not (
+            DEFAULT_BACKPACK_SLOTS <= self.bag.slots <= MAX_BACKPACK_SLOTS_WITH_KITBAG
+        )):
+            raise ValueError(f"Knapsack requires a regular backpack capacity between {DEFAULT_BACKPACK_SLOTS} "
+                             f"and {MAX_BACKPACK_SLOTS_WITH_KITBAG}")
+        self.depot = depot
+        self.craft = parse_craft(craft, self.bag)
+        self.craft_lock = Lock()
+        bag_items = self.bag.items if self.bag is not None else {}
+        if any(item_id not in bag_items for mission in self.missions.values() for item_id, _ in mission.items):
+            raise ValueError("Mission reward item is missing from the backpack catalogue")
+        self.shop = parse_shop(shop, self.bag)
+        self.mall = parse_mall(mall, self.bag)
+        self.exchange = parse_exchange(exchange, self.bag)
+        self.token_shop = parse_token_shop(token_shop, self.bag)
+        self.activeness = parse_activeness(activeness, self.bag)
+        self.recharge_catalog = recharge_catalog
+        self.vouchers = lab_vouchers.parse_vouchers(vouchers)
+        self.test_recharges = lab_test_recharges.parse_test_recharges(test_recharges)
+        if test_bid_credits is not None and (type(test_bid_credits) is not int
+                                             or not 0 <= test_bid_credits <= local_auction_bid.MAX_BID_CREDITS):
+            raise ValueError("Invalid starting credits for local test bids")
+        self.test_bid_credits = test_bid_credits
+        self.market = parse_market_lab(market, self.bag)
+        self.auction = global_auction.parse_auction(auction, self.bag, tables=auction_tables)
+        if mail is None and (self.market is not None or self.auction is not None):
+            mail = []
+        self.mail = parse_mail(mail, self.bag, int(time()))
+        self.wallet_defaults = dict(self.shop.starting_balances) if self.shop is not None else {}
+        if self.market is not None:
+            for currency, balance in self.market.catalog.starting_balances.items():
+                if self.wallet_defaults.setdefault(currency, balance) != balance:
+                    raise ValueError("Shop and market need the same starting wallet balances")
+        if self.auction is not None:
+            silver = self.auction.starting_silver
+            if self.wallet_defaults.setdefault(SILVER_COIN, silver) != silver:
+                raise ValueError("World Auction requires the same starting silver as the shops and market")
+        for yuanbao_shop in (self.mall, self.token_shop):
+            if yuanbao_shop is not None:
+                initial = yuanbao_shop.starting_yuanbao
+                if self.wallet_defaults.setdefault(YUANBAO, initial) != initial:
+                    raise ValueError("Shop profiles disagree on the initial YuanBao balance")
+        if self.auction is not None and self.auction.buyout_starting_balance is not None:
+            initial = self.auction.buyout_starting_balance
+            if self.wallet_defaults.setdefault(YUANBAO, initial) != initial:
+                raise ValueError("Auction and shop profiles disagree on the initial wallet balance")
+        if self.exchange is not None:
+            initial = self.exchange.starting_glory_coins
+            if self.wallet_defaults.setdefault(GLORY_COIN, initial) != initial:
+                raise ValueError("Exchange and NPC shop profiles disagree on the initial GloryCoins balance")
+        if self.mail is not None or any(quest.silver for quest in self.missions.values()):
+            self.wallet_defaults.setdefault(SILVER_COIN, 0)
+        if self.craft is not None and self.craft.rank_up is not None:
+            self.wallet_defaults.setdefault(SILVER_COIN, 0)
+        if self.mail is not None or self.vouchers is not None or self.test_recharges is not None:
+            self.wallet_defaults.setdefault(BOUND_INGOTS, 0)
+        for item in bag_items.values():
+            if item.wallet_credit is not None:
+                self.wallet_defaults.setdefault(item.wallet_credit[0], 0)
+        self.world_chat_cooldown = world_chat_cooldown
+        self.homestead_map = homestead_map
+        profiles = (scene, *extra_scenes)
+        self.has_duels = any(profile.duel is not None for profile in profiles)
+        if self.has_duels and not scene_players:
+            raise ValueError("Global duels require scene players")
+        self.scenes = {profile.class_id: profile for profile in profiles}
+        self.has_practice_flight = any(profile.practice_flight is not None for profile in profiles)
+        if len(self.scenes) != len(profiles):
+            raise ValueError("Duplicate scene class")
+        if any(profile.exit_to is not None and profile.exit_to not in self.scenes for profile in profiles):
+            raise ValueError("Scene exit destination is missing from the game profiles")
+        if any(quest.scene_class not in self.scenes for quest in self.missions.values()):
+            raise ValueError("Mission scene is missing from the game profiles")
+        self.copy_event_quests = {}
+        self.copy_leave_positions = {}
+        for quest in self.missions.values():
+            if quest.copy_scene is not None:
+                copy = quest.copy_scene
+                source = self.scenes.get(quest.copy_source_scene_class)
+                destination = self.scenes.get(copy.scene_class)
+                if (source is None or destination is None or source is destination
+                        or not source.require_ground_contact or not destination.require_ground_contact
+                        or (quest.npc is not None and not source.accepts_saved_position(
+                            quest.npc.area.position, source.ground_profile))):
+                    raise ValueError("Mission copy scene requires a registered route with checked ground at both ends")
+                if destination.practice_recovery:
+                    raise ValueError("Practice recovery cannot be used in a mission copy")
+                if source.practice_flight is not None or destination.practice_flight is not None:
+                    raise ValueError("Practice flight cannot be used on a mission copy route")
+                if copy.events:
+                    npc_ids = {npc.server_id for npc in destination.npcs}
+                    event_npcs = {npc_id for event in copy.events for npc_id in event.npc_ids}
+                    if (copy.scene_class in self.copy_event_quests or destination.exit_to != source.class_id
+                            or destination.environment_id is None or event_npcs - npc_ids
+                            or not source.accepts_saved_position(copy.return_position, source.ground_profile)):
+                        raise ValueError("Scripted mission copy requires a unique route, environment and checked return")
+                    if (copy.transient_mount is not None and not destination.accepts_saved_position(
+                            copy.transient_mount.position, destination.ground_profile)):
+                        raise ValueError("A transient copy mount requires a checked position in the destination")
+                    self.copy_event_quests[copy.scene_class] = quest
+                elif copy.return_position is not None:
+                    if (destination.exit_to != source.class_id
+                            or not source.accepts_saved_position(copy.return_position, source.ground_profile)):
+                        raise ValueError("Mission copy requires a checked return position in its exit scene")
+                    position = self.copy_leave_positions.setdefault(copy.scene_class, copy.return_position)
+                    if position != copy.return_position:
+                        raise ValueError("A copy scene requires a single configured leave position")
+        if self.copy_leave_positions.keys() & self.copy_event_quests.keys():
+            raise ValueError("A scripted copy scene already has a configured leave route")
+        if self.depot is not None and (self.bag is None or not any(
+            npc.data_id in self.depot.npc_radii for profile in profiles for npc in profile.npcs
+        )):
+            raise ValueError("The personal Depot requires a backpack and a scene NPC with a Depot dialogue")
+        self.airbus = parse_airbus(airbus, self.scenes, self.missions)
+        if self.market is not None:
+            market_scene = self.scenes.get(self.market.scene_class)
+            if market_scene is None or all(npc.data_id != self.market.npc_data_id for npc in market_scene.npcs):
+                raise ValueError("Market entrance NPC is missing from the game scene")
+        self.auto_probe_role_id = self.empty_probe_skills_role_id = None
+        if isinstance(combat, dict) and "auto_probe" in combat:
+            probe = combat["auto_probe"]
+            if (not isinstance(probe, dict) or probe.keys() != {"role_id", "empty_skills"}
+                    or not positive_item_integer(probe["role_id"]) or type(probe["empty_skills"]) is not bool):
+                raise ValueError("An Auto probe requires an authored role_id and an empty_skills boolean")
+            self.auto_probe_role_id = probe["role_id"]
+            if probe["empty_skills"]:
+                self.empty_probe_skills_role_id = self.auto_probe_role_id
+            combat = {key: value for key, value in combat.items() if key != "auto_probe"}
+        self.attacks, self.combat_targets, self.skill_bars = parse_combat(combat, self.scenes, self.missions)
+        self.has_practice_upgrades = any(bar.practice_upgrades for bar in self.skill_bars.values())
+        if self.has_practice_upgrades:
+            self.wallet_defaults.setdefault(SILVER_COIN, 0)
+        self.shared_targets = {}
+        for (scene_class, actor_id), target in self.combat_targets.items():
+            if target.shared_respawn_ms is None:
+                continue
+            if not self.scene_players or scene_class in self.copy_event_quests:
+                raise ValueError("Shared combat targets require an authored scene with scene observers and no script")
+            self.shared_targets.setdefault(scene_class, {})[actor_id] = target
+        for quest in self.missions.values():
+            copy = quest.copy_scene
+            if copy is None or not copy.defeat_targets:
+                continue
+            targets = (self.combat_targets.get((copy.scene_class, target)) for target in copy.defeat_targets)
+            if (self.scenes[copy.scene_class].exit_to != quest.copy_source_scene_class
+                    or any(target is None or target.requires_mission != quest.mission_id for target in targets)):
+                raise ValueError("A copy scene victory requires registered mission targets and a checked return route")
+        if self.activeness is not None and not any(
+            npc.data_id == self.activeness.defeat.npc_data_id and (profile.class_id, npc.server_id) in self.combat_targets
+            for profile in profiles for npc in profile.npcs
+        ):
+            raise ValueError("The Activeness defeat NPC must be an authored combat target")
+        if self.shop is not None:
+            vendor_scene = self.scenes.get(self.shop.scene_class)
+            if vendor_scene is None or all(npc.data_id != self.shop.npc_data_id for npc in vendor_scene.npcs):
+                raise ValueError("Shop vendor is missing from the game scene")
+        self.world_id = world_id
+        self.send_mask = send_mask
+        self.connections = set()
+        self.connections_lock = Lock()
+        self.duels = global_duels.Duels()
+        self.team_lock = Lock()
+        self.next_heartbeat = monotonic() + HEARTBEAT_SECONDS
+        self.tickets = {}
+        self.tickets_lock = Lock()
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            database.execute("""
+                CREATE TABLE IF NOT EXISTS global_roles (
+                    character_id INTEGER PRIMARY KEY REFERENCES characters (id),
+                    sex INTEGER NOT NULL,
+                    profession INTEGER NOT NULL,
+                    hair INTEGER NOT NULL,
+                    face INTEGER NOT NULL,
+                    body INTEGER NOT NULL,
+                    x REAL NOT NULL,
+                    y REAL NOT NULL,
+                    z REAL NOT NULL,
+                    appearance BLOB NOT NULL DEFAULT X'',
+                    ground_profile TEXT,
+                    scene_class INTEGER,
+                    skill_soul INTEGER CHECK (skill_soul BETWEEN 0 AND 2147483647)
+                )
+            """)
+            columns = {row[1] for row in database.execute("PRAGMA table_info(global_roles)")}
+            if "appearance" not in columns:
+                database.execute("ALTER TABLE global_roles ADD COLUMN appearance BLOB NOT NULL DEFAULT X''")
+            if "ground_profile" not in columns:
+                database.execute("ALTER TABLE global_roles ADD COLUMN ground_profile TEXT")
+            if "scene_class" not in columns:
+                database.execute("ALTER TABLE global_roles ADD COLUMN scene_class INTEGER")
+            if "skill_soul" not in columns:
+                database.execute("""
+                    ALTER TABLE global_roles ADD COLUMN
+                    skill_soul INTEGER CHECK (skill_soul BETWEEN 0 AND 2147483647)
+                """)
+            database.execute("""
+                CREATE TABLE IF NOT EXISTS global_role_stats (
+                    character_id INTEGER PRIMARY KEY REFERENCES global_roles (character_id) ON DELETE CASCADE,
+                    level INTEGER NOT NULL CHECK (level BETWEEN 1 AND 2147483647),
+                    hp INTEGER NOT NULL CHECK (hp BETWEEN 0 AND max_hp),
+                    max_hp INTEGER NOT NULL CHECK (max_hp BETWEEN 1 AND 2147483647),
+                    mp INTEGER NOT NULL CHECK (mp BETWEEN 0 AND max_mp),
+                    max_mp INTEGER NOT NULL CHECK (max_mp BETWEEN 0 AND 2147483647),
+                    experience INTEGER NOT NULL CHECK (experience >= 0),
+                    strength INTEGER NOT NULL CHECK (strength BETWEEN 0 AND 2147483647),
+                    dexterity INTEGER NOT NULL CHECK (dexterity BETWEEN 0 AND 2147483647),
+                    vitality INTEGER NOT NULL CHECK (vitality BETWEEN 0 AND 2147483647),
+                    magic INTEGER NOT NULL CHECK (magic BETWEEN 0 AND 2147483647),
+                    luck INTEGER CHECK (luck BETWEEN -2147483648 AND 2147483647)
+                )
+            """)
+            stats_columns = {row[1] for row in database.execute("PRAGMA table_info(global_role_stats)")}
+            if "luck" not in stats_columns:
+                database.execute("""
+                    ALTER TABLE global_role_stats ADD COLUMN
+                    luck INTEGER CHECK (luck BETWEEN -2147483648 AND 2147483647)
+                """)
+            for profession, sex in self.starting_stats:
+                self.initialize_missing_stats(database, profession, sex)
+            if self.missions:
+                initialize_missions(database)
+            database.execute(TITLE_SCHEMA)
+            database.execute(TITLE_SELECTION_SCHEMA)
+            if self.chat_frame:
+                database.execute(global_chat_frames.CHAT_FRAME_SCHEMA)
+            if self.attacks:
+                database.execute(COMBAT_TARGET_SCHEMA)
+                database.execute(COMBAT_COOLDOWN_SCHEMA)
+            if self.shared_targets:
+                database.execute(SHARED_SPAWN_SCHEMA)
+            if self.skill_bars:
+                database.execute(SKILL_BAR_SCHEMA)
+            if self.has_practice_upgrades:
+                database.execute(PRACTICE_SKILL_RANK_SCHEMA)
+            if self.has_practice_flight:
+                database.execute(FLIGHT_SCHEMA)
+            self.has_flight_table = database.execute(
+                "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'global_practice_flights'"
+            ).fetchone() is not None
+            if self.bag is not None:
+                database.execute(BAG_SCHEMA)
+                database.execute(BAG_SPLIT_RECEIPTS_SCHEMA)
+                database.execute(COOLDOWN_SCHEMA)
+                database.execute(GROUND_DROP_SCHEMA)
+                database.execute(EQUIPMENT_SCHEMA)
+                database.execute(EQUIPPED_CONTAINER_SCHEMA)
+                if self.bag.refinement is not None:
+                    lab_refinement.create_refinement_schema(database)
+                if self.gem_socket is not None:
+                    database.execute(lab_gem_socket.SCHEMA)
+                if self.bag.mount_skins_enabled:
+                    create_mount_skin_schema(database)
+            if self.kitbag_items is not None:
+                oversized = database.execute("SELECT 1 FROM global_bag WHERE slot >= ? LIMIT 1",
+                                             (MAX_BACKPACK_SLOTS_WITH_KITBAG,)).fetchone()
+                if oversized is not None:
+                    raise ValueError("Knapsack cannot represent a saved backpack slot together with its own slots")
+                database.execute(KITBAG_SCHEMA)
+                staged_ids = {item_id for item_id, in database.execute("SELECT DISTINCT item_id FROM global_kitbag")}
+                if not staged_ids <= self.kitbag_items & self.bag.items.keys():
+                    raise ValueError("A prepared Knapsack item is missing from its catalogue or backpack profile")
+                if database.execute("SELECT 1 FROM global_kitbag JOIN global_bag USING (guid) LIMIT 1").fetchone():
+                    raise ValueError("A prepared Knapsack GUID still exists in the regular backpack")
+                reserve_bag_guids(database)
+            if self.wallet_defaults or self.test_bid_credits is not None:
+                initialize_wallet(database, self.wallet_defaults)
+            if self.test_bid_credits is not None:
+                local_auction_bid.initialize(database)
+            if self.vouchers is not None:
+                database.execute(lab_vouchers.VOUCHER_SCHEMA)
+            if self.test_recharges is not None:
+                lab_test_recharges.create_test_recharge_schema(database)
+            if self.depot is not None:
+                database.execute(DEPOT_SCHEMA)
+            if self.account_storage_slots is not None:
+                database.execute(ACCOUNT_STORAGE_SCHEMA)
+            if self.shop is not None:
+                if self.shop.buyback:
+                    database.execute(BUYBACK_SCHEMA)
+                daily_limit_scopes = {offer.daily_limit_scope for catalog in self.shop.catalogs.values()
+                                      for offer in catalog.values() if offer.daily_limit is not None}
+                if "role" in daily_limit_scopes:
+                    database.execute(DAILY_PURCHASE_SCHEMA)
+                if "account" in daily_limit_scopes:
+                    database.execute(ACCOUNT_DAILY_PURCHASE_SCHEMA)
+            if self.exchange is not None:
+                database.execute(EXCHANGE_SCHEMA)
+            if self.activeness is not None:
+                database.execute(ACTIVENESS_SCHEMA)
+                if self.activeness.additional_rewards:
+                    database.execute(ADDITIONAL_ACTIVENESS_CLAIMS_SCHEMA)
+            if self.token_shop is not None:
+                database.execute(TOKEN_WALLET_SCHEMA)
+                database.execute(TOKEN_COUNT_SCHEMA)
+            if self.mail is not None:
+                initialize_mail(database)
+                if any(database.execute(
+                    "SELECT 1 FROM global_roles WHERE character_id = ?", (mail.role_id,)
+                ).fetchone() is None for mail in self.mail):
+                    raise ValueError("Mail recipient is missing from the game database")
+                for mail in self.mail:
+                    deliver_mail(database, mail)
+            if self.market is not None:
+                initialize_market(database)
+            if self.auction is not None:
+                database.execute(global_auction.SCHEMA)
+                database.execute(global_auction.BUYOUT_SCHEMA)
+            if self.craft is not None:
+                if self.craft.source.scene_class not in self.scenes:
+                    raise ValueError("Gather source scene is missing from the game profile")
+                initialize_craft(database)
+        super().__init__(("127.0.0.1", port), GameHandler)
+
+    def broadcast_gather_removed(self, scene, source):
+        with self.connections_lock:
+            peers = tuple(self.connections)
+        for peer in peers:
+            if (not peer.scene_acknowledged or peer.scene is not scene
+                    or peer.account.game_socket is not peer.request
+                    or not self.session_valid(peer.account, peer.token)):
+                continue
+            try:
+                peer.reply(DELETE_GATHER, source.point_packet())
+            except OSError:
+                pass
+
+    def broadcast_market_stall(self, scene, market, *, opened):
+        with self.connections_lock:
+            peers = tuple(self.connections)
+        for peer in peers:
+            if (not peer.scene_acknowledged or peer.scene is not scene
+                    or peer.account.game_socket is not peer.request
+                    or not self.session_valid(peer.account, peer.token)):
+                continue
+            try:
+                if opened:
+                    peer.publish_market_stall(market)
+                else:
+                    peer.reply(DELETE_OBJECT, integer(1, MARKET_OBJECT_GROUP + market.id))
+            except OSError:
+                pass
+
+    def approve_market_deal(self, deal_id):
+        """Apply an explicit approval from the Riverside test harness."""
+        if self.market is None or not positive_item_integer(deal_id):
+            return False
+        now = int(time())
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            mail = approve_market_purchase(database, deal_id, now)
+            if mail is None:
+                return False
+            account_id = database.execute("SELECT account_id FROM characters WHERE id = ?", (mail.role_id,)).fetchone()[0]
+        account = self.world.account_for_session(account_id)
+        if account is not None:
+            with account.lock:
+                handler = self.active_handler(account, mail.role_id)
+                if handler is not None:
+                    try:
+                        handler.sync_deliveries([mail], now)
+                    except OSError:
+                        pass
+        return True
+
+    def initialize_missing_stats(self, database, profession, sex, *, role_id=None):
+        stats = self.starting_stats.get((profession, sex))
+        if stats is None:
+            return
+        database.execute("""
+            INSERT INTO global_role_stats (
+                character_id, level, hp, max_hp, mp, max_mp, experience, strength, dexterity, vitality, magic
+            )
+            SELECT character_id, 1, :hp, :max_hp, :max_mp, :max_mp, 0, :strength, :dexterity, :vitality, :magic
+            FROM global_roles
+            WHERE profession = :profession AND sex = :sex AND (:role_id IS NULL OR character_id = :role_id)
+            ON CONFLICT (character_id) DO NOTHING
+        """, dict(stats, profession=profession, sex=sex, role_id=role_id))
+
+    def update_duel(self, handler, message, payload):
+        if (argument := global_duels.duel_argument(message, payload)) is None:
+            return
+        with self.connections_lock:
+            player = handler.scene_player
+            if not handler.owns_scene_player(player):
+                return
+            timing = player.scene.duel
+            role_id = player.role["id"]
+            now = self.world.clock()
+            responding = message == global_duels.DUEL_REPLY
+            if responding:
+                pending = self.duels.take_invitation(player, now)
+                if pending is None or argument == global_duels.DECLINE:
+                    return
+                target = pending.challenger
+            else:
+                if self.duels.active(player, now) is not None:
+                    return
+                target = handler.visible_scene_players.get(argument)
+            if (target is None or target.room != player.room or self.duels.active(target, now) is not None
+                    or handler.visible_scene_players.get(target.role["id"]) is not target):
+                return
+            if not responding and self.duels.awaiting_reply(target, now):
+                return
+            peer = next((candidate for candidate in self.connections if candidate.owns_scene_player(target)), None)
+            if peer is None or peer.visible_scene_players.get(role_id) is not player:
+                return
+            actor_role = self.role(handler.account.id, role_id)
+            target_role = self.role(peer.account.id, target.role["id"])
+            if any(role is None or role["level"] < global_duels.OPEN_DUEL_LEVEL or not role["hp"]
+                   for role in (actor_role, target_role)):
+                return
+            if responding:
+                deadline = math.ceil(now + timing.prepare_seconds)
+                self.duels.reserve(global_duels.DuelPair(target, player, deadline, preparing=True))
+                for endpoint, current, other in ((handler, player, target), (peer, target, player)):
+                    body = global_duels.preparation_packet(other.role["id"], deadline)
+                    endpoint.write_reply(global_duels.DUEL_STATE, body, expected_player=current, visible_player=other)
+            else:
+                self.duels.reserve(global_duels.DuelPair(player, target, now + timing.confirm_seconds))
+                body = global_duels.invitation_packet(actor_role, timing.confirm_seconds)
+                peer.write_reply(global_duels.DUEL_INVITATION, body, expected_player=target, visible_player=player)
+
+    def team_peers(self):
+        with self.connections_lock:
+            return {player.role["id"]: (peer, player) for peer in self.connections
+                    if (player := peer.scene_player) is not None and peer.owns_scene_player(player)}
+
+    def nearby_chat_audience(self, account):
+        """Find the role and peers within reach in the confirmed TCP scene.
+
+        Use the scene player object to identify this particular scene entry.
+        The caller holds the requesting account's lock.
+
+        Args:
+            account: Authenticated author or reader of Nearby chat.
+
+        Returns:
+            The current scene player and its eligible peers, or None before entry.
+        """
+        with self.connections_lock:
+            handler = next((peer for peer in self.connections
+                            if peer.account is account and peer.request is account.game_socket), None)
+            if handler is None or not handler.owns_scene_player(player := handler.scene_player):
+                return None
+            origin = handler.position
+            audience = {player}
+            for peer in self.connections:
+                target = peer.scene_player
+                if (target is not None and target.room == player.room and not peer.role_selection_pending
+                        and math.dist(origin, peer.position) <= self.nearby_chat_radius
+                        and peer.owns_scene_player(target)):
+                    audience.add(target)
+            return player, audience
+
+    def team_updates(self, database, team_id, peers):
+        members = global_party.team_members(database, team_id)
+        if not members or len(members) > global_party.TEAM_SIZE:
+            return []
+        rooms = {role_id: player.room for role_id, (_, player) in peers.items()}
+        body = global_party.roster_message(team_id, members, rooms, self.scenes, self.scene)
+        return [(member["id"], global_party.SYNC_TEAM, body) for member in members]
+
+    @staticmethod
+    def send_team_updates(peers, updates):
+        for role_id, message, body in updates:
+            if role_id in peers:
+                peer, player = peers[role_id]
+                peer.write_reply(message, body, expected_player=player)
+
+    def refresh_team(self, role_id):
+        with self.team_lock:
+            peers = self.team_peers()
+            with closing(self.world.connect()) as database, database:
+                database.execute("BEGIN")
+                membership = local_party.party_for(database, role_id)
+                if membership is None:
+                    return
+                updates = self.team_updates(database, membership["id"], peers)
+            self.send_team_updates(peers, updates)
+
+    def send_team_chat(self, handler, content):
+        role_id = handler.role_id
+        with self.team_lock:
+            peers = self.team_peers()
+            if role_id not in peers or peers[role_id][0] is not handler:
+                return
+            with closing(self.world.connect()) as database, database:
+                database.execute("BEGIN")
+                membership = local_party.party_for(database, role_id)
+                if membership is None:
+                    return
+                members = global_party.team_members(database, membership["id"])
+            author = next((member for member in members if member["id"] == role_id), None)
+            if author is None:
+                return
+            body = blob(1, content) + integer(2, TEAM_CHAT_CHANNEL) + blob(5, chat_actor(author))
+            self.send_team_updates(peers, ((member["id"], RECEIVE_WORLD_CHAT, body) for member in members))
+
+    def update_team(self, handler, message, payload):
+        role_id = handler.role_id
+        with self.team_lock:
+            peers = self.team_peers()
+            if role_id not in peers or peers[role_id][0] is not handler:
+                return
+            try:
+                with closing(self.world.connect()) as database, database:
+                    database.execute("BEGIN IMMEDIATE")
+                    updates = self.apply_team_request(database, role_id, message, payload, peers)
+            except RuleError:
+                return
+            self.send_team_updates(peers, updates)
+            if updates:
+                record("game_team_updated", role_id=role_id, request=message,
+                       recipients=sorted({recipient for recipient, _, _ in updates}))
+
+    def apply_team_request(self, database, role_id, message, payload, peers):
+        now = int(self.world.clock())
+        if message == global_party.INVITE:
+            invitee = global_party.invite_target(payload)
+            if invitee == global_party.NO_TARGET:
+                membership = local_party.party_for(database, role_id)
+                team_id = membership["id"] if membership is not None else local_party.create(database, role_id)
+                return self.team_updates(database, team_id, peers)
+            if invitee not in peers or invitee == role_id:
+                return []
+            sign = global_party.invite(database, role_id, invitee, now)
+            if sign is None:
+                return []
+            _, player = peers[role_id]
+            body = global_party.invite_message(player.role, sign, player.room)
+            return [(invitee, global_party.RECEIVE_INVITE, body)]
+        if message == global_party.RESPOND:
+            response = global_party.invite_response(payload)
+            if response is None:
+                return []
+            team_id = global_party.respond(database, role_id, *response, now)
+            if team_id is None:
+                return []
+            return self.team_updates(database, team_id, peers) + [
+                (role_id, global_party.ACCEPTED, integer(1, role_id) + integer(2, team_id)),
+            ]
+        if not payload and (membership := local_party.party_for(database, role_id)) is not None:
+            team_id = membership["id"]
+            local_party.leave(database, role_id, team_id, membership["membership_id"])
+            return [(role_id, global_party.SYNC_TEAM, global_party.CLEAR_ROSTER),
+                    *self.team_updates(database, team_id, peers)]
+        return []
+
+    def has_guild_membership(self, role_id, guild_id):
+        """Check the recipient's current membership before sending queued chat.
+
+        Args:
+            role_id: The destination character ID.
+            guild_id: The guild that the sender addressed.
+
+        Returns:
+            Whether the destination is still an accepted member.
+        """
+        with suppress(sqlite3.Error), closing(self.world.connect()) as database:
+            membership = local_guild.membership(database, role_id)
+            return membership is not None and membership["id"] == guild_id
+        return False
+
+    def send_guild_chat(self, handler, content):
+        """Queue plain Guild chat for ready roles in the sender's accepted guild.
+
+        Resolve the author and roster on the server so that a request cannot
+        route the message to a guild selected by the client.
+
+        Args:
+            handler: The ready game connection of the sender.
+            content: The validated UTF-8 bytes from the chat request.
+        """
+        role_id = handler.role_id
+        peers = self.team_peers()
+        if role_id not in peers or peers[role_id][0] is not handler:
+            return
+        try:
+            with closing(self.world.connect()) as database, database:
+                database.execute("BEGIN")
+                membership = local_guild.membership(database, role_id)
+                if membership is None:
+                    return
+                guild_id = membership["id"]
+                members = {member["id"] for member in local_guild.members(database, guild_id)}
+                author = database.execute(ROLE_COLUMNS + " AND c.id = ?", (handler.account.id, role_id)).fetchone()
+        except sqlite3.Error:
+            return
+        if author is None:
+            return
+        body = blob(1, content) + integer(2, GUILD_CHAT_CHANNEL) + blob(5, chat_actor(author))
+        for recipient in peers.keys() & members:
+            peer, player = peers[recipient]
+            peer.write_reply(RECEIVE_WORLD_CHAT, body, expected_player=player, guild_id=guild_id)
+
+    def broadcast_world_chat(self, payload):
+        with self.connections_lock:
+            connections = tuple(self.connections)
+        for handler in connections:
+            try:
+                handler.reply(RECEIVE_WORLD_CHAT, payload)
+            except OSError:
+                pass
+
+    def service_actions(self):
+        """Advance each live session's timers and heartbeat independently."""
+        if self.shared_targets:
+            self.advance_shared_respawns()
+        now = monotonic()
+        heartbeat_due = now >= self.next_heartbeat
+        if not heartbeat_due and not self.has_mission_timers:
+            return
+        if heartbeat_due:
+            self.next_heartbeat = now + HEARTBEAT_SECONDS
+        wall_time = self.world.clock() if self.has_mission_timers else None
+        with self.connections_lock:
+            connections = tuple(self.connections)
+        for handler in connections:
+            if not heartbeat_due and not handler.mission_timer_due(wall_time):
+                continue
+            if self.scene_players:
+                handler.queue_scene_update(tick=True)
+            else:
+                try:
+                    handler.periodic_update()
+                except sqlite3.Error as error:
+                    record("game_session_closed", reason=type(error).__name__, role_id=handler.role_id)
+                    handler.stop_scene_updates()
+                except OSError:
+                    pass
+
+    def advance_shared_respawns(self):
+        """Restore due shared targets and notify observers after their state commits."""
+        now = int(self.world.clock() * 1000)
+        try:
+            with closing(self.world.connect()) as database, database:
+                rooms = [room for room in shared_spawn_rooms_due(database, now) if room[0] in self.shared_targets]
+                if not rooms:
+                    return
+                database.execute("BEGIN IMMEDIATE")
+                changed = {room for room in rooms if restore_due_shared_spawns(database, *room, now)}
+        except sqlite3.Error as error:
+            record("game_shared_respawn_delayed", reason=type(error).__name__)
+            return
+        self.refresh_shared_rooms(changed)
+
+    def refresh_shared_rooms(self, rooms):
+        """Queue reconciliation for ready observers in the changed rooms.
+
+        Args:
+            rooms: Scene class and instance pairs with committed changes.
+        """
+        if not rooms:
+            return
+        with self.connections_lock:
+            listeners = [peer for peer in self.connections if peer.scene_player is not None
+                         and peer.scene_player.room in rooms]
+        for peer in listeners:
+            peer.queue_scene_update(refresh=True)
+
+    def shared_target_snapshot(self, scene):
+        """Read the committed state used to reconcile one room's shared actors.
+
+        Args:
+            scene: Current scene and instance for the recipient.
+
+        Returns:
+            Scene actors and their saved or initial shared state.
+        """
+        entries = self.shared_targets[scene.class_id]
+        with closing(self.world.connect()) as database:
+            saved = load_shared_spawns(database, scene.class_id, scene.instance)
+        return [(npc, saved.get(npc.server_id, SharedSpawn(entry.hp, 1, None, entry.hp)))
+                for npc in scene.npcs if (entry := entries.get(npc.server_id)) is not None]
+
+    def server_close(self):
+        if self.scene_players:
+            with self.connections_lock:
+                self.scene_connections_closed = True
+                connections = tuple(self.connections)
+            for handler in connections:
+                handler.stop_scene_updates()
+        super().server_close()
+
+    @staticmethod
+    def session_valid(account, token):
+        active_token = account.token
+        return bool(active_token and monotonic() < account.deadline and
+                    secrets.compare_digest(active_token, token))
+
+    def issue_ticket(self, account):
+        now = monotonic()
+        ticket = secrets.token_hex(16)
+        deadline = min(account.deadline, now + TICKET_SECONDS)
+        with self.tickets_lock:
+            self.tickets = {key: value for key, value in self.tickets.items()
+                            if value[0] is not account and value[2] > now}
+            self.tickets[ticket.encode("ascii")] = (account, account.token, deadline)
+        return {"ticket": ticket, "expires_in": max(0, int(deadline - now))}
+
+    def redeem_ticket(self, ticket, connection):
+        if not isinstance(ticket, bytes) or len(ticket) != 32:
+            return None
+        with self.tickets_lock:
+            entry = self.tickets.pop(ticket, None)
+        if entry is None:
+            return None
+        account, token, deadline = entry
+        with account.lock:
+            if monotonic() >= deadline or not self.session_valid(account, token):
+                return None
+            previous = account.game_socket
+            account.game_socket = connection
+        if previous is not None:
+            close_game_socket(previous)
+        return account, token
+
+    def roles(self, account_id):
+        with closing(self.world.connect()) as database:
+            return database.execute(ROLE_COLUMNS + " ORDER BY c.id", (account_id,)).fetchall()
+
+    def role(self, account_id, role_id):
+        with closing(self.world.connect()) as database:
+            return database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+
+    def basic_attack_for(self, role):
+        if role["id"] == self.empty_probe_skills_role_id:
+            return None
+        attack = self.attacks.get(role["profession"])
+        return attack if attack is not None and role["level"] >= attack.min_level else None
+
+    def combat_target_hp(self, database, role_id, scene, actor, health):
+        target = self.combat_targets.get((scene.class_id, actor.server_id))
+        if (target is None or actor.server_id == role_id or not target.available(health)
+                or (target.requires_mission is not None
+                    and mission_stage(database, role_id, target.requires_mission) != ACCEPTED)):
+            return 0
+        return min(target.hp, health.get(actor.server_id, target.hp))
+
+    def attack(self, account_id, role_id, scene, skill_id, target_id, *, visible_shared=None):
+        """Apply an attack and any resulting copy scene victory.
+
+        Save both resource changes with the cooldown, target HP and rewards.
+        An authored practice target can counter once if it survives the full
+        attack. The counter keeps the role alive so it can practice healing.
+        Scripted copies limit combat to actors in the role's saved event.
+
+        Args:
+            account_id: Account expected to own the attacker.
+            role_id: Attacking character.
+            scene: Character's active scene.
+            skill_id: Requested attack skill.
+            target_id: Primary target in the scene.
+            visible_shared: Shared actor generations already published to the attacker.
+
+        Returns:
+            Combat impacts and progress with optional return, experience, and
+            role attributes, or None if the attack was rejected.
+
+        Raises:
+            sqlite3.IntegrityError: The role's updated HP and MP could not be saved.
+        """
+        if ((scene.class_id, target_id) not in self.combat_targets or target_id == role_id
+                or self.scenes.get(scene.class_id) is not scene):
+            return None
+        npc = next(npc for npc in scene.npcs if npc.server_id == target_id)
+        shared = self.shared_targets.get(scene.class_id, {})
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+            if (role is None or not role["hp"]
+                    or (role["scene_class"] or self.scene.class_id) != scene.class_id):
+                return None
+            scene_npcs = scene.npcs
+            if (quest := self.copy_event_quests.get(scene.class_id)) is not None:
+                phase = current_copy_event(database, role_id, quest.mission_id)
+                events = quest.copy_scene.events
+                if phase is None or phase >= len(events) or target_id not in events[phase].npc_ids:
+                    return None
+                visible_ids = events[phase].npc_ids
+                scene_npcs = tuple(actor for actor in scene_npcs if actor.server_id in visible_ids)
+            attack = self.basic_attack_for(role)
+            if attack is None:
+                return None
+            if skill_id in (attack.skill_id, *attack.followup_skill_ids):
+                effect = attack.effect
+            else:
+                bar = self.skill_bars.get(role["profession"])
+                if (bar is None or (effect := bar.attack_skills.get(skill_id)) is None
+                        or not bar.unlocked(database, role_id)):
+                    return None
+                if skill_id in bar.practice_upgrades and skill_id in load_practice_skill_ranks(database, role_id, bar):
+                    effect = bar.practice_upgrades[skill_id].effect
+            cost = effect.mana_cost
+            if cost and (role["mp"] is None or role["mp"] < cost):
+                return None
+            position = tuple(role[axis] for axis in "xyz")
+            distance = math.dist(position, npc.position)
+            if distance > effect.radius:
+                return None
+            health = load_target_health(database, role_id, scene)
+            shared_health = {}
+            shared_now = None
+            if shared:
+                room = (scene.class_id, scene.instance)
+                with self.connections_lock:
+                    occupied = {player.role["id"] for peer in self.connections
+                                if (player := peer.scene_player) is not None and player.room == room
+                                and peer.owns_scene_player(player)} | {role_id}
+                current = load_shared_spawns(database, scene.class_id, scene.instance)
+                seen = visible_shared or {}
+                for actor_id, entry in shared.items():
+                    state = current.get(actor_id, SharedSpawn(entry.hp, 1, None, entry.hp))
+                    if actor_id not in occupied and seen.get(actor_id) == state.generation:
+                        shared_health[actor_id] = state
+                shared_now = int(self.world.clock() * 1000)
+
+            def available_health(actor):
+                if actor.server_id in shared:
+                    state = shared_health.get(actor.server_id)
+                    return state.hp if state is not None else 0
+                return self.combat_target_hp(database, role_id, scene, actor, health)
+
+            hp = available_health(npc)
+            if not hp:
+                return None
+            targets = [(npc, hp)]
+            if effect.area_radius:
+                for actor in scene_npcs:
+                    if actor.server_id == target_id or math.dist(actor.position, npc.position) > effect.area_radius:
+                        continue
+                    if nearby_hp := available_health(actor):
+                        targets.append((actor, nearby_hp))
+            shared_hits = {actor_id: (state.max_hp, shared[actor_id].shared_respawn_ms, state.generation)
+                           for actor_id, state in shared_health.items()}
+            impacts = apply_attack(database, role_id, scene, targets, effect, time_ns() // 1_000_000,
+                                   shared=shared_hits, shared_now=shared_now)
+            if not impacts:
+                return None
+            defeated = [actor for actor, hp, _ in impacts if not hp]
+            remaining_hp = role["hp"]
+            if npc not in defeated:
+                counter = self.combat_targets[scene.class_id, target_id].practice_counter_damage
+                remaining_hp = max(0 if scene.practice_recovery else 1, remaining_hp - counter)
+            changed_role = None
+            if cost or remaining_hp != role["hp"]:
+                role = changed_role = dict(role, hp=remaining_hp, mp=role["mp"] - cost)
+                saved = database.execute("UPDATE global_role_stats SET hp = ?, mp = ? WHERE character_id = ?",
+                                         (role["hp"], role["mp"], role_id))
+                if saved.rowcount != 1:
+                    raise sqlite3.IntegrityError("Could not save the role's combat resources")
+            amount = sum(self.combat_targets[scene.class_id, actor.server_id].experience for actor in defeated)
+            award = None
+            if amount:
+                if role["experience"] is None or role["experience"] > MAX_EXPERIENCE - amount:
+                    database.rollback()
+                    return None
+                updated = self.credit_experience(database, role, amount)
+                award = updated, amount, updated["level"] != role["level"]
+            progress = []
+            activeness = None
+            unlocked = []
+            return_scene = None
+            for actor in defeated:
+                if actor.server_id in shared:
+                    continue
+                if (activity := self.activeness) is not None:
+                    activeness = activity.award_defeat(database, role, activity.day(time()), actor.data_id) or activeness
+                for mission in self.missions.values():
+                    if (mission.loot is not None and mission.scene_class == scene.class_id
+                            and mission.loot.npc_data_id == actor.data_id
+                            and (result := mission.credit_defeat(database, role_id)) is not None):
+                        progress.append((mission.mission_id, *result))
+                health[actor.server_id] = 0
+            if defeated:
+                defeated_ids = {actor.server_id for actor in defeated}
+                for actor in scene_npcs:
+                    next_target = self.combat_targets.get((scene.class_id, actor.server_id))
+                    if (next_target is not None and defeated_ids.intersection(next_target.requires_defeated)
+                            and next_target.available(health) and health.get(actor.server_id, next_target.hp) > 0):
+                        unlocked.append((actor, next_target.hp))
+                for quest in self.missions.values():
+                    copy = quest.copy_scene
+                    if (copy is not None and copy.scene_class == scene.class_id
+                            and defeated_ids.intersection(copy.defeat_targets)
+                            and all(health.get(actor) == 0 for actor in copy.defeat_targets)
+                            and quest.advance(database, role_id, ACCEPTED, COMPLETED)):
+                        return_scene = self.scenes[scene.exit_to]
+                        arriving_role = award[0] if award is not None else role
+                        self.save_copy_position(database, account_id, arriving_role, return_scene)
+                        progress.append((quest.mission_id, None, COMPLETED))
+            direction = tuple((end - start) / distance if distance else 0.0
+                              for start, end in zip(position, npc.position))
+            return impacts, direction, npc.position, progress, activeness, unlocked, return_scene, award, changed_role
+
+    def scene_entry_flight(self, role, scene, *, transfer):
+        """Return the aircraft to restore and whether to discard an invalid flight."""
+        if not self.has_flight_table:
+            return None, False
+        with closing(self.world.connect()) as database:
+            state = flight_state(database, role["id"])
+        if state is None:
+            return None, False
+        profile = scene.practice_flight
+        if (transfer or profile is None or not role["hp"] or role["profession"] != profile.profession
+                or role["scene_class"] != scene.class_id or tuple(state) != (scene.class_id, profile.aircraft_id)
+                or role["ground_profile"] != scene.ground_profile
+                or not practice_air_position(scene.ground, tuple(role[axis] for axis in "xyz"))):
+            return None, True
+        return profile.aircraft_id, False
+
+    def change_practice_flight(self, account_id, role_id, scene, aircraft, requested_position, *, takeoff):
+        """Store an eligible takeoff or surface landing together with its position.
+
+        Use the server's surface at the saved horizontal coordinates. The
+        request confirms that surface but cannot move the role on its own.
+
+        Args:
+            account_id: Account expected to own the current role.
+            role_id: Selected character requesting the transition.
+            scene: Author-configured scene that defines the aircraft.
+            aircraft: Aircraft ID supplied by the diagnostic client.
+            requested_position: Surface coordinates from the request.
+            takeoff: Whether the request starts flight instead of landing.
+
+        Returns:
+            The saved position, or None if the transition is ineligible.
+
+        Raises:
+            sqlite3.Error: The position or flight state could not be saved.
+        """
+        profile = scene.practice_flight
+        if (not self.has_practice_flight or profile is None or aircraft != profile.aircraft_id
+                or self.scenes.get(scene.class_id) is not scene):
+            return None
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+            if (role is None or not role["hp"] or role["profession"] != profile.profession
+                    or role["scene_class"] != scene.class_id or role["ground_profile"] != scene.ground_profile):
+                return None
+            current_flight = flight_state(database, role_id)
+            if (takeoff and current_flight is not None
+                    or not takeoff and (current_flight is None or tuple(current_flight) != (scene.class_id, aircraft))):
+                return None
+            position = tuple(role[axis] for axis in "xyz")
+            surface = practice_surface(scene.ground, position)
+            if surface is None or math.dist(requested_position, surface) > 0.05:
+                return None
+            if takeoff:
+                if math.dist(position, surface) > 0.05:
+                    return None
+                x, y, z = surface
+                destination = (x, y + 2, z)
+                state = database.execute("INSERT INTO global_practice_flights VALUES (?, ?, ?)",
+                                         (role_id, scene.class_id, aircraft))
+            else:
+                if not practice_air_position(scene.ground, position):
+                    return None
+                destination = surface
+                state = database.execute("DELETE FROM global_practice_flights WHERE character_id = ?", (role_id,))
+            if state.rowcount != 1 or update_role_position(
+                database, account_id, role_id, destination, scene, scene.ground_profile,
+            ) != 1:
+                raise sqlite3.IntegrityError("Could not save practice flight")
+            return destination
+
+    def recover_practice_role(self, account_id, role_id, scene):
+        """Restore a defeated practice role to the scene checkpoint.
+
+        Persist resources and the checkpoint together so a failed position
+        write leaves the character defeated with its last saved position.
+
+        Args:
+            account_id: Account expected to own the selected role.
+            role_id: Selected character requesting recovery.
+            scene: Active practice scene whose spawn is the checkpoint.
+
+        Returns:
+            The saved role with restored resources and coordinates, or None
+            if it is ineligible for practice recovery.
+
+        Raises:
+            sqlite3.Error: A required read or write could not be completed.
+        """
+        if not scene.practice_recovery or self.scenes.get(scene.class_id) is not scene:
+            return None
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+            if role is None or role["hp"] != 0 or role["scene_class"] != scene.class_id:
+                return None
+            saved = database.execute("""
+                UPDATE global_role_stats SET hp = max_hp, mp = max_mp WHERE character_id = ?
+            """, (role_id,))
+            if saved.rowcount != 1:
+                raise sqlite3.IntegrityError("Could not save practice recovery resources")
+            restored = dict(role, hp=role["max_hp"], mp=role["max_mp"])
+            return self.save_copy_position(database, account_id, restored, scene)
+
+    def persist_scene_entry(self, account_id, role, scene, *, position=None, clear_flight=False):
+        """Save the destination and reconcile travel state before sending scene packets.
+
+        Args:
+            account_id: Account expected to own the character.
+            role: Character and current role stats.
+            scene: Destination profile.
+            position: Position to write, or None to keep the saved position.
+            clear_flight: Whether the saved flight is invalid at this entry.
+
+        Returns:
+            The selected mount appearance for the destination, if available.
+
+        Raises:
+            sqlite3.Error: The scene or mount update could not be committed.
+        """
+        if position is None and not clear_flight and (self.bag is None or not self.bag.mount_skins_enabled):
+            return None
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            if position is not None:
+                updated = update_role_position(database, account_id, role["id"], position, scene, scene.ground_profile)
+                if updated != 1:
+                    raise sqlite3.IntegrityError("Could not save scene position")
+            if clear_flight:
+                deleted = database.execute(
+                    "DELETE FROM global_practice_flights WHERE character_id = ?", (role["id"],),
+                )
+                if deleted.rowcount != 1:
+                    raise sqlite3.IntegrityError("Could not clear practice flight")
+            return self.restore_mount(database, role, scene)
+
+    def restore_mount(self, database, role, scene):
+        """Restore the selected mount and clear riding if the scene disallows it.
+
+        Args:
+            database: Connection in the transaction storing the destination.
+            role: Character and current role stats.
+            scene: Destination profile.
+
+        Returns:
+            The selected mount appearance for the destination, if available.
+
+        Raises:
+            sqlite3.Error: The mount could not be read or updated.
+        """
+        if self.bag is None or not self.bag.mount_skins_enabled:
+            return None
+        skin = next((skin for skin in load_mount_skins(database, role["id"]) if skin.auto_mount_id), None)
+        if skin is not None and skin.riding and not scene.allows_mount(role):
+            skin = update_mount_riding(database, role["id"], skin.auto_mount_id, False)
+            if skin is None:
+                raise sqlite3.IntegrityError("Could not clear riding on scene entry")
+        return skin if scene.mount_min_level is not None else None
+
+    def mark_mount(self, account_id, role_id, mount_id):
+        """Save the role's selection for its next mount action.
+
+        Args:
+            account_id: The owner of the selected character.
+            role_id: The selected character.
+            mount_id: The requested mount identifier.
+
+        Returns:
+            The selected appearance, or None when it cannot be selected.
+        """
+        if self.bag is None or not self.bag.mount_skins_enabled:
+            return None
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+            if role is None:
+                return None
+            return mark_owned_mount(database, role_id, mount_id, self.bag.mount_ids_by_fashion)
+
+    def change_mount(self, account_id, role_id, scene, mount_id, *, riding):
+        if self.bag is None or not self.bag.mount_skins_enabled:
+            return None
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+            if (role is None or (role["scene_class"] or self.scene.class_id) != scene.class_id
+                    or (riding and not scene.allows_mount(role))):
+                return None
+            return update_mount_riding(database, role_id, mount_id, riding)
+
+    def weapon_visual(self, role_id):
+        if self.bag is not None and self.bag.equipment:
+            with closing(self.world.connect()) as database:
+                weapon = load_equipment(database, role_id).get(WEAPON_SLOT)
+            if weapon is not None:
+                return weapon_visual_id(self.bag, weapon.item_id) or NO_WEAPON_VISUAL
+        return NO_WEAPON_VISUAL
+
+    def client_properties(self, account_id, role_id):
+        """Report the saved and effective client stats for an owned role.
+
+        Args:
+            account_id: Account expected to own the role.
+            role_id: Role whose stats are requested.
+
+        Returns:
+            The role's property report and any authored physical attack range,
+            or None if the role is unavailable.
+        """
+        role = self.role(account_id, role_id)
+        if role is None:
+            return None
+        report = role_property_report(role, self.role_view_attributes(role), self.role_live_attributes(role))
+        if (attack := self.physical_attack_report(role_id)) is not None:
+            report["physical_attack"] = attack
+        return report
+
+    def physical_attack_report(self, role_id):
+        """Compute the authored attack range from the committed weapon slot.
+
+        Reuse the same addition for HTTP diagnostics and the live scalar.
+        Neither projection needs to store a second copy of the role's attack.
+
+        Args:
+            role_id: Identifier of the already selected role.
+
+        Returns:
+            The base range, effective range and equipped weapon GUID, or None
+            when no authored attack is configured.
+
+        Raises:
+            sqlite3.Error: The equipped item could not be read.
+        """
+        if self.bag is None or (base := self.bag.physical_attack_base) is None:
+            return None
+        with closing(self.world.connect()) as database:
+            weapon = load_equipment(database, role_id).get(WEAPON_SLOT)
+        rule = self.bag.equipment.get(weapon.item_id) if weapon is not None else None
+        effective, weapon_guid = base, None
+        if rule is not None and rule.slot == WEAPON_SLOT:
+            bonus = rule.physical_attack_bonus
+            effective = base[0] + bonus[0], base[1] + bonus[1]
+            weapon_guid = weapon.guid
+        return {"base": base, "effective": effective, "weapon_guid": weapon_guid}
+
+    def role_live_attributes(self, role):
+        """Project effective role attributes by live wire tag.
+
+        Args:
+            role: The saved attributes of the selected role.
+
+        Returns:
+            The live attributes, or None if the role has none to send.
+        """
+        attributes = live_attributes(self.role_with_title_luck(role), self.level_limits)
+        if self.has_fixed_weapon_attack:
+            attack = self.physical_attack_report(role["id"])["effective"][0]
+            return (attributes or {1: role["id"]}) | {PHYSICAL_ATTACK_FIELD: attack}
+        return attributes
+
+    def role_view_attributes(self, role):
+        """Project the Stats fields for both TCP replies and HTTP diagnostics.
+
+        The progression gate supplies live eligibility when the profile
+        defines one. A profile with level limits alone exposes its bounds.
+
+        Args:
+            role: The saved attributes of the selected role.
+
+        Returns:
+            The available Stats attributes indexed by wire tag.
+        """
+        display = self.role_with_display_stats(self.role_with_title_luck(role))
+        attributes = attribute_values(display, ROLE_VIEW_ATTRIBUTES)
+        if (gate := self.level_gate) is not None:
+            with closing(self.world.connect()) as database:
+                attributes.update(gate.view_fields(database, role["id"]))
+        elif (limits := self.level_limits) is not None:
+            attributes.update({35: limits.server_level, 37: limits.server_level, 112: limits.max_auto_level})
+        return attributes
+
+    def role_with_title_luck(self, role):
+        """Apply the displayed title's configured luck to a role's base stats.
+
+        The authored profile treats unset base luck as zero. Sending that
+        base value when a title is hidden clears the previous live bonus.
+
+        Args:
+            role: Stored role with its base attributes.
+
+        Returns:
+            The effective role attributes with any configured title luck.
+        """
+        if not self.title_luck_bonuses or role["hp"] is None:
+            return role
+        with closing(self.world.connect()) as database:
+            titles = load_titles(database, role["id"])
+            title_id = selected_title(database, role["id"], titles)
+        bonus = self.title_luck_bonuses.get(title_id, 0)
+        return dict(role, luck=min(MAX_STAT, (role["luck"] or 0) + bonus))
+
+    def role_with_display_stats(self, role):
+        """Apply authored equipment bonuses to the private stat projection.
+
+        Args:
+            role: Stored role with its base attributes.
+
+        Returns:
+            The private display values derived from the committed equipment.
+        """
+        display = self.role_with_mount_charm(role)
+        if role["strength"] is None or self.bag is None:
+            return display
+        set_rule = self.bag.equipment_set
+        if (set_rule is None and self.gem_socket is None
+                and not any(rule.strength_bonus for rule in self.bag.equipment.values())):
+            return display
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN")
+            equipment = load_equipment(database, role["id"])
+            strength_bonus = 0
+            if self.gem_socket is not None:
+                strength_bonus = lab_gem_socket.socket_strength_bonus(
+                    database, role["id"], self.gem_socket,
+                    equipment_slot=self.bag.equipment[self.gem_socket.item_id].slot,
+                )
+        weapon = equipment.get(WEAPON_SLOT)
+        if weapon is not None and (rule := self.bag.equipment.get(weapon.item_id)) is not None:
+            strength_bonus += rule.strength_bonus
+        if set_rule is not None:
+            pieces = sum(
+                stack.item_id in set_rule.item_ids and self.bag.equipment[stack.item_id].slot == slot
+                for slot, stack in equipment.items()
+            )
+            if pieces >= set_rule.pieces:
+                strength_bonus += set_rule.strength_bonus
+        display["strength"] = min(MAX_STAT, role["strength"] + strength_bonus)
+        return display
+
+    def role_with_mount_charm(self, role):
+        """Return the role's attributes with permanent wardrobe charm.
+
+        Args:
+            role: Stored character attributes.
+
+        Returns:
+            Character attributes enriched with the wardrobe charm value.
+        """
+        value = None
+        if self.bag is not None and self.bag.mount_skins_enabled:
+            with closing(self.world.connect()) as database:
+                skins = [skin for skin in load_mount_skins(database, role["id"]) if not skin.expires_at]
+            if skins:
+                value = sum(skin.charm_value for skin in skins)
+        return dict(role, mount_charm_value=value)
+
+    def active_handler(self, account, role_id):
+        with self.connections_lock:
+            return next((handler for handler in self.connections if handler.account is account
+                         and handler.request is account.game_socket and handler.role_id == role_id
+                         and handler.scene_acknowledged and self.session_valid(account, handler.token)), None)
+
+    def active_friend_handler(self, account_id, role_id):
+        """Find the confirmed session used to report a friend's online state.
+
+        Args:
+            account_id: Account that owns the requested role.
+            role_id: Exact role shown in the relationship list.
+
+        Returns:
+            The active handler, or None while the role is selecting or offline.
+        """
+        account = self.world.account_for_session(account_id)
+        handler = self.active_handler(account, role_id) if account is not None else None
+        return handler if handler is not None and not handler.role_selection_pending else None
+
+    def friend_presence_handler(self, role_id):
+        """Find the role's valid game session across scene changes.
+
+        Args:
+            role_id: ID present in a confirmed friendship.
+
+        Returns:
+            The session with a completed role entry, or None if offline.
+        """
+        with self.connections_lock:
+            return next((handler for handler in self.connections if handler.friend_presence_role == role_id
+                         and handler.request is handler.account.game_socket
+                         and self.session_valid(handler.account, handler.token)), None)
+
+    def redeem_voucher(self, account, role_id, code):
+        """Save a voucher receipt and publish a new credit after commit.
+
+        Args:
+            account: Authenticated account with its session lock held by the caller.
+            role_id: Role owned by that account.
+            code: Submitted voucher code.
+
+        Returns:
+            The saved redemption receipt.
+
+        Raises:
+            RuleError: The redemption is ineligible.
+            sqlite3.Error: The balance or receipt could not be saved.
+        """
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            receipt, changed = lab_vouchers.redeem(
+                database, account.id, role_id, code, self.vouchers, self.wallet_defaults[BOUND_INGOTS],
+            )
+        if changed:
+            self.publish_test_wallet_credit(account, role_id, receipt["balance_after"])
+        return receipt
+
+    def apply_test_recharge(self, account, role_id, body):
+        """Apply one local checkout action and publish any committed wallet change.
+
+        Args:
+            account: Authenticated account with its session lock held by the caller.
+            role_id: Game role that owns the test order.
+            body: Validated JSON object containing the requested order action.
+
+        Returns:
+            The saved order state and any final wallet receipt.
+
+        Raises:
+            RuleError: The role, order action, or resulting balance is ineligible.
+            sqlite3.Error: The order or wallet could not be saved.
+        """
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            receipt, changed = lab_test_recharges.apply_test_recharge(
+                database, account.id, role_id, body, self.test_recharges, self.wallet_defaults[BOUND_INGOTS],
+            )
+        if changed:
+            balance = receipt.get("balance_after_refund", receipt["balance_after"])
+            self.publish_test_wallet_credit(account, role_id, balance)
+        return receipt
+
+    def publish_test_wallet_credit(self, account, role_id, balance):
+        """Notify the current role about a committed test wallet change.
+
+        The committed balance is available on the next login if delivery fails.
+
+        Args:
+            account: Authenticated owner of the updated wallet.
+            role_id: Character whose wallet changed.
+            balance: Committed balance of bound credits.
+        """
+        if (handler := self.active_handler(account, role_id)) is not None:
+            with suppress(OSError):
+                handler.publish_wallet({BOUND_INGOTS: balance})
+
+    def test_bid_action(self, account, role_id, body):
+        """Apply an isolated test bid action for an owned role.
+
+        Use the profile clock for deadlines and keep synthetic credits in
+        their own wallet currency. Expose a private balance to its owner.
+
+        Args:
+            account: Authenticated acting account.
+            role_id: Game role to create, bid on, or close a synthetic lot.
+            body: JSON object specifying the action and its parameters.
+
+        Returns:
+            The requested lot state or the result of the action.
+
+        Raises:
+            RuleError: The role, request, or available balance is ineligible.
+            sqlite3.Error: A lot or wallet update could not be saved.
+        """
+        action, lot_id = body.get("action"), body.get("lot_id")
+        fields = {"balance": (), "create": ("expires_at",), "read": ("lot_id",),
+                  "bid": ("lot_id", "amount"), "close": ("lot_id",)}
+        expected = {"action", *fields[action]} if isinstance(action, str) and action in fields else set()
+        if action == "create" and "item_guid" in body:
+            expected.add("item_guid")
+            require(body["item_guid"] is not None, "invalid_auction_item_guid", 400)
+        if action == "create" and "guild_only" in body:
+            expected.add("guild_only")
+            require(type(body["guild_only"]) is bool, "invalid_auction_guild_scope", 400)
+        require(expected and body.keys() == expected,
+                "invalid_test_auction_action", 400)
+        require(lot_id is None or (type(lot_id) is int and 0 < lot_id < 2**63), "invalid_auction_lot", 400)
+        if "lot_id" in fields[action]:
+            require(lot_id is not None, "invalid_auction_lot", 400)
+        require(self.role(account.id, role_id) is not None, "character_not_found", 404)
+        role_selected = account.character_id == role_id
+        clock = self.world.clock
+        initial = self.test_bid_credits
+        with closing(self.world.connect()) as database:
+            if action == "balance":
+                available = wallet_balance(database, role_id, local_auction_bid.BID_CREDIT_CURRENCY, initial)
+                return {"available": available}
+            if action == "create":
+                guild_only = body.get("guild_only", False)
+                require(not guild_only or role_selected, "enter_world_first")
+                lot = local_auction_bid.create_bid_lot(database, role_id, body["expires_at"], clock,
+                                                      bag=self.bag, item_guid=body.get("item_guid"), guild_only=guild_only)
+                return {"lot_id": lot}
+            if action == "read":
+                lot = local_auction_bid.read_bid_lot_for(database, lot_id, role_id, role_selected=role_selected)
+                if lot["closed_at"] is None and lot["expires_at"] <= int(clock()):
+                    local_auction_bid.close_bid_lot(database, lot_id, clock, initial=initial, viewer_id=role_id,
+                                                   bag=self.bag, role_selected=role_selected)
+                    lot = local_auction_bid.read_bid_lot_for(database, lot_id, role_id, role_selected=role_selected)
+                return lot
+            if action == "bid":
+                amount = body["amount"]
+                balance = local_auction_bid.place_bid(database, lot_id, role_id, amount, clock, initial=initial,
+                                                    bag=self.bag, role_selected=role_selected)
+                return {"lot_id": lot_id, "amount": amount, "balance_after": balance}
+            closed = local_auction_bid.close_bid_lot(database, lot_id, clock, initial=initial,
+                                                     owner_id=role_id, bag=self.bag, role_selected=role_selected)
+            return {"lot_id": lot_id, "closed": closed}
+
+    def buy_out_auction(self, account, role_id, lot_id, price, *, item_id=None):
+        """Commit a local auction buyout and publish both roles' updates.
+
+        Args:
+            account: Authenticated buyer whose session lock is held by the caller.
+            role_id: Buyer role in that account.
+            lot_id: Public identifier of the auction lot.
+            price: Price that the buyer confirmed.
+            item_id: Item named in the native client quote, if supplied.
+
+        Returns:
+            A saved receipt for the settled purchase.
+
+        Raises:
+            RuleError: The lot or account is ineligible.
+            sqlite3.Error: The purchase could not be saved.
+        """
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            receipt, mail, payout = global_auction.buy_out(
+                database, account.id, role_id, lot_id, price, int(self.world.clock()),
+                self.wallet_defaults[YUANBAO], item_id=item_id,
+            )
+        if mail is not None and (handler := self.active_handler(account, role_id)) is not None:
+            try:
+                handler.publish_wallet({YUANBAO: receipt["balance_after"]})
+                handler.publish_mail(mail)
+            except OSError:
+                pass
+        if payout is not None:
+            seller_account_id, seller_id, seller_balance = payout
+            seller_account = self.world.account_for_session(seller_account_id)
+            if seller_account is not None and (seller := self.active_handler(seller_account, seller_id)) is not None:
+                with suppress(OSError):
+                    seller.publish_wallet({YUANBAO: seller_balance})
+        return receipt
+
+    def send_mail_attachment(self, account, role_id, body):
+        """Store a local player delivery before updating connected roles.
+
+        Persist the attachment before attempting any socket writes so
+        recipients can recover their letters after reconnecting.
+
+        Args:
+            account: Authenticated sender's account with its session lock held.
+            role_id: Sender's role in this account.
+            body: Recipient, attachment, message and request identifier.
+
+        Returns:
+            The saved delivery receipt.
+
+        Raises:
+            RuleError: The role or mail request cannot be used.
+            sqlite3.Error: A required write failed.
+        """
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            receipt, slots, balances, mail, recipient_id = send_player_attachment(
+                database, account.id, role_id, self.bag, body, int(time()),
+                starting_silver=self.wallet_defaults[SILVER_COIN],
+            )
+        if (slots or balances) and (sender := self.active_handler(account, role_id)) is not None:
+            with suppress(OSError):
+                if slots:
+                    sender.publish_bag_slots(slots)
+                if balances:
+                    sender.publish_wallet(balances)
+        if mail is not None and (recipient := self.world.account_for_session(recipient_id)) is not None:
+            if (handler := self.active_handler(recipient, mail.role_id)) is not None:
+                with suppress(OSError):
+                    handler.publish_mail(mail)
+        return receipt
+
+    def role_title_state(self, account, role_id, body):
+        """Return earned titles and publish a committed display change.
+
+        Args:
+            account: Authenticated account with its session lock held.
+            role_id: Selected title owner in that account.
+            body: Optional choice in a JSON object.
+
+        Returns:
+            The role's earned and displayed titles.
+
+        Raises:
+            RuleError: The role or title is unavailable.
+            sqlite3.Error: The title state could not be read or saved.
+        """
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN" if body is None else "BEGIN IMMEDIATE")
+            state, changed = title_state(database, account.id, role_id, body)
+        if changed and (handler := self.active_handler(account, role_id)) is not None:
+            with suppress(OSError):
+                handler.reply(BROADCAST_CURRENT_TITLE, current_title(role_id, state["active_title"] or 0))
+                if self.title_luck_bonuses:
+                    handler.sync_attributes(self.role(account.id, role_id))
+        return state
+
+    def transfer_role(self, account_id, role_id, scene_class):
+        """Move a confirmed online role to a registered map from server code."""
+        scene = self.scenes.get(scene_class)
+        account = self.world.account_for_session(account_id)
+        if scene is None or account is None:
+            return False
+        with account.lock:
+            handler = self.active_handler(account, role_id)
+            if handler is None or handler.scene.class_id == scene.class_id or handler.practice_aircraft is not None:
+                return False
+            role = self.role(account_id, role_id)
+            if role is None or (handler.scene.practice_recovery and role["hp"] == 0):
+                return False
+            handler.enter_scene(role, destination=scene)
+        return True
+
+    def change_mission(self, account_id, role_id, quest, *, commit):
+        """Accept a mission or commit one turn-in and its rewards.
+
+        Advance the mission and record its rewards in the same write
+        transaction so a failed reward never leaves the mission turned in.
+
+        Args:
+            account_id: Account expected to own the role.
+            role_id: Character accepting or turning in the mission.
+            quest: Validated profile for the requested mission.
+            commit: Whether to turn in a completed mission instead of accepting it.
+
+        Returns:
+            Acceptance status, a tuple of committed rewards and follow-up
+            data, or None when the action cannot be applied.
+
+        Raises:
+            sqlite3.Error: A database operation in the transaction failed.
+        """
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+            if role is None:
+                return None
+            if not commit:
+                if (quest.client_accept is not None and (role["scene_class"] != quest.scene_class
+                                                        or not quest.client_accept.admits(role))):
+                    return None
+                copy = quest.copy_scene
+                if copy is not None:
+                    scene = self.scenes.get(role["scene_class"], self.scene)
+                    if not copy.admits(database, role) or (copy.events and scene.practice_recovery and role["hp"] == 0):
+                        return None
+                if not quest.accept(database, role_id, now=self.world.clock()):
+                    return None
+                if copy is not None and copy.events:
+                    return self.save_copy_position(database, account_id, role, self.scenes[copy.scene_class])
+                return True
+            if quest.experience and (role["experience"] is None
+                                     or role["experience"] > MAX_EXPERIENCE - quest.experience):
+                return None
+            skill_soul = (role["skill_soul"] or 0) + quest.skill_soul
+            if skill_soul > MAX_STAT:
+                return None
+            balances = {}
+            if quest.silver:
+                balance = wallet_balance(database, role_id, SILVER_COIN, self.wallet_defaults[SILVER_COIN])
+                if balance > MAX_BALANCE - quest.silver:
+                    return None
+                balances[SILVER_COIN] = balance + quest.silver
+            if not quest.advance(database, role_id, COMPLETED, TURNED_IN):
+                return None
+            previous_level = role["level"]
+            slots = {}
+            for item_id, quantity in quest.items:
+                updated = add_items(database, role_id, self.bag, item_id, quantity)
+                if updated is None:
+                    database.rollback()
+                    return None
+                slots.update(updated)
+            if quest.experience:
+                role = self.credit_experience(database, role, quest.experience)
+            if quest.skill_soul:
+                if database.execute("UPDATE global_roles SET skill_soul = ? WHERE character_id = ?",
+                                    (skill_soul, role_id)).rowcount != 1:
+                    database.rollback()
+                    return None
+                role = dict(role, skill_soul=skill_soul)
+            if balances:
+                save_wallet_balance(database, role_id, SILVER_COIN, balances[SILVER_COIN])
+            title_acquired_at = None
+            if quest.title_id is not None:
+                now = int(time())
+                if award_title(database, role_id, quest.title_id, now):
+                    title_acquired_at = now
+            follow_up = self.missions.get(quest.auto_accept_next)
+            if follow_up is not None and not follow_up.accept(database, role_id, now=self.world.clock()):
+                if mission_stage(database, role_id, follow_up.mission_id) is None:
+                    database.rollback()
+                    return None
+                follow_up = None
+            return role, slots, balances, follow_up, role["level"] != previous_level, title_acquired_at
+
+    def automatic_level_rule(self, role):
+        automatic = self.automatic_progression
+        if automatic is None or role["level"] >= self.level_limits.max_auto_level:
+            return None
+        return automatic.rules.get(role["profession"], {}).get(role["level"])
+
+    def credit_experience(self, database, role, amount):
+        """Credit experience and apply any automatic level increases.
+
+        Args:
+            database: SQLite connection in the caller's write transaction.
+            role: Stored role with initialized progression attributes.
+            amount: The experience granted by the current action.
+
+        Returns:
+            The role fields after the award and any resulting increases.
+
+        Raises:
+            sqlite3.IntegrityError: The role's progression row was not updated.
+            ValueError: The award exceeds the experience limit.
+        """
+        experience = role["experience"] + amount
+        if experience > MAX_EXPERIENCE:
+            raise ValueError("Experience would exceed the storage limit")
+        updated = dict(role, experience=experience)
+        while (rule := self.automatic_level_rule(updated)) is not None:
+            advanced = grow_role(updated, rule, restore=True)
+            if advanced is None:
+                break
+            updated = advanced
+        if updated["level"] != role["level"]:
+            save_role_progression(database, updated)
+        else:
+            saved = database.execute(
+                "UPDATE global_role_stats SET experience = ? WHERE character_id = ?",
+                (experience, role["id"]),
+            )
+            if saved.rowcount != 1:
+                raise sqlite3.IntegrityError("Could not save role experience")
+        return updated
+
+    def save_copy_position(self, database, account_id, role, scene, *, position=None):
+        """Save a quest scene position and reconcile riding in the caller's transaction.
+
+        Args:
+            database: Connection in the transaction recording copy progress.
+            account_id: Account expected to own the character.
+            role: Character and current role stats.
+            scene: Destination profile.
+            position: Explicit arrival position, or None to use the scene spawn.
+
+        Returns:
+            Role data with the saved destination and ground profile.
+
+        Raises:
+            sqlite3.Error: The scene or mount update could not be committed.
+        """
+        position = position or scene.spawn
+        updated = update_role_position(database, account_id, role["id"], position, scene, scene.ground_profile)
+        if updated != 1:
+            raise sqlite3.IntegrityError("Could not save scene position")
+        self.restore_mount(database, role, scene)
+        return dict(role, scene_class=scene.class_id, ground_profile=scene.ground_profile, **dict(zip("xyz", position)))
+
+    def advance_copy_event(self, account_id, role_id, quest, request):
+        """Commit the next expected event and save the return on completion.
+
+        Args:
+            account_id: Account expected to own the role.
+            role_id: Selected character ID from the game session.
+            quest: Scripted copy mission assigned to the role's scene.
+            request: Pair of message ID and exact event acknowledgement payload.
+
+        Returns:
+            The acknowledged event index and the updated role on completion,
+            or None when the request does not match the saved state.
+
+        Raises:
+            sqlite3.Error: The event or return position could not be committed.
+        """
+        copy = quest.copy_scene
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            phase = current_copy_event(database, role_id, quest.mission_id)
+            if phase is None or phase >= len(copy.events) or request != copy.events[phase].request:
+                return None
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+            if role is None or role["scene_class"] != copy.scene_class:
+                return None
+            if phase + 1 == len(copy.events):
+                quest.advance(database, role_id, ACCEPTED, COMPLETED)
+                returned = self.save_copy_position(database, account_id, role, self.scenes[quest.copy_source_scene_class],
+                                                   position=copy.return_position)
+                return phase, returned
+            database.execute("""
+                UPDATE global_missions SET copy_event = ? WHERE character_id = ? AND mission_id = ?
+            """, (phase + 1, role_id, quest.mission_id))
+            return phase, None
+
+    def advance_level(self, account_id, role_id):
+        if not self.progression:
+            return None
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+            if role is None or role["experience"] is None or role["level"] not in self.progression:
+                return None
+            if (gate := self.level_gate) is not None and (
+                role["level"] != gate.max_auto_level or int(time()) < gate.unlock_time
+                or not gate.is_mission_complete(database, role_id)
+            ):
+                return None
+            if self.automatic_level_rule(role) is not None:
+                return None
+            updated = grow_role(role, self.progression[role["level"]])
+            if updated is not None:
+                save_role_progression(database, updated)
+            return updated
+
+    def grant_experience(self, account_id, role_id, amount):
+        """Credit an explicit server-side award and publish committed experience to the owner."""
+        if type(amount) is not int or not 1 <= amount <= MAX_EXPERIENCE:
+            raise ValueError("Invalid experience amount")
+        if not (self.progression or self.automatic_progression):
+            return False
+        account = self.world.account_for_session(account_id)
+        with (account.lock if account is not None else nullcontext()):
+            with closing(self.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+                if role is None or role["experience"] is None:
+                    return False
+                updated = self.credit_experience(database, role, amount)
+            if account is not None:
+                handler = self.active_handler(account, role_id)
+                if handler is not None:
+                    try:
+                        handler.publish_experience(updated, amount, advanced=updated["level"] != role["level"])
+                    except OSError:
+                        pass
+        return True
+
+    def spawn_bag_drop(self, account_id, role_id, item_id, quantity, *, position=None):
+        """Place an owned ground item from server code and return its object ID."""
+        if not all(map(positive_item_integer, (role_id, item_id, quantity))):
+            raise ValueError("Invalid role, item or quantity")
+        if position is not None and not valid_position(position):
+            raise ValueError("Invalid ground item position")
+        item = self.bag.items.get(item_id) if self.bag is not None else None
+        if item is None or item.pickup_bound is None or quantity > item.max_stack:
+            return None
+        account = self.world.account_for_session(account_id)
+        with (account.lock if account is not None else nullcontext()):
+            with closing(self.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+                if role is None:
+                    return None
+                scene = self.scenes.get(role["scene_class"] or self.scene.class_id)
+                drop_position = tuple(role[axis] for axis in "xyz") if position is None else tuple(position)
+                if scene is None or not scene.accepts_saved_position(drop_position, scene.ground_profile):
+                    return None
+                drop = place_ground_drop(database, role_id, scene, item_id, item.pickup_bound, quantity, drop_position)
+                if drop is None:
+                    return None
+            if account is not None and (handler := self.active_handler(account, role_id)) is not None:
+                try:
+                    handler.reply(DROP_ITEM_INFO, drop.packet())
+                except OSError:
+                    pass
+        record("game_bag_drop_spawned", role_id=role_id, obj_id=drop.obj_id, item_id=item_id, quantity=quantity)
+        return drop.obj_id
+
+    def inventory_snapshot(self, account_id, role_id, restore):
+        """Read an owned role's main bag with an optional restoration filter.
+
+        Args:
+            account_id: Authenticated owner of the role.
+            role_id: ID of the character whose bag is requested.
+            restore: Configured restoration resource, or None to list every stack.
+
+        Returns:
+            Backpack capacity and matching stacks at their saved slots.
+
+        Raises:
+            RuleError: The backpack, role, or filter is unavailable.
+        """
+        if self.bag is None:
+            raise RuleError("inventory_unavailable", 404)
+        if restore not in (None, "hp", "mp", "vigor"):
+            raise RuleError("invalid_inventory_filter", 400)
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN")
+            if database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone() is None:
+                raise RuleError("character_not_found", 404)
+            slots = load_bag(database, role_id)
+        if restore is not None:
+            slots = {slot: stack for slot, stack in slots.items()
+                     if (item := self.bag.items.get(stack.item_id)) is not None and item.restore_resource == restore}
+        return pack_view(self.bag.slots, slots)
+
+    def change_inventory_stack(self, account, role_id, request_id, action, *arguments):
+        """Organize a backpack and save its receipt in the same transaction.
+
+        Preserve the existing command format for replaying saved split receipts.
+
+        Args:
+            account: Authenticated account owning the role, with its lock held.
+            role_id: Role whose backpack contains the source and destination.
+            request_id: Identifier for replaying the recorded response.
+            action: Validated operation name from the local inventory route.
+            arguments: Validated stack identifiers, quantity or destination slot in command order.
+
+        Returns:
+            The backpack snapshot at the time of the operation.
+
+        Raises:
+            RuleError: The backpack, role, request or destination is unavailable.
+            sqlite3.Error: A required database operation failed.
+        """
+        if self.bag is None:
+            raise RuleError("inventory_unavailable", 404)
+        command = json.dumps(arguments if action == "split" else (action, *arguments))
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            if database.execute(ROLE_COLUMNS + " AND c.id = ?", (account.id, role_id)).fetchone() is None:
+                raise RuleError("character_not_found", 404)
+            receipt = database.execute("""
+                SELECT command, response FROM global_bag_split_receipts WHERE character_id = ? AND request_id = ?
+            """, (role_id, request_id)).fetchone()
+            if receipt is not None:
+                if receipt["command"] != command:
+                    raise RuleError("request_id_reused", 409)
+                return json.loads(receipt["response"])
+            if action == "move":
+                changes = move_bag_stack(database, role_id, self.bag, *arguments)
+            elif action == "split":
+                changes = split_stack(database, role_id, self.bag, *arguments)
+            elif action == "merge":
+                guid, destination_guid = arguments
+                changes = merge_stacks(database, role_id, self.bag, guid, destination_guid=destination_guid)
+            else:
+                occupied = database.execute("SELECT COUNT(*) FROM global_bag WHERE character_id = ?", (role_id,))
+                if occupied.fetchone()[0] > self.bag.slots:
+                    raise RuleError("inventory_sort_unavailable", 409)
+                changes = sort_bag(database, role_id)
+            if changes is None:
+                raise RuleError(f"inventory_{action}_unavailable", 409)
+            state = pack_view(self.bag.slots, load_bag(database, role_id))
+            recorded = database.execute("""
+                INSERT INTO global_bag_split_receipts (character_id, request_id, command, response)
+                VALUES (?, ?, ?, ?)
+            """, (role_id, request_id, command, json.dumps(state)))
+            if recorded.rowcount != 1:
+                raise sqlite3.IntegrityError("Could not save backpack operation receipt")
+
+        if handler := self.active_handler(account, role_id):
+            with suppress(OSError):
+                handler.publish_bag_slots(changes)
+        return state
+
+    def item_refinement(self, account, role_id, guid, *, improve=False, request=None, auto_order=None):
+        """Read, improve, or automatically refine one item held by the account's role.
+
+        Persist the material cost before publishing any backpack changes.
+
+        Args:
+            account: Authenticated owner of the role.
+            role_id: Role holding the item and upgrade material.
+            guid: Identifier of the owned item.
+            improve: Whether to apply the next authored upgrade.
+            request: Optional native request identifying the pack and material stack.
+            auto_order: Optional authored target rank and order key.
+
+        Returns:
+            The item GUID, item ID and refinement level, with a receipt for an auto order.
+
+        Raises:
+            RuleError: The profile, role, item or upgrade requirements are unavailable.
+            sqlite3.Error: A required database operation failed.
+        """
+        if self.bag is None or self.bag.refinement is None:
+            raise RuleError("refinement_unavailable", 404)
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE" if improve or auto_order is not None else "BEGIN")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account.id, role_id)).fetchone()
+            if role is None:
+                raise RuleError("character_not_found", 404)
+            if auto_order is not None:
+                state, changes, upgraded = lab_refinement.refine_automatically(
+                    database, role, guid, self.bag.refinement, *auto_order,
+                )
+            else:
+                state, changes, upgraded = lab_refinement.refinement_state(
+                    database, role, guid, self.bag.refinement, improve=improve, request=request,
+                )
+        if upgraded is not None and (handler := self.active_handler(account, role_id)) is not None:
+            pack, slot, stack = upgraded
+            level = state["level"]
+            with suppress(OSError) if request is None else nullcontext():
+                if request is not None:
+                    handler.reply(lab_refinement.REFINE_RESULT, integer(1, 1) + integer(2, level))
+                if pack == EQUIPMENT_PACK:
+                    handler.publish_bag_slots(changes)
+                    handler.publish_equipment_slot(slot, stack, refinement_level=level)
+                else:
+                    handler.publish_bag_slots(changes | {slot: stack}, refinement_levels={guid: level})
+        return state
+
+    def transfer_item_refinement(self, account, role_id, source_guid, destination_guid, request_id):
+        """Transfer one stored rank between two backpack items of an owned role.
+
+        Args:
+            account: Authenticated account with its session lock held.
+            role_id: Role holding both items.
+            source_guid: Validated GUID of the ranked item.
+            destination_guid: Validated GUID of the distinct destination item.
+            request_id: Role-scoped key for replaying this transfer.
+
+        Returns:
+            The receipt containing the source, destination, item ID and moved rank.
+        Raises:
+            RuleError: The profile, role, items or replay request are unavailable.
+            sqlite3.Error: A required database operation failed.
+        """
+        if self.bag is None or self.bag.refinement is None or not self.bag.refinement.allow_transfer:
+            raise RuleError("refinement_transfer_unavailable", 404)
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            if database.execute(ROLE_COLUMNS + " AND c.id = ?", (account.id, role_id)).fetchone() is None:
+                raise RuleError("character_not_found", 404)
+            return lab_refinement.transfer_refinement(
+                database, role_id, source_guid, destination_guid, self.bag.refinement, request_id,
+            )
+
+    def equipped_container_state(self, account, role_id, *, operation=None):
+        """Read or change the owned role's configured container under the account lock."""
+        if self.bag is None or self.bag.container is None:
+            raise RuleError("equipped_container_unavailable", 404)
+        rule = self.bag.container
+        equipment_change = bag_change = None
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN" if operation is None else "BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account.id, role_id)).fetchone()
+            if role is None:
+                raise RuleError("character_not_found", 404)
+            equipped = load_equipment(database, role_id).get(EQUIPPED_CONTAINER_SLOT)
+            if equipped is not None and equipped.item_id != rule.item_id:
+                equipped = None
+            if operation is not None:
+                action, guid = operation
+                if action == "equip":
+                    source = owned_bag_stack(database, role_id, guid)
+                    if source is not None and source[1].item_id == rule.item_id:
+                        equipment_change = move_equipment(database, self.bag, role, guid, equip=True)
+                        if equipment_change is not None:
+                            equipped = equipment_change[2]
+                elif action == "unequip":
+                    if equipped is not None and equipped.guid == guid:
+                        equipment_change = move_equipment(database, self.bag, role, guid, equip=False)
+                        if equipment_change is not None:
+                            equipped = None
+                elif action in ("deposit", "withdraw") and equipped is not None:
+                    bag_change = move_container_stack(database, self.bag, role_id, equipped.guid, guid,
+                                                      deposit=action == "deposit")
+                if equipment_change is None and bag_change is None:
+                    raise RuleError("equipped_container_operation_unavailable", 409)
+            state = {"bag": pack_view(self.bag.slots, load_bag(database, role_id)), "container": None}
+            if equipped is not None:
+                contents = load_equipped_container(database, equipped.guid)
+                state["container"] = {"guid": equipped.guid, **pack_view(rule.slots, contents)}
+        if operation is not None and (handler := self.active_handler(account, role_id)) is not None:
+            with suppress(OSError):
+                if equipment_change is not None:
+                    handler.publish_equipment_change(equipment_change, equip=action == "equip")
+                else:
+                    handler.publish_bag_slots(bag_change)
+        return state
+
+    def item_gem_socket(self, account, role_id, guid, *, gem_guid=None):
+        """Read or fill the socket of an owned instance.
+
+        Args:
+            account: Authenticated owner of the role, with the account lock held.
+            role_id: Role holding the equipment and gem.
+            guid: Target equipment instance.
+            gem_guid: Backpack stack to consume from, or None to read.
+        Returns:
+            The target GUID, item ID and installed gem item ID or None.
+        Raises:
+            RuleError: The profile, role, item or installation order is unavailable.
+            sqlite3.Error: A required database operation failed.
+        """
+        if self.gem_socket is None:
+            raise RuleError("gem_socket_unavailable", 404)
+        if not 0 < guid <= MAX_BAG_GUID:
+            raise RuleError("invalid_gem_socket_request", 400)
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE" if gem_guid is not None else "BEGIN")
+            if database.execute(ROLE_COLUMNS + " AND c.id = ?", (account.id, role_id)).fetchone() is None:
+                raise RuleError("character_not_found", 404)
+            state, changes = lab_gem_socket.gem_socket_state(
+                database, role_id, guid, self.gem_socket, gem_guid,
+                equipment_slot=self.bag.equipment[self.gem_socket.item_id].slot,
+            )
+        if changes and (handler := self.active_handler(account, role_id)) is not None:
+            with suppress(OSError):
+                handler.publish_bag_slots(changes)
+        return state
+
+    def account_storage_state(self, account, role_id, *, transfer=None):
+        """Read or transfer account storage for an owned role.
+
+        Hold the authenticated account lock across this call. Store the move
+        atomically before notifying a connected character of its bag changes.
+
+        Args:
+            account: Authenticated account owning the storage and the role.
+            role_id: ID of the character whose bag is involved.
+            transfer: Pair of deposit flag and stack GUID, or None to read.
+
+        Returns:
+            Backpack and account storage capacity and occupied slots.
+
+        Raises:
+            RuleError: The feature, role, or stack transfer is unavailable.
+        """
+        if self.account_storage_slots is None:
+            raise RuleError("account_storage_unavailable", 404)
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN" if transfer is None else "BEGIN IMMEDIATE")
+            owned_role = database.execute("""
+                SELECT 1 FROM global_roles JOIN characters ON characters.id = global_roles.character_id
+                WHERE characters.id = ? AND account_id = ?
+            """, (role_id, account.id)).fetchone()
+            if owned_role is None:
+                raise RuleError("character_not_found", 404)
+            if transfer is not None:
+                deposit, guid = transfer
+                moved = move_account_storage(
+                    database, account.id, role_id, self.bag, self.account_storage_slots, guid, deposit=deposit,
+                )
+                if moved is None:
+                    raise RuleError("storage_transfer_unavailable", 409)
+            state = {
+                "bag": pack_view(self.bag.slots, load_bag(database, role_id)),
+                "storage": pack_view(self.account_storage_slots, load_account_storage(database, account.id)),
+            }
+        if transfer is not None and (handler := self.active_handler(account, role_id)) is not None:
+            source, destination, stack = moved
+            with suppress(OSError):
+                handler.publish_bag_slots({source: None} if deposit else {destination: stack})
+        return state
+
+    def grant_item(self, account_id, role_id, item_id, quantity):
+        """Grant a configured item from server code and publish only committed slot changes."""
+        if not all(map(positive_item_integer, (role_id, item_id, quantity))):
+            raise ValueError("Invalid role, item or quantity")
+        if self.bag is None or item_id not in self.bag.items:
+            return False
+        account = self.world.account_for_session(account_id)
+        with (account.lock if account is not None else nullcontext()):
+            with closing(self.world.connect()) as database, database:
+                database.execute("BEGIN IMMEDIATE")
+                role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+                if role is None:
+                    return False
+                slots = add_items(database, role_id, self.bag, item_id, quantity)
+                if slots is None:
+                    return False
+            if account is not None and (handler := self.active_handler(account, role_id)) is not None:
+                try:
+                    handler.publish_bag_slots(slots)
+                except OSError:
+                    pass
+        record("game_item_granted", role_id=role_id, item_id=item_id, quantity=quantity, slots=list(slots))
+        return True
+
+    def use_inventory_item(self, account_id, role_id, guid, count=1):
+        """Commit a consumable's effect, stack and any cooldown together.
+
+        Args:
+            account_id: Account expected to own the current role.
+            role_id: Current role using the item.
+            guid: Stack identifier from the backpack request.
+            count: Number of items to consume.
+
+        Returns:
+            The updated role, slots, item rule and balances, or None if rejected.
+        """
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            role = database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+            if role is None or (role["hp"] is not None and role["hp"] <= 0):
+                return None
+            prepared = item_for_use(database, role, self.bag, guid, count)
+            if prepared is None:
+                return None
+            slot, stack, item = prepared
+            if self.chat_frame and stack.item_id == global_chat_frames.CHAT_FRAME_ITEM:
+                try:
+                    expires = global_chat_frames.grant_chat_frame(database, role_id, int(self.world.clock()))
+                    if expires is None:
+                        return None
+                    slots = consume_item_stack(database, role_id, slot, stack, count)
+                except sqlite3.Error:
+                    database.rollback()
+                    return None
+                return dict(role, chat_frame_expires=expires), slots, item, {}
+            if (skin := item.mount_skin) is not None:
+                now = int(self.world.clock())
+                if item.mount_skin_duration_seconds:
+                    skin = replace(skin, expires_at=now + item.mount_skin_duration_seconds)
+                    item = replace(item, mount_skin=skin)
+                if not collect_mount_skin(database, role_id, skin, now=now):
+                    return None
+                if skin.auto_mount_id:
+                    role = dict(role, mount_charm_value=sum(owned.charm_value
+                                                           for owned in load_mount_skins(database, role_id, now=now)))
+                return role, consume_item_stack(database, role_id, slot, stack, count), item, {}
+            if item.wallet_credit is not None:
+                currency, amount = item.wallet_credit
+                balance = wallet_balance(database, role_id, currency, self.wallet_defaults[currency]) + amount * count
+                if balance > MAX_BALANCE:
+                    return None
+                slots = consume_item_stack(database, role_id, slot, stack, count)
+                save_wallet_balance(database, role_id, currency, balance)
+                return role, slots, item, {currency: balance}
+            if role["hp"] is None:
+                return None
+            if self.craft is not None and (cap := self.craft.ap_caps.get(role["level"])) is not None:
+                vigor, gathered, made = craft_state(database, role_id, self.craft.starting_vigor)
+                role = dict(role, vigor=vigor, max_vigor=cap)
+            if self.craft is not None and self.craft.rank_up is not None:
+                _, contribution = craft_ranks(database, role_id, self.craft)
+                role = dict(role, contribution=contribution, max_contribution=MAX_ITEM_INTEGER)
+            change = consume_restorative(database, role, slot, stack, item, count, time_ns() // 1_000_000)
+            if change is None:
+                return None
+            slots, value = change
+            resource = item.restore_resource
+            if resource == "vigor":
+                save_craft_state(database, role_id, (value, gathered, made))
+            elif resource == "contribution":
+                save_craft_contribution(database, role_id, value)
+            else:
+                database.execute(f"UPDATE global_role_stats SET {resource} = ? WHERE character_id = ?", (value, role_id))
+            return dict(role, **{resource: value}), slots, item, {}
+
+    def starting_missions(self, profession):
+        return tuple(quest for quest in self.missions.values()
+                     if quest.scene_class == self.scene.class_id and profession in quest.start_professions)
+
+    def create_role(self, account_id, name, fields, appearance):
+        """Create a character and its playable role in one transaction.
+
+        Save the game role before committing the name and initial state.
+
+        Args:
+            account_id: Account that will own the role.
+            name: Requested character name.
+            fields: Decoded role attributes from the creation request.
+            appearance: Appearance values to save with the role.
+
+        Returns:
+            The saved role with its character and initial state.
+
+        Raises:
+            ValueError: The name or role attributes are invalid.
+            sqlite3.IntegrityError: The name is already in use.
+            sqlite3.OperationalError: The game role was not recorded.
+        """
+        if type(fields.get(2)) is not int or type(fields.get(3)) is not int:
+            raise ValueError("Missing role attributes")
+        attributes = [fields.get(field, 0) for field in range(2, 7)]
+        if any(type(value) is not int or 2**31 <= value < 2**64 - 2**31 for value in attributes):
+            raise ValueError("Invalid role attributes")
+        attributes = [value if value < 2**31 else value - 2**64 for value in attributes]
+        with closing(self.world.connect()) as database, database:
+            database.execute("BEGIN IMMEDIATE")
+            character = self.world.store_character(database, account_id, name)
+            role_id = character["id"]
+            if role_id >= 2**31:
+                raise ValueError("Role ID cannot be represented in the game protocol")
+            saved = database.execute("""
+                INSERT INTO global_roles (character_id, sex, profession, hair, face, body, x, y, z, appearance,
+                                          ground_profile, scene_class)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (role_id, *attributes, *self.scene.spawn, struct.pack(f"<{len(appearance)}I", *appearance),
+                  self.scene.ground_profile, self.scene.class_id))
+            if saved.rowcount != 1:
+                raise sqlite3.OperationalError("Could not save the game role")
+            self.initialize_missing_stats(database, attributes[1], attributes[0], role_id=role_id)
+            for quest in self.starting_missions(attributes[1]):
+                quest.accept(database, role_id, now=self.world.clock())
+            return database.execute(ROLE_COLUMNS + " AND c.id = ?", (account_id, role_id)).fetchone()
+
+    def save_position(self, account_id, role_id, position, *, scene=None, ground_profile=None, mission_progress=False):
+        """Store a position before publishing it and advance any reached objectives.
+
+        Args:
+            account_id: Account expected to own the character.
+            role_id: Character whose position is being saved.
+            position: Validated world coordinates.
+            scene: Character's current scene, or None to use the default.
+            ground_profile: Identifier for the ground used to validate the position.
+            mission_progress: Whether to advance objectives reached by this move.
+
+        Returns:
+            Mission identifiers completed in the position transaction.
+
+        Raises:
+            sqlite3.IntegrityError: The position update did not affect exactly one row.
+        """
+        scene = scene or self.scene
+        quests = ()
+        if mission_progress:
+            quests = tuple(
+                quest for quest in self.missions.values()
+                if quest.action is not None and not quest.requires_interaction and quest.scene_class == scene.class_id
+                and quest.action.contains(position)
+            )
+        with closing(self.world.connect()) as database, database:
+            if quests:
+                database.execute("BEGIN IMMEDIATE")
+            updated = update_role_position(database, account_id, role_id, position, scene, ground_profile)
+            if updated != 1:
+                raise sqlite3.IntegrityError("Could not save role position")
+            return tuple(quest.mission_id for quest in quests if quest.advance(database, role_id, ACCEPTED, COMPLETED))

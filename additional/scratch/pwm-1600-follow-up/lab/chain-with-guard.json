@@ -1,0 +1,170 @@
+[
+  {
+    "scene_class": 11,
+    "mission_id": 105,
+    "npc": {
+      "data_id": 5657,
+      "position": [
+        120.63999938964844,
+        299.4800109863281,
+        72.13999938964844
+      ],
+      "radius": 2
+    },
+    "action": {
+      "position": [
+        120.63999938964844,
+        299.4800109863281,
+        72.13999938964844
+      ],
+      "radius": 1.8
+    },
+    "experience": 16,
+    "silver": 29
+  },
+  {
+    "scene_class": 11,
+    "mission_id": 254,
+    "npc": {
+      "data_id": 5657,
+      "position": [
+        120.63999938964844,
+        299.4800109863281,
+        72.13999938964844
+      ],
+      "radius": 2
+    },
+    "action": {
+      "position": [
+        120.63999938964844,
+        299.4800109863281,
+        72.13999938964844
+      ],
+      "radius": 1.8
+    },
+    "experience": 27,
+    "silver": 47
+  },
+  {
+    "scene_class": 11,
+    "mission_id": 321,
+    "npc": {
+      "data_id": 5657,
+      "position": [
+        120.63999938964844,
+        299.4800109863281,
+        72.13999938964844
+      ],
+      "radius": 2
+    },
+    "action": {
+      "loot": {
+        "npc_data_id": 6191,
+        "count": 4,
+        "per_defeat": 2
+      }
+    },
+    "experience": 73,
+    "silver": 117
+  },
+  {
+    "scene_class": 11,
+    "mission_id": 945,
+    "prerequisite_id": 321,
+    "npc": {
+      "data_id": 5657,
+      "position": [
+        120.63999938964844,
+        299.4800109863281,
+        72.13999938964844
+      ],
+      "radius": 2
+    },
+    "action": {
+      "complete_on_accept": true
+    }
+  },
+  {
+    "scene_class": 11,
+    "mission_id": 713,
+    "prerequisite_id": 945,
+    "npc": {
+      "data_id": 5657,
+      "position": [
+        120.63999938964844,
+        299.4800109863281,
+        72.13999938964844
+      ],
+      "radius": 2
+    },
+    "action": {
+      "copy_scene": {
+        "scene_class": 185,
+        "min_level": 1,
+        "profession": 4,
+        "excluded_missions": [
+          1982,
+          705,
+          137
+        ]
+      }
+    },
+    "experience": 34,
+    "silver": 54
+  },
+  {
+    "scene_class": 11,
+    "mission_id": 916,
+    "prerequisite_id": 713,
+    "npc": {
+      "data_id": 5657,
+      "position": [
+        120.63999938964844,
+        299.4800109863281,
+        72.13999938964844
+      ],
+      "radius": 2
+    },
+    "turn_in_npc": {
+      "data_id": 5841,
+      "position": [
+        87.26000213623047,
+        300.4200134277344,
+        83.0199966430664
+      ],
+      "radius": 2
+    },
+    "action": {
+      "complete_on_accept": true
+    },
+    "experience": 28,
+    "silver": 40,
+    "items": [
+      {
+        "item_id": 20136,
+        "quantity": 1
+      }
+    ],
+    "auto_accept_next": 257
+  },
+  {
+    "scene_class": 11,
+    "mission_id": 257,
+    "prerequisite_id": 916,
+    "npc": null,
+    "turn_in_npc": {
+      "data_id": 5658,
+      "position": [
+        80.29000091552734,
+        323.6300048828125,
+        168.14999389648438
+      ],
+      "radius": 2
+    },
+    "action": {
+      "complete_on_accept": true
+    },
+    "experience": 42,
+    "silver": 60
+  }
+]

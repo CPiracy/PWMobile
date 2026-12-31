@@ -1,0 +1,20 @@
+{
+  "scene_class": 11,
+  "mission_id": 257,
+  "prerequisite_id": 916,
+  "npc": null,
+  "turn_in_npc": {
+    "data_id": 5658,
+    "position": [
+      80.29000091552734,
+      323.6300048828125,
+      168.14999389648438
+    ],
+    "radius": 2
+  },
+  "action": {
+    "complete_on_accept": true
+  },
+  "experience": 42,
+  "silver": 60
+}

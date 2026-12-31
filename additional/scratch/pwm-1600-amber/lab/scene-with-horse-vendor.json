@@ -1,0 +1,61 @@
+{
+  "class_id": 11,
+  "instance": 1,
+  "spawn": [
+    121.63999938964844,
+    299.4800109863281,
+    72.13999938964844
+  ],
+  "player_data_ids": {
+    "4:0": 2
+  },
+  "move_speed": 4.0,
+  "ground_poles": "C:\\Users\\admin\\Documents\\Perfect World Server\\Perfect World Mobile\\\u0412\u0435\u0440\u0441\u0438\u044f 1.799.0 Perfect World Mobile (Global - AppGallery)\\\u0420\u0435\u0441\u0443\u0440\u0441\u044b CDN ASTC\\SubResPackage\\Map\\Zc_jianxiancheng.poles",
+  "require_ground_contact": true,
+  "npcs": [
+    {
+      "server_id": 2001309,
+      "data_id": 5657,
+      "position": [
+        120.63999938964844,
+        299.4800109863281,
+        72.13999938964844
+      ],
+      "level": 10,
+      "force": 1
+    },
+    {
+      "server_id": 2001310,
+      "data_id": 6191,
+      "position": [
+        72.14,
+        301.47,
+        52.05
+      ],
+      "level": 1,
+      "force": 2
+    },
+    {
+      "server_id": 2001539,
+      "data_id": 6191,
+      "position": [
+        77.66,
+        300.18,
+        50.25
+      ],
+      "level": 1,
+      "force": 2
+    },
+    {
+      "server_id": 2001509,
+      "data_id": 5841,
+      "position": [
+        87.26000213623047,
+        300.4200134277344,
+        83.0199966430664
+      ],
+      "level": 10,
+      "force": 1
+    }
+  ]
+}

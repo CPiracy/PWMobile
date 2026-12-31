@@ -1,0 +1,47 @@
+# Each workshop uses the first weapon slot and the profession's introductory stone.
+starter_reward = 468
+
+[training_socket]
+min_level = 15
+
+[training_socket.loadouts]
+0 = { item_id = 42010, gem_id = 5000, physical_attack_bonus = 18 }
+1 = { item_id = 47010, gem_id = 5050 }
+2 = { item_id = 52010, gem_id = 5000, physical_attack_bonus = 18 }
+3 = { item_id = 57010, gem_id = 5050 }
+4 = { item_id = 62010, gem_id = 5000, physical_attack_bonus = 18 }
+5 = { item_id = 67010, gem_id = 5050 }
+6 = { item_id = 71500, gem_id = 5000, physical_attack_bonus = 18 }
+7 = { item_id = 74500, gem_id = 5050 }
+8 = { item_id = 77500, gem_id = 5050 }
+9 = { item_id = 96568, gem_id = 5000, physical_attack_bonus = 18 }
+10 = { item_id = 96580, gem_id = 5050 }
+11 = { item_id = 96592, gem_id = 5000, physical_attack_bonus = 18 }
+12 = { item_id = 260029, gem_id = 5000, physical_attack_bonus = 18 }
+13 = { item_id = 270029, gem_id = 5050 }
+14 = { item_id = 280029, gem_id = 5000, physical_attack_bonus = 18 }
+
+[[lessons]]
+mission_id = 264
+prerequisite_id = 468
+contact_server_id = 2005657
+experience = 5
+silver = 8
+
+[[lessons]]
+mission_id = 1964
+prerequisite_id = 479
+experience = 4
+silver = 6
+
+[[lessons]]
+mission_id = 1965
+prerequisite_id = 992
+experience = 5
+silver = 8
+
+[[lessons]]
+mission_id = 1966
+prerequisite_id = 591
+experience = 6
+silver = 9

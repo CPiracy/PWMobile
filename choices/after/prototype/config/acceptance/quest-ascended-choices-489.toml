@@ -1,0 +1,47 @@
+[[menus]]
+id = 4625
+after = 4624
+minimum_level = 411
+left = 4626
+right = 4627
+left_deltas = [0, 0, 3, 0, 0, 0]
+right_deltas = [3, 0, 0, 0, 0, 0]
+experience = 0
+silver = 0
+skill_soul = 0
+
+[[menus]]
+id = 4722
+after = 4721
+minimum_level = 460
+left = 4723
+right = 4724
+left_deltas = [0, 0, 3, 0, 0, 0]
+right_deltas = [3, 0, 0, 0, 0, 0]
+experience = 0
+silver = 0
+skill_soul = 0
+
+[[menus]]
+id = 4729
+after = 4728
+minimum_level = 460
+left = 4730
+right = 4731
+left_deltas = [0, 0, 3, 0, 0, 0]
+right_deltas = [3, 0, 0, 0, 0, 0]
+experience = 0
+silver = 0
+skill_soul = 0
+
+[[menus]]
+id = 4761
+after = 4760
+minimum_level = 489
+left = 4762
+right = 4762
+left_deltas = [0, 0, 0, 0, 0, 0]
+right_deltas = [0, 0, 0, 0, 0, 0]
+experience = 0
+silver = 0
+skill_soul = 0

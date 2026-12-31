@@ -1,0 +1,62 @@
+[gather]
+scene_class = 92
+pos_id = 22
+index = 0
+position = [170.0, 302.0, 115.0]
+radius = 3.0
+item_id = 7102
+quantity = 10
+vigor = 10
+skill_level = 20
+respawn_seconds = 3
+
+[recipe]
+item_id = 6202
+quantity = 5
+material_id = 7102
+material_quantity = 5
+vigor = 5
+skill_level = 20
+
+[trials]
+room = 188
+contact = 2005657
+actor_base = 55700000
+slots_per_trial = 16
+outcomes = [
+    { id = 2342, after = 2340, combat_variant = 6342, hp = 42, experience = 14, silver = 23, skill_soul = 0 },
+]
+
+[[item_reports]]
+id = 2339
+after = 2337
+item_id = 6202
+count = 20
+experience = 7
+silver = 23
+
+[[menus]]
+id = 2337
+after = 2336
+left = 2338
+right = 2339
+left_deltas = [3, 0, 0, 0, 0, 0]
+right_deltas = [0, 3, 0, 0, 0, 0]
+experience = 5
+silver = 240
+skill_soul = 5070
+continuing_fee = 2733
+
+[[menus]]
+id = 2340
+after = 2338
+other_parents = [2339]
+contact_from = 2336
+left = 2341
+right = 2342
+left_deltas = [0, 3, 0, 0, 0, 0]
+right_deltas = [0, 0, 3, 0, 0, 0]
+experience = 5
+silver = 240
+skill_soul = 5070
+followups = [{ id = 2344, after = 2342 }]

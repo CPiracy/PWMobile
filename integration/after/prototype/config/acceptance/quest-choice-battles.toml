@@ -1,0 +1,12 @@
+# The two replies at the middle checkpoint must lead to different opponents.
+# Actor identities and all four victory thresholds come from the mounted dictionary.
+mission_count = 4
+actor_base = 55300000
+slots_per_trial = 16
+arenas = [{ room = 188, contact = 2005657 }]
+assignments = [
+    { id = 474, room = 188, opponents = "cdn", hp = 15 },
+    { id = 669, room = 188, opponents = "cdn", hp = 28 },
+    { id = 967, room = 188, opponents = "cdn", hp = 34 },
+    { id = 779, room = 188, opponents = "cdn", hp = 12 },
+]

@@ -1,0 +1,212 @@
+# Local reward, encounter and quota rules for three treasure-map circuits.
+min_level = 35
+portal_radius = 6
+dig_radius = 5
+health = 28
+experience = 12
+silver = 30
+
+[[zones]]
+scene_class = 6
+copy_scene = 103
+map_id = 25603
+dig_scene = 34
+dig_position = [90, 305, 178]
+
+[[supplies]]
+item_id = 25603
+bound = true
+price = 8
+early_stock = 120
+vendor_slot = 140
+min_level = 35
+
+[[zones]]
+scene_class = 34
+copy_scene = 104
+map_id = 25602
+dig_scene = 34
+dig_position = [102, 300, 108]
+
+[[supplies]]
+item_id = 25602
+bound = true
+price = 8
+early_stock = 120
+vendor_slot = 141
+min_level = 35
+
+[[zones]]
+scene_class = 92
+copy_scene = 128
+map_id = 25614
+dig_scene = 92
+dig_position = [92, 301, 91]
+
+[[supplies]]
+item_id = 25614
+bound = true
+price = 8
+early_stock = 120
+vendor_slot = 142
+min_level = 35
+
+[[encounters]]
+mission_id = 3502
+action_code = 26
+scene_class = 6
+portal_npc = 14552
+portal_position = [133.17, 300.01, 216.0]
+opponent = 14821
+
+[[encounters]]
+mission_id = 3503
+action_code = 27
+scene_class = 34
+portal_npc = 14552
+portal_position = [136.0, 303.5, 139.6]
+opponent = 14822
+
+[[encounters]]
+mission_id = 3504
+action_code = 52
+scene_class = 6
+portal_npc = 14561
+portal_position = [301.0, 300.01, 279.5]
+opponent = 14847
+
+[[encounters]]
+mission_id = 3505
+action_code = 53
+scene_class = 6
+portal_npc = 14562
+portal_position = [190.7, 300.1, 323.5]
+opponent = 14848
+
+[[encounters]]
+mission_id = 3506
+action_code = 54
+scene_class = 6
+portal_npc = 14563
+portal_position = [179.6, 300.0, 54.0]
+opponent = 14849
+
+[[encounters]]
+mission_id = 3507
+action_code = 55
+scene_class = 6
+portal_npc = 14564
+portal_position = [360.0, 300.02, 110.0]
+opponent = 14850
+
+[[encounters]]
+mission_id = 3508
+action_code = 56
+scene_class = 6
+portal_npc = 14565
+portal_position = [255.0, 300.01, 59.0]
+opponent = 14851
+
+[[encounters]]
+mission_id = 3509
+action_code = 70
+scene_class = 34
+portal_npc = 14561
+portal_position = [121.7, 302.6, 130.6]
+opponent = 14865
+
+[[encounters]]
+mission_id = 3510
+action_code = 71
+scene_class = 34
+portal_npc = 14562
+portal_position = [123.4, 305.8, 225.9]
+opponent = 14866
+
+[[encounters]]
+mission_id = 3511
+action_code = 72
+scene_class = 34
+portal_npc = 14563
+portal_position = [201.7, 324.12, 258.3]
+opponent = 14867
+
+[[encounters]]
+mission_id = 3512
+action_code = 73
+scene_class = 34
+portal_npc = 14564
+portal_position = [46.3, 303.23, 160.3]
+opponent = 14868
+
+[[encounters]]
+mission_id = 3513
+action_code = 74
+scene_class = 34
+portal_npc = 14565
+portal_position = [249.2, 301.9, 82.1]
+opponent = 14869
+
+[[encounters]]
+mission_id = 3514
+action_code = 75
+scene_class = 92
+portal_npc = 14552
+portal_position = [216.1, 295.7, 197.6]
+opponent = 14870
+
+[[encounters]]
+mission_id = 3515
+action_code = 76
+scene_class = 92
+portal_npc = 14561
+portal_position = [62.8, 298.0, 118.5]
+opponent = 14871
+
+[[encounters]]
+mission_id = 3516
+action_code = 77
+scene_class = 92
+portal_npc = 14562
+portal_position = [38.6, 306.3, 246.3]
+opponent = 14872
+
+[[encounters]]
+mission_id = 3517
+action_code = 78
+scene_class = 92
+portal_npc = 14563
+portal_position = [127.5, 313.0, 355.7]
+opponent = 14873
+
+[[encounters]]
+mission_id = 3518
+action_code = 79
+scene_class = 92
+portal_npc = 14564
+portal_position = [255.4, 298.9, 224.7]
+opponent = 14874
+
+[[encounters]]
+mission_id = 3519
+action_code = 80
+scene_class = 92
+portal_npc = 14565
+portal_position = [271.3, 306.5, 353.0]
+opponent = 14875
+
+[[encounters]]
+mission_id = 3602
+action_code = 26
+scene_class = 6
+portal_npc = 14552
+portal_position = [133.17, 300.01, 216.0]
+opponent = 14821
+
+[[encounters]]
+mission_id = 3603
+action_code = 27
+scene_class = 34
+portal_npc = 14552
+portal_position = [136.0, 303.5, 139.6]
+opponent = 14822

@@ -1,0 +1,87 @@
+# The existing gathering station hosts both production lessons.
+contact_mission = 5243
+potion_level = 1
+vigor_cap = 1000
+
+[recipes.cooking]
+item_id = 6200
+quantity = 50
+material_id = 7100
+material_quantity = 5
+vigor = 5
+skill_level = 1
+skill_type = 11
+
+[recipes.alchemy]
+item_id = 6000
+quantity = 5
+material_id = 7000
+material_quantity = 5
+vigor = 5
+skill_level = 1
+skill_type = 12
+
+# The catalog gives local learners immediate access. The ordinary merchant
+# replenishes the same stock without a purchase quota.
+[[supplies]]
+item_id = 7100
+bound = false
+price = 1
+early_stock = 4500
+vendor_slot = 1
+
+[[supplies]]
+item_id = 7000
+bound = false
+price = 1
+early_stock = 4500
+vendor_slot = 2
+
+[[supplies]]
+item_id = 705
+bound = true
+price = 5
+early_stock = 900
+vendor_slot = 3
+
+[[lessons]]
+mission_id = 5249
+recipe = "cooking"
+count = 10
+experience = 4
+silver = 60
+
+[[lessons]]
+mission_id = 5250
+recipe = "cooking"
+count = 30
+experience = 8
+silver = 180
+
+[[lessons]]
+mission_id = 5251
+recipe = "cooking"
+count = 50
+experience = 12
+silver = 300
+
+[[lessons]]
+mission_id = 5252
+recipe = "alchemy"
+count = 10
+experience = 4
+silver = 60
+
+[[lessons]]
+mission_id = 5253
+recipe = "alchemy"
+count = 30
+experience = 8
+silver = 180
+
+[[lessons]]
+mission_id = 5254
+recipe = "alchemy"
+count = 50
+experience = 12
+silver = 300

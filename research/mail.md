@@ -41,7 +41,7 @@
 
 При включённой почте сервер передаёт `OpenMailStore` в теге 2147 конфигурации `12035`. `UpdateMailDetail` (`0x30BF040`) открывает кнопку по этому флагу. `ReadMailLogic.OnClickStore` (`0x30C2AB4`) для обоих направлений отправляет операцию 3 и GUID письма. Сервер переключает отметку текущего владельца и возвращает полный `10041` с полем 20 `IsStore`. TCP-тест проверяет оба переключения, отказ для чужого GUID и восстановление состояния после повторного входа. На штатном клиенте Delete All пропускает избранные письма. Влияние отметки на исходный серверный срок хранения требует отдельной проверки.
 
-6 декабря 2026 года LabPartyA на Global AppGallery 17990 / ASTC 3715 открыл письмо World Auction с уже полученным вложением. **Favorite** подсветил звезду и переключил кнопку на **Remove**. **Remove** вернул исходное отображение. В обоих случаях APK отправил `10210` с одним GUID и операцией 3. Ответы `10041` передали соответственно `IsStore` 1 и 0. Состояние SQLite совпало с экраном после каждого нажатия. Вложение всё время оставалось полученным. [Отмеченное письмо](screenshots/mail/favorite-on.png) · [После снятия отметки](screenshots/mail/favorite-off.png) · [Шесть пакетов](screenshots/mail/favorite-roundtrip.ndjson)
+6 декабря 2026 года LabPartyA на Global AppGallery 17990 / ASTC 3715 открыл письмо World Auction с уже полученным вложением. **Favorite** подсветил звезду и переключил кнопку на **Remove**. **Remove** вернул исходное отображение. В обоих случаях APK отправил `10210` с одним GUID и операцией 3. Ответы `10041` передали соответственно `IsStore` 1 и 0. Состояние SQLite совпало с экраном после каждого нажатия. Вложение всё время оставалось полученным. [Отмеченное письмо](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/mail/favorite-on.png) · [После снятия отметки](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/mail/favorite-off.png) · [Шесть пакетов](screenshots/mail/favorite-roundtrip.ndjson)
 
 ## Проверка в живом APK
 
@@ -49,17 +49,17 @@ Global AppGallery 17990 / ASTC 3715, `emulator-5596`, GLES Mesa llvmpipe. LabFor
 
 | Действие | Наблюдение | Кадр |
 | --- | --- | --- |
-| Открыть Friends → Mail и выбрать `Lab Supply` | В списке два письма. Текст, 37 серебра и 1 предмет видны. Баланс 50. | [Входящие](screenshots/mail/system-inbox.png) |
-| Нажать Delete до получения | APK показал `Please claim the attachment first`. Запрос удаления не ушёл. | [Отказ](screenshots/mail/system-delete-before-claim.png) |
-| Нажать Claim | APK послал операцию 1. Получены обновления сумки, валюты и письма. Оба вложения отмечены `Claimed`, баланс 87. Повторный тап не отправил ещё одну операцию. | [Вложения получены](screenshots/mail/system-claimed.png) |
-| Проверить сумку и удалить письмо | В Bag появился Healing Pill ×1. После подтверждения Delete сервер отправил 12524, в списке остался только `Lab Notice`. | [Сумка](screenshots/mail/system-item-in-bag.png) · [После удаления](screenshots/mail/system-deleted.png) |
-| Повторно войти той же ролью | В почте остался один `Lab Notice`. В SQLite удержались 87 серебра, Healing Pill ×1 и отметка удаления `Lab Supply`. | [Повторный вход](screenshots/mail/system-reentry.png) |
+| Открыть Friends → Mail и выбрать `Lab Supply` | В списке два письма. Текст, 37 серебра и 1 предмет видны. Баланс 50. | [Входящие](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/mail/system-inbox.png) |
+| Нажать Delete до получения | APK показал `Please claim the attachment first`. Запрос удаления не ушёл. | [Отказ](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/mail/system-delete-before-claim.png) |
+| Нажать Claim | APK послал операцию 1. Получены обновления сумки, валюты и письма. Оба вложения отмечены `Claimed`, баланс 87. Повторный тап не отправил ещё одну операцию. | [Вложения получены](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/mail/system-claimed.png) |
+| Проверить сумку и удалить письмо | В Bag появился Healing Pill ×1. После подтверждения Delete сервер отправил 12524, в списке остался только `Lab Notice`. | [Сумка](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/mail/system-item-in-bag.png) · [После удаления](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/mail/system-deleted.png) |
+| Повторно войти той же ролью | В почте остался один `Lab Notice`. В SQLite удержались 87 серебра, Healing Pill ×1 и отметка удаления `Lab Supply`. | [Повторный вход](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/mail/system-reentry.png) |
 
 [Пакеты и снимок SQLite](screenshots/mail/system-run.json)
 
 ## Связанные слитки в письме
 
-Global 17990 на Mesa получил системное письмо с 37 Gold Ingots (B). Нажатие Claim отправило один запрос без отдельной авторизации. Сервер подтвердил поле 12 письма и баланс 37 в поле 51 `GC_SYN_ATTR`. Серебро осталось 50. Повторный тап не отправил запрос получения, SQLite хранит одну выдачу. [До получения](screenshots/mail/bound-unclaimed.png) · [После получения](screenshots/mail/bound-claimed.png) · [Результат](screenshots/mail/bound-run.json)
+Global 17990 на Mesa получил системное письмо с 37 Gold Ingots (B). Нажатие Claim отправило один запрос без отдельной авторизации. Сервер подтвердил поле 12 письма и баланс 37 в поле 51 `GC_SYN_ATTR`. Серебро осталось 50. Повторный тап не отправил запрос получения, SQLite хранит одну выдачу. [До получения](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/mail/bound-unclaimed.png) · [После получения](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/mail/bound-claimed.png) · [Результат](screenshots/mail/bound-run.json)
 
 ## Обычные слитки в письме
 
@@ -116,8 +116,8 @@ TCP-тест начал с 8 обычных слитков, 17 связанны�
 | --- | --- | --- |
 | 11:23:32 | Первый вход получателя | 7 серебра, письмо ожидает получения. |
 | 11:25:09 | Штатный Claim | 22 серебра, `Claimed`, одна завершённая выдача. |
-| 11:28:04 | Новый вход отправителя | 25 серебра вместо исходных 40. [Кадр](screenshots/mail/two-roles-sender-reentry.png) |
-| 11:33:23 | Новый вход получателя | 22 серебра и то же письмо с `Claimed`. [Кадр](screenshots/mail/two-roles-recipient-reentry.png) |
+| 11:28:04 | Новый вход отправителя | 25 серебра вместо исходных 40. [Кадр](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/mail/two-roles-sender-reentry.png) |
+| 11:33:23 | Новый вход получателя | 22 серебра и то же письмо с `Claimed`. [Кадр](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/mail/two-roles-recipient-reentry.png) |
 
 SQLite сохранила одну запись полученного письма и оба остатка. Встроенный экран использовался для Claim и просмотра, а отправку обеспечивал локальный тестовый маршрут. [Критерии #20](https://github.com/CPiracy/PWMobile/issues/20)
 
@@ -127,9 +127,9 @@ SQLite сохранила одну запись полученного пись�
 
 | Время МСК | Действие | Состояние |
 | --- | --- | --- |
-| 11:40:43 | Получатель нажал Claim при 40/40 Bag | Клиент отправил операцию получения. Вложение и Claim остались на экране. SQLite сохранила 40 занятых слотов, 22 серебра, ноль полученных таблеток и `claimed = 0`. Отдельного баннера на четырёх кадрах не было. [Полная сумка](screenshots/mail/claim-bag-full.png) · [После отказа](screenshots/mail/claim-bag-rejected.png) |
-| 11:41:06 | Истечение отдельного письма в открытом ящике | В 11:41:02 наступил сохранённый срок. Сервер удалил письмо с ближайшей проверкой. Число видимых писем уменьшилось с трёх до двух в том же входе. [До срока](screenshots/mail/mail-expiry-before.png) · [После срока](screenshots/mail/mail-expiry-after.png) |
+| 11:40:43 | Получатель нажал Claim при 40/40 Bag | Клиент отправил операцию получения. Вложение и Claim остались на экране. SQLite сохранила 40 занятых слотов, 22 серебра, ноль полученных таблеток и `claimed = 0`. Отдельного баннера на четырёх кадрах не было. [Полная сумка](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/mail/claim-bag-full.png) · [После отказа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/mail/claim-bag-rejected.png) |
+| 11:41:06 | Истечение отдельного письма в открытом ящике | В 11:41:02 наступил сохранённый срок. Сервер удалил письмо с ближайшей проверкой. Число видимых писем уменьшилось с трёх до двух в том же входе. [До срока](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/mail/mail-expiry-before.png) · [После срока](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/mail/mail-expiry-after.png) |
 | 11:47:58 | Новый Claim и остановка клиента | Оператор освободил один слот на копии SQLite при остановленном клиенте. После штатного Claim запись уже была видна в 11:47:58.060, остановка APK завершилась в 11:47:58.176. База сохранила один Healing Pill, 59 серебра, 40 занятых слотов и `claimed = 1`. |
-| 11:51:40 | Новый вход и попытка получить то же письмо | Оба вложения отмечены `Claimed`. Касание прежнего места кнопки оставило 59 серебра и одну таблетку, число запросов получения не выросло. [После повторной попытки](screenshots/mail/claim-after-disconnect-and-repeat.png) |
+| 11:51:40 | Новый вход и попытка получить то же письмо | Оба вложения отмечены `Claimed`. Касание прежнего места кнопки оставило 59 серебра и одну таблетку, число запросов получения не выросло. [После повторной попытки](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/mail/claim-after-disconnect-and-repeat.png) |
 
 Отдельный TCP-тест воспроизводит потерю ответа с балансом и письмом после записи. После повторного входа приходит прежний стак с тем же GUID и одно начисление. [Тест `test_system_mail_is_private_and_claimed_once_across_restart`](../prototype/tests/game/test_global_game.py#L1743) · [Приёмка #20](https://github.com/CPiracy/PWMobile/issues/20)

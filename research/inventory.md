@@ -73,10 +73,10 @@ ID 6000 и предел стака 9999 взяты из строки `CommonItem
 
 | Действие | Кадр |
 |---|---|
-| До применения, 200/2000 HP | [Игровые параметры](screenshots/inventory/labchain-table-pill-hud-before.png) |
-| Две Healing Pill, описание 1000 HP и 90 секунд | [Подсказка и Use](screenshots/inventory/labchain-table-pill-before-use.png) |
-| Одна таблетка и таймер после Use | [Обновление сумки](screenshots/inventory/labchain-table-pill-bag-after.png) |
-| 1200/2000 HP после применения | [Игровые параметры](screenshots/inventory/labchain-table-pill-hud-after.png) |
+| До применения, 200/2000 HP | [Игровые параметры](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labchain-table-pill-hud-before.png) |
+| Две Healing Pill, описание 1000 HP и 90 секунд | [Подсказка и Use](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labchain-table-pill-before-use.png) |
+| Одна таблетка и таймер после Use | [Обновление сумки](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labchain-table-pill-bag-after.png) |
+| 1200/2000 HP после применения | [Игровые параметры](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labchain-table-pill-hud-after.png) |
 
 ### Проверка Mana Pill в Global 17990
 
@@ -107,12 +107,12 @@ MP 1000/1000, одну Healing Pill, две Mana Pill и прежние срок
 
 | Действие | Кадр |
 |---|---|
-| Исходные 200/2000 HP и 600/1000 MP | [HUD до применения](screenshots/inventory/labchain-table-mana-hud-before.png) |
-| Три Mana Pill, восстановление 625 MP и перезарядка 90 секунд | [Подсказка и Use](screenshots/inventory/labchain-table-mana-before-use.png) |
-| 1000/1000 MP при прежних 200/2000 HP | [HUD после Mana Pill](screenshots/inventory/labchain-table-mana-hud-after.png) |
-| Healing Pill при активном таймере Mana Pill | [Оба таймера](screenshots/inventory/labchain-table-mana-health-cooldowns.png) · [HUD после обоих предметов](screenshots/inventory/labchain-table-mana-hud-both.png) |
-| Повторный Use при полной MP после истечения её таймера | [До нажатия](screenshots/inventory/labchain-table-mana-full-before.png) · [Две таблетки после нажатия](screenshots/inventory/labchain-table-mana-full-after.png) |
-| Повторный вход после перезапуска | [HUD 1200 HP и 1000 MP](screenshots/inventory/labchain-table-mana-reentry-hud.png) · [Сохранённые стаки](screenshots/inventory/labchain-table-mana-reentry-bag.png) |
+| Исходные 200/2000 HP и 600/1000 MP | [HUD до применения](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labchain-table-mana-hud-before.png) |
+| Три Mana Pill, восстановление 625 MP и перезарядка 90 секунд | [Подсказка и Use](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labchain-table-mana-before-use.png) |
+| 1000/1000 MP при прежних 200/2000 HP | [HUD после Mana Pill](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labchain-table-mana-hud-after.png) |
+| Healing Pill при активном таймере Mana Pill | [Оба таймера](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labchain-table-mana-health-cooldowns.png) · [HUD после обоих предметов](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labchain-table-mana-hud-both.png) |
+| Повторный Use при полной MP после истечения её таймера | [До нажатия](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labchain-table-mana-full-before.png) · [Две таблетки после нажатия](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labchain-table-mana-full-after.png) |
+| Повторный вход после перезапуска | [HUD 1200 HP и 1000 MP](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labchain-table-mana-reentry-hud.png) · [Сохранённые стаки](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labchain-table-mana-reentry-bag.png) |
 
 ### Денежные предметы из таблиц Global
 
@@ -132,11 +132,11 @@ MP 1000/1000, одну Healing Pill, две Mana Pill и прежние срок
 
 TCP-тесты проверяют пять валют, восстановление после входа, повтор запроса с исчерпанным GUID, отказ для неподдерживаемого `UseParamA`, переполнение баланса и откат при ошибке записи. [Тесты](../prototype/tests/game/test_global_game.py) · [Награды #21](https://github.com/CPiracy/PWMobile/issues/21) · [Кошелёк #19](https://github.com/CPiracy/PWMobile/issues/19)
 
-6 декабря 2026 года LabActivity открыл уже полученную награду 802 в Global AppGallery 17990 / ASTC 3715 на Windows SwiftShader. До применения в Bag был один привязанный предмет с GUID 4 и сохранённый баланс 150. Штатная кнопка **Use** отправила расход одной единицы. В открытой сумке баланс стал 10 150, слот очистился. SQLite после остановки процесса подтвердила 10 150 и пустую Bag. Повторный вход и повторы команды покрыты игровым TCP-тестом. [До применения](screenshots/activeness/wallet-before-use.png) · [После применения](screenshots/activeness/wallet-after-use.png) · [Приёмка #164](https://github.com/CPiracy/PWMobile/issues/164)
+6 декабря 2026 года LabActivity открыл уже полученную награду 802 в Global AppGallery 17990 / ASTC 3715 на Windows SwiftShader. До применения в Bag был один привязанный предмет с GUID 4 и сохранённый баланс 150. Штатная кнопка **Use** отправила расход одной единицы. В открытой сумке баланс стал 10 150, слот очистился. SQLite после остановки процесса подтвердила 10 150 и пустую Bag. Повторный вход и повторы команды покрыты игровым TCP-тестом. [До применения](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/activeness/wallet-before-use.png) · [После применения](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/activeness/wallet-after-use.png) · [Приёмка #164](https://github.com/CPiracy/PWMobile/issues/164)
 
 #### Четыре денежных предмета и локальный тестовый ваучер
 
-8 декабря 2026 года на `2ceab09` LabWalletProbe вошла в Tellus City `592/1` в Global AppGallery 17990 / ASTC 3715, EN, `emulator-5622`, Google SwiftShader. В новой SQLite четыре независимых предмета были выданы локальным сервером, а их остатки на экране равнялись нулю. [Начальное состояние](screenshots/inventory/wallet-use-voucher/items-before.png)
+8 декабря 2026 года на `2ceab09` LabWalletProbe вошла в Tellus City `592/1` в Global AppGallery 17990 / ASTC 3715, EN, `emulator-5622`, Google SwiftShader. В новой SQLite четыре независимых предмета были выданы локальным сервером, а их остатки на экране равнялись нулю. [Начальное состояние](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/wallet-use-voucher/items-before.png)
 
 | UTC | Use из Bag | Изменение в открытой Bag и `12432` |
 |---|---|---|
@@ -145,11 +145,11 @@ TCP-тесты проверяют пять валют, восстановлен�
 | 13:46:46 | 512, GUID 3 | Silver Ingot `0 → 98`, поле 13 |
 | 13:47:02 | 549, GUID 4 | Bound Gold Ingot `0 → 20`, поле 51 |
 
-Клиент отправил четыре запроса `10894`. После каждого исчезал только использованный GUID, а прочие остатки сохранялись. Bag стала пустой. [Карточка 549](screenshots/inventory/wallet-use-voucher/bound-item.png) · [После четырёх Use](screenshots/inventory/wallet-use-voucher/after-uses.png)
+Клиент отправил четыре запроса `10894`. После каждого исчезал только использованный GUID, а прочие остатки сохранялись. Bag стала пустой. [Карточка 549](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/wallet-use-voucher/bound-item.png) · [После четырёх Use](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/wallet-use-voucher/after-uses.png)
 
-Отдельное тестовое зачисление прошло в 13:47:18 UTC через `POST /characters/{id}/wallet/vouchers`. Собственный одноразовый HTTP-код дал 25 привязанных слитков. Открытая Bag показала `20 → 45` без нового входа, другие три остатка сохранились. Повтор владельца вернул ту же квитанцию `200`, вторая роль получила `404 voucher_not_available`. Сервер сохранил одну квитанцию и отправил одно обновление остатка. [Открытая Bag после зачисления](screenshots/inventory/wallet-use-voucher/after-voucher.png)
+Отдельное тестовое зачисление прошло в 13:47:18 UTC через `POST /characters/{id}/wallet/vouchers`. Собственный одноразовый HTTP-код дал 25 привязанных слитков. Открытая Bag показала `20 → 45` без нового входа, другие три остатка сохранились. Повтор владельца вернул ту же квитанцию `200`, вторая роль получила `404 voucher_not_available`. Сервер сохранил одну квитанцию и отправил одно обновление остатка. [Открытая Bag после зачисления](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/wallet-use-voucher/after-voucher.png)
 
-Сервер перезапущен с пустым каталогом ваучеров. Штатный вход восстановил четыре остатка, а запоздалый повтор вернул ту же квитанцию, сохранил SQLite побайтно и не отправил новое обновление кошелька. Сценарий подтверждает отображение тестового HTTP-начисления в APK. Для #19 остаются выбор и отмена тестового продукта в штатном Recharge, зачисление от его провайдера и повтор его уведомления. [После перезапуска](screenshots/inventory/wallet-use-voucher/after-restart.png) · [Снимки и ответы](screenshots/inventory/wallet-use-voucher/observations.json) · [#19](https://github.com/CPiracy/PWMobile/issues/19)
+Сервер перезапущен с пустым каталогом ваучеров. Штатный вход восстановил четыре остатка, а запоздалый повтор вернул ту же квитанцию, сохранил SQLite побайтно и не отправил новое обновление кошелька. Сценарий подтверждает отображение тестового HTTP-начисления в APK. Для #19 остаются выбор и отмена тестового продукта в штатном Recharge, зачисление от его провайдера и повтор его уведомления. [После перезапуска](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/wallet-use-voucher/after-restart.png) · [Снимки и ответы](screenshots/inventory/wallet-use-voucher/observations.json) · [#19](https://github.com/CPiracy/PWMobile/issues/19)
 
 #### Обмен монет в исходном Conquest
 
@@ -159,13 +159,13 @@ TCP-тесты проверяют пять валют, восстановлен�
 
 | Действие | Gold Coin | Silver Coin | Что видно |
 |---|---:|---:|---|
-| [Ввод одной монеты](screenshots/conquest-1214/preview.png) | 24 | 282724 | Предпросмотр 10 |
-| [Exchange](screenshots/conquest-1214/credited.png) | 23 | 282734 | Get Silver Coins 10 |
-| [Max](screenshots/conquest-1214/maximum.png) и [Cancel](screenshots/conquest-1214/cancelled.png) | 23 | 282734 | Предпросмотр 230, остатки прежние |
-| [Первый повторный вход](screenshots/conquest-1214/first-return.png) | 23 | 283262 | Серебра на 528 больше |
-| [Ввод трёх монет](screenshots/conquest-1214/three.png) | 23 | 283262 | Предпросмотр 30 |
-| [Exchange](screenshots/conquest-1214/three-result.png) | 20 | 283292 | Get Silver Coins 30 |
-| [Второй повторный вход](screenshots/conquest-1214/second-return.png) | 20 | 283917 | Серебра на 625 больше |
+| [Ввод одной монеты](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1214/preview.png) | 24 | 282724 | Предпросмотр 10 |
+| [Exchange](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1214/credited.png) | 23 | 282734 | Get Silver Coins 10 |
+| [Max](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1214/maximum.png) и [Cancel](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1214/cancelled.png) | 23 | 282734 | Предпросмотр 230, остатки прежние |
+| [Первый повторный вход](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1214/first-return.png) | 23 | 283262 | Серебра на 528 больше |
+| [Ввод трёх монет](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1214/three.png) | 23 | 283262 | Предпросмотр 30 |
+| [Exchange](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1214/three-result.png) | 20 | 283292 | Get Silver Coins 30 |
+| [Второй повторный вход](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1214/second-return.png) | 20 | 283917 | Серебра на 625 больше |
 
 В обоих обменах зачислена полная сумма предпросмотра. Списанные Gold Coin
 после перезапуска клиента не восстановились. До каждого открытия Bag
@@ -181,7 +181,7 @@ TCP-тесты проверяют пять валют, восстановлен�
 
 ### Постоянные облики маунтов
 
-6 декабря 2026 года LabActivity применил Gale: Yellow в Global AppGallery 17990 / ASTC 3715 на Windows SwiftShader. Кнопка Use отправила 10894 для GUID 5. Сервер очистил слот и отправил 13062 с FashionBase 91, Deadline −1 и открытым цветом 7. SQLite подтвердила пустую сумку и владение цветом. В первом прогоне вкладка Mount открылась с пустым списком. После перезапуска сервера с девятью позициями CurFashionId и ShowFashion обычный вход восстановил каталог. В Skins → Mount фильтр Purchased only оставил один Gale. Выбор показал облик Light Yellow, изображение маунта и кнопку Equip. [Коллекция после повторного входа](screenshots/inventory/labactivity-gale-yellow-owned.png). [Кнопка Use](screenshots/inventory/labactivity-gale-use.png) · [Вкладка Mount](screenshots/inventory/labactivity-gale-mount.png) · [Приёмка #167](https://github.com/CPiracy/PWMobile/issues/167)
+6 декабря 2026 года LabActivity применил Gale: Yellow в Global AppGallery 17990 / ASTC 3715 на Windows SwiftShader. Кнопка Use отправила 10894 для GUID 5. Сервер очистил слот и отправил 13062 с FashionBase 91, Deadline −1 и открытым цветом 7. SQLite подтвердила пустую сумку и владение цветом. В первом прогоне вкладка Mount открылась с пустым списком. После перезапуска сервера с девятью позициями CurFashionId и ShowFashion обычный вход восстановил каталог. В Skins → Mount фильтр Purchased only оставил один Gale. Выбор показал облик Light Yellow, изображение маунта и кнопку Equip. [Коллекция после повторного входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labactivity-gale-yellow-owned.png). [Кнопка Use](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labactivity-gale-use.png) · [Вкладка Mount](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labactivity-gale-mount.png) · [Приёмка #167](https://github.com/CPiracy/PWMobile/issues/167)
 
 `VIS_FashionWindow.RebuildShowItemDicAll` (0x382D7D4–0x382D8BC) строит список из локального FashionBase при найденном FashionData и `IsShow=1`. В APK есть 41 отображаемая запись Mount, включая Gale 311 для обоих полов Blademaster. `CreatItemList` (0x3816258–0x3816270) проверяет владение при включённом фильтре Purchased only. На этом пути нет отдельного запроса списка. При повторном входе проверены оба режима с пустым поиском. При выключенном Purchased only виден каталог, при включённом доступен только полученный Gale.
 
@@ -228,7 +228,7 @@ TCP-тесты проверяют пять валют, восстановлен�
 
 Подсказка предмета обещает +10 Charisma. Skins показывает разность CharmValue и PVCharmValue. Захват подтверждает общий счётчик 14 после применения и повторного входа. Для вычисления прироста нужен отдельный исходный замер Charisma. Временный Amber 20135 в этом прогоне не применяли.
 
-[Предмет перед ручным Use](screenshots/inventory/original-gale-amber/before-use.png) · [Сумка после ручного Use](screenshots/inventory/original-gale-amber/after-use.png) · [Тикет #169](https://github.com/CPiracy/PWMobile/issues/169)
+[Предмет перед ручным Use](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/original-gale-amber/before-use.png) · [Сумка после ручного Use](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/original-gale-amber/after-use.png) · [Тикет #169](https://github.com/CPiracy/PWMobile/issues/169)
 
 #### Серверная реализация постоянного облика и автоматического маунта
 
@@ -238,18 +238,18 @@ TCP-тесты проверяют пять валют, восстановлен�
 
 ### Временный Lionlord-Gold в исходном Global
 
-US-098 Conquest, 13 декабря 2026 года, Global 17990 / ASTC 3718. У гостевого персонажа 19-го уровня уже выбран Gale. [Первый день New Server Gift](screenshots/conquest-1213/gift-before.png) выдал [один Lionlord-Gold: 7D](screenshots/conquest-1213/gift-claimed.png). После перезапуска в Bag по-прежнему лежал [привязанный предмет](screenshots/conquest-1213/lion-item.png) с действием Use.
+US-098 Conquest, 13 декабря 2026 года, Global 17990 / ASTC 3718. У гостевого персонажа 19-го уровня уже выбран Gale. [Первый день New Server Gift](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/gift-before.png) выдал [один Lionlord-Gold: 7D](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/gift-claimed.png). После перезапуска в Bag по-прежнему лежал [привязанный предмет](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/lion-item.png) с действием Use.
 
-1. После [Use](screenshots/conquest-1213/lion-use.png) число занятых мест уменьшилось с 26 до 25. На экране появились Get mount Lionlord-Gold и Karma +1.
-2. В [Skins → Mount](screenshots/conquest-1213/lion-owned.png) у льва появилась отметка 6d. По ней нельзя установить точную секунду окончания срока. У Gale сохранилась отметка Equipped.
-3. [Просмотр льва](screenshots/conquest-1213/lion-preview.png) сменил модель в примерочной. Отметка Equipped перешла с Gale на льва [после нажатия Equip](screenshots/conquest-1213/lion-equip.png). Покупку и продление не запускали.
-4. [После полного перезапуска](screenshots/conquest-1213/lion-restart.png) Lionlord-Gold сохранил Equipped и 6d. Он переместился с третьей позиции на вторую. Сверять нужно имя и отметку выбора. После [возврата к Gale](screenshots/conquest-1213/lion-return.png) лев остался в коллекции с тем же обозначением срока.
+1. После [Use](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/lion-use.png) число занятых мест уменьшилось с 26 до 25. На экране появились Get mount Lionlord-Gold и Karma +1.
+2. В [Skins → Mount](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/lion-owned.png) у льва появилась отметка 6d. По ней нельзя установить точную секунду окончания срока. У Gale сохранилась отметка Equipped.
+3. [Просмотр льва](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/lion-preview.png) сменил модель в примерочной. Отметка Equipped перешла с Gale на льва [после нажатия Equip](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/lion-equip.png). Покупку и продление не запускали.
+4. [После полного перезапуска](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/lion-restart.png) Lionlord-Gold сохранил Equipped и 6d. Он переместился с третьей позиции на вторую. Сверять нужно имя и отметку выбора. После [возврата к Gale](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/lion-return.png) лев остался в коллекции с тем же обозначением срока.
 
 Сценарий проверяет выбор пешком со стороны владельца. Истечение срока, смена верхом, вид другого игрока и совпадение временного маунта с локальным сервером остаются открытыми.
 
 ### Последовательная выдача New Server Gift на стенде
 
-14 декабря 2026 года. [Правила Conquest](screenshots/conquest-1213/gift-rules.png) требуют забрать предыдущий подарок, ограничивают получение одной выдачей и указывают обновление в 04:00. На [кадре первого дня](screenshots/conquest-1213/gift-claimed.png) получены Lionlord-Gold: 7D, пять Mirage Stone и 100 000 серебра. В Global JD `CommonItem[20105]` и `CommonItem[2000]` соответствуют этим предметам. Для льва `UsableItem[20105]` указывает 10 080 минут, а `FashionBase[81]` ведёт к `FashionData[301]` с индексом маунта 1.
+14 декабря 2026 года. [Правила Conquest](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/gift-rules.png) требуют забрать предыдущий подарок, ограничивают получение одной выдачей и указывают обновление в 04:00. На [кадре первого дня](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/gift-claimed.png) получены Lionlord-Gold: 7D, пять Mirage Stone и 100 000 серебра. В Global JD `CommonItem[20105]` и `CommonItem[2000]` соответствуют этим предметам. Для льва `UsableItem[20105]` указывает 10 080 минут, а `FashionBase[81]` ведёт к `FashionData[301]` с индексом маунта 1.
 
 Клиентский экран `UIWelfareKaiFu` использует `UIACCLoginAwardBase`. У семейства ACCLOGIN отдельные запросы списка 10948, статуса 11829 и выдачи 10031. [Профиль](../experiments/README.md#подарки-new-server-gift) использует версию 1, ID серебра 0 и ответы 10636 и 12128. Проверка вкладки на двух клиентах описана ниже. Запросов оригинального сервера в этой проверке нет.
 
@@ -270,9 +270,9 @@ Benefits не было. При одинаковых полях 620 и 49 вкл�
 
 | Проверка | Результат |
 | --- | --- |
-| Первый получатель после перезапуска | [Остался на Lionlord](screenshots/new-server-gift-1214/gift-first-return.png). [Повторное нажатие](screenshots/new-server-gift-1214/gift-first-repeat.png) оставило Cannot Claim и 100 000 серебра. |
-| Вторая роль после того же перезапуска | [Claim и нулевой баланс](screenshots/new-server-gift-1214/gift-second-day1.png). Запрос 10031 с версией 1 дал [100 000 серебра и Cannot Claim](screenshots/new-server-gift-1214/gift-second-claim.png). В SQLite у каждой роли одна выдача. |
-| Сумка и поездка второй роли | [Lionlord-Gold: 7D](screenshots/new-server-gift-1214/gift-second-voucher.png) показывает уровень 3 и привязку. Рядом пять Mirage Stone. После Use (10894) клиент получил 13062. В Skins → Mount доступны [Equip](screenshots/new-server-gift-1214/gift-second-skin.png) и [посадка](screenshots/new-server-gift-1214/gift-second-ride.png). |
+| Первый получатель после перезапуска | [Остался на Lionlord](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/new-server-gift-1214/gift-first-return.png). [Повторное нажатие](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/new-server-gift-1214/gift-first-repeat.png) оставило Cannot Claim и 100 000 серебра. |
+| Вторая роль после того же перезапуска | [Claim и нулевой баланс](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/new-server-gift-1214/gift-second-day1.png). Запрос 10031 с версией 1 дал [100 000 серебра и Cannot Claim](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/new-server-gift-1214/gift-second-claim.png). В SQLite у каждой роли одна выдача. |
+| Сумка и поездка второй роли | [Lionlord-Gold: 7D](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/new-server-gift-1214/gift-second-voucher.png) показывает уровень 3 и привязку. Рядом пять Mirage Stone. После Use (10894) клиент получил 13062. В Skins → Mount доступны [Equip](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/new-server-gift-1214/gift-second-skin.png) и [посадка](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/new-server-gift-1214/gift-second-ride.png). |
 
 Здесь каждый клиент проверял своего персонажа. Видимость для наблюдателя проверена
 [отдельно](#семидневный-lionlord-на-двух-клиентах). Полный календарь оригинала и другие
@@ -292,7 +292,7 @@ Benefits не было. При одинаковых полях 620 и 49 вкл�
 
 После перезапуска APK и свежего входа сумка осталась пустой. 10431 восстановил тот же облик и цвет, повторились значения 12336 и 12366. В Skins виден Gale, Caramel Brown, с итоговой Charisma 14. Тесты при пустой коллекции и с другим ресурсным профилем проверили те же переходы, сохранение, режим без автоматического маунта и откат при отказе записи.
 
-[Bag до Use](screenshots/inventory/lab-gale-amber/before-use.png) · [После Use](screenshots/inventory/lab-gale-amber/after-use.png) · [Charisma после входа](screenshots/inventory/lab-gale-amber/relogin-charisma.png) · [Gale после входа](screenshots/inventory/lab-gale-amber/relogin-mount.png)
+[Bag до Use](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/lab-gale-amber/before-use.png) · [После Use](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/lab-gale-amber/after-use.png) · [Charisma после входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/lab-gale-amber/relogin-charisma.png) · [Gale после входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/lab-gale-amber/relogin-mount.png)
 
 #### Ручная посадка на Gale и спешивание
 
@@ -341,18 +341,18 @@ TCP-проверка одной Blade Soul использует штатное �
 #### Семидневный Lionlord на двух клиентах
 
 На локальном сервере в Etherblade у роли уровня 3 уже был выбран постоянный Gale.
-В сумку стенд выдал [Lionlord-Gold 20105](screenshots/lionlord-20261214/a-voucher.png).
+В сумку стенд выдал [Lionlord-Gold 20105](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/lionlord-20261214/a-voucher.png).
 Use списал один предмет и сохранил облик 81 с цветом 12 без смены Gale.
 В таблице срок равен 10 080 минутам. Время применения 1797248183, окончание 1797852983.
-Игрок вручную нажал [Equip](screenshots/lionlord-20261214/a-equip.png) в Skins → Mount и сел на Lionlord.
+Игрок вручную нажал [Equip](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/lionlord-20261214/a-equip.png) в Skins → Mount и сел на Lionlord.
 
-После Characters → Enter [владелец](screenshots/lionlord-20261214/a-reentry.png)
-и [наблюдатель](screenshots/lionlord-20261214/b-reentry.png) видели всадника.
+После Characters → Enter [владелец](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/lionlord-20261214/a-reentry.png)
+и [наблюдатель](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/lionlord-20261214/b-reentry.png) видели всадника.
 Владелец получил 12336 с обоими ID 1. Срок в базе остался прежним.
 Только часы тестового мира сдвинули на семь суток вперёд без повторного входа.
-[Владелец](screenshots/lionlord-20261214/a-expiry.png) и
-[наблюдатель](screenshots/lionlord-20261214/b-expiry.png) увидели спешивание.
-[В списке](screenshots/lionlord-20261214/a-expired-list.png) сохранился Gale, Lionlord исчез из доступных.
+[Владелец](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/lionlord-20261214/a-expiry.png) и
+[наблюдатель](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/lionlord-20261214/b-expiry.png) увидели спешивание.
+[В списке](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/lionlord-20261214/a-expired-list.png) сохранился Gale, Lionlord исчез из доступных.
 Это проверка истечения срока, без покупки и ожидания семи реальных суток.
 [Тест граничного момента и повторного применения](../prototype/tests/game/test_authored_mount_cosmetic.py).
 
@@ -374,7 +374,7 @@ Use списал один предмет и сохранил облик 81 с ц
 коллекции поле отсутствует. TCP-тест проверяет запрос до применения,
 немедленно после применения и после повторного входа с той же базой.
 
-После исправления та же LabMint уровня 2 повторно вошла с Amber, полученным у Horse Vendor, и Stats → Other показал Charisma 14. [До исправления](screenshots/quest-runtime/labmint-native-chain/amber-charisma-labmint.png) · [После исправления](screenshots/quest-runtime/labmint-native-chain/amber-charisma-fixed.png)
+После исправления та же LabMint уровня 2 повторно вошла с Amber, полученным у Horse Vendor, и Stats → Other показал Charisma 14. [До исправления](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/quest-runtime/labmint-native-chain/amber-charisma-labmint.png) · [После исправления](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/quest-runtime/labmint-native-chain/amber-charisma-fixed.png)
 
 ## Сообщения сумки
 
@@ -401,9 +401,9 @@ TCP-регрессия `test_bag_grants_fill_stacks_atomically_and_survive_resta
 
 | Проверка | До | После |
 |---|---|---|
-| Выдача и описание | ![Пустая сумка](screenshots/inventory/labcycle-bag-before.png) | ![Healing Pill с описанием и количеством три](screenshots/inventory/labcycle-healing-pill.png) |
-| Слияние в открытой сумке | ![Старая цифра три после второй выдачи](screenshots/inventory/labcycle-stale-stack.png) | ![Исправленное обновление до девяти в одном слоте](screenshots/inventory/labcycle-live-stack.png) |
-| Сохранение после перезапуска | [Запись стака в SQLite](screenshots/inventory/labcycle-bag-live.json) | ![Восстановленные шесть единиц](screenshots/inventory/labcycle-restored-stack.png) |
+| Выдача и описание | ![Пустая сумка](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labcycle-bag-before.png?raw=true) | ![Healing Pill с описанием и количеством три](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labcycle-healing-pill.png?raw=true) |
+| Слияние в открытой сумке | ![Старая цифра три после второй выдачи](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labcycle-stale-stack.png?raw=true) | ![Исправленное обновление до девяти в одном слоте](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labcycle-live-stack.png?raw=true) |
+| Сохранение после перезапуска | [Запись стака в SQLite](screenshots/inventory/labcycle-bag-live.json) | ![Восстановленные шесть единиц](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labcycle-restored-stack.png?raw=true) |
 
 Все 84 автотеста прошли на этапе выдачи. После этого прогона оставались открытыми перенос и разделение стака, сортировка, выброс и подбор, склад и получение за штатное действие. [Тикет сумки](https://github.com/CPiracy/PWMobile/issues/2) · [Сквозной цикл](https://github.com/CPiracy/PWMobile/issues/47)
 
@@ -423,9 +423,9 @@ TCP-регрессии проверяют отказ неверных запро
 
 | Состояние | Кадр |
 | --- | --- |
-| До применения, в рюкзаке 9 таблеток, на сервере 12/49 HP. [Снимок записи](screenshots/inventory/healing-use-before.json) | ![Расходник до применения](screenshots/inventory/healing-use-before.png) |
-| После применения, в рюкзаке 8 таблеток и виден таймер. [Снимок записи](screenshots/inventory/healing-use-after.json) | ![Сумка после применения](screenshots/inventory/healing-use-after.png) |
-| После закрытия сумки HUD показывает 49/49 HP | ![Здоровье после применения](screenshots/inventory/healing-use-hud.png) |
+| До применения, в рюкзаке 9 таблеток, на сервере 12/49 HP. [Снимок записи](screenshots/inventory/healing-use-before.json) | ![Расходник до применения](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/healing-use-before.png?raw=true) |
+| После применения, в рюкзаке 8 таблеток и виден таймер. [Снимок записи](screenshots/inventory/healing-use-after.json) | ![Сумка после применения](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/healing-use-after.png?raw=true) |
+| После закрытия сумки HUD показывает 49/49 HP | ![Здоровье после применения](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/healing-use-hud.png?raw=true) |
 
 ## Приёмка классов предметов в Bag
 
@@ -713,9 +713,9 @@ GodWeaponPromotion. Это настройка стенда, предел хра�
 
 | Проверка | Кадр |
 |---|---|
-| До Sort, четыре стака с пустыми ячейками между ними | ![Сумка до Sort](screenshots/inventory/labchain-sort-before.png) |
-| Сразу после Sort, четыре стака подряд | ![Открытая сумка после Sort](screenshots/inventory/labchain-sort-after.png) |
-| Та же роль после перезапуска и входа | ![Сумка после перезапуска и повторного входа](screenshots/inventory/labchain-sort-reentry.png) |
+| До Sort, четыре стака с пустыми ячейками между ними | ![Сумка до Sort](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labchain-sort-before.png?raw=true) |
+| Сразу после Sort, четыре стака подряд | ![Открытая сумка после Sort](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labchain-sort-after.png?raw=true) |
+| Та же роль после перезапуска и входа | ![Сумка после перезапуска и повторного входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labchain-sort-reentry.png?raw=true) |
 
 ## Атомарность объединения стаков в Bag
 
@@ -755,10 +755,10 @@ TCP-регрессия `test_equipment_transfer_survives_lost_reply_and_reconnec
 
 | Проверка | Кадр |
 |---|---|
-| River Journey в Bag, доступно надевание | [До надевания](screenshots/inventory/labforger-equip-before.png) |
-| Bag `0/60`, оружие в экипировке | [Вид после повторного входа](screenshots/inventory/labforger-equip-avatar.png) |
-| Карточка оружия с меткой Equipped и кнопкой Unequip | [Открытая карточка экипировки](screenshots/inventory/labforger-equip-reentry.png) |
-| Bag `1/60`, оружейный слот пуст | [После снятия](screenshots/inventory/labforger-unequip-after.png) |
+| River Journey в Bag, доступно надевание | [До надевания](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labforger-equip-before.png) |
+| Bag `0/60`, оружие в экипировке | [Вид после повторного входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labforger-equip-avatar.png) |
+| Карточка оружия с меткой Equipped и кнопкой Unequip | [Открытая карточка экипировки](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labforger-equip-reentry.png) |
+| Bag `1/60`, оружейный слот пуст | [После снятия](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labforger-unequip-after.png) |
 
 В этом прогоне аватар в окне Bag показан с пустыми руками при заполненном оружейном слоте. Отображение модели проверено отдельным прогоном ниже. Для остальных типов экипировки и сопоставления отказов с оригинальным Global нужны отдельные прогоны. [Экипировка #16](https://github.com/CPiracy/PWMobile/issues/16) · [Потеря ответа #55](https://github.com/CPiracy/PWMobile/issues/55)
 
@@ -768,10 +768,10 @@ TCP-регрессия `test_equipment_transfer_survives_lost_reply_and_reconnec
 
 | Действие | Результат |
 | --- | --- |
-| Открыть карточку River Journey при `60/60` и нажать **Unequip** | Первое нажатие **Unequip** передало запрос для GUID 202. Сервер оставил оба контейнера без изменений. В сохранённом кадре отдельная ошибка не видна. Та же вещь осталась на оружейном слоте. [До попытки](screenshots/inventory/rtx-20261208-full-bag/full-bag-weapon-card.png) · [После попытки](screenshots/inventory/rtx-20261208-full-bag/full-bag-refusal.png) |
-| В Bag нажать **Use** у единственной Healing Pill | Сумка показала `59/60`, освободилась только первая ячейка. HP выросли с 200 до 1200 из 1500. [Свободная ячейка](screenshots/inventory/rtx-20261208-full-bag/bag-one-free.png) |
-| Повторить **Unequip** | Сервер вернул тот же ID 96568, GUID 202, привязку и количество в первую ячейку, оружейный слот очистился. Сумка снова показала `60/60`. [Результат](screenshots/inventory/rtx-20261208-full-bag/unequip-first-cell.png) |
-| Выполнить новый вход в ту же роль | Первая ячейка Bag по-прежнему содержит River Journey, слот оружия пуст. SQLite подтвердила прежний GUID и снимок сумки. [После входа](screenshots/inventory/rtx-20261208-full-bag/relogin-unequipped.png) |
+| Открыть карточку River Journey при `60/60` и нажать **Unequip** | Первое нажатие **Unequip** передало запрос для GUID 202. Сервер оставил оба контейнера без изменений. В сохранённом кадре отдельная ошибка не видна. Та же вещь осталась на оружейном слоте. [До попытки](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/rtx-20261208-full-bag/full-bag-weapon-card.png) · [После попытки](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/rtx-20261208-full-bag/full-bag-refusal.png) |
+| В Bag нажать **Use** у единственной Healing Pill | Сумка показала `59/60`, освободилась только первая ячейка. HP выросли с 200 до 1200 из 1500. [Свободная ячейка](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/rtx-20261208-full-bag/bag-one-free.png) |
+| Повторить **Unequip** | Сервер вернул тот же ID 96568, GUID 202, привязку и количество в первую ячейку, оружейный слот очистился. Сумка снова показала `60/60`. [Результат](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/rtx-20261208-full-bag/unequip-first-cell.png) |
+| Выполнить новый вход в ту же роль | Первая ячейка Bag по-прежнему содержит River Journey, слот оружия пуст. SQLite подтвердила прежний GUID и снимок сумки. [После входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/rtx-20261208-full-bag/relogin-unequipped.png) |
 
 На том же коммите прошли два штатных TCP-теста сохранения и отката переноса. Правило отказа исходного Global и снятие других видов экипировки остаются отдельными проверками. [События и снимки SQLite](screenshots/inventory/rtx-20261208-full-bag/unequip-evidence.json) · [#16](https://github.com/CPiracy/PWMobile/issues/16)
 
@@ -787,7 +787,7 @@ TCP-регрессия `test_equipment_transfer_survives_lost_reply_and_reconnec
 
 В отдельной копии сохранения той же роли Healing Pill из исходных таблиц дала ровно +1000 HP при штатном **Use**. Стенд прервал TCP после commit перед первым `10408` для этого стака. SQLite сохранила GUID 3, количество 3→2, HP 200→1200 из 1500 и один срок перезарядки 90 секунд. После повторного входа клиент показал 1200/1500 HP, а запись SQLite совпала. Ещё один вход после перезапуска сервера на той же SQLite показал две Healing Pill, Bronze Sword в сумке и экипированный River Journey. Новый вход занял 124 секунды, поэтому восстановление активной перезарядки подтверждено повторным TCP-входом с контролируемым временем. Эта же регрессия проверяет остаток в пакете сумки и повтор команды во время перезарядки. Повтор экипировки после потери ответа проверяет другая TCP-регрессия.
 
-[Два меча перед заменой](screenshots/inventory/disconnect-recovery/swap-before.png) · [Модель и Bag после входа](screenshots/inventory/disconnect-recovery/swap-reentered.png) · [Три Healing Pill и исходный эффект](screenshots/inventory/disconnect-recovery/healing-before.png) · [HUD после входа](screenshots/inventory/disconnect-recovery/healing-reentered.png) · [Две таблетки в Bag после перезапуска](screenshots/inventory/disconnect-recovery/healing-bag-reentered.png) · [Снимки SQLite](screenshots/inventory/disconnect-recovery/state.json) · [#55](https://github.com/CPiracy/PWMobile/issues/55)
+[Два меча перед заменой](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/disconnect-recovery/swap-before.png) · [Модель и Bag после входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/disconnect-recovery/swap-reentered.png) · [Три Healing Pill и исходный эффект](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/disconnect-recovery/healing-before.png) · [HUD после входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/disconnect-recovery/healing-reentered.png) · [Две таблетки в Bag после перезапуска](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/disconnect-recovery/healing-bag-reentered.png) · [Снимки SQLite](screenshots/inventory/disconnect-recovery/state.json) · [#55](https://github.com/CPiracy/PWMobile/issues/55)
 
 ### Модель экипированного оружия
 
@@ -822,9 +822,9 @@ TCP-регрессия `test_weapon_visual_follows_equipment_and_reconnects` п�
 
 | Состояние | Bag | Tellus City |
 |---|---|---|
-| До надевания | [Аватар и предмет в сумке](screenshots/inventory/labforger-weapon-visual-bag-before.png) | [LabForger с пустыми руками](screenshots/inventory/labforger-weapon-visual-world-before.png) |
-| После Equip | [Меч в открытом предпросмотре](screenshots/inventory/labforger-weapon-visual-bag-equipped.png) | [Меч у персонажа](screenshots/inventory/labforger-weapon-visual-world-equipped.png) |
-| После Unequip | [Пустые руки и предмет в Bag](screenshots/inventory/labforger-weapon-visual-bag-unequipped.png) | [Персонаж после снятия](screenshots/inventory/labforger-weapon-visual-world-unequipped.png) |
+| До надевания | [Аватар и предмет в сумке](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labforger-weapon-visual-bag-before.png) | [LabForger с пустыми руками](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labforger-weapon-visual-world-before.png) |
+| После Equip | [Меч в открытом предпросмотре](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labforger-weapon-visual-bag-equipped.png) | [Меч у персонажа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labforger-weapon-visual-world-equipped.png) |
+| После Unequip | [Пустые руки и предмет в Bag](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labforger-weapon-visual-bag-unequipped.png) | [Персонаж после снятия](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labforger-weapon-visual-world-unequipped.png) |
 
 ### Боевые параметры оружия
 
@@ -852,9 +852,9 @@ TCP-регрессия `test_weapon_visual_follows_equipment_and_reconnects` п�
 
 #### Физическая атака после усиления оружия
 
-9 декабря 2026 года на Global 17990 / ASTC 3715 в Etherblade `11/1` Blademaster уровня 7 вошёл с надетым Guardian P-Axe `96514` +0, GUID 1. В авторском профиле основа атаки равна 100, вклад оружия равен 20, для +1 задан дополнительный вклад 37. До Refine окно Stats показало `120 ~ 120`. После штатного Refine из Bag тот же GUID получил +1, Mirage Stone осталось 1 из 2, а Stats показал `157 ~ 157`. `12432` передал 157 сразу после подтверждения операции. [До Refine](screenshots/inventory/refine-attack-20261209/rank-before-stats.png) · [После Refine](screenshots/inventory/refine-attack-20261209/rank-after-stats.png) · [Ранг и камень](screenshots/inventory/refine-attack-20261209/rank-success-refine.png)
+9 декабря 2026 года на Global 17990 / ASTC 3715 в Etherblade `11/1` Blademaster уровня 7 вошёл с надетым Guardian P-Axe `96514` +0, GUID 1. В авторском профиле основа атаки равна 100, вклад оружия равен 20, для +1 задан дополнительный вклад 37. До Refine окно Stats показало `120 ~ 120`. После штатного Refine из Bag тот же GUID получил +1, Mirage Stone осталось 1 из 2, а Stats показал `157 ~ 157`. `12432` передал 157 сразу после подтверждения операции. [До Refine](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/refine-attack-20261209/rank-before-stats.png) · [После Refine](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/refine-attack-20261209/rank-after-stats.png) · [Ранг и камень](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/refine-attack-20261209/rank-success-refine.png)
 
-Снятие оружия вернуло `100 ~ 100`. После его повторного надевания и входа через Settings → Characters восстановились `157 ~ 157`, GUID и ранг +1. Снимки SQLite после первого усиления и после нового входа совпали. В автоматическом сценарии с другими заданными прибавками `[9, 23]` сверены первое надевание, второй Refine, два поля Stats, скаляр, HTTP-снимок, снятие и восстановление роли после перезапуска. [Stats без оружия](screenshots/inventory/refine-attack-20261209/rank-unequipped-stats.png) · [Stats после нового входа](screenshots/inventory/refine-attack-20261209/rank-reentry-stats.png) · [Пакеты](screenshots/inventory/refine-attack-20261209/rank-wire.ndjson) · [SQLite](screenshots/inventory/refine-attack-20261209/snapshots.json) · [Рендерер](screenshots/inventory/refine-attack-20261209/renderer.txt) · [Опция профиля](../experiments/README.md#физическая-атака-по-рангу-усиления) · [Исходный образец +37](ui-acceptance.md#первое-refining-у-yasen-в-исходном-etherblade)
+Снятие оружия вернуло `100 ~ 100`. После его повторного надевания и входа через Settings → Characters восстановились `157 ~ 157`, GUID и ранг +1. Снимки SQLite после первого усиления и после нового входа совпали. В автоматическом сценарии с другими заданными прибавками `[9, 23]` сверены первое надевание, второй Refine, два поля Stats, скаляр, HTTP-снимок, снятие и восстановление роли после перезапуска. [Stats без оружия](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/refine-attack-20261209/rank-unequipped-stats.png) · [Stats после нового входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/refine-attack-20261209/rank-reentry-stats.png) · [Пакеты](screenshots/inventory/refine-attack-20261209/rank-wire.ndjson) · [SQLite](screenshots/inventory/refine-attack-20261209/snapshots.json) · [Рендерер](screenshots/inventory/refine-attack-20261209/renderer.txt) · [Опция профиля](../experiments/README.md#физическая-атака-по-рангу-усиления) · [Исходный образец +37](ui-acceptance.md#первое-refining-у-yasen-в-исходном-etherblade)
 
 #### Допуск к установке камня и комплекту
 
@@ -959,15 +959,15 @@ Deviation Stones 2004. Эти значения совпали с предпро�
 
 #### Установка Crimson Stone через штатный Socket
 
-9 декабря две авторские роли Blademaster 15 и 14 уровней вошли в Global AppGallery 17990 / ASTC 3715 на Windows. У каждой было надетое Guardian P-Axe и по два привязанных Crimson Stone `5000`. В окне Soulstone роль 15 выбрала первую оружейную ячейку и камень, штатный `10163 {1:1, 2:0, 3:1}` указал установку, ячейку 0 и GUID стака 1. В контрольном прогоне без обработчика камни сохранились. [Окно](screenshots/inventory/role-socket-20261209/probe-panel.png) · [До установки](screenshots/inventory/role-socket-20261209/native-panel-before.png)
+9 декабря две авторские роли Blademaster 15 и 14 уровней вошли в Global AppGallery 17990 / ASTC 3715 на Windows. У каждой было надетое Guardian P-Axe и по два привязанных Crimson Stone `5000`. В окне Soulstone роль 15 выбрала первую оружейную ячейку и камень, штатный `10163 {1:1, 2:0, 3:1}` указал установку, ячейку 0 и GUID стака 1. В контрольном прогоне без обработчика камни сохранились. [Окно](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/role-socket-20261209/probe-panel.png) · [До установки](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/role-socket-20261209/native-panel-before.png)
 
-После подключения обработчика клиент получил изменение Bag `10408`, заполненную ячейку роли в `10356`, PATK 138 в `12432` и результат `11732`. На экране прибавка +18, в Stats — 138–138 вместо 120–120. Одна единица камня списана, GUID оружия прежний. После входа та же ячейка и PATK восстановились. На 14-м уровне штатная кнопка не отправила запрос, ячейка и оба камня сохранились. TCP-тест проверил и отказ серверной стороны для запроса уровня 14. [Установка и остаток](screenshots/inventory/role-socket-20261209/native-installed.png) · [Stats](screenshots/inventory/role-socket-20261209/native-stats138.png) · [Возврат в Soulstone](screenshots/inventory/role-socket-20261209/native-reentry-installed.png) · [Контроль уровня 14](screenshots/inventory/role-socket-20261209/native-low-refused.png) · [События](screenshots/inventory/role-socket-20261209/socket-events.ndjson) · [Сверка SQLite](screenshots/inventory/role-socket-20261209/verified-state.json)
+После подключения обработчика клиент получил изменение Bag `10408`, заполненную ячейку роли в `10356`, PATK 138 в `12432` и результат `11732`. На экране прибавка +18, в Stats — 138–138 вместо 120–120. Одна единица камня списана, GUID оружия прежний. После входа та же ячейка и PATK восстановились. На 14-м уровне штатная кнопка не отправила запрос, ячейка и оба камня сохранились. TCP-тест проверил и отказ серверной стороны для запроса уровня 14. [Установка и остаток](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/role-socket-20261209/native-installed.png) · [Stats](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/role-socket-20261209/native-stats138.png) · [Возврат в Soulstone](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/role-socket-20261209/native-reentry-installed.png) · [Контроль уровня 14](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/role-socket-20261209/native-low-refused.png) · [События](screenshots/inventory/role-socket-20261209/socket-events.ndjson) · [Сверка SQLite](screenshots/inventory/role-socket-20261209/verified-state.json)
 
 Авторская опция `gem_socket.native_role_slot` сохраняет камень в ячейке роли. Она открывает штатный интерфейс установки для подтверждённого профиля Blademaster, начиная с 15 уровня, и применяет +18 PATK при надетом подходящем оружии. Списание и запись сокета входят в одну транзакцию. [Проверка TCP](../prototype/tests/game/test_global_game.py) · [#16](https://github.com/CPiracy/PWMobile/issues/16)
 
 #### Порог двух предметов Colddune
 
-В Global 17990 / ASTC 3715 роль Dragonblade 99 уровня начала с оружием Colddune 260054. Надевание Colddune Plate 260052 переместило предмет с GUID 2 из Bag в слот 8. При двух предметах Stats показал Physical Critical Rate 2,00% вместо 0,00%. Снятие нагрудника вернуло тот же предмет с прежним количеством и привязкой в Bag. Stats снова показал 0,00%. В `10333` доля передаётся числом с плавающей точкой в поле 41, отдельно от рейтинга. [До надевания](screenshots/inventory/colddune-20261209/baseline-pcrit.png) · [Две части](screenshots/inventory/colddune-20261209/active-pcrit.png) · [После снятия](screenshots/inventory/colddune-20261209/restored-pcrit.png) · [Сообщения](screenshots/inventory/colddune-20261209/native-events.ndjson) · [Снимки состояния](screenshots/inventory/colddune-20261209/native-state.json)
+В Global 17990 / ASTC 3715 роль Dragonblade 99 уровня начала с оружием Colddune 260054. Надевание Colddune Plate 260052 переместило предмет с GUID 2 из Bag в слот 8. При двух предметах Stats показал Physical Critical Rate 2,00% вместо 0,00%. Снятие нагрудника вернуло тот же предмет с прежним количеством и привязкой в Bag. Stats снова показал 0,00%. В `10333` доля передаётся числом с плавающей точкой в поле 41, отдельно от рейтинга. [До надевания](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/colddune-20261209/baseline-pcrit.png) · [Две части](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/colddune-20261209/active-pcrit.png) · [После снятия](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/colddune-20261209/restored-pcrit.png) · [Сообщения](screenshots/inventory/colddune-20261209/native-events.ndjson) · [Снимки состояния](screenshots/inventory/colddune-20261209/native-state.json)
 
 Настроенный порог добавляет 200 базисных пунктов в Stats. TCP-тест проверяет отказ на уровне 98 с прежним состоянием Bag, возвращение двух частей и 2% после перезапуска, затем снятие и возврат базового значения. Предметы и требования уровня берутся из профиля. Эффект Seal для четырёх частей остаётся отдельной проверкой. [Тест](../prototype/tests/game/test_global_game.py) · [Штатный Socket](#установка-crimson-stone-через-штатный-socket) · [Заточка](#физическая-атака-после-усиления-оружия) · [#16](https://github.com/CPiracy/PWMobile/issues/16)
 
@@ -977,9 +977,9 @@ Deviation Stones 2004. Эти значения совпали с предпро�
 
 `CompoundFormula[12]` задаёт три 5000 и продукт 5001. В `GemAttr[5000]` совпадают `LevelNeedNum=3` и `LevelGemId=5001`. У результата `GemAttr[5001]` значение PATK +35, у материала +18. Формула содержит один расходуемый предмет. `StrDictionary[47237,47279]` описывает привязанный результат из привязанных материалов. Клиент применяет `GC_UPDATEITEM` 10408 и обновляет окно по `0x599D2A0` → `0x3067478`.
 
-В живом Global на LabPotion уровня 17 кнопка Combine видна в подсказке привязанного 5000. Для проверки одного цикла подготовьте три камня в обычной Bag и роль с допуском к продукту. Клиент проверяет требование культивации и может показать предупреждение по уровню. [Подсказка 5000](screenshots/inventory/labpotion-knapsack-crimson-tip.png)
+В живом Global на LabPotion уровня 17 кнопка Combine видна в подсказке привязанного 5000. Для проверки одного цикла подготовьте три камня в обычной Bag и роль с допуском к продукту. Клиент проверяет требование культивации и может показать предупреждение по уровню. [Подсказка 5000](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labpotion-knapsack-crimson-tip.png)
 
-В локальном профиле один цикл списывает привязанные материалы и выдаёт привязанный результат в обычной Bag. SQLite сохраняет оба изменения одновременно. TCP-проверка сверяет полную сумку, отказ записи, повтор одного номера кадра, новую операцию, поля результата и повторный вход. В живом Global 17990 / ASTC 3715 на Windows SwiftShader LabCombine запустил один Combine из Bag. Штатный 12104 передал формулу 12, количество 1 и useunbind=false. Три привязанных 5000 сменились одним привязанным 5001 в том же слоте. Подсказка Lv.2 Crimson Stone показала PATK +35, а SQLite подтвердила новый GUID 8 и исходный расход. [До объединения](screenshots/inventory/labcombine-recipe.png) · [Результат](screenshots/inventory/labcombine-crimson-lv2.png) · [Приёмка #172](https://github.com/CPiracy/PWMobile/issues/172). Маршрут выдачи Combine в Knapsack, серверные требования культивации, смешанные материалы, пакетный режим и наследование времени торговли требуют отдельных проверок. В Classic 1.7.6 `ProduceItem` тоже берёт материалы и продукт из серверной формулы, с отдельной проверкой платы рецепта. [Производство в Classic](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/player.cpp#L14363-L14533)
+В локальном профиле один цикл списывает привязанные материалы и выдаёт привязанный результат в обычной Bag. SQLite сохраняет оба изменения одновременно. TCP-проверка сверяет полную сумку, отказ записи, повтор одного номера кадра, новую операцию, поля результата и повторный вход. В живом Global 17990 / ASTC 3715 на Windows SwiftShader LabCombine запустил один Combine из Bag. Штатный 12104 передал формулу 12, количество 1 и useunbind=false. Три привязанных 5000 сменились одним привязанным 5001 в том же слоте. Подсказка Lv.2 Crimson Stone показала PATK +35, а SQLite подтвердила новый GUID 8 и исходный расход. [До объединения](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labcombine-recipe.png) · [Результат](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labcombine-crimson-lv2.png) · [Приёмка #172](https://github.com/CPiracy/PWMobile/issues/172). Маршрут выдачи Combine в Knapsack, серверные требования культивации, смешанные материалы, пакетный режим и наследование времени торговли требуют отдельных проверок. В Classic 1.7.6 `ProduceItem` тоже берёт материалы и продукт из серверной формулы, с отдельной проверкой платы рецепта. [Производство в Classic](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/player.cpp#L14363-L14533)
 
 ## Фильтры Bag в исходном Global
 
@@ -987,11 +987,11 @@ Deviation Stones 2004. Эти значения совпали с предпро�
 
 | Экран | Наблюдение |
 | --- | --- |
-| Bag → All | 14/40, в списке расходники, коробки и оружие. [Кадр](screenshots/inventory/original-bag-filters/all.png) |
-| Bag → Recent | 0/40 сразу после повторного входа. [Кадр](screenshots/inventory/original-bag-filters/recent.png) |
-| Knapsack | Отдельный раздел с 0/40. [Кадр](screenshots/inventory/original-bag-filters/knapsack.png) |
-| Bag → категория | Воронка открывает список категорий от All до Skill. [Кадр](screenshots/inventory/original-bag-filters/categories.png) |
-| Bag → EQPT | В отфильтрованном списке 4/40. Удержание Guardian P-Axe открывает сравнение с надетым оружием. Кнопка Source открывает четыре источника предмета. [Кадр](screenshots/inventory/original-bag-filters/equipment-source.png) |
+| Bag → All | 14/40, в списке расходники, коробки и оружие. [Кадр](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/original-bag-filters/all.png) |
+| Bag → Recent | 0/40 сразу после повторного входа. [Кадр](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/original-bag-filters/recent.png) |
+| Knapsack | Отдельный раздел с 0/40. [Кадр](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/original-bag-filters/knapsack.png) |
+| Bag → категория | Воронка открывает список категорий от All до Skill. [Кадр](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/original-bag-filters/categories.png) |
+| Bag → EQPT | В отфильтрованном списке 4/40. Удержание Guardian P-Axe открывает сравнение с надетым оружием. Кнопка Source открывает четыре источника предмета. [Кадр](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/original-bag-filters/equipment-source.png) |
 
 Для сравнения с исходным сервером остаётся заполнить `Recent` и `Knapsack` и сопоставить обновление вкладок с локальным профилем. [Тикет #49](https://github.com/CPiracy/PWMobile/issues/49)
 
@@ -1001,11 +1001,11 @@ Deviation Stones 2004. Эти значения совпали с предпро�
 
 | Действие | Что показал клиент и что сохранил сервер |
 | --- | --- |
-| Открыть Bag и Knapsack | All показал Healing Pill, Crimson Stone, сундук и Tear Crystal. Knapsack показал только свою ячейку с Crimson Stone, 1/40. [All](screenshots/inventory/lab-bag-filters-20261208/all.png) · [Knapsack](screenshots/inventory/lab-bag-filters-20261208/knapsack.png) |
-| Применить Healing Pill | Последняя штука исчезла, All стало 59/60, HP поднялось с 10 до 49. Recent остался 0/60. [Подсказка](screenshots/inventory/lab-bag-filters-20261208/pill.png) · [All после применения](screenshots/inventory/lab-bag-filters-20261208/used.png) |
-| Купить River Journey у Forger | Одна покупка за 50 серебра заполнила освободившуюся ячейку All. EQPT показал один предмет, Recent остался 0/60, хотя на оружии был значок New. [Покупка](screenshots/inventory/lab-bag-filters-20261208/forge.png) · [EQPT](screenshots/inventory/lab-bag-filters-20261208/bought-eqpt.png) · [Recent](screenshots/inventory/lab-bag-filters-20261208/bought-recent.png) |
-| Перенести оружие в Depot из EQPT | Касание единственного оружия переместило его в Depot с GUID 561. Выбранная вкладка EQPT осталась открыта с 0/60 и без выбранной строки. Два других стака Crimson Stone не изменились. Возврат восстановил тот же GUID в Bag. [Пустой EQPT](screenshots/inventory/lab-bag-filters-20261208/deposited.png) · [После возврата](screenshots/inventory/lab-bag-filters-20261208/returned.png) |
-| Надеть возвращённое оружие из EQPT | Длинное нажатие открыло описание River Journey и действие Equip. После Equip подсказка закрылась, оружие появилось в слоте экипировки, EQPT снова стало 0/60. [Подсказка](screenshots/inventory/lab-bag-filters-20261208/eqpt-tooltip.png) · [Экипировка](screenshots/inventory/lab-bag-filters-20261208/equipped.png) |
+| Открыть Bag и Knapsack | All показал Healing Pill, Crimson Stone, сундук и Tear Crystal. Knapsack показал только свою ячейку с Crimson Stone, 1/40. [All](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/lab-bag-filters-20261208/all.png) · [Knapsack](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/lab-bag-filters-20261208/knapsack.png) |
+| Применить Healing Pill | Последняя штука исчезла, All стало 59/60, HP поднялось с 10 до 49. Recent остался 0/60. [Подсказка](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/lab-bag-filters-20261208/pill.png) · [All после применения](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/lab-bag-filters-20261208/used.png) |
+| Купить River Journey у Forger | Одна покупка за 50 серебра заполнила освободившуюся ячейку All. EQPT показал один предмет, Recent остался 0/60, хотя на оружии был значок New. [Покупка](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/lab-bag-filters-20261208/forge.png) · [EQPT](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/lab-bag-filters-20261208/bought-eqpt.png) · [Recent](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/lab-bag-filters-20261208/bought-recent.png) |
+| Перенести оружие в Depot из EQPT | Касание единственного оружия переместило его в Depot с GUID 561. Выбранная вкладка EQPT осталась открыта с 0/60 и без выбранной строки. Два других стака Crimson Stone не изменились. Возврат восстановил тот же GUID в Bag. [Пустой EQPT](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/lab-bag-filters-20261208/deposited.png) · [После возврата](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/lab-bag-filters-20261208/returned.png) |
+| Надеть возвращённое оружие из EQPT | Длинное нажатие открыло описание River Journey и действие Equip. После Equip подсказка закрылась, оружие появилось в слоте экипировки, EQPT снова стало 0/60. [Подсказка](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/lab-bag-filters-20261208/eqpt-tooltip.png) · [Экипировка](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/lab-bag-filters-20261208/equipped.png) |
 
 Этот прогон подтверждает выборку по отсеку и обновление EQPT для проверенных операций. Правило наполнения Recent после других источников предметов и заполненный Knapsack на исходном сервере остаются открытыми. [События стенда](screenshots/inventory/lab-bag-filters-20261208/events.ndjson) · [Приёмка #49](https://github.com/CPiracy/PWMobile/issues/49)
 
@@ -1013,19 +1013,19 @@ Deviation Stones 2004. Эти значения совпали с предпро�
 
 ### Оружие +1 и рецепт после повторного входа
 
-9 декабря 2026 года в Windows `emulator-5580` роль CraftReentry уровня 17 вошла в Celestial Vale `93/1` на Global 17990 / ASTC 3715. Начальный авторский профиль экипировал Guardian P-Axe `96514` с GUID 1 и рангом усиления +1. Подсказка оружия показала +1 и Refining Stats PATK +37. В окне Stats видны HP 328/342, MP 132/132 и STR 10. [Характеристики до входа](screenshots/craft/reentry-20261209/before-stats.png) · [Оружие до входа](screenshots/craft/reentry-20261209/before-refine.png)
+9 декабря 2026 года в Windows `emulator-5580` роль CraftReentry уровня 17 вошла в Celestial Vale `93/1` на Global 17990 / ASTC 3715. Начальный авторский профиль экипировал Guardian P-Axe `96514` с GUID 1 и рангом усиления +1. Подсказка оружия показала +1 и Refining Stats PATK +37. В окне Stats видны HP 328/342, MP 132/132 и STR 10. [Характеристики до входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/craft/reentry-20261209/before-stats.png) · [Оружие до входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/craft/reentry-20261209/before-refine.png)
 
-В сумке штатное **Healing Pill → Source → Alchemy** открыло рецепт `6000` на первом ранге. Один `12125` израсходовал пять Hoelen и пять AP. Остались пять Hoelen, шесть Healing Pill, 15 AP и 1200 серебра. [Рецепт до входа](screenshots/craft/reentry-20261209/before-recipe.png) · [SQLite перед выходом](screenshots/craft/reentry-20261209/before.json)
+В сумке штатное **Healing Pill → Source → Alchemy** открыло рецепт `6000` на первом ранге. Один `12125` израсходовал пять Hoelen и пять AP. Остались пять Hoelen, шесть Healing Pill, 15 AP и 1200 серебра. [Рецепт до входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/craft/reentry-20261209/before-recipe.png) · [SQLite перед выходом](screenshots/craft/reentry-20261209/before.json)
 
-После **Settings → Characters** та же роль снова подтвердила сцену. В APK и SQLite сохранились GUID и усиление оружия, состав сумки, допуск к рецепту и первый ранг Alchemy. Рецепт повторно открыли из Healing Pill в сумке. HP, MP и STR совпали с первым входом. [Оружие](screenshots/craft/reentry-20261209/after-refine.png) · [Характеристики](screenshots/craft/reentry-20261209/after-stats.png) · [Сумка](screenshots/craft/reentry-20261209/after-bag.png) · [Тот же рецепт](screenshots/craft/reentry-20261209/after-recipe.png) · [SQLite](screenshots/craft/reentry-20261209/after.json) · [События](screenshots/craft/reentry-20261209/events.ndjson)
+После **Settings → Characters** та же роль снова подтвердила сцену. В APK и SQLite сохранились GUID и усиление оружия, состав сумки, допуск к рецепту и первый ранг Alchemy. Рецепт повторно открыли из Healing Pill в сумке. HP, MP и STR совпали с первым входом. [Оружие](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/craft/reentry-20261209/after-refine.png) · [Характеристики](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/craft/reentry-20261209/after-stats.png) · [Сумка](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/craft/reentry-20261209/after-bag.png) · [Тот же рецепт](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/craft/reentry-20261209/after-recipe.png) · [SQLite](screenshots/craft/reentry-20261209/after.json) · [События](screenshots/craft/reentry-20261209/events.ndjson)
 
 В исходном прогоне Stats показывал PATK `0~0` на обоих входах при значении 120 в поле 39 сообщения `12432`. Ответ на открытие Stats `10333` формировался отдельно и не содержал границ диапазона. [#16](https://github.com/CPiracy/PWMobile/issues/16)
 
 #### Итоговая физическая атака после входа
 
-Во втором прогоне Global 17990 / ASTC 3715 на RTX `emulator-5676` роль CraftReentry изготовила пять Healing Pill штатной кнопкой. Запрос `12125` указал `6000/7000/1`. После Settings → Characters тот же персонаж снова подтвердил Celestial Vale `93/1`. Снимки SQLite до выхода и после входа совпали. Guardian P-Axe `96514` сохранил GUID 1 и ранг +1. Остались шесть Healing Pill, пять Hoelen, 15 AP, одно изготовление, 1200 серебра и Alchemy 1. Из подсказки Healing Pill повторно открылся тот же доступный рецепт. [SQLite](screenshots/craft/reentry-stats16-20261209/snapshots.json) · [Рецепт после входа](screenshots/craft/reentry-stats16-20261209/materials-after.png) · [Оружие +1](screenshots/craft/reentry-stats16-20261209/after-refine.png)
+Во втором прогоне Global 17990 / ASTC 3715 на RTX `emulator-5676` роль CraftReentry изготовила пять Healing Pill штатной кнопкой. Запрос `12125` указал `6000/7000/1`. После Settings → Characters тот же персонаж снова подтвердил Celestial Vale `93/1`. Снимки SQLite до выхода и после входа совпали. Guardian P-Axe `96514` сохранил GUID 1 и ранг +1. Остались шесть Healing Pill, пять Hoelen, 15 AP, одно изготовление, 1200 серебра и Alchemy 1. Из подсказки Healing Pill повторно открылся тот же доступный рецепт. [SQLite](screenshots/craft/reentry-stats16-20261209/snapshots.json) · [Рецепт после входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/craft/reentry-stats16-20261209/materials-after.png) · [Оружие +1](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/craft/reentry-stats16-20261209/after-refine.png)
 
-Авторский сервер теперь передаёт обе границы рассчитанного диапазона в полях 67 и 68 вложенного `_ROLEVIEWINFO` ответа `10333`. Окно Stats подтвердило PATK `120 ~ 120` до выхода и после повторного входа. На обоих кадрах сохранились HP 328/342, Mana 132/132 и STR 10. Число 120 в авторском профиле складывается из основы 100 и прибавки надетого оружия 20. Подсказка Guardian P-Axe +1 отдельно показывает Refining Stats PATK +37. В сохранённой исходной записи Stats от 4 декабря (01:45:44.561 UTC) поля 17, 67 и 68 содержат 62, 18 и 24. На кадре Blademaster уровня 2 показано `80 ~ 86`. Для проверки вклада усиления в формулу оригинального сервера требуется сравнение до и после изменения ранга. [Stats до выхода](screenshots/craft/reentry-stats16-20261209/before-disconnect-stats.png) · [Stats после входа](screenshots/craft/reentry-stats16-20261209/after-stats.png) · [События стенда](screenshots/craft/reentry-stats16-20261209/reentry-wire.ndjson) · [Рендерер](screenshots/craft/reentry-stats16-20261209/renderer.txt) · [#16](https://github.com/CPiracy/PWMobile/issues/16)
+Авторский сервер теперь передаёт обе границы рассчитанного диапазона в полях 67 и 68 вложенного `_ROLEVIEWINFO` ответа `10333`. Окно Stats подтвердило PATK `120 ~ 120` до выхода и после повторного входа. На обоих кадрах сохранились HP 328/342, Mana 132/132 и STR 10. Число 120 в авторском профиле складывается из основы 100 и прибавки надетого оружия 20. Подсказка Guardian P-Axe +1 отдельно показывает Refining Stats PATK +37. В сохранённой исходной записи Stats от 4 декабря (01:45:44.561 UTC) поля 17, 67 и 68 содержат 62, 18 и 24. На кадре Blademaster уровня 2 показано `80 ~ 86`. Для проверки вклада усиления в формулу оригинального сервера требуется сравнение до и после изменения ранга. [Stats до выхода](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/craft/reentry-stats16-20261209/before-disconnect-stats.png) · [Stats после входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/craft/reentry-stats16-20261209/after-stats.png) · [События стенда](screenshots/craft/reentry-stats16-20261209/reentry-wire.ndjson) · [Рендерер](screenshots/craft/reentry-stats16-20261209/renderer.txt) · [#16](https://github.com/CPiracy/PWMobile/issues/16)
 
 ### Один цикл Combine со смешанными материалами
 
@@ -1035,7 +1035,7 @@ Deviation Stones 2004. Эти значения совпали с предпро�
 
 13 декабря в Global 17990 / ASTC 3718 гостевая роль 9-го уровня открыла Knapsack (0/40) и штатную справку. Она указывает, что подходящие материалы автоматически попадают в Knapsack при наличии места. Ручной перенос между Bag и Knapsack недоступен. Перенос между Knapsack и Depot предусмотрен.
 
-[Справка на гостевом клиенте](screenshots/guest-bag-1213/knapsack-help.png) · [#95](https://github.com/CPiracy/PWMobile/issues/95). Экран подтверждает правило хранения в интерфейсе. Выбор назначения для конкретного входящего предмета и поведение заполненных отсеков в Conquest этим прогоном не проверялись.
+[Справка на гостевом клиенте](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/guest-bag-1213/knapsack-help.png) · [#95](https://github.com/CPiracy/PWMobile/issues/95). Экран подтверждает правило хранения в интерфейсе. Выбор назначения для конкретного входящего предмета и поведение заполненных отсеков в Conquest этим прогоном не проверялись.
 
 ### Подготовленный Knapsack после входа
 
@@ -1047,19 +1047,19 @@ Deviation Stones 2004. Эти значения совпали с предпро�
 отдельном отсеке. Три обычных стака и их GUID сохранились. Снимок создан из
 подготовленной копии базы. Живая проверка размещения наград, сортировки
 двух отсеков и переноса между Knapsack и Depot остаётся открытой.
-[Обычная Bag](screenshots/inventory/labpotion-bag-reentry.png) ·
+[Обычная Bag](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labpotion-bag-reentry.png) ·
 Следующий прогон подтвердил штатный подбор второго Crimson Stone с увеличением старого стака и тем же GUID. [Подбор](inventory-ground-items.md#подбор-в-knapsack)
 
-[Knapsack](screenshots/inventory/labpotion-knapsack-crimson.png) ·
-[Подсказка](screenshots/inventory/labpotion-knapsack-crimson-tip.png)
+[Knapsack](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labpotion-knapsack-crimson.png) ·
+[Подсказка](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labpotion-knapsack-crimson-tip.png)
 
 В живом Global 17990 на LabCycle открывается отдельный раздел Knapsack. У этой роли видно 40 ячеек. В справке перечислены камни, элестоуны, материалы зачарования и гравировки, материалы глифов и связанные предметы преобразования. Подходящий предмет при получении сначала размещается в Knapsack при наличии места. Справка запрещает ручной перенос между Bag и Knapsack и разрешает перенос между Knapsack и Depot.
 
 | Сценарий | Наблюдение | Кадр |
 |---|---|---|
-| Открытие Knapsack | Отдельный раздел с показателем `0/40`. | ![Пустой Knapsack](screenshots/inventory/labcycle-knapsack.png) |
-| Проверка правил | Штатная справка описывает автоматически принимаемые материалы и связь с Depot. | ![Справка Knapsack](screenshots/inventory/labcycle-knapsack-help.png) |
-| Нажатие Deposit на стенде | Пустой Knapsack остался открыт. Перенос предмета в Depot в этом прогоне не состоялся. | ![Окно после нажатия Deposit](screenshots/inventory/labcycle-knapsack-deposit.png) |
+| Открытие Knapsack | Отдельный раздел с показателем `0/40`. | ![Пустой Knapsack](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labcycle-knapsack.png?raw=true) |
+| Проверка правил | Штатная справка описывает автоматически принимаемые материалы и связь с Depot. | ![Справка Knapsack](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labcycle-knapsack-help.png?raw=true) |
+| Нажатие Deposit на стенде | Пустой Knapsack остался открыт. Перенос предмета в Depot в этом прогоне не состоялся. | ![Окно после нажатия Deposit](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labcycle-knapsack-deposit.png?raw=true) |
 
 В исходном APK `KitBagItem` варианта JD содержит 807 ID. Все 807 найдены в английской `CommonItem` из ASTC 3715. Допущенные пары `ClassID/SubClassID` имеют размеры `2/4` — 270, `2/5` — 205, `2/11` — 40, `2/13` — 58, `2/33` — 230 и `9/12` — 4. Lv.1 Crimson Stone `5000` есть в списке. Healing Pill `6000` и все 205 записей Sack класса `1/7` отсутствуют. Для сверки экспорта использованы `inspect_apk_content.py`, семейство `KitBagItem` и строки `CommonItem_JD.txt`. [Получение каталога APK](apk-content-inventory.md#воспроизведение)
 
@@ -1075,16 +1075,16 @@ Deviation Stones 2004. Эти значения совпали с предпро�
 
 #### Живой подбор при заполнении обоих отсеков
 
-9 декабря в Global AppGallery 17990 / ASTC 3715 на отдельном Windows AVD роль LabPotion уровня 17 вошла в Celestial Vale, сцена 93. Начальная подготовка оставила Bag `58/60` и Knapsack `40/40`, причём в первом стаке Knapsack было 998 из 999 камней. Три автоматических подбора отправили `10483` и получили успешный `12749`. [Начальная Bag](screenshots/inventory/knapsack-capacity-20261209/before-bag.png) · [Снимки SQLite](screenshots/inventory/knapsack-capacity-20261209/states.json) · [Журнал выбранных сообщений](screenshots/inventory/knapsack-capacity-20261209/wire-evidence.ndjson)
+9 декабря в Global AppGallery 17990 / ASTC 3715 на отдельном Windows AVD роль LabPotion уровня 17 вошла в Celestial Vale, сцена 93. Начальная подготовка оставила Bag `58/60` и Knapsack `40/40`, причём в первом стаке Knapsack было 998 из 999 камней. Три автоматических подбора отправили `10483` и получили успешный `12749`. [Начальная Bag](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/knapsack-capacity-20261209/before-bag.png) · [Снимки SQLite](screenshots/inventory/knapsack-capacity-20261209/states.json) · [Журнал выбранных сообщений](screenshots/inventory/knapsack-capacity-20261209/wire-evidence.ndjson)
 
 | Подбор | Результат |
 |---|---|
 | Healing Pill `6000` ×9999 | Появился в Bag 0, Knapsack сохранился |
-| Crimson Stone `5000` ×999 | Целый стак занял Bag 1, в первом стаке Knapsack остались 998. [Последняя ячейка Bag](screenshots/inventory/knapsack-capacity-20261209/fallback-bag.png) |
-| Crimson Stone `5000` ×1 | Первый стак Knapsack вырос до 999, Bag сохранилась. [Первый стак Knapsack](screenshots/inventory/knapsack-capacity-20261209/boundary-knapsack.png) |
-| `5000` ×1 и `6000` ×1 при двух полных отсеках | Интерфейс показал `Insufficient Bag space. Cannot get the item.`. Клиент не отправил запрос подбора для этих ID, оба дропа остались на земле. [Материал](screenshots/inventory/knapsack-capacity-20261209/refused-material-late.png) · [Расходник](screenshots/inventory/knapsack-capacity-20261209/refused-ordinary-hud.png) |
+| Crimson Stone `5000` ×999 | Целый стак занял Bag 1, в первом стаке Knapsack остались 998. [Последняя ячейка Bag](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/knapsack-capacity-20261209/fallback-bag.png) |
+| Crimson Stone `5000` ×1 | Первый стак Knapsack вырос до 999, Bag сохранилась. [Первый стак Knapsack](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/knapsack-capacity-20261209/boundary-knapsack.png) |
+| `5000` ×1 и `6000` ×1 при двух полных отсеках | Интерфейс показал `Insufficient Bag space. Cannot get the item.`. Клиент не отправил запрос подбора для этих ID, оба дропа остались на земле. [Материал](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/knapsack-capacity-20261209/refused-material-late.png) · [Расходник](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/knapsack-capacity-20261209/refused-ordinary-hud.png) |
 
-После повторного входа в сцену 93 совпали все 100 стаков и два дропа, включая GUID, привязку, позиции и количество. Затем в отдельном состоянии опыта освободили одну ячейку Knapsack. Перетаскивание Crimson Stone `5000` и неэкипированного Sack A `36179` на вкладку Knapsack оставило оба предмета в Bag. В окнах жестов видны только сообщения о доступности сеанса и сведениях достижения. После ручного открытия Knapsack ячейка осталась пустой, все 99 стаков совпали. Правило назначения выдачи `12535` на исходном сервере остаётся открытым. [Bag после входа](screenshots/inventory/knapsack-capacity-20261209/reentry-bag.png) · [Knapsack после входа](screenshots/inventory/knapsack-capacity-20261209/reentry-knapsack.png) · [Камень после жеста](screenshots/inventory/knapsack-capacity-20261209/drag-material-stays.png) · [Подсказка Sack](screenshots/inventory/knapsack-capacity-20261209/drag-sack-tooltip.png) · [Sack остался в Bag](screenshots/inventory/knapsack-capacity-20261209/drag-sack-stays.png) · [Пустая ячейка](screenshots/inventory/knapsack-capacity-20261209/drag-sack-empty.png) · [Критерии #95](https://github.com/CPiracy/PWMobile/issues/95)
+После повторного входа в сцену 93 совпали все 100 стаков и два дропа, включая GUID, привязку, позиции и количество. Затем в отдельном состоянии опыта освободили одну ячейку Knapsack. Перетаскивание Crimson Stone `5000` и неэкипированного Sack A `36179` на вкладку Knapsack оставило оба предмета в Bag. В окнах жестов видны только сообщения о доступности сеанса и сведениях достижения. После ручного открытия Knapsack ячейка осталась пустой, все 99 стаков совпали. Правило назначения выдачи `12535` на исходном сервере остаётся открытым. [Bag после входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/knapsack-capacity-20261209/reentry-bag.png) · [Knapsack после входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/knapsack-capacity-20261209/reentry-knapsack.png) · [Камень после жеста](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/knapsack-capacity-20261209/drag-material-stays.png) · [Подсказка Sack](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/knapsack-capacity-20261209/drag-sack-tooltip.png) · [Sack остался в Bag](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/knapsack-capacity-20261209/drag-sack-stays.png) · [Пустая ячейка](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/knapsack-capacity-20261209/drag-sack-empty.png) · [Критерии #95](https://github.com/CPiracy/PWMobile/issues/95)
 
 ### Быстрый Deposit в Global 17990
 
@@ -1143,7 +1143,7 @@ python experiments/prepare_global_depot.py --apk "$APK" --dump "$DUMP" --game-ba
 
 На копии LabForger первого уровня в Tellus City использован Windows `emulator-5582`, Global AppGallery 17990 и ASTC 3715. Стенд передал временный срок переносного склада через `GC_MOVABLE_STORAGEPACK_INFO` 12565. В обычной Bag открылись два стака, включая четыре Healing Pill с GUID 3 и привязкой. Таблица `CommonItem[6000]` разрешает хранение (`IsCanStorage=1`).
 
-Нажатие `Bag → Deposit` в 17:28:14 UTC отправило `CG_REQ_QUICK_STORAGEITEM` 11541 с пустым телом. Это соответствует `KnapsackWindow.OnClickQuickStorage` (`0x32C1548`) и сериализатору `0x4D63D68`. Справка `StrDictionary[46833]` связывает действие с включёнными категориями автопереноса и доступом к Depot. На стенде число занятых ячеек осталось `2/60`, в подсказке Healing Pill отображались `Use`, `Quick-Equip` и `Sell`. [Bag после Deposit](screenshots/inventory/labforger-quick-deposit.png) · [Подсказка Healing Pill](screenshots/inventory/labforger-quick-deposit-item.png)
+Нажатие `Bag → Deposit` в 17:28:14 UTC отправило `CG_REQ_QUICK_STORAGEITEM` 11541 с пустым телом. Это соответствует `KnapsackWindow.OnClickQuickStorage` (`0x32C1548`) и сериализатору `0x4D63D68`. Справка `StrDictionary[46833]` связывает действие с включёнными категориями автопереноса и доступом к Depot. На стенде число занятых ячеек осталось `2/60`, в подсказке Healing Pill отображались `Use`, `Quick-Equip` и `Sell`. [Bag после Deposit](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labforger-quick-deposit.png) · [Подсказка Healing Pill](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labforger-quick-deposit-item.png)
 
 ### Вход в ручной Depot через Bank Clerk
 
@@ -1159,8 +1159,8 @@ python experiments/prepare_global_depot.py --apk "$APK" --dump "$DUMP" --game-ba
 Clerk (3419, Archosaur City, сцена 6). Тестовая роль прибыла диагностическим
 переносом. `Speak` открыл меню из двух пунктов. `Farewell!` закрыл диалог,
 а в следующем открытии `Open the Depot` показал пустое хранилище ёмкостью
-25 ячеек. [Диалог](screenshots/inventory/labforger-bank-clerk-dialog.png) ·
-[После Farewell](screenshots/inventory/labforger-bank-clerk-farewell.png)
+25 ячеек. [Диалог](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labforger-bank-clerk-dialog.png) ·
+[После Farewell](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labforger-bank-clerk-farewell.png)
 
 Нажатие на Healing Pill в Bag перенесло весь стак из четырёх предметов в
 Depot. Нажатие на этот стак в Depot вернуло его в Bag. Два события
@@ -1168,8 +1168,8 @@ Depot. Нажатие на этот стак в Depot вернуло его в B
 GUID 5. SQLite подтвердила количество четыре, признак привязки и ровно
 один стак в каждом состоянии. Показ и перенос выполнены в одном подключении.
 TCP-проверки отделяют две причины отказа. У банка попытка вывода из Depot при заполненной Bag оставила оба стака с прежними GUID, количеством и привязкой. После перезапуска клиент получил оба неизменённых слота. После ухода к NPC без банка два вывода также сохранили пустую Bag и исходный стак Depot. Следующее обращение у Bank Clerk вернуло тот же стак. Это правила локального профиля. Выбор назначения 12535 в исходном Global остаётся открытым. [TCP-тесты](../prototype/tests/game/test_global_game.py) · [#95](https://github.com/CPiracy/PWMobile/issues/95)
-[Перенос](screenshots/inventory/labforger-depot-deposited.png) ·
-[Возврат](screenshots/inventory/labforger-depot-withdrawn.png)
+[Перенос](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labforger-depot-deposited.png) ·
+[Возврат](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labforger-depot-withdrawn.png)
 
 Стенд принимает ручные 10404 и 12535 в радиусе `NpcAttr.DialogRadius`
 размещённого NPC с функцией Depot. `NpcAttr.DialogID` ссылается на
@@ -1254,9 +1254,9 @@ uv run --directory ../prototype --locked python -B -m pytest -v tests/game/test_
 
 #### Ручное помещение из Knapsack
 
-В Global AppGallery 17990 / ASTC 3715 на Windows SwiftShader LabPotion открыл Depot через Bank Clerk в Archosaur City. После переключения Knapsack → Depot в правой панели появился один привязанный Crimson Stone. Штатный 10404 очистил pack 0 / slot 60 и положил 5000 в pack 3 / slot 0. GUID 7, привязка и количество сохранились. [Исходный Knapsack](screenshots/inventory/labpotion-depot-from-knapsack.png) · [После переноса](screenshots/inventory/labpotion-depot-knapsack-deposited.png)
+В Global AppGallery 17990 / ASTC 3715 на Windows SwiftShader LabPotion открыл Depot через Bank Clerk в Archosaur City. После переключения Knapsack → Depot в правой панели появился один привязанный Crimson Stone. Штатный 10404 очистил pack 0 / slot 60 и положил 5000 в pack 3 / slot 0. GUID 7, привязка и количество сохранились. [Исходный Knapsack](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labpotion-depot-from-knapsack.png) · [После переноса](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labpotion-depot-knapsack-deposited.png)
 
-После остановки сервера и повторного входа тот же стак появился в Depot, а Knapsack был пуст. При выбранном представлении с пустым Knapsack нажатие на стак отправило 12535 с GUID 7. На том снимке сервер поместил стак в обычную Bag, pack 0 / slot 3, с прежней привязкой и количеством. В SQLite Depot и Knapsack стали пусты. Позднее [сравнение с Conquest](#возврат-crimson-stone-из-depot-в-knapsack) уточнило назначение. [Восстановленный Depot](screenshots/inventory/labpotion-depot-knapsack-reentry.png) · [Результат выдачи](screenshots/inventory/labpotion-depot-knapsack-withdraw-bag.png) · [Приёмка #95](https://github.com/CPiracy/PWMobile/issues/95)
+После остановки сервера и повторного входа тот же стак появился в Depot, а Knapsack был пуст. При выбранном представлении с пустым Knapsack нажатие на стак отправило 12535 с GUID 7. На том снимке сервер поместил стак в обычную Bag, pack 0 / slot 3, с прежней привязкой и количеством. В SQLite Depot и Knapsack стали пусты. Позднее [сравнение с Conquest](#возврат-crimson-stone-из-depot-в-knapsack) уточнило назначение. [Восстановленный Depot](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labpotion-depot-knapsack-reentry.png) · [Результат выдачи](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labpotion-depot-knapsack-withdraw-bag.png) · [Приёмка #95](https://github.com/CPiracy/PWMobile/issues/95)
 
 `CommonItem[5000]` разрешает хранить Lv.1 Crimson Stone (`IsCanStorage=1`) и задаёт привязку и предел стака 999. Предмет также включён в `KitBagItem` JD. `Item.CanStorage` (`0x4E06F20`) проверяет признак хранения независимо от уровня применения предмета.
 
@@ -1287,8 +1287,8 @@ Bank Clerk через Archosaur Outskirts. Метка `To [Archosaur City]` на
 открыла переход в город. У Bank Clerk кнопка **Speak** открыла диалог,
 а **Open the Depot** показала Depot 1 ёмкостью 25 и обычную Bag ёмкостью 40.
 Гостевой вход и перенос проверены через штатный интерфейс.
-[Диалог](screenshots/inventory/original-depot-20261210/dialog.png) ·
-[Пустой Depot](screenshots/inventory/original-depot-20261210/before.png)
+[Диалог](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/original-depot-20261210/dialog.png) ·
+[Пустой Depot](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/original-depot-20261210/before.png)
 
 Касание стака из 108 предметов целиком перенесло его из Bag в Depot 1.
 Счётчик Bag сменился с 14/40 на 13/40, Depot — с 0/25 на 1/25.
@@ -1297,9 +1297,9 @@ Bank Clerk через Archosaur Outskirts. Метка `To [Archosaur City]` на
 а счётчики — к исходным 14/40 и 0/25. Роль ещё не получила Crimson Stone
 5000. Выбор отсека и поведение при заполненных отсеках для 5000 остаются
 критерием [#95](https://github.com/CPiracy/PWMobile/issues/95).
-[Помещённый стак](screenshots/inventory/original-depot-20261210/deposited.png) ·
-[После перезапуска](screenshots/inventory/original-depot-20261210/restored.png) ·
-[Возврат в Bag](screenshots/inventory/original-depot-20261210/withdrawn.png)
+[Помещённый стак](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/original-depot-20261210/deposited.png) ·
+[После перезапуска](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/original-depot-20261210/restored.png) ·
+[Возврат в Bag](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/original-depot-20261210/withdrawn.png)
 
 В таблицах Global 17990 `CommonItem[5000].SourceId=30`. Строка
 `ItemSource[30]` указывает на `ItemSourceLogic` 10, 14, 37 и 32: Market,
@@ -1310,7 +1310,7 @@ Lv.1 Crimson Stone за 42 Silver Ingots. На этой роли баланс Si
 гостевой вход остановился с `Your region is not supported (20024309)`.
 В том прогоне предмет не получили. Позднее его сняли из оружия и
 [проверили вывод у Bank Clerk](#возврат-crimson-stone-из-depot-в-knapsack).
-[Список Soulstone](screenshots/inventory/original-depot-20261210/crimson-market.png)
+[Список Soulstone](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/original-depot-20261210/crimson-market.png)
 
 В декабрьском локальном контроле до правки вывод выбирал только Bag.
 Четыре состояния SQLite подтвердили прежнее поведение при разной
@@ -1327,21 +1327,21 @@ Bag, Knapsack и оба места Depot. Тест сверяет сохранё
 
 ### Выдача Amber Stone при полной Bag на Conquest
 
-13 декабря 2026 года, US-098 Conquest, клиент 17990 / ASTC 3718. На гостевой роли в Knapsack лежал [один привязанный Lv.1 Amber Stone](screenshots/conquest-1213/kit-amber.png). Перед проверкой [заполнили обычную сумку](ui-acceptance.md#покупка-при-заполненной-bag-на-conquest).
+13 декабря 2026 года, US-098 Conquest, клиент 17990 / ASTC 3718. На гостевой роли в Knapsack лежал [один привязанный Lv.1 Amber Stone](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/kit-amber.png). Перед проверкой [заполнили обычную сумку](ui-acceptance.md#покупка-при-заполненной-bag-на-conquest).
 
-1. [Перенесли камень в Depot](screenshots/conquest-1213/kit-placed.png). Справа выбрали [Bag 40/40](screenshots/conquest-1213/kit-full.png). После нажатия на камень клиент показал [Removed, Depot 0/25, Bag 40/40](screenshots/conquest-1213/kit-removed.png). В Knapsack [снова одна штука с привязкой](screenshots/conquest-1213/kit-return.png).
-2. Повторили [перенос](screenshots/conquest-1213/kit-second.png) и [выдачу при открытом Knapsack](screenshots/conquest-1213/kit-direct.png). Слева 0/25, справа 1/40.
-3. Для контроля [оставили в Depot обычный предмет из Bag](screenshots/conquest-1213/kit-food.png) и [забрали второй сундук Grand Opening](screenshots/conquest-1213/kit-chest.png). При заполненной Bag выдача из Depot показала Insufficient Bag space. Cannot get the item. Это произошло и с [Bag справа](screenshots/conquest-1213/kit-denied.png), и с [Knapsack справа](screenshots/conquest-1213/kit-denied-again.png). Предмет остался в Depot. После освобождения одной ячейки [повторная выдача прошла](screenshots/conquest-1213/kit-retry.png).
+1. [Перенесли камень в Depot](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/kit-placed.png). Справа выбрали [Bag 40/40](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/kit-full.png). После нажатия на камень клиент показал [Removed, Depot 0/25, Bag 40/40](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/kit-removed.png). В Knapsack [снова одна штука с привязкой](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/kit-return.png).
+2. Повторили [перенос](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/kit-second.png) и [выдачу при открытом Knapsack](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/kit-direct.png). Слева 0/25, справа 1/40.
+3. Для контроля [оставили в Depot обычный предмет из Bag](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/kit-food.png) и [забрали второй сундук Grand Opening](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/kit-chest.png). При заполненной Bag выдача из Depot показала Insufficient Bag space. Cannot get the item. Это произошло и с [Bag справа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/kit-denied.png), и с [Knapsack справа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/kit-denied-again.png). Предмет остался в Depot. После освобождения одной ячейки [повторная выдача прошла](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/kit-retry.png).
 
 В этом опыте выбранная вкладка не меняет результат. Подтверждена выдача Amber Stone при полной Bag и свободном Knapsack. Для Crimson Stone обе вкладки ранее были свободны. Заполнение самого Knapsack в оригинале ещё не проверено. Кадры не показывают GUID. [Матрица ёмкости на локальном сервере](../prototype/tests/game/test_global_game.py#L10674) · [#95](https://github.com/CPiracy/PWMobile/issues/95)
 
 ### Возврат Crimson Stone из Depot в Knapsack
 
-13 декабря на исходном Conquest 17990 / ASTC 3718 гостевая роль сняла полученный в заданиях **Lv.1 Crimson Stone** через **Enhance → Soulstone → занятый слот → Unequip**. Клиент показал **Soulstone extracted**. Слот освободился, счётчик камней изменился с 0 на 1, серебро осталось 20 634. Снятый камень появился в Knapsack. Из **Inventory → Depot → Go** штатный маршрут привёл из Celestial Vale в Archosaur City к Bank Clerk. [Снятие](screenshots/depot-guest-1213/soulstone-extracted.png) · [Камень в Knapsack](screenshots/depot-guest-1213/knapsack-after-extraction.png) · [Маршрут к банку](screenshots/depot-guest-1213/visit-banker.png)
+13 декабря на исходном Conquest 17990 / ASTC 3718 гостевая роль сняла полученный в заданиях **Lv.1 Crimson Stone** через **Enhance → Soulstone → занятый слот → Unequip**. Клиент показал **Soulstone extracted**. Слот освободился, счётчик камней изменился с 0 на 1, серебро осталось 20 634. Снятый камень появился в Knapsack. Из **Inventory → Depot → Go** штатный маршрут привёл из Celestial Vale в Archosaur City к Bank Clerk. [Снятие](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/depot-guest-1213/soulstone-extracted.png) · [Камень в Knapsack](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/depot-guest-1213/knapsack-after-extraction.png) · [Маршрут к банку](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/depot-guest-1213/visit-banker.png)
 
-У банкира **Open the Depot** показал пустой личный склад. При правой панели Knapsack клиент переложил один Crimson Stone из Knapsack в Depot: 2/40 → 1/40 и 0/25 → 1/25. Выдачу повторили с правыми панелями **Knapsack** и **Bag**. В обоих случаях Depot стал 0/25, Knapsack вернулся к 2/40 с одним Crimson Stone, основной Bag остался 20/40. Другой камень оставался на своём месте. Выбранная вкладка назначения не изменила. [Помещение](screenshots/depot-guest-1213/stored.png) · [Вывод при открытом Knapsack](screenshots/depot-guest-1213/withdrawal-knapsack-panel.png) · [Вывод при открытой Bag](screenshots/depot-guest-1213/withdrawal-bag-panel.png) · [Knapsack после второго вывода](screenshots/depot-guest-1213/knapsack-after-second.png)
+У банкира **Open the Depot** показал пустой личный склад. При правой панели Knapsack клиент переложил один Crimson Stone из Knapsack в Depot: 2/40 → 1/40 и 0/25 → 1/25. Выдачу повторили с правыми панелями **Knapsack** и **Bag**. В обоих случаях Depot стал 0/25, Knapsack вернулся к 2/40 с одним Crimson Stone, основной Bag остался 20/40. Другой камень оставался на своём месте. Выбранная вкладка назначения не изменила. [Помещение](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/depot-guest-1213/stored.png) · [Вывод при открытом Knapsack](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/depot-guest-1213/withdrawal-knapsack-panel.png) · [Вывод при открытой Bag](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/depot-guest-1213/withdrawal-bag-panel.png) · [Knapsack после второго вывода](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/depot-guest-1213/knapsack-after-second.png)
 
-Камень снова положили в Depot и завершили приложение. После нового запуска и входа на эту роль Bank Clerk открыл Depot 1 с тем же видимым камнем ×1. Третий вывод снова оставил Bag 20/40, опустошил Depot и вернул один красный камень в Knapsack. [Depot после перезапуска](screenshots/depot-guest-1213/depot-after-restart.png) · [Knapsack после вывода](screenshots/depot-guest-1213/knapsack-after-restart.png)
+Камень снова положили в Depot и завершили приложение. После нового запуска и входа на эту роль Bank Clerk открыл Depot 1 с тем же видимым камнем ×1. Третий вывод снова оставил Bag 20/40, опустошил Depot и вернул один красный камень в Knapsack. [Depot после перезапуска](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/depot-guest-1213/depot-after-restart.png) · [Knapsack после вывода](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/depot-guest-1213/knapsack-after-restart.png)
 
 Авторский сервер теперь выбирает целую свободную ячейку Knapsack для предмета из его каталога. Неподходящий предмет, отключённый или заполненный Knapsack оставляют прежний выбор Bag при наличии места. Перенос сохраняет количество, привязку и GUID. Сервер публикует очищенный слот Depot и фактическую ячейку получателя после записи. Синтетический TCP-прогон проверяет все четыре сочетания ёмкостей, отсутствие изменений при заполнении обоих отсеков, повтор снятия, прежний стак после перезапуска и отказ вне радиуса банкира. Матрица ёмкости и fallback при полном Knapsack проверены на авторском сервере. При проверке Crimson Stone на исходном Conquest оба отсека были свободны. [Amber Stone при полной Bag](#выдача-amber-stone-при-полной-bag-на-conquest) проверен отдельно. [Серверные тесты](../prototype/tests/game/test_global_game.py) · [#95](https://github.com/CPiracy/PWMobile/issues/95)
 
@@ -1384,10 +1384,10 @@ Mobile выбирает запасной отсек без номера ячей
 
 | Сценарий | Наблюдение | Кадр |
 |---|---|---|
-| Sack в Bag | Открыта Bag с четырьмя занятыми слотами. Sack A и Sack U видны в слотах 1 и 2 с нулевой нумерацией. [Состояние на сервере](screenshots/inventory/labcycle-container-fixture.json) | ![Два Sack в Bag](screenshots/inventory/labcycle-sacks-in-bag.png) |
-| Та же роль в Knapsack | После смены вкладки отображается `0/40`. Выдача стенда помещала контрольные предметы в Bag. | ![Отдельный Knapsack у той же роли](screenshots/inventory/labcycle-sacks-knapsack.png) |
-| Sack A | В подсказке видны категория Sack, требование `Lv.109` и признак `Untradable`. | ![Sack A недоступен для торговли](screenshots/inventory/labcycle-sack-a.png) |
-| Sack U | В подсказке видны `Lv.109`, `Tradable` и кнопка `Post Item`. | ![Sack U с кнопкой выставления](screenshots/inventory/labcycle-sack-u.png) |
+| Sack в Bag | Открыта Bag с четырьмя занятыми слотами. Sack A и Sack U видны в слотах 1 и 2 с нулевой нумерацией. [Состояние на сервере](screenshots/inventory/labcycle-container-fixture.json) | ![Два Sack в Bag](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labcycle-sacks-in-bag.png?raw=true) |
+| Та же роль в Knapsack | После смены вкладки отображается `0/40`. Выдача стенда помещала контрольные предметы в Bag. | ![Отдельный Knapsack у той же роли](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labcycle-sacks-knapsack.png?raw=true) |
+| Sack A | В подсказке видны категория Sack, требование `Lv.109` и признак `Untradable`. | ![Sack A недоступен для торговли](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labcycle-sack-a.png?raw=true) |
+| Sack U | В подсказке видны `Lv.109`, `Tradable` и кнопка `Post Item`. | ![Sack U с кнопкой выставления](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labcycle-sack-u.png?raw=true) |
 
 Нажатие Post Item закрыло подсказку на стенде. Лот и переход владения не подтверждены. В нативном `EquipTipsButton.OnClickStall` по `0x367CCC8` есть проверка `Item.IsCanInStall`. При фактическом выставлении `CG_STALL_SELL` передаёт GUID предмета, тип, цену и количество. В исходной записи слота Sack U после нажатия сохранились GUID и количество.
 
@@ -1418,9 +1418,9 @@ APK. [Профиль](../experiments/README.md#экипируемый-конте
 
 #### Содержимое Sack после входа и переключения роли
 
-10 декабря на Windows Global AppGallery 17990 / ASTC 3715 профиль уровня 109 отправил `12035[921]=1`, экипированный Sack A в `10408` и снимок `11555`. В карточке Sack клиент показал **Sack Capacity (1/2)** и подготовленный Lv.1 Attack Charm (6600). Для показа хватило снимка при входе. Штатное **Unequip** отправило `10657 {1:1}`. Sack остался экипирован, та же ячейка показала тот же Charm. [Карточка после попытки снятия](screenshots/inventory/kitpack-20261210/loaded.png)
+10 декабря на Windows Global AppGallery 17990 / ASTC 3715 профиль уровня 109 отправил `12035[921]=1`, экипированный Sack A в `10408` и снимок `11555`. В карточке Sack клиент показал **Sack Capacity (1/2)** и подготовленный Lv.1 Attack Charm (6600). Для показа хватило снимка при входе. Штатное **Unequip** отправило `10657 {1:1}`. Sack остался экипирован, та же ячейка показала тот же Charm. [Карточка после попытки снятия](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/kitpack-20261210/loaded.png)
 
-Штатное переключение на вторую роль без Sack показало пустое место в Bag. Новый `11555` передал `validCount=0` и восемь пустых заблокированных позиций. Для полной приёмки нужны исходное поведение при заполненном Sack и штатная передача между владельцами. [Вторая роль](screenshots/inventory/kitpack-20261210/empty-role.png) · [Пакеты](screenshots/inventory/kitpack-20261210/events.ndjson)
+Штатное переключение на вторую роль без Sack показало пустое место в Bag. Новый `11555` передал `validCount=0` и восемь пустых заблокированных позиций. Для полной приёмки нужны исходное поведение при заполненном Sack и штатная передача между владельцами. [Вторая роль](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/kitpack-20261210/empty-role.png) · [Пакеты](screenshots/inventory/kitpack-20261210/events.ndjson)
 
 ### Выдача из KitPack через TCP
 

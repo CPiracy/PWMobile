@@ -84,9 +84,9 @@ ID 2006667. В SQLite сменилось поколение цели. Для п�
 активации скрытой фазы исходного Global остаётся открытым в #51.
 
 [Записи TCP двух сессий](screenshots/respawn-slots-20261210/slot-6667-two-apk.ndjson) ·
-[Удар по исходной цели](screenshots/respawn-slots-20261210/attacker-hit.png) ·
-[Цель у наблюдателя после возврата](screenshots/respawn-slots-20261210/observer-return.png) ·
-[Цель у атакующего после возврата](screenshots/respawn-slots-20261210/attacker-return.png)
+[Удар по исходной цели](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/respawn-slots-20261210/attacker-hit.png) ·
+[Цель у наблюдателя после возврата](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/respawn-slots-20261210/observer-return.png) ·
+[Цель у атакующего после возврата](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/respawn-slots-20261210/attacker-return.png)
 
 ## Исчезновение и появление цели 6667 в Pengwin
 
@@ -108,8 +108,8 @@ HUD. Вся модель и её место остались различимы 
 
 | Экран | До последнего удара | Между удалением и появлением | После появления |
 | --- | --- | --- | --- |
-| North, `emulator-5680` | [Модель](screenshots/respawn-slots-pengwin/north-before.png) | [Пустая точка](screenshots/respawn-slots-pengwin/north-absent.png) | [Модель вернулась](screenshots/respawn-slots-pengwin/north-returned.png) |
-| Watch, `emulator-5682` | [Модель](screenshots/respawn-slots-pengwin/watch-before.png) | [Пустая точка](screenshots/respawn-slots-pengwin/watch-absent.png) | [Модель вернулась](screenshots/respawn-slots-pengwin/watch-returned.png) |
+| North, `emulator-5680` | [Модель](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/respawn-slots-pengwin/north-before.png) | [Пустая точка](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/respawn-slots-pengwin/north-absent.png) | [Модель вернулась](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/respawn-slots-pengwin/north-returned.png) |
+| Watch, `emulator-5682` | [Модель](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/respawn-slots-pengwin/watch-before.png) | [Пустая точка](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/respawn-slots-pengwin/watch-absent.png) | [Модель вернулась](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/respawn-slots-pengwin/watch-returned.png) |
 
 Рендерер обоих гостей — Android Emulator OpenGL ES Translator, OpenGL ES 3.0,
 SwiftShader 4.0.0.1. Сохранённое наблюдение оригинала устанавливает базовую

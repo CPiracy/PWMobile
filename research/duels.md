@@ -34,7 +34,7 @@
 
 Адресат увидел имя LabPartyB и выбрал **Cancel**. В журнале первый `12117 {1:1}` не дал состояния подготовки. После нового приглашения **Confirm** отправил `12117 {1:0}`. Обе роли получили `10351` с идентификатором соперника и одинаковой отметкой окончания. Оба APK показали отсчёт; кадры захвачены с разницей в долю интервала отсчёта. Время подготовки было стендовым. Бой, результат, награды и матч Guild League остаются открытыми.
 
-[Меню с Spar](screenshots/duels/spar-menu.png) · [Приглашение](screenshots/duels/spar-invitation.png) · [Отсчёт LabPartyA](screenshots/duels/countdown-a.png) · [Отсчёт LabPartyB](screenshots/duels/countdown-b.png) · [Пакеты](screenshots/duels/spar.ndjson)
+[Меню с Spar](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/duels/spar-menu.png) · [Приглашение](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/duels/spar-invitation.png) · [Отсчёт LabPartyA](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/duels/countdown-a.png) · [Отсчёт LabPartyB](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/duels/countdown-b.png) · [Пакеты](screenshots/duels/spar.ndjson)
 
 ## Стадии учебной дуэли по TCP
 

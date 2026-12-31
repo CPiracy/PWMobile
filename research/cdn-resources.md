@@ -156,9 +156,9 @@ YuanBao отображается в Global как Gold Ingots. Это преми
 
 `Recharge` открывает витрину покупок YuanBao за реальные деньги. Клиент читает предложения из `RechargeNew`. После положительного ответа сервера для обычного товара клиент вызывает `PlatformHelper.MakePay` и передаёт оплату в SDK. В локальном прототипе проверено открытие каталога. Платёж и зачисление остаются открытыми. [Разбор Recharge](bug-evidence.md#пополнение-и-отображение-stats).
 
-![Вкладка Recharge справа от каталога Gold Ingots](screenshots/mall/windows-recharge-catalog.png)
+![Вкладка Recharge справа от каталога Gold Ingots](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/mall/windows-recharge-catalog.png?raw=true)
 
-![Предложение пополнения при нулевом балансе в Mall](screenshots/mall/windows-guild-speaker-insufficient.png)
+![Предложение пополнения при нулевом балансе в Mall](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/mall/windows-guild-speaker-insufficient.png?raw=true)
 
 | Сценарий | Результат и граница проверки |
 |---|---|
@@ -183,9 +183,9 @@ $0,99 сервер получил одно сообщение `12151` длино
 и остатки. SQLite сохранила все четыре баланса и прежнюю квитанцию
 тестового ваучера. Закрытие панели завершает этот сценарий интерфейса.
 Отмена заказа остаётся отдельной проверкой локального провайдера.
-[После выбора](screenshots/recharge/rtx-20261211/package-selected.png) ·
-[После закрытия](screenshots/recharge/rtx-20261211/closed.png) ·
-[Повторное открытие](screenshots/recharge/rtx-20261211/reopened.png) ·
+[После выбора](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/recharge/rtx-20261211/package-selected.png) ·
+[После закрытия](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/recharge/rtx-20261211/closed.png) ·
+[Повторное открытие](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/recharge/rtx-20261211/reopened.png) ·
 [Журнал и состояние кошелька](screenshots/recharge/rtx-20261211/acceptance.json)
 
 В базовом обработчике Global 17990 для `12175` поле `result`
@@ -199,7 +199,7 @@ $0,99 сервер получил одно сообщение `12151` длино
 
 В этом профиле Billing при запуске сообщил о недоступности, хотя оба системных пакета Google были включены. В журнале после нажатия отсутствовал вызов оплаты. Отдельная проверка полного платёжного сценария потребовала бы ответа `12175`, который у штатного клиента запускает SDK оплаты. Основание для вывода о текущем сервере — полученный игровой запрос, отсутствие ответа и состояние клиента. [Обработчик каталога](../prototype/src/pwm/game/global_game.py#L967) · [Разбор клиентского вызова](bug-evidence.md#пополнение-и-отображение-stats).
 
-![Recharge после выбора пакета на локальном сервере](screenshots/mall/windows-recharge-local-after-press.png)
+![Recharge после выбора пакета на локальном сервере](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/mall/windows-recharge-local-after-press.png?raw=true)
 
 #### Платёжная ветка материкового Tencent
 

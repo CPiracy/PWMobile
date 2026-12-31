@@ -12,7 +12,7 @@ Global AppGallery 17990 использует `World = 1`. Канал `BigWorld =
 
 `--game-world-chat-cooldown` включает канал для локального профиля. `0` задаёт отправку без интервала, положительное значение ограничивает частоту на аккаунт в секундах до перезапуска процесса. Для бесплатного лабораторного профиля задайте нулевой тариф явно. Лимит текста составляет 512 байт. Сервер берёт автора из выбранной роли и рассылает только подтверждённым участникам этого мира. Условия цены, допустимой длины и ограничений на штатном сервере остаются открытыми.
 
-В живом APK LabPath увидел строку LabTrail в `World` и отправил ответ через Android-клавиатуру и `Send`. LabTrail в отдельном TCP-клиенте получил ответ с ID LabPath. Оба аккаунта были одновременно подключены. Регрессии дополнительно проверяют параллельную отправку, отказ до подтверждения сцены, некорректное сообщение и интервал после переподключения. [Кадр из APK](screenshots/world-chat/local-roundtrip.png).
+В живом APK LabPath увидел строку LabTrail в `World` и отправил ответ через Android-клавиатуру и `Send`. LabTrail в отдельном TCP-клиенте получил ответ с ID LabPath. Оба аккаунта были одновременно подключены. Регрессии дополнительно проверяют параллельную отправку, отказ до подтверждения сцены, некорректное сообщение и интервал после переподключения. [Кадр из APK](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/local-roundtrip.png).
 
 При успешной смене роли ответ `12354` приходит до подтверждения её сцены `10276`. Новые публикации World в этот промежуток переключающемуся клиенту не отправляются. После `10276` доставка новых сообщений возобновляется. При отказе выбора доставка текущей роли продолжается. TCP-тест проверяет прямую запись в сокет и профиль с очередью `--game-scene-players`. [TCP-тест](../prototype/tests/game/test_global_game.py) · [Чаты #8](https://github.com/CPiracy/PWMobile/issues/8)
 
@@ -53,8 +53,8 @@ Bag → Healing Pill → Send link → Send** вставляет текстов�
 отказ для чужого GUID, пустой метки, другого игрока,
 неправильной пары и новой сессии прежней роли. Другие
 типы ссылок и правила исходного сервера остаются открытыми.
-[Отправитель A](screenshots/world-chat/rtx-20261211-item-link/sent.png) ·
-[Карточка B](screenshots/world-chat/rtx-20261211-item-link/tooltip.png) ·
+[Отправитель A](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/rtx-20261211-item-link/sent.png) ·
+[Карточка B](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/rtx-20261211-item-link/tooltip.png) ·
 [Тест TCP](../prototype/tests/game/test_global_game.py) ·
 [#8](https://github.com/CPiracy/PWMobile/issues/8)
 
@@ -68,9 +68,9 @@ Bag → Healing Pill → Send link → Send** вставляет текстов�
 
 | Фаза | Ответ `11820`, поле 2 | Верхняя средняя кнопка |
 | --- | --- | --- |
-| Автор вне группы | `-1`, 09:09:10 UTC | [Invite](screenshots/batch-2026-12-07/menu-unaffiliated.png) |
-| Автор вступил в группу с TCP-партнёром | `3`, 09:09:27 UTC | [Apply](screenshots/batch-2026-12-07/menu-in-team.png) |
-| Автор вышел из группы | `-1`, 09:09:45 UTC | [Invite](screenshots/batch-2026-12-07/menu-after-leave.png) |
+| Автор вне группы | `-1`, 09:09:10 UTC | [Invite](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/batch-2026-12-07/menu-unaffiliated.png) |
+| Автор вступил в группу с TCP-партнёром | `3`, 09:09:27 UTC | [Apply](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/batch-2026-12-07/menu-in-team.png) |
+| Автор вышел из группы | `-1`, 09:09:45 UTC | [Invite](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/batch-2026-12-07/menu-after-leave.png) |
 
 Критерий этого прогона — видимость и подпись пункта по текущему составу. Действие `Apply` из меню, приглашение из него и прочие каналы проверяются отдельными сценариями.
 
@@ -180,11 +180,11 @@ Hill (2) и отключённый Offline (3). В каждом активном
 
 | Условия | Lake | Hill | Наблюдение |
 |---|---|---|---|
-| У обоих ID 1, до изменения | [экран A](screenshots/world/cross-1214/a-reply.png) | [экран B](screenshots/world/cross-1214/b-reply.png) | Оба имени верны. Чужой текст тоже зелёный, как собственный. |
-| Только второй процесс перезапущен, у читателя в Hill ID 2 | [A](screenshots/world/cross-1214/a-other.png) | [B](screenshots/world/cross-1214/b-other.png) | Новые сообщения в обе стороны. Чужая реплика белая. |
-| Локальные ID снова 1, при пересылке учтён мир | [A](screenshots/world/cross-1214/a-fixed.png) | [B](screenshots/world/cross-1214/b-fixed.png) | LakeToHill и HillToLake по одному разу на каждом экране. Своя реплика зелёная, чужая белая. |
-| World до изменения | [A](screenshots/world/cross-1214/a-local.png) | [B](screenshots/world/cross-1214/b-local.png) | LocalLake осталась в Lake. |
-| World после изменения | [A](screenshots/world/cross-1214/a-control.png) | [B](screenshots/world/cross-1214/b-control.png) | В Lake видна только LakeOnly, в Hill только HillOnly. |
+| У обоих ID 1, до изменения | [экран A](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world/cross-1214/a-reply.png) | [экран B](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world/cross-1214/b-reply.png) | Оба имени верны. Чужой текст тоже зелёный, как собственный. |
+| Только второй процесс перезапущен, у читателя в Hill ID 2 | [A](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world/cross-1214/a-other.png) | [B](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world/cross-1214/b-other.png) | Новые сообщения в обе стороны. Чужая реплика белая. |
+| Локальные ID снова 1, при пересылке учтён мир | [A](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world/cross-1214/a-fixed.png) | [B](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world/cross-1214/b-fixed.png) | LakeToHill и HillToLake по одному разу на каждом экране. Своя реплика зелёная, чужая белая. |
+| World до изменения | [A](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world/cross-1214/a-local.png) | [B](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world/cross-1214/b-local.png) | LocalLake осталась в Lake. |
+| World после изменения | [A](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world/cross-1214/a-control.png) | [B](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world/cross-1214/b-control.png) | В Lake видна только LakeOnly, в Hill только HillOnly. |
 
 В копии для соседа сервер соединяет 31 бит номера мира и 32 бита положительного ID роли. В своей базе и в локальной доставке ID сохраняется. [Тесты](../prototype/tests/game/test_global_game.py) проверяют обе стороны, предел размера, имя, рамку и отсутствие повторов. Это соглашение локального сервера. Нажатие на портрет удалённого автора не открыло меню. Действия над удалённым автором и условия расхода в исходном сервисе остаются неподтверждёнными.
 
@@ -226,8 +226,8 @@ ID очередь была пуста. Затем каждый из трёх п�
 BigReader уровня 1 — в Celestial Vale `93/1`. Уровень мира и порог мира 15,
 порог отправителя 10. Через обычную вкладку **World** BigSender отправил
 контрольную реплику. Оба APK показали её с меткой `[World]`.
-[Отправитель](screenshots/world/chat-bigworld-pengwin-20261210/world-sent.png) ·
-[Получатель](screenshots/world/chat-bigworld-pengwin-20261210/world-received.png)
+[Отправитель](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world/chat-bigworld-pengwin-20261210/world-sent.png) ·
+[Получатель](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world/chat-bigworld-pengwin-20261210/world-received.png)
 
 В штатных вкладках показаны **World**, **Party**, **Whisper**, **Recruit**,
 **Speaker**, **System** и **Nearby**. В **Chat Settings → Channel Display**
@@ -240,11 +240,11 @@ BigReader уровня 1 — в Celestial Vale `93/1`. Уровень мира �
 сохранилась. После повторного включения обе строки Cross-Server появились
 в HUD, включая принятую при выключенной настройке. Это устанавливает
 работу клиентского фильтра показа внутри одного мира.
-[Настройка включена](screenshots/world/chat-bigworld-pengwin-20261210/setting-on.png) ·
-[Cross-Server на HUD](screenshots/world/chat-bigworld-pengwin-20261210/hud-on.png) ·
-[Настройка выключена](screenshots/world/chat-bigworld-pengwin-20261210/setting-off.png) ·
-[HUD с выключенной настройкой](screenshots/world/chat-bigworld-pengwin-20261210/hud-off.png) ·
-[Обе реплики после включения](screenshots/world/chat-bigworld-pengwin-20261210/hud-restored.png)
+[Настройка включена](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world/chat-bigworld-pengwin-20261210/setting-on.png) ·
+[Cross-Server на HUD](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world/chat-bigworld-pengwin-20261210/hud-on.png) ·
+[Настройка выключена](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world/chat-bigworld-pengwin-20261210/setting-off.png) ·
+[HUD с выключенной настройкой](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world/chat-bigworld-pengwin-20261210/hud-off.png) ·
+[Обе реплики после включения](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world/chat-bigworld-pengwin-20261210/hud-restored.png)
 
 11 декабря Global AppGallery 17990 / ASTC 3715 на Windows получил в
 `12508` два мира: Local Lab `9999` и Azure Hills `10007`. После входа во
@@ -253,7 +253,7 @@ BigReader уровня 1 — в Celestial Vale `93/1`. Уровень мира �
 `[Cross-Server]`. Второй тестовый персонаж получил ту же реплику по TCP.
 Обе роли подключались к Local Lab `592/1`. TCP-регрессия отдельно сверяет
 доставку между сценами, уровни и независимый cooldown World. [Обмен между двумя процессами](#текст-между-двумя-процессами) проверен отдельно.
-Для разных миров остаются два APK и расход исходного Global. [Вкладка](screenshots/world/chat-bigworld-windows-20261211/tab.png) · [Реплика](screenshots/world/chat-bigworld-windows-20261211/sent.png) · [Игровые сообщения](screenshots/world/chat-bigworld-windows-20261211/trace.ndjson) · [#8](https://github.com/CPiracy/PWMobile/issues/8)
+Для разных миров остаются два APK и расход исходного Global. [Вкладка](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world/chat-bigworld-windows-20261211/tab.png) · [Реплика](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world/chat-bigworld-windows-20261211/sent.png) · [Игровые сообщения](screenshots/world/chat-bigworld-windows-20261211/trace.ndjson) · [#8](https://github.com/CPiracy/PWMobile/issues/8)
 
 ## Обычная группа Party
 
@@ -266,7 +266,7 @@ BigReader уровня 1 — в Celestial Vale `93/1`. Уровень мира �
 
 Локальный профиль с `--game-scene-players` доставляет обычный текст подтверждённым участникам группы из SQLite, включая автора. Адресаты определяются составом группы. Пакет доставляется с базовым оформлением. TCP-тест проверяет обмен двух участников, изоляцию третьей роли, выход лидера, новое вступление и переподключение.
 
-6 декабря 2026 года LabPartyA и LabPartyB на двух Global AppGallery 17990 / ASTC 3715 вошли в одну группу в Tellus City и обменялись репликами «Hi» и «Yes» во вкладке Party. Каждый APK показал обе реплики и имена авторов. В журнале оба запроса `10879` и четыре доставки `12560` используют канал `2`. Изоляцию третьей роли, выход, повторное вступление и восстановление подтверждает TCP-тест. [Кадр LabPartyA](screenshots/native-party/party-chat-a.png) · [Кадр LabPartyB](screenshots/native-party/party-chat-b.png) · [Пакеты](screenshots/native-party/party-chat.ndjson) · [Приёмка #8](https://github.com/CPiracy/PWMobile/issues/8).
+6 декабря 2026 года LabPartyA и LabPartyB на двух Global AppGallery 17990 / ASTC 3715 вошли в одну группу в Tellus City и обменялись репликами «Hi» и «Yes» во вкладке Party. Каждый APK показал обе реплики и имена авторов. В журнале оба запроса `10879` и четыре доставки `12560` используют канал `2`. Изоляцию третьей роли, выход, повторное вступление и восстановление подтверждает TCP-тест. [Кадр LabPartyA](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/native-party/party-chat-a.png) · [Кадр LabPartyB](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/native-party/party-chat-b.png) · [Пакеты](screenshots/native-party/party-chat.ndjson) · [Приёмка #8](https://github.com/CPiracy/PWMobile/issues/8).
 
 ### Party при смене состава на RTX
 
@@ -274,12 +274,12 @@ BigReader уровня 1 — в Celestial Vale `93/1`. Уровень мира �
 
 | Время | Действие | Кто получил новую реплику |
 | --- | --- | --- |
-| 12:24:09 и 12:24:46 | A отправил `Lab party hello from A`, B ответил `Lab party reply from B`. Оба APK показали оба текста, имена и порядок. [История A](screenshots/native-party/rtx-20261208-party/a-party-after-leave-before-new.png) · [B](screenshots/native-party/rtx-20261208-party/b-party-roundtrip.png) | A, B |
-| 12:28:28 | C вошёл в тот же мир и отправил контрольную реплику в World. При `Lab members only` от A вкладка Party у C оставалась пустой. [World у A](screenshots/native-party/rtx-20261208-party/a-world-c-author.png) · [Party у B](screenshots/native-party/rtx-20261208-party/b-party-members-only.png) · [Party у C](screenshots/native-party/rtx-20261208-party/c-party-still-private.png) | A, B |
-| 12:30:06 | C принял приглашение A. Состав у A показал три роли. C увидел `Lab C joined our party` от B. [Приглашение](screenshots/native-party/rtx-20261208-party/c-party-invitation.png) · [Состав](screenshots/native-party/rtx-20261208-party/a-party-window-three.png) · [Сообщение у C](screenshots/native-party/rtx-20261208-party/c-party-receives-after-join.png) | A, B, C |
-| 12:31:47 | A вышел через **My Party → Leave → Confirm**. B стал лидером. C получил `Lab after leader leaves`, а в истории открытой вкладки Party у A остались прежние реплики. [Выход A](screenshots/native-party/rtx-20261208-party/a-party-isolated-history.png) · [Лидер B](screenshots/native-party/rtx-20261208-party/b-party-new-leader.png) · [Сообщение у C](screenshots/native-party/rtx-20261208-party/c-party-after-leader-change.png) | B, C |
-| 12:32:27 | После остановки приложения C его портрет у B стал серым, а членство сохранилось. B отправил `Lab C is disconnected`. [Состав у B](screenshots/native-party/rtx-20261208-party/b-roster-c-offline.png) | B |
-| 12:37:07 | C выбрал прежнюю роль при новом входе. У B восстановилась отметка присутствия C, а C получил новую реплику `Lab C is back in party`. [Состав у B](screenshots/native-party/rtx-20261208-party/b-party-reentry-ready.png) · [Сообщение у C](screenshots/native-party/rtx-20261208-party/c-party-reentry-received.png) | B, C |
+| 12:24:09 и 12:24:46 | A отправил `Lab party hello from A`, B ответил `Lab party reply from B`. Оба APK показали оба текста, имена и порядок. [История A](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/native-party/rtx-20261208-party/a-party-after-leave-before-new.png) · [B](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/native-party/rtx-20261208-party/b-party-roundtrip.png) | A, B |
+| 12:28:28 | C вошёл в тот же мир и отправил контрольную реплику в World. При `Lab members only` от A вкладка Party у C оставалась пустой. [World у A](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/native-party/rtx-20261208-party/a-world-c-author.png) · [Party у B](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/native-party/rtx-20261208-party/b-party-members-only.png) · [Party у C](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/native-party/rtx-20261208-party/c-party-still-private.png) | A, B |
+| 12:30:06 | C принял приглашение A. Состав у A показал три роли. C увидел `Lab C joined our party` от B. [Приглашение](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/native-party/rtx-20261208-party/c-party-invitation.png) · [Состав](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/native-party/rtx-20261208-party/a-party-window-three.png) · [Сообщение у C](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/native-party/rtx-20261208-party/c-party-receives-after-join.png) | A, B, C |
+| 12:31:47 | A вышел через **My Party → Leave → Confirm**. B стал лидером. C получил `Lab after leader leaves`, а в истории открытой вкладки Party у A остались прежние реплики. [Выход A](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/native-party/rtx-20261208-party/a-party-isolated-history.png) · [Лидер B](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/native-party/rtx-20261208-party/b-party-new-leader.png) · [Сообщение у C](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/native-party/rtx-20261208-party/c-party-after-leader-change.png) | B, C |
+| 12:32:27 | После остановки приложения C его портрет у B стал серым, а членство сохранилось. B отправил `Lab C is disconnected`. [Состав у B](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/native-party/rtx-20261208-party/b-roster-c-offline.png) | B |
+| 12:37:07 | C выбрал прежнюю роль при новом входе. У B восстановилась отметка присутствия C, а C получил новую реплику `Lab C is back in party`. [Состав у B](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/native-party/rtx-20261208-party/b-party-reentry-ready.png) · [Сообщение у C](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/native-party/rtx-20261208-party/c-party-reentry-received.png) | B, C |
 
 Обезличенный журнал сверяет адресатов каждой реплики по успешным записям в игровые соединения. Границы доставки Party на исходном сервере Global в этом прогоне не сравнивались. [События прогона](screenshots/native-party/rtx-20261208-party/party-evidence.json) · [Приёмка #8](https://github.com/CPiracy/PWMobile/issues/8)
 
@@ -289,9 +289,9 @@ BigReader уровня 1 — в Celestial Vale `93/1`. Уровень мира �
 
 #### Обмен Nearby на RTX
 
-9 декабря два Global APK 1.799.0 / ASTC 3715 вошли в Tellus City `592/1` у одного локального стенда. С настройкой `--game-nearby-chat-radius 4` LabGuildA отправила `LabNearbyPairA8`, а LabGuildB ответил `LabNearbyReplyB8`. Обе реплики появились у обоих участников во вкладке Nearby. Сервер записал четыре доставки канала 0, включая эхо авторам. Настройка использует прямое трёхмерное расстояние. Границу радиуса, отдельные класс и экземпляр, игнорирование и смену входа проверяет локальный автоматический сценарий. Правила области исходного World остаются открытыми. [Клиент A](screenshots/world-chat/rtx-20261209-nearby/a-nearby-reply-b.png) · [Клиент B](screenshots/world-chat/rtx-20261209-nearby/b-nearby-reply-sent.png) · [Доставки](screenshots/world-chat/rtx-20261209-nearby/events.ndjson) · [Тест](../prototype/tests/game/test_global_game.py) · [#8](https://github.com/CPiracy/PWMobile/issues/8)
+9 декабря два Global APK 1.799.0 / ASTC 3715 вошли в Tellus City `592/1` у одного локального стенда. С настройкой `--game-nearby-chat-radius 4` LabGuildA отправила `LabNearbyPairA8`, а LabGuildB ответил `LabNearbyReplyB8`. Обе реплики появились у обоих участников во вкладке Nearby. Сервер записал четыре доставки канала 0, включая эхо авторам. Настройка использует прямое трёхмерное расстояние. Границу радиуса, отдельные класс и экземпляр, игнорирование и смену входа проверяет локальный автоматический сценарий. Правила области исходного World остаются открытыми. [Клиент A](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/rtx-20261209-nearby/a-nearby-reply-b.png) · [Клиент B](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/rtx-20261209-nearby/b-nearby-reply-sent.png) · [Доставки](screenshots/world-chat/rtx-20261209-nearby/events.ndjson) · [Тест](../prototype/tests/game/test_global_game.py) · [#8](https://github.com/CPiracy/PWMobile/issues/8)
 
-Отдельный прогон до подключения Nearby подтвердил состав учебной гильдии из двух ролей и их вход в игру. В списке каналов доступна Nearby. Guild у этих ролей уровня 1 не появился после повторного входа. Для живой отправки Guild остаётся установить клиентское условие допуска и затем проверить состав получателей. [Список каналов](screenshots/world-chat/rtx-20261209-nearby/a-channels.png)
+Отдельный прогон до подключения Nearby подтвердил состав учебной гильдии из двух ролей и их вход в игру. В списке каналов доступна Nearby. Guild у этих ролей уровня 1 не появился после повторного входа. Для живой отправки Guild остаётся установить клиентское условие допуска и затем проверить состав получателей. [Список каналов](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/rtx-20261209-nearby/a-channels.png)
 
 #### Запрос и допуск Nearby
 
@@ -374,19 +374,19 @@ TCP-регрессия проверила круг получателей, по�
 
 #### Вкладка Guild после синхронизации в Windows APK
 
-9 декабря роль `LabGuildTab` уровня 1 вошла в Celestial Vale `93/1` в Global AppGallery 1.799.0 с ASTC 3715. Прогон шёл на Windows `emulator-5582` с Google SwiftShader 4.0.0.1. До вступления Guild была скрыта. Сразу после создания локальной гильдии и после повторного входа с подтверждённым членством сервер отправил `10123` с одним полем `1 = 1` (`08 01`). В обоих случаях вкладка осталась скрыта после открытия панели. [Исходное состояние](screenshots/world-chat/windows-guild-20261209/01-outsider.png) · [Кадр после повторного входа](screenshots/world-chat/windows-guild-20261209/04-member-reentry.png) · [Серверные события](screenshots/world-chat/windows-guild-20261209/events.ndjson)
+9 декабря роль `LabGuildTab` уровня 1 вошла в Celestial Vale `93/1` в Global AppGallery 1.799.0 с ASTC 3715. Прогон шёл на Windows `emulator-5582` с Google SwiftShader 4.0.0.1. До вступления Guild была скрыта. Сразу после создания локальной гильдии и после повторного входа с подтверждённым членством сервер отправил `10123` с одним полем `1 = 1` (`08 01`). В обоих случаях вкладка осталась скрыта после открытия панели. [Исходное состояние](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/windows-guild-20261209/01-outsider.png) · [Кадр после повторного входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/windows-guild-20261209/04-member-reentry.png) · [Серверные события](screenshots/world-chat/windows-guild-20261209/events.ndjson)
 
-После выхода из гильдии сервер отправил `10123` с `1 = UINT64_MAX`. До и после пакета вкладка была скрыта, поэтому визуальный переход при сбросе не измерен. Остаётся проверить, какой снимок членства применяет клиент, что запускает обновление вкладок и как проходит обмен в двух APK. [Кадр после выхода](screenshots/world-chat/windows-guild-20261209/05-after-leave.png)
+После выхода из гильдии сервер отправил `10123` с `1 = UINT64_MAX`. До и после пакета вкладка была скрыта, поэтому визуальный переход при сбросе не измерен. Остаётся проверить, какой снимок членства применяет клиент, что запускает обновление вкладок и как проходит обмен в двух APK. [Кадр после выхода](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/windows-guild-20261209/05-after-leave.png)
 
 #### Вкладка и основное меню Guild на уровне 55
 
-В той же сборке Global 17990 / ASTC 3715 `LabRankMaw` уровня 55 вошёл в Archosaur City `6/1` на Windows `emulator-5582`. Вкладка Guild оставалась скрытой до создания учебной гильдии, после отправки `10123` с `1 = 1` и после нового входа с подтверждённым членством. Основное меню показывало кнопку Guild. Нажатие вызвало сообщение `This feature is not available yet.`. Проверка относится к установленному клиенту с активным ABI `arm64-v8a`. [Исходный чат](screenshots/world-chat/windows-guild-lv55-20261209/a-guild-before.png) · [После создания](screenshots/world-chat/windows-guild-lv55-20261209/a-guild-after-create.png) · [После входа](screenshots/world-chat/windows-guild-lv55-20261209/a-guild-reentry.png) · [Кнопка и сообщение](screenshots/world-chat/windows-guild-lv55-20261209/a-guild-page.png) · [События](screenshots/world-chat/windows-guild-lv55-20261209/events.ndjson) · [SHA-256 APK и libil2cpp](screenshots/world-chat/windows-guild-lv55-20261209/apk-native.json)
+В той же сборке Global 17990 / ASTC 3715 `LabRankMaw` уровня 55 вошёл в Archosaur City `6/1` на Windows `emulator-5582`. Вкладка Guild оставалась скрытой до создания учебной гильдии, после отправки `10123` с `1 = 1` и после нового входа с подтверждённым членством. Основное меню показывало кнопку Guild. Нажатие вызвало сообщение `This feature is not available yet.`. Проверка относится к установленному клиенту с активным ABI `arm64-v8a`. [Исходный чат](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/windows-guild-lv55-20261209/a-guild-before.png) · [После создания](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/windows-guild-lv55-20261209/a-guild-after-create.png) · [После входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/windows-guild-lv55-20261209/a-guild-reentry.png) · [Кнопка и сообщение](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/windows-guild-lv55-20261209/a-guild-page.png) · [События](screenshots/world-chat/windows-guild-lv55-20261209/events.ndjson) · [SHA-256 APK и libil2cpp](screenshots/world-chat/windows-guild-lv55-20261209/apk-native.json)
 
 #### Штатная отправка Guild после 11279
 
-9 декабря `LabGuild55` уровня 55 вошёл в Archosaur City `6/1` на Windows `emulator-5582`, Global AppGallery 17990 / ASTC 3715. Без членства Guild отсутствовала. После локального создания гильдии сервер отправил `11279` с `1 = 1` (`08 01`). В открытой панели список сохранился. При повторном открытии Guild появилась. Штатный Send отправил `GuildId55Echo` через `10879` с каналом 3. Сервер вернул собственное `12560`, и реплика появилась у автора. Кнопка Guild в основном меню по-прежнему показывала `This feature is not available yet.`. [До вступления](screenshots/world-chat/windows-guild-11279-20261209/before-join.png) · [Своя реплика](screenshots/world-chat/windows-guild-11279-20261209/own-echo.png) · [События](screenshots/world-chat/windows-guild-11279-20261209/events.ndjson)
+9 декабря `LabGuild55` уровня 55 вошёл в Archosaur City `6/1` на Windows `emulator-5582`, Global AppGallery 17990 / ASTC 3715. Без членства Guild отсутствовала. После локального создания гильдии сервер отправил `11279` с `1 = 1` (`08 01`). В открытой панели список сохранился. При повторном открытии Guild появилась. Штатный Send отправил `GuildId55Echo` через `10879` с каналом 3. Сервер вернул собственное `12560`, и реплика появилась у автора. Кнопка Guild в основном меню по-прежнему показывала `This feature is not available yet.`. [До вступления](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/windows-guild-11279-20261209/before-join.png) · [Своя реплика](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/windows-guild-11279-20261209/own-echo.png) · [События](screenshots/world-chat/windows-guild-11279-20261209/events.ndjson)
 
-Повторный вход восстановил членство через `11279` и показал вкладку при открытии чата. При выходе сервер отправил `11279` с `1 = UINT64_MAX`. Уже открытая панель сохранила вкладку, а новое открытие скрыло её. TCP проверяет доставку двум принятым членам. Для [#8](https://github.com/CPiracy/PWMobile/issues/8) остаются обмен между двумя APK, отдельная роль для отрицательного контроля и проверка правил канала. [После входа](screenshots/world-chat/windows-guild-11279-20261209/after-reentry.png) · [После выхода](screenshots/world-chat/windows-guild-11279-20261209/after-leave.png)
+Повторный вход восстановил членство через `11279` и показал вкладку при открытии чата. При выходе сервер отправил `11279` с `1 = UINT64_MAX`. Уже открытая панель сохранила вкладку, а новое открытие скрыло её. TCP проверяет доставку двум принятым членам. Для [#8](https://github.com/CPiracy/PWMobile/issues/8) остаются обмен между двумя APK, отдельная роль для отрицательного контроля и проверка правил канала. [После входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/windows-guild-11279-20261209/after-reentry.png) · [После выхода](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/windows-guild-11279-20261209/after-leave.png)
 
 ## Личный текстовый чат Social/FriendChat
 
@@ -409,7 +409,7 @@ TCP-тест проверяет обмен между двумя ролями в
 
 В двух Windows Global AppGallery 17990 / ASTC 3715 роли LabPartyA и LabPartyB вошли в Tellus City. Изначально **Friends → Last Party** показал участника группы, но выбор вернул `Can only send message to friend`. ARM64 `FriendListItemLogic.OnItemBeSelected` ищет GUID в `FriendList`. Для этого прогона тестовый стенд после загрузки интерфейса подготовил взаимную запись друзей через `GC_ADDFRIEND` (12714) и недавний контакт через 11266. В обоих пакетах `OneFriendInfo` содержит `rewardstatus` в поле 18. Нулевой элемент в его повторяемом поле 1 воспроизводит штатный формат. При отсутствии вложения `RelationTools.ParseFromPB` выбрасывал `NullReferenceException`.
 
-Из FriendChat роль A отправила `Dec07FriendA`, роль B прочитала его и ответила `Dec07FriendB`. В обе стороны APK отправил `10371`, сервер записал `10557` в сокет адресата и отправил эхо. После повторного входа A по новому билету B отправила `Dec07FriendReentry`. У A отобразился новый текст рядом с двумя сообщениями из истории того же устройства. Штатное добавление друзей, серверные блокировки, офлайн-доставка и перенос истории между устройствами остаются отдельными проверками. [Входящее сообщение](screenshots/batch-2026-12-07/friendchat-incoming.png) · [Ответ](screenshots/batch-2026-12-07/friendchat-reply.png) · [После повторного входа](screenshots/batch-2026-12-07/friendchat-reentry.png) · [Тикет #161](https://github.com/CPiracy/PWMobile/issues/161)
+Из FriendChat роль A отправила `Dec07FriendA`, роль B прочитала его и ответила `Dec07FriendB`. В обе стороны APK отправил `10371`, сервер записал `10557` в сокет адресата и отправил эхо. После повторного входа A по новому билету B отправила `Dec07FriendReentry`. У A отобразился новый текст рядом с двумя сообщениями из истории того же устройства. Штатное добавление друзей, серверные блокировки, офлайн-доставка и перенос истории между устройствами остаются отдельными проверками. [Входящее сообщение](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/batch-2026-12-07/friendchat-incoming.png) · [Ответ](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/batch-2026-12-07/friendchat-reply.png) · [После повторного входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/batch-2026-12-07/friendchat-reentry.png) · [Тикет #161](https://github.com/CPiracy/PWMobile/issues/161)
 
 ## Whisper из портрета цели
 
@@ -426,7 +426,7 @@ TCP-проверка воспроизводит обмен с двумя сер�
 
 6 декабря 2026 года в Tellus City (592/1) Global AppGallery 17990 / ASTC 3715 показал текст от второй локальной роли в HUD и в истории **Whisper**. LabForger открыл вкладку по индикатору, выбрал отправителя и ответил штатной кнопкой **Send**. APK показал эхо «Thanks». У второго актора подтверждён 12560 с адресом его роли и шестью байтами ответа. Прогон использовал один APK и один TCP-актор в одном мире.
 
-[Входящий текст](screenshots/whisper/incoming.png) · [Ответ](screenshots/whisper/reply.png) · [Приёмка #162](https://github.com/CPiracy/PWMobile/issues/162)
+[Входящий текст](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/whisper/incoming.png) · [Ответ](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/whisper/reply.png) · [Приёмка #162](https://github.com/CPiracy/PWMobile/issues/162)
 
 ## Два входа в личный разговор
 
@@ -434,7 +434,7 @@ TCP-проверка воспроизводит обмен с двумя сер�
 `10557` с адресом 1 после записи кадра в соединение получателя. В открытом
 затем `Send whisper` из меню TargetWindow раздел Whisper остался пустым.
 Короткий ответ из этого окна не дошёл до актора через `10557`.
-[Окно Whisper](screenshots/direct-trade/tellus-target-whisper.png)
+[Окно Whisper](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/direct-trade/tellus-target-whisper.png)
 
 `TargetWindow.OnClickChat` открывает `BeginPrivateChat` с каналом 9
 (`SetDefaultChannel`, `0x2BB71EC–0x2BB71F0`). Отправка этого окна идёт
@@ -449,8 +449,8 @@ TCP-проверка воспроизводит обмен с двумя сер�
 LabPartyB отправил `PartyPing580` из **Send whisper** в портрете
 LabPartyA. LabPartyA открыл полученное сообщение и ответил
 `PartyPong582`. Оба сообщения отображаются с именами отправителей.
-[Клиент A](screenshots/native-party/whisper-a.png) ·
-[Клиент B](screenshots/native-party/whisper-b.png) ·
+[Клиент A](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/native-party/whisper-a.png) ·
+[Клиент B](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/native-party/whisper-b.png) ·
 [Приёмка #7](https://github.com/CPiracy/PWMobile/issues/7)
 
 Локальный TCP-тест проверяет неизвестную роль при трёх активных участниках. Попытка после выхода адресата не даёт эха и не доставляется ему автоматически после входа. Новый запрос с тем же текстом доставляется адресату один раз на канал и подтверждается эхом. Третий участник не получает адресные сообщения. [Адресная регрессия](../prototype/tests/game/test_global_game.py)
@@ -458,8 +458,8 @@ LabPartyA. LabPartyA открыл полученное сообщение и о�
 В той же сцене LabPartyA и LabPartyB получили сообщения друг друга в
 канале **World**. Для текста из A клиент отобразил только первые три
 буквы длинного слова, короткий ответ `Yes` из B отображается полностью.
-[Клиент A](screenshots/native-party/world-a.png) ·
-[Клиент B](screenshots/native-party/world-b.png) ·
+[Клиент A](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/native-party/world-a.png) ·
+[Клиент B](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/native-party/world-b.png) ·
 [Приёмка #4](https://github.com/CPiracy/PWMobile/issues/4)
 
 ### Адресные отказы Whisper на RTX
@@ -468,23 +468,23 @@ LabPartyA. LabPartyA открыл полученное сообщение и о�
 
 | Условие | Наблюдение в штатном Whisper |
 |---|---|
-| Неизвестный адресат | В отдельной копии SQLite SevenNora вышла из мира, затем её синтетическую роль с ID 2 исключили из этой копии. В открытом диалоге SevenMira нажала Send для `SevenUnknown`. Сервер получил запрос к ID 2 без доставки или эха. Поле очистилось, прежняя контрольная реплика осталась. Нового уведомления у отправителя не было видно. Третий аккаунт в этой копии получил общий `SevenCopy` и ноль личных сообщений. [До Send](screenshots/native-whisper/rtx-20261208-addressed/unknown-draft.png) · [После Send](screenshots/native-whisper/rtx-20261208-addressed/unknown-after.png) |
-| Заблокированный контакт | Правило SevenNora для SevenMira применили через локальный HTTPS `/world/friends` при обеих активных ролях. Клиент отправил `SevenBlocked`, поле очистилось без эха, текст у получателя не появился. После снятия правила `SevenRestore` доставлен и подтверждён эхом. Наблюдение относится к действующему серверному правилу. [Отправитель](screenshots/native-whisper/rtx-20261208-addressed/blocked-sender.png) · [Получатель](screenshots/native-whisper/rtx-20261208-addressed/blocked-recipient.png) |
-| Адресат вышел | SevenNora вернулась к ролям через Settings → Characters. `SevenAway` от SevenMira не появился в истории. После выбора той же роли у SevenNora Whisper был пуст. Явный повтор `SevenAway` дал одну доставку и эхо. [Повторный вход до Send](screenshots/native-whisper/rtx-20261208-addressed/reentered-before-send.png) · [Реплика после повтора](screenshots/native-whisper/rtx-20261208-addressed/reentered-after-send.png) |
+| Неизвестный адресат | В отдельной копии SQLite SevenNora вышла из мира, затем её синтетическую роль с ID 2 исключили из этой копии. В открытом диалоге SevenMira нажала Send для `SevenUnknown`. Сервер получил запрос к ID 2 без доставки или эха. Поле очистилось, прежняя контрольная реплика осталась. Нового уведомления у отправителя не было видно. Третий аккаунт в этой копии получил общий `SevenCopy` и ноль личных сообщений. [До Send](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/native-whisper/rtx-20261208-addressed/unknown-draft.png) · [После Send](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/native-whisper/rtx-20261208-addressed/unknown-after.png) |
+| Заблокированный контакт | Правило SevenNora для SevenMira применили через локальный HTTPS `/world/friends` при обеих активных ролях. Клиент отправил `SevenBlocked`, поле очистилось без эха, текст у получателя не появился. После снятия правила `SevenRestore` доставлен и подтверждён эхом. Наблюдение относится к действующему серверному правилу. [Отправитель](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/native-whisper/rtx-20261208-addressed/blocked-sender.png) · [Получатель](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/native-whisper/rtx-20261208-addressed/blocked-recipient.png) |
+| Адресат вышел | SevenNora вернулась к ролям через Settings → Characters. `SevenAway` от SevenMira не появился в истории. После выбора той же роли у SevenNora Whisper был пуст. Явный повтор `SevenAway` дал одну доставку и эхо. [Повторный вход до Send](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/native-whisper/rtx-20261208-addressed/reentered-before-send.png) · [Реплика после повтора](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/native-whisper/rtx-20261208-addressed/reentered-after-send.png) |
 
 Эти наблюдения проверяют негативную доставку Tell в Global на нашем сервере. Сопоставление реакции и повтора после разрыва с правилами исходного Global остаётся в третьем критерии. [Приёмка #7](https://github.com/CPiracy/PWMobile/issues/7)
 
 ### Обрыв соединения в Whisper на Windows
 
-9 декабря два локальных Global 17990 / ASTC 3715 вошли в Tellus City `592/1` на сервере `650d2bb`. При открытом Whisper адресат остановил APK, и его TCP-соединение исчезло. Отправка `LabRetry7` вызвала `10879` канала 9. Поле ввода очистилось, в журнале нет доставки или эха, история осталась пустой. После входа прежней роли Whisper у адресата оставался пуст до явного повтора. Повтор дал один `12560` получателю и одно эхо отправителю. Сверка с исходным Global остаётся в приёмке. [История перед повтором](screenshots/world-chat/windows-reconnect-20261209/whisper-b-before-retry.png) · [Результат у адресата](screenshots/world-chat/windows-reconnect-20261209/whisper-b-after-retry.png) · [Результат у автора](screenshots/world-chat/windows-reconnect-20261209/whisper-a-after-retry.png) · [#7](https://github.com/CPiracy/PWMobile/issues/7)
+9 декабря два локальных Global 17990 / ASTC 3715 вошли в Tellus City `592/1` на сервере `650d2bb`. При открытом Whisper адресат остановил APK, и его TCP-соединение исчезло. Отправка `LabRetry7` вызвала `10879` канала 9. Поле ввода очистилось, в журнале нет доставки или эха, история осталась пустой. После входа прежней роли Whisper у адресата оставался пуст до явного повтора. Повтор дал один `12560` получателю и одно эхо отправителю. Сверка с исходным Global остаётся в приёмке. [История перед повтором](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/windows-reconnect-20261209/whisper-b-before-retry.png) · [Результат у адресата](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/windows-reconnect-20261209/whisper-b-after-retry.png) · [Результат у автора](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/windows-reconnect-20261209/whisper-a-after-retry.png) · [#7](https://github.com/CPiracy/PWMobile/issues/7)
 
 В отдельной TCP-регрессии две синтетические роли входят на loopback-стенд. Получатель читает первый `12560`. Сразу после записи этого пакета тест прерывает только соединение отправителя до эха. После входа той же роли доставки нет до явного повтора `10879`. Повтор даёт вторую доставку получателю и одно эхо отправителю. [TCP-тест](../prototype/tests/game/test_global_game.py) · [#7](https://github.com/CPiracy/PWMobile/issues/7)
 
 ### Разрыв после доставки Whisper на RTX
 
-10 декабря два Global AppGallery 17990 / ASTC 3715 вошли в Tellus City `592/1` на изолированном сервере `9be9cd1`. Тестовый наблюдатель записал первую доставку `SevenMorningRetry` роли SevenNora и сразу прервал только соединение автора. У получателя появилась реплика. У автора поле очистилось и открылось окно **Failed to connect to the server** с кнопками **Confirm** и **Retry**. Предыдущая контрольная реплика осталась в истории, эхо новой не появилось. [Окно автора](screenshots/native-whisper/rtx-20261210-retry/a-after-interruption.png)
+10 декабря два Global AppGallery 17990 / ASTC 3715 вошли в Tellus City `592/1` на изолированном сервере `9be9cd1`. Тестовый наблюдатель записал первую доставку `SevenMorningRetry` роли SevenNora и сразу прервал только соединение автора. У получателя появилась реплика. У автора поле очистилось и открылось окно **Failed to connect to the server** с кнопками **Confirm** и **Retry**. Предыдущая контрольная реплика осталась в истории, эхо новой не появилось. [Окно автора](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/native-whisper/rtx-20261210-retry/a-after-interruption.png)
 
-Попытки штатного Retry были отклонены на этапе входа локального сервера. После выдачи нового тестового билета автор повторно выбрал Local Lab, вошёл той же ролью и открыл Whisper на том же адресате. К моменту его возвращения у получателя была одна реплика `SevenMorningRetry`. Явный повтор отправки добавил вторую строку у получателя и первое эхо этой реплики у автора. Журнал подтверждает два запроса, две доставки и одно эхо. Осталось сверить реакцию с исходным Global. [До повтора у получателя](screenshots/native-whisper/rtx-20261210-retry/b-received-before-repeat.png) · [Эхо автора](screenshots/native-whisper/rtx-20261210-retry/a-after-explicit-repeat.png) · [Две реплики у получателя](screenshots/native-whisper/rtx-20261210-retry/b-after-explicit-repeat.png) · [Журнал](screenshots/native-whisper/rtx-20261210-retry/morning-session.ndjson) · [#7](https://github.com/CPiracy/PWMobile/issues/7)
+Попытки штатного Retry были отклонены на этапе входа локального сервера. После выдачи нового тестового билета автор повторно выбрал Local Lab, вошёл той же ролью и открыл Whisper на том же адресате. К моменту его возвращения у получателя была одна реплика `SevenMorningRetry`. Явный повтор отправки добавил вторую строку у получателя и первое эхо этой реплики у автора. Журнал подтверждает два запроса, две доставки и одно эхо. Осталось сверить реакцию с исходным Global. [До повтора у получателя](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/native-whisper/rtx-20261210-retry/b-received-before-repeat.png) · [Эхо автора](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/native-whisper/rtx-20261210-retry/a-after-explicit-repeat.png) · [Две реплики у получателя](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/native-whisper/rtx-20261210-retry/b-after-explicit-repeat.png) · [Журнал](screenshots/native-whisper/rtx-20261210-retry/morning-session.ndjson) · [#7](https://github.com/CPiracy/PWMobile/issues/7)
 
 ### Подтверждение Whisper в классике и на стенде
 
@@ -511,8 +511,8 @@ Android-клавиатуру и **Send** LabWorldA отправил `Lab hello f
 в 11:56:28 UTC. LabWorldB ответил `Lab reply from B` в 11:56:50 UTC.
 В обоих APK видны полный текст, имена авторов, метка World и тот же
 порядок. Журнал подтверждает запись обеих реплик в оба соединения.
-[Клиент A](screenshots/world-chat/rtx-20261208/a-world-roundtrip.png) ·
-[Клиент B](screenshots/world-chat/rtx-20261208/b-world-roundtrip.png) ·
+[Клиент A](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/rtx-20261208/a-world-roundtrip.png) ·
+[Клиент B](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/rtx-20261208/b-world-roundtrip.png) ·
 [Доставки](screenshots/world-chat/rtx-20261208/roundtrip-evidence.json)
 
 ### Третий получатель и повторный вход
@@ -524,10 +524,10 @@ LabWorldA и LabWorldB. После нового тестового билета 
 прежнюю роль и подтвердил сцену в 12:08:33 UTC. World открылся без
 реплики, отправленной в его отсутствие. В 12:09:26 UTC все три роли
 получили новое `Lab C is back`.
-[C до выхода](screenshots/world-chat/rtx-20261208/c-world-received-live.png) ·
-[B после выхода C](screenshots/world-chat/rtx-20261208/b-world-during-c-exit.png) ·
-[C после входа](screenshots/world-chat/rtx-20261208/c-world-after-entry-empty.png) ·
-[Новая реплика у C](screenshots/world-chat/rtx-20261208/c-world-after-entry-received.png)
+[C до выхода](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/rtx-20261208/c-world-received-live.png) ·
+[B после выхода C](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/rtx-20261208/b-world-during-c-exit.png) ·
+[C после входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/rtx-20261208/c-world-after-entry-empty.png) ·
+[Новая реплика у C](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/rtx-20261208/c-world-after-entry-received.png)
 
 Интервал локального профиля составлял 12 секунд. При быстрой повторной
 отправке B увидел отсчёт в 9 секунд. Текст остался в поле и доставился
@@ -538,8 +538,8 @@ LabWorldA и LabWorldB. После нового тестового билета 
 В отдельном TCP-контроле на Windows и RTX сервер принял 512 байт UTF-8
 и отклонил 513. Цена, пределы и условия рассылки оригинального сервера
 остаются открытыми.
-[Отсчёт](screenshots/world-chat/rtx-20261208/b-world-rate-quick.png) ·
-[Длинная строка](screenshots/world-chat/rtx-20261208/b-native-97-natural.png) ·
+[Отсчёт](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/rtx-20261208/b-world-rate-quick.png) ·
+[Длинная строка](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/rtx-20261208/b-native-97-natural.png) ·
 [Длины на сервере](screenshots/world-chat/rtx-20261208/world-evidence.json)
 
 ### Селектор рамок World
@@ -550,10 +550,10 @@ LabWorldA и LabWorldB. После нового тестового билета 
 рамка отмечена `In use` и значком замка. Тапы по её образцу и значку
 сохранили прежний выбор. После проверки оба APK показали следующую
 реплику с базовым стилем 1.
-[Запертая рамка](screenshots/world-chat/rtx-20261208/a-world-frame-locked.png) ·
-[Текущая рамка](screenshots/world-chat/rtx-20261208/a-world-frame-tail.png) ·
-[Реплика у A](screenshots/world-chat/rtx-20261208/a-world-default-after.png) ·
-[Реплика у B](screenshots/world-chat/rtx-20261208/b-world-default-after.png)
+[Запертая рамка](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/rtx-20261208/a-world-frame-locked.png) ·
+[Текущая рамка](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/rtx-20261208/a-world-frame-tail.png) ·
+[Реплика у A](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/rtx-20261208/a-world-default-after.png) ·
+[Реплика у B](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/rtx-20261208/b-world-default-after.png)
 
 В отдельном прогоне 8 декабря в Etherblade на Windows использовались Global
 17990 (`1.799.0.3715`) и `emulator-5580` с OpenGL ES 3.0 SwiftShader
@@ -562,8 +562,8 @@ LabWorldA и LabWorldB. После нового тестового билета 
 Список остался доступен для просмотра. Все альтернативы отмечены замками,
 у зелёной базовой рамки сохранилась отметка `In use`. Пробная отправка с базовой
 рамкой показала `Feature closed`, а раскрытие селектора показало `Feature
-disabled. You can't select Chat Bubbles`. [Список в состоянии Unlocked](screenshots/world-chat/windows-bubbles-20261208/unlocked-base.png) ·
-[Оповещение при открытии](screenshots/world-chat/windows-bubbles-20261208/selection-disabled.png)
+disabled. You can't select Chat Bubbles`. [Список в состоянии Unlocked](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/windows-bubbles-20261208/unlocked-base.png) ·
+[Оповещение при открытии](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/windows-bubbles-20261208/selection-disabled.png)
 
 В проверенном Google Play `patch.obb` версии 252 таблица `Tab_ChatFrameStyleJD_Data` содержит 19 строк. Для контрольной рамки 3 в `UnlockItem` указан предмет 142201. Тот же ID присутствует в `CommonItem` и `UsableItem`. `ChatFrameStyleItem.CheckHaveUnlockItem` по `0x2B9BA8C` ищет его в BackPack, а `OnClickUseOK` по `0x2B9BF78` передаёт GUID найденного предмета в `PlayerUserItem`. `ChatTool.SendChatPacket` по `0x4E36CE0` берёт `PlayerData.ChatFrameStyleId` и передаёт его в тег 9 запроса `10879`. Это даёт офлайн-источник для подготовки исходного состояния. [Проверка комплекта Google Play](clients.md)
 
@@ -588,28 +588,28 @@ TCP-тест с двумя аккаунтами и SQLite проверяет с�
 7D. Сервер получил `11124` со стилем 3 и вернул `10767` с текущим стилем 3.
 В следующей реплике World запрос `10879` и обе копии ответа `12560`
 содержали стиль 3. B увидела новую градиентную рамку рядом с предыдущей
-базовой. [Выбор на A](screenshots/world-chat/windows-frames-20261209/a-frame-style-3-selected.png) ·
-[Обе реплики на B](screenshots/world-chat/windows-frames-20261209/b-world-received-style-3.png) ·
-[Снимок отправителя](screenshots/world-chat/windows-frames-20261209/a-own-world-frame-3.png) ·
+базовой. [Выбор на A](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/windows-frames-20261209/a-frame-style-3-selected.png) ·
+[Обе реплики на B](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/windows-frames-20261209/b-world-received-style-3.png) ·
+[Снимок отправителя](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/windows-frames-20261209/a-own-world-frame-3.png) ·
 [Запись прогона](screenshots/world-chat/windows-frames-20261209/frame-evidence.json)
 
 ### Штатная заявка в друзья по TCP
 
 Обычная кнопка Add формирует `12433` с GUID получателя в теге 1 и режимом 0 в теге 2. `10149 GC_ADDAPPLYLIST` передаёт `OneFriendInfo`. Обработчик клиента по `0x589F700` добавляет эту запись в список заявок. Согласие и отказ формируют `12433` с режимами 1 и 2. Порядок ответов исходного сервера при обработке этих режимов пока открыт.
 
-Стенд сохраняет одну ожидающую заявку и после фиксации отправляет `10149` выбранной роли адресата с подтверждённой сценой. Обе стороны сохраняют прежний список друзей. TCP-тест проверяет сбой записи, повтор, постороннюю роль и перезапуск. На двух Windows AVD заявка из портрета появилась в Add Friends → Apply у второй роли. Восстановление ожидающей заявки после повторного входа остаётся открытым. [Заявка на экране](screenshots/world-chat/windows-friends-20261209/b-repeated-application.png) · [TCP-тест](../prototype/tests/game/test_global_game.py) · [#9](https://github.com/CPiracy/PWMobile/issues/9)
+Стенд сохраняет одну ожидающую заявку и после фиксации отправляет `10149` выбранной роли адресата с подтверждённой сценой. Обе стороны сохраняют прежний список друзей. TCP-тест проверяет сбой записи, повтор, постороннюю роль и перезапуск. На двух Windows AVD заявка из портрета появилась в Add Friends → Apply у второй роли. Восстановление ожидающей заявки после повторного входа остаётся открытым. [Заявка на экране](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/windows-friends-20261209/b-repeated-application.png) · [TCP-тест](../prototype/tests/game/test_global_game.py) · [#9](https://github.com/CPiracy/PWMobile/issues/9)
 
 ### Согласие на заявку в друзья по TCP
 
 Клиентский режим 1 запроса `12433` принимает входящую заявку. Стенд сохраняет одну взаимную связь и отправляет адресату `11407` для снятия заявки, затем `12714` с типом 1. Готовая сессия автора получает `12714` с типом 3. Оба типа обрабатываются клиентом через `DealWithAddFriend` по `0x557FBF4`. Локальный порядок отправки задан стендом. Порядок исходного сервера остаётся открытым.
 
-TCP-тест проверяет сбой записи, отказ другой роли, повтор, перезапуск и смену персонажа после записи при задержанном уведомлении. Уведомления остаются привязаны к прежней роли. В живом прогоне зелёная кнопка подтвердила повторную заявку, после чего My Friends показал друга, а в SQLite сохранилась ровно одна взаимная связь. Подтверждённая связь осталась в My Friends после повторного входа. [Список после входа](screenshots/world-chat/windows-friends-20261209/stage1-beta-alpha-online-clean.png) · [TCP-тест](../prototype/tests/game/test_global_game.py) · [#9](https://github.com/CPiracy/PWMobile/issues/9)
+TCP-тест проверяет сбой записи, отказ другой роли, повтор, перезапуск и смену персонажа после записи при задержанном уведомлении. Уведомления остаются привязаны к прежней роли. В живом прогоне зелёная кнопка подтвердила повторную заявку, после чего My Friends показал друга, а в SQLite сохранилась ровно одна взаимная связь. Подтверждённая связь осталась в My Friends после повторного входа. [Список после входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/windows-friends-20261209/stage1-beta-alpha-online-clean.png) · [TCP-тест](../prototype/tests/game/test_global_game.py) · [#9](https://github.com/CPiracy/PWMobile/issues/9)
 
 ### Отказ от заявки в друзья по TCP
 
 Кнопка отказа Global 17990 передаёт `12433` с GUID автора заявки в теге 1 и режимом `RETTYPE_REFUSETOADD = 2` в теге 2. Обработчик `GC_DELAPPLYLIST` (`11407`, GUID в теге 1) удаляет запись из списка входящих заявок по `0x58C304C`.
 
-Стенд удаляет ожидающую заявку только по запросу её адресата. После записи он отправляет `11407` выбранной роли адресата. Повтор, запрос автора или постороннего, попытка удалить принятую дружбу и сбой удаления сохраняют прежнее состояние. TCP-тест сверяет сохранённые связи после перезапуска сервера. В APK красный крест очистил Apply у получателя. В SQLite не осталось связи, а повторная заявка снова появилась. Ответ оригинального сервера автору заявки остаётся открытым. [Пустой Apply после отказа](screenshots/world-chat/windows-friends-20261209/b-declined.png) · [TCP-тест](../prototype/tests/game/test_global_game.py) · [#9](https://github.com/CPiracy/PWMobile/issues/9)
+Стенд удаляет ожидающую заявку только по запросу её адресата. После записи он отправляет `11407` выбранной роли адресата. Повтор, запрос автора или постороннего, попытка удалить принятую дружбу и сбой удаления сохраняют прежнее состояние. TCP-тест сверяет сохранённые связи после перезапуска сервера. В APK красный крест очистил Apply у получателя. В SQLite не осталось связи, а повторная заявка снова появилась. Ответ оригинального сервера автору заявки остаётся открытым. [Пустой Apply после отказа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/windows-friends-20261209/b-declined.png) · [TCP-тест](../prototype/tests/game/test_global_game.py) · [#9](https://github.com/CPiracy/PWMobile/issues/9)
 
 ### Восстановление списка друзей при входе
 
@@ -617,13 +617,13 @@ TCP-тест проверяет сбой записи, отказ другой �
 
 Стенд формирует снимок из подтверждённых друзей выбранной роли. Незавершённые заявки в него не входят. TCP-тест сверяет данные после перезапуска, два элемента снимка и очистку списка при выборе другой роли. Если заявку приняли между первым снимком и подтверждением сцены, сервер отправляет обновлённый снимок. Подтверждение после сверки доставляется отдельно через `12714`. Тест проверяет обе последовательности.
 
-В живом прогоне Global 17990 на локальном Windows-стенде две роли в сцене 592 прошли заявку, отказ, согласие и повторный вход. Принятая связь отображалась, но активный друг выглядел Offline. С явным тегом 6 в `10615` My Friends при входе показал активного друга цветным, а после отключения второго APK и нового входа наблюдателя показал Offline. Значения тега 1 и 0 совпали с состоянием двух TCP-сессий. Непустой снимок исходного сервера остаётся открытым. [Друг онлайн при входе](screenshots/world-chat/windows-friends-20261209/stage1-beta-alpha-online-clean.png) · [Друг офлайн при входе](screenshots/world-chat/windows-friends-20261209/stage1-beta-alpha-offline-after-reentry.png) · [#9](https://github.com/CPiracy/PWMobile/issues/9)
+В живом прогоне Global 17990 на локальном Windows-стенде две роли в сцене 592 прошли заявку, отказ, согласие и повторный вход. Принятая связь отображалась, но активный друг выглядел Offline. С явным тегом 6 в `10615` My Friends при входе показал активного друга цветным, а после отключения второго APK и нового входа наблюдателя показал Offline. Значения тега 1 и 0 совпали с состоянием двух TCP-сессий. Непустой снимок исходного сервера остаётся открытым. [Друг онлайн при входе](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/windows-friends-20261209/stage1-beta-alpha-online-clean.png) · [Друг офлайн при входе](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/windows-friends-20261209/stage1-beta-alpha-offline-after-reentry.png) · [#9](https://github.com/CPiracy/PWMobile/issues/9)
 
 ### Обновление присутствия друга
 
 Клиентский обработчик `10889` передаёт тип обновления 0 и записи `OneFriendInfo` в существующий список друзей. Стенд отправляет подтверждённым друзьям полную запись со значением тега 6 при входе роли после подтверждения сцены, выходе или разрыве TCP. Обычная смена сцены оставляет статус привязанным к роли. TCP-проверки покрывают переход между Online и Offline, почти одновременный вход двух ролей и отключение автора во время принятия заявки. Снимок входа и ответы о принятии согласованы с очередью изменений присутствия. [TCP-тесты](../prototype/tests/game/test_global_game.py) · [#9](https://github.com/CPiracy/PWMobile/issues/9)
 
-В живом прогоне наблюдатель оставил My Friends открытым. В 00:27:13 МСК пришёл `10889` с тегом 6 равным 1, портрет друга стал цветным. В 00:28:04 после остановки второго клиента пришло значение 0. На том же экране появилась отметка Offline. Наблюдатель сохранил своё соединение в обоих случаях. Две гонки проверены отдельными TCP-тестами на финальном коде. [Онлайн в открытом списке](screenshots/world-chat/windows-friends-20261209/stage2-alpha-beta-online.png) · [Офлайн в открытом списке](screenshots/world-chat/windows-friends-20261209/stage2-alpha-beta-offline.png) · [Запись прогона](screenshots/world-chat/windows-friends-20261209/presence-evidence.json)
+В живом прогоне наблюдатель оставил My Friends открытым. В 00:27:13 МСК пришёл `10889` с тегом 6 равным 1, портрет друга стал цветным. В 00:28:04 после остановки второго клиента пришло значение 0. На том же экране появилась отметка Offline. Наблюдатель сохранил своё соединение в обоих случаях. Две гонки проверены отдельными TCP-тестами на финальном коде. [Онлайн в открытом списке](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/windows-friends-20261209/stage2-alpha-beta-online.png) · [Офлайн в открытом списке](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/windows-friends-20261209/stage2-alpha-beta-offline.png) · [Запись прогона](screenshots/world-chat/windows-friends-20261209/presence-evidence.json)
 
 ### Штатное удаление друга по TCP
 
@@ -631,11 +631,11 @@ TCP-тест проверяет сбой записи, отказ другой �
 
 Локальный TCP использует существующую взаимную запись принятой дружбы. Сбой SQLite, повтор, чужая пара и неподтверждённое приглашение дают отказ без изменения состояния. HTTP обоих участников и повторный вход подтверждают удаление.
 
-На исходном стенде 9 декабря роль A удалила друга через My Friends → Edit → Delete Friends. В SQLite исчезла взаимная связь, а список A сразу стал пустым. У B старая строка сохранилась после переоткрытия панели. После повторного входа B получила пустой `10615`, и запись исчезла. [Список A после удаления](screenshots/world-chat/windows-friends-20261209/a-friend-after-remove.png) · [Старая строка у B](screenshots/world-chat/windows-friends-20261209/b-friend-reopened-after-remove.png) · [Список B после входа](screenshots/world-chat/windows-friends-20261209/b-friend-empty-after-reentry.png)
+На исходном стенде 9 декабря роль A удалила друга через My Friends → Edit → Delete Friends. В SQLite исчезла взаимная связь, а список A сразу стал пустым. У B старая строка сохранилась после переоткрытия панели. После повторного входа B получила пустой `10615`, и запись исчезла. [Список A после удаления](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/windows-friends-20261209/a-friend-after-remove.png) · [Старая строка у B](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/windows-friends-20261209/b-friend-reopened-after-remove.png) · [Список B после входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/windows-friends-20261209/b-friend-empty-after-reentry.png)
 
 Сервер отправляет `10800` обеим активным ролям после записи. Он перепроверяет подтверждённую связь под блокировкой получателя и привязывает уведомление к роли, включая обычную смену сцены. TCP-тесты проверяют оба уведомления и случай, когда дружба восстановилась перед отправкой старого удаления. [TCP-регрессии](../prototype/tests/game/test_global_game.py)
 
-На исправленном сервере `650d2bb` обе роли получили `10800` с ID другой стороны, а SQLite сразу удалила связь. У B список остался открытым и сменился с одной строки на `No results found` между первым и следующим контрольными кадрами без повторного входа. [До удаления](screenshots/world-chat/windows-reconnect-20261209/friend-b-before.png) · [Открытый список после удаления](screenshots/world-chat/windows-reconnect-20261209/friend-b-still-open.png) · [Запись двух проверок](screenshots/world-chat/windows-reconnect-20261209/evidence.json) · [#9](https://github.com/CPiracy/PWMobile/issues/9)
+На исправленном сервере `650d2bb` обе роли получили `10800` с ID другой стороны, а SQLite сразу удалила связь. У B список остался открытым и сменился с одной строки на `No results found` между первым и следующим контрольными кадрами без повторного входа. [До удаления](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/windows-reconnect-20261209/friend-b-before.png) · [Открытый список после удаления](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/windows-reconnect-20261209/friend-b-still-open.png) · [Запись двух проверок](screenshots/world-chat/windows-reconnect-20261209/evidence.json) · [#9](https://github.com/CPiracy/PWMobile/issues/9)
 
 ### Штатный список блокировок по TCP
 
@@ -643,7 +643,7 @@ Global AppGallery 17990 отправляет `10707 CG_ADDBLACKLIST` из мен
 
 TCP-тест проверяет сбой записи до подтверждения, повтор добавления и снятия, восстановление полного списка при входе, отсутствие списка у другой роли и частные каналы FriendChat и Whisper. Подтверждённая дружба сохраняется. [Сервер](../prototype/src/pwm/game/global_game.py) · [Тест](../prototype/tests/game/test_global_game.py) · [#9](https://github.com/CPiracy/PWMobile/issues/9)
 
-9 декабря на RTX два Global APK обменялись Whisper. A выбрал Blacklist в меню B и увидел B в My Friends → Blacklist. Следующий Whisper B дошёл до сервера, но не появился у A и не получил эхо у B. После перезапуска A увидел прежнюю строку, а у B список оставался пустым. A выбрал Unblock в меню портрета B. Список очистился и после второго перезапуска остался пустым. B снова получил эхо, A увидел его новые реплики. [Кнопка](screenshots/world-chat/blacklist-20261209/a-menu-block.png) · [Список после входа](screenshots/world-chat/blacklist-20261209/a-blacklist-restored-after-reentry.png) · [Unblock](screenshots/world-chat/blacklist-20261209/a-native-remove-menu.png) · [Доставка после снятия](screenshots/world-chat/blacklist-20261209/a-whisper-after-unblock.png) · [Пустой список после входа](screenshots/world-chat/blacklist-20261209/a-blacklist-empty-after-reentry.png) · [События](screenshots/world-chat/blacklist-20261209/blacklist-events.ndjson)
+9 декабря на RTX два Global APK обменялись Whisper. A выбрал Blacklist в меню B и увидел B в My Friends → Blacklist. Следующий Whisper B дошёл до сервера, но не появился у A и не получил эхо у B. После перезапуска A увидел прежнюю строку, а у B список оставался пустым. A выбрал Unblock в меню портрета B. Список очистился и после второго перезапуска остался пустым. B снова получил эхо, A увидел его новые реплики. [Кнопка](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/blacklist-20261209/a-menu-block.png) · [Список после входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/blacklist-20261209/a-blacklist-restored-after-reentry.png) · [Unblock](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/blacklist-20261209/a-native-remove-menu.png) · [Доставка после снятия](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/blacklist-20261209/a-whisper-after-unblock.png) · [Пустой список после входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-chat/blacklist-20261209/a-blacklist-empty-after-reentry.png) · [События](screenshots/world-chat/blacklist-20261209/blacklist-events.ndjson)
 
 
 ## Энергия чата

@@ -237,21 +237,21 @@ TCP проверяет отказ при 999 серебра, откат, пов�
 
 ## Условия получения артефакта на Conquest
 
-13 декабря 2026 года, Global 17990 / ASTC 3718. С гостевого персонажа 20-го уровня кнопка Artifact открывает [Seven Sacred Treasures](screenshots/conquest-1213/artifact-start.png). По [справке](screenshots/conquest-1213/artifact-help.png) нужно получить все семь наград за сертификаты. Итоговый артефакт зависит от класса. Счётчики в строках различаются.
+13 декабря 2026 года, Global 17990 / ASTC 3718. С гостевого персонажа 20-го уровня кнопка Artifact открывает [Seven Sacred Treasures](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/artifact-start.png). По [справке](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/artifact-help.png) нужно получить все семь наград за сертификаты. Итоговый артефакт зависит от класса. Счётчики в строках различаются.
 
 | Сертификат | Цель в интерфейсе | Прогресс | Проверенное ограничение |
 |---|---|---|---|
 | Strength | Paperclip for Villa | 0/7 | Уровень 25 |
 | Wisdom | 100 Affection с двумя друзьями | 0/1 | Взаимодействие с друзьями не проверяли |
-| Courage | Divine Valley | 0/4 | [Уровень 30, указан интервал 12:00–12:45](screenshots/conquest-1213/artifact-valley.png) |
+| Courage | Divine Valley | 0/4 | [Уровень 30, указан интервал 12:00–12:45](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/artifact-valley.png) |
 | Speed | Monster Massacre ×10 | 0/2 | Уровень 30 |
 | Endurance | Stone of Madness | 0/7 | Уровень 40 |
 | Technique | Cultivation Run | 0/10 | Уровень 29 |
 | Valor | Dusk: Eventide | 0/2 | Порог не установлен |
 
-У Strength нажатие на [сундук](screenshots/conquest-1213/artifact-preview.png) показывает содержимое Strength Pack. [Значок сертификата](screenshots/conquest-1213/artifact-path.png) ведёт к [списку Daily](screenshots/conquest-1213/artifact-events.png) с [порогами допуска](screenshots/conquest-1213/artifact-gates.png). В [карточке Paperclip for Villa](screenshots/conquest-1213/artifact-paperclip.png) указаны одиночный режим и сброс в 04:00. На уровне 20 нажатие Go дало [отказ](screenshots/conquest-1213/artifact-denied.png).
+У Strength нажатие на [сундук](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/artifact-preview.png) показывает содержимое Strength Pack. [Значок сертификата](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/artifact-path.png) ведёт к [списку Daily](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/artifact-events.png) с [порогами допуска](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/artifact-gates.png). В [карточке Paperclip for Villa](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/artifact-paperclip.png) указаны одиночный режим и сброс в 04:00. На уровне 20 нажатие Go дало [отказ](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/artifact-denied.png).
 
-На уровне 25 гость запустил Paperclip for Villa и [завершил десять обменов](ui-acceptance.md#награда-celestial-guidance-за-paperclip). На уровне 43 в Seven Sacred Treasures [Strength стал 1/7](screenshots/conquest-1213/div25-strength.png), остальные шесть целей остались на нуле. После смены персонажа и нового входа [сохранился 1/7](screenshots/conquest-1213/div25-strength-reentry.png). Таким образом, для проверенной цепочки в Daily засчитали десять обменов, а для Strength одно выполнение события. Отдельно в Celestial Guidance получили три Mirage Stone. Момент изменения Strength внутри цепочки не фиксировали.
+На уровне 25 гость запустил Paperclip for Villa и [завершил десять обменов](ui-acceptance.md#награда-celestial-guidance-за-paperclip). На уровне 43 в Seven Sacred Treasures [Strength стал 1/7](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/div25-strength.png), остальные шесть целей остались на нуле. После смены персонажа и нового входа [сохранился 1/7](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/div25-strength-reentry.png). Таким образом, для проверенной цепочки в Daily засчитали десять обменов, а для Strength одно выполнение события. Отдельно в Celestial Guidance получили три Mirage Stone. Момент изменения Strength внутри цепочки не фиксировали.
 
 Подтверждён первый шаг Strength. Получение артефакта, влияние на BR и рост Pact или Sync требуют отдельной проверки. Для этой проверки в [#88](https://github.com/CPiracy/PWMobile/issues/88) достаточно персонажа с уже открытым артефактом и материалами.
 
@@ -452,9 +452,9 @@ Physical Critical (тип 17) или Magical Critical (тип 18). Stats
 
 | Состояние | Кадр Global |
 |---|---|
-| Узел 5 без связи и после активации узла 1 | [Нет связи](screenshots/meridian-87/b-node-needs-link.png) · [Не хватает порошка](screenshots/meridian-87/b-node-one-and-shortage.png) |
-| Узлы 1 и 5 после добавления одной единицы в контрольную копию | [Активированы](screenshots/meridian-87/b-node-five-activated.png) |
-| PCrit при неизменном PATK 100 | [До — 0](screenshots/meridian-87/b-pcrit-baseline.png) · [После — 59](screenshots/meridian-87/b-pcrit-after.png) · [Повторный вход — 59](screenshots/meridian-87/b-pcrit-reentry-confirmed.png) |
+| Узел 5 без связи и после активации узла 1 | [Нет связи](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/meridian-87/b-node-needs-link.png) · [Не хватает порошка](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/meridian-87/b-node-one-and-shortage.png) |
+| Узлы 1 и 5 после добавления одной единицы в контрольную копию | [Активированы](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/meridian-87/b-node-five-activated.png) |
+| PCrit при неизменном PATK 100 | [До — 0](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/meridian-87/b-pcrit-baseline.png) · [После — 59](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/meridian-87/b-pcrit-after.png) · [Повторный вход — 59](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/meridian-87/b-pcrit-reentry-confirmed.png) |
 
 #### Предусловия Mobile и классического PW
 
@@ -525,7 +525,7 @@ TCP-контроль использует два сохранённых сост
 
 ## Три узла Inspired у Blademaster
 
-10 декабря исходный Conquest на AppGallery 17990 / ASTC 3718. Гостевой Blademaster уровня 9 прошёл Disturbance и Headless Rider, сдал результат Old Mayor, вернулся к Void Seeker по Guidance: Inspired и выбрал **To Tower of Origin**. В Tower был доступен Inspired с 0/3, следующий этап Attuned оставался закрыт до уровня 19. Внутри каждый следующий узел открывался после покупки предыдущего. Серебро изменилось с 17 858 до 16 358, затем 14 858 и 13 358. Экран показал 3/3 и все три ранга 1/1. [До первой покупки](screenshots/progression/conquest-inspired-20261210/max-hp.png) · [Следующий узел](screenshots/progression/conquest-inspired-20261210/max-patk.png) · [Итог 3/3](screenshots/progression/conquest-inspired-20261210/three-ranks.png)
+10 декабря исходный Conquest на AppGallery 17990 / ASTC 3718. Гостевой Blademaster уровня 9 прошёл Disturbance и Headless Rider, сдал результат Old Mayor, вернулся к Void Seeker по Guidance: Inspired и выбрал **To Tower of Origin**. В Tower был доступен Inspired с 0/3, следующий этап Attuned оставался закрыт до уровня 19. Внутри каждый следующий узел открывался после покупки предыдущего. Серебро изменилось с 17 858 до 16 358, затем 14 858 и 13 358. Экран показал 3/3 и все три ранга 1/1. [До первой покупки](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/progression/conquest-inspired-20261210/max-hp.png) · [Следующий узел](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/progression/conquest-inspired-20261210/max-patk.png) · [Итог 3/3](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/progression/conquest-inspired-20261210/three-ranks.png)
 
 Встроенные JD-таблицы `XiuZhenPracticeBaseInfo` и `XiuZhenPracticeLevelInfo` сборки 17990 дают следующие значения для профессии 4 и ступени Inspired (1).
 
@@ -541,17 +541,17 @@ TCP-контроль использует два сохранённых сост
 
 В Windows AVD на Global AppGallery 17990 / ASTC 3715 Blademaster 9 уровня вошёл в Etherblade с 17 858 серебра и записью задания 2273 на стадии 3 в SQLite. Штатное меню **Cultivation → Legendary Book → Inspired** открылось и показало **Not Promoted**. Сервер передал пустой список рангов `11515`.
 
-В контрольном сеансе при тех же начальных условиях добавили только атрибут ступени `12432`, поле 126 со значением 1 для этой роли. Экран сохранил **Not Promoted** и три закрытых позиции. Карточка первого узла показала **Max HP +15** и цену 1500 серебра. Нажатие **Locked** не отправило `11710`, баланс остался 17 858. [Исходное окно](screenshots/progression/practice-local-20261210/baseline-locked.png) · [Закрытый узел после поля 126](screenshots/progression/practice-local-20261210/field126-node-locked.png)
+В контрольном сеансе при тех же начальных условиях добавили только атрибут ступени `12432`, поле 126 со значением 1 для этой роли. Экран сохранил **Not Promoted** и три закрытых позиции. Карточка первого узла показала **Max HP +15** и цену 1500 серебра. Нажатие **Locked** не отправило `11710`, баланс остался 17 858. [Исходное окно](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/progression/practice-local-20261210/baseline-locked.png) · [Закрытый узел после поля 126](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/progression/practice-local-20261210/field126-node-locked.png)
 
-В третьем сеансе передали поле 43 со значением 1 вместо поля 126. Inspired показал **Current**, у первого узла появилась кнопка **Upgrade**. Штатные нажатия отправили `11710` для 5020, 5021 и 5022. Сервер подтвердил каждый ранг через `10377`, UI показал **3/3**, на сервере и в клиенте осталось 13 358 серебра. В `CanUpgradeXiuZhenPracticeLevel` (`0x583DF9C`) клиент читает `Obj_MainPlayer.get_XiuZhenLev` (`0x554EB30`). Поле 43 сообщения `12432` обновляет это значение. Ступень в данном прогоне задана стендом. Переход на неё через исходное задание, награда и прорыв остаются в приёмке. [Кнопка Upgrade](screenshots/progression/practice-local-20261210/field43-first-node.png) · [Три ранга](screenshots/progression/practice-local-20261210/three-ranks.png) · [События сеансов](screenshots/progression/practice-local-20261210/native-gate.ndjson)
+В третьем сеансе передали поле 43 со значением 1 вместо поля 126. Inspired показал **Current**, у первого узла появилась кнопка **Upgrade**. Штатные нажатия отправили `11710` для 5020, 5021 и 5022. Сервер подтвердил каждый ранг через `10377`, UI показал **3/3**, на сервере и в клиенте осталось 13 358 серебра. В `CanUpgradeXiuZhenPracticeLevel` (`0x583DF9C`) клиент читает `Obj_MainPlayer.get_XiuZhenLev` (`0x554EB30`). Поле 43 сообщения `12432` обновляет это значение. Ступень в данном прогоне задана стендом. Переход на неё через исходное задание, награда и прорыв остаются в приёмке. [Кнопка Upgrade](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/progression/practice-local-20261210/field43-first-node.png) · [Три ранга](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/progression/practice-local-20261210/three-ranks.png) · [События сеансов](screenshots/progression/practice-local-20261210/native-gate.ndjson)
 
-После **Settings → Characters → Confirm** и нового входа той же ролью сообщение `11515` вернуло ранги трёх узлов. В Legendary Book восстановились **3/3** и 13 358 серебра. На HUD максимум HP сохранился на 357, до покупки он составлял 342. [Повторный вход](screenshots/progression/practice-local-20261210/reentry-three-ranks.png)
+После **Settings → Characters → Confirm** и нового входа той же ролью сообщение `11515` вернуло ранги трёх узлов. В Legendary Book восстановились **3/3** и 13 358 серебра. На HUD максимум HP сохранился на 357, до покупки он составлял 342. [Повторный вход](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/progression/practice-local-20261210/reentry-three-ranks.png)
 
 #### Вход в Tower of Origin после Guidance Inspired
 
-10 декабря в Windows AVD на Global AppGallery 17990 / ASTC 3715 сравнили две авторские роли Blademaster 9 уровня у Void Seeker. В профилях активно задание 2274. Первая роль с завершённой, ещё не сданной Guidance: Inspired (стадия 2 задания 2273) увидела два пункта диалога. Выбор **Inspired** вернул HUD и оставил роль в Etherblade с целью поговорить с Void Seeker. [Диалог до сдачи](screenshots/progression/practice-local-20261210/inspired-guidance-ready.png)
+10 декабря в Windows AVD на Global AppGallery 17990 / ASTC 3715 сравнили две авторские роли Blademaster 9 уровня у Void Seeker. В профилях активно задание 2274. Первая роль с завершённой, ещё не сданной Guidance: Inspired (стадия 2 задания 2273) увидела два пункта диалога. Выбор **Inspired** вернул HUD и оставил роль в Etherblade с целью поговорить с Void Seeker. [Диалог до сдачи](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/progression/practice-local-20261210/inspired-guidance-ready.png)
 
-После переключения персонажа роль со сданной Guidance (2273 на стадии 3) открыла диалог действием **Speak**. Штатное **Continue** перевело её в Tower of Origin 237/1. `10954` назначил точку `206,42 / 323,20 / 201,00`, клиент подтвердил сцену и показал **Raise Your Cultivation Stage 0/1**. Штатный **Leave** вернул роль к Void Seeker, откуда повторное **Speak** снова открыло башню. Наблюдатель записал назначения сцен. Для исходного сервера остаются сопоставление условий 2273 и точного запроса входа, а для локального испытания — завершение и награда. [В башне](screenshots/progression/practice-local-20261210/inspired-tower-entry.png) · [Переходы](screenshots/progression/practice-local-20261210/inspired-tower-events.ndjson)
+После переключения персонажа роль со сданной Guidance (2273 на стадии 3) открыла диалог действием **Speak**. Штатное **Continue** перевело её в Tower of Origin 237/1. `10954` назначил точку `206,42 / 323,20 / 201,00`, клиент подтвердил сцену и показал **Raise Your Cultivation Stage 0/1**. Штатный **Leave** вернул роль к Void Seeker, откуда повторное **Speak** снова открыло башню. Наблюдатель записал назначения сцен. Для исходного сервера остаются сопоставление условий 2273 и точного запроса входа, а для локального испытания — завершение и награда. [В башне](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/progression/practice-local-20261210/inspired-tower-entry.png) · [Переходы](screenshots/progression/practice-local-20261210/inspired-tower-events.ndjson)
 
 У `MisBase[2274]` тип Exploration и ссылка на `MisExploration[168]`. Эта запись не задаёт цель боя или координату завершения. Из таблиц подтверждены требование уровня 9 и сданная 2273, связь 2274 со ступенью Inspired в `MisXiuZhenLevelUp[8]` и титул 151 в награде.
 
@@ -560,34 +560,34 @@ TCP-контроль использует два сохранённых сост
 
 ### Переход на Attuned в исходном Conquest
 
-13 декабря на исходном Conquest 17990 / ASTC 3718 гость Blademaster 19-го уровня проверил две вкладки Legendary Book. В **Cultivation Stage** свечение и отметка Current были у Inspired, пройденные узлы показывали 3/3. Attuned показывал **Not Promoted** с требованием уровня 19 и задания **Dual Balance**. Вкладка **Cultivation Level** одновременно показывала **Base Lv.1** и 2800/3360 Divinity. [Inspired](screenshots/cultivation-guest-1213/inspired-current.png) · [Закрытый Attuned](screenshots/cultivation-guest-1213/attuned-locked.png) · [Числовой уровень](screenshots/cultivation-guest-1213/base-before.png)
+13 декабря на исходном Conquest 17990 / ASTC 3718 гость Blademaster 19-го уровня проверил две вкладки Legendary Book. В **Cultivation Stage** свечение и отметка Current были у Inspired, пройденные узлы показывали 3/3. Attuned показывал **Not Promoted** с требованием уровня 19 и задания **Dual Balance**. Вкладка **Cultivation Level** одновременно показывала **Base Lv.1** и 2800/3360 Divinity. [Inspired](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/cultivation-guest-1213/inspired-current.png) · [Закрытый Attuned](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/cultivation-guest-1213/attuned-locked.png) · [Числовой уровень](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/cultivation-guest-1213/base-before.png)
 
-Маршрут **Cultivation Guide → Guru of Wisdom → Scarlet Eye → Moral Pivot** привёл в **Cave Lucent**. Бой со Snowfox 20-го уровня, 18 387 HP, завершился штатным **Challenge Successful**. После возвращения через Wuxing Stone появилась цель **Dual Balance** у Guru. Следующий шаг **Attuned → To Tower of Origin** открыл башню. После её заставки роль получила **Attuned**, четыре узла стали видны, первый — доступен. Клиент показал открытие **Steel Aura** и вернул роль к Guru с выполненной целью **Raise Your Cultivation Stage**. После сдачи целью стало **Review how to upgrade skills**, серебро изменилось с 24 879 до 26 879. [Вход в испытание Snowfox](screenshots/cultivation-guest-1213/snowfox-intro.png) · [Маршрут в Tower](screenshots/cultivation-guest-1213/tower-entry.png) · [Стадия после заставки](screenshots/cultivation-guest-1213/tower-promotion.png) · [Сдача Guru](screenshots/cultivation-guest-1213/hand-in.png) · [Текущий Attuned](screenshots/cultivation-guest-1213/attuned-current.png)
+Маршрут **Cultivation Guide → Guru of Wisdom → Scarlet Eye → Moral Pivot** привёл в **Cave Lucent**. Бой со Snowfox 20-го уровня, 18 387 HP, завершился штатным **Challenge Successful**. После возвращения через Wuxing Stone появилась цель **Dual Balance** у Guru. Следующий шаг **Attuned → To Tower of Origin** открыл башню. После её заставки роль получила **Attuned**, четыре узла стали видны, первый — доступен. Клиент показал открытие **Steel Aura** и вернул роль к Guru с выполненной целью **Raise Your Cultivation Stage**. После сдачи целью стало **Review how to upgrade skills**, серебро изменилось с 24 879 до 26 879. [Вход в испытание Snowfox](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/cultivation-guest-1213/snowfox-intro.png) · [Маршрут в Tower](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/cultivation-guest-1213/tower-entry.png) · [Стадия после заставки](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/cultivation-guest-1213/tower-promotion.png) · [Сдача Guru](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/cultivation-guest-1213/hand-in.png) · [Текущий Attuned](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/cultivation-guest-1213/attuned-current.png)
 
-В карточке **Max HP 2** практика предлагала +15 HP за 1500 серебра. Одно **Upgrade** изменило ранг 0/1 → 1/1, серебро 26 879 → 25 379, HP 1754 → 1769 и открыло следующий узел **Hit 1**. Числовой Cultivation Level после перехода и практики остался Base Lv.1 с 2800/3360 Divinity. Для прорыва нужен отдельный исходный контроль. Список источников Divinity включает Archaic Realm, Paperclip for Villa и Guild Chain Quest. [Цена](screenshots/cultivation-guest-1213/practice-cost.png) · [Исход](screenshots/cultivation-guest-1213/practice-paid.png) · [Divinity после этапа](screenshots/cultivation-guest-1213/base-after.png) · [Источники Divinity](screenshots/cultivation-guest-1213/divinity-sources.png)
+В карточке **Max HP 2** практика предлагала +15 HP за 1500 серебра. Одно **Upgrade** изменило ранг 0/1 → 1/1, серебро 26 879 → 25 379, HP 1754 → 1769 и открыло следующий узел **Hit 1**. Числовой Cultivation Level после перехода и практики остался Base Lv.1 с 2800/3360 Divinity. Для прорыва нужен отдельный исходный контроль. Список источников Divinity включает Archaic Realm, Paperclip for Villa и Guild Chain Quest. [Цена](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/cultivation-guest-1213/practice-cost.png) · [Исход](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/cultivation-guest-1213/practice-paid.png) · [Divinity после этапа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/cultivation-guest-1213/base-after.png) · [Источники Divinity](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/cultivation-guest-1213/divinity-sources.png)
 
-После **Settings → Characters → Confirm** и нового входа Guru снова показал **To Tower of Origin**. При нажатии клиент остался в Celestial Vale и показал **No new Cultivation Level available**. Повторный вход сохранил Attuned 1/4, максимум HP 1769 и 25 379 серебра. [Отказ повторного входа в башню](screenshots/cultivation-guest-1213/repeat-denied.png) · [Стадия и баланс после нового входа](screenshots/cultivation-guest-1213/stage-after-reentry.png)
+После **Settings → Characters → Confirm** и нового входа Guru снова показал **To Tower of Origin**. При нажатии клиент остался в Celestial Vale и показал **No new Cultivation Level available**. Повторный вход сохранил Attuned 1/4, максимум HP 1769 и 25 379 серебра. [Отказ повторного входа в башню](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/cultivation-guest-1213/repeat-denied.png) · [Стадия и баланс после нового входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/cultivation-guest-1213/stage-after-reentry.png)
 
 ### Divinity и практика после Paperclip
 
-13 декабря 2026 года, US-098 Conquest, Global 17990 / ASTC 3718. На уровне 25 гость открыл [источники Divinity](screenshots/conquest-1213/div25-source.png) и прошёл десять обменов [Paperclip for Villa](ui-acceptance.md#награда-celestial-guidance-за-paperclip) от [Mopey Lee](screenshots/conquest-1213/div25-lee.png) до [возврата к нему](screenshots/conquest-1213/div25-final.png). На старте сервер показывал уровень 79 и бонус Divinity 360%. При седьмом обмене клиент сообщил о 5174 Divinity. На кадре есть чужой чат, поэтому он не опубликован. По одному начислению нельзя установить формулу для остальных шагов.
+13 декабря 2026 года, US-098 Conquest, Global 17990 / ASTC 3718. На уровне 25 гость открыл [источники Divinity](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/div25-source.png) и прошёл десять обменов [Paperclip for Villa](ui-acceptance.md#награда-celestial-guidance-за-paperclip) от [Mopey Lee](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/div25-lee.png) до [возврата к нему](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/div25-final.png). На старте сервер показывал уровень 79 и бонус Divinity 360%. При седьмом обмене клиент сообщил о 5174 Divinity. На кадре есть чужой чат, поэтому он не опубликован. По одному начислению нельзя установить формулу для остальных шагов.
 
 | Что измерили | До | После цепочки | После повторного входа |
 |---|---|---|---|
-| Числовой Cultivation Level | [Base Lv.1, 2800](screenshots/conquest-1213/div25-before.png) | [Inspired Lv.2, 5686](screenshots/conquest-1213/div25-after.png) | [Inspired Lv.2, 5686](screenshots/conquest-1213/div25-restored.png) |
-| Практика стадии Attuned | [1/4 после начала цепочки](screenshots/conquest-1213/div25-stage.png) | [1/4 до оплаты узлов](screenshots/conquest-1213/div25-after-stage.png) | [4/4 после трёх улучшений](screenshots/conquest-1213/attuned-restored.png) |
+| Числовой Cultivation Level | [Base Lv.1, 2800](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/div25-before.png) | [Inspired Lv.2, 5686](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/div25-after.png) | [Inspired Lv.2, 5686](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/div25-restored.png) |
+| Практика стадии Attuned | [1/4 после начала цепочки](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/div25-stage.png) | [1/4 до оплаты узлов](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/div25-after-stage.png) | [4/4 после трёх улучшений](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/attuned-restored.png) |
 
-Число справа от косой черты зависит от выбранного узла. При одном остатке 5686 и текущем Inspired Lv.2 страницы показывают [Base 3200](screenshots/conquest-1213/div25-base.png), [Inspired 5746](screenshots/conquest-1213/div25-inspired.png) и [Attuned 9704](screenshots/conquest-1213/div25-after.png). Для сравнения прогресса нужно фиксировать и страницу, и текущий уровень.
+Число справа от косой черты зависит от выбранного узла. При одном остатке 5686 и текущем Inspired Lv.2 страницы показывают [Base 3200](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/div25-base.png), [Inspired 5746](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/div25-inspired.png) и [Attuned 9704](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/div25-after.png). Для сравнения прогресса нужно фиксировать и страницу, и текущий уровень.
 
-На [активной стадии Attuned](screenshots/conquest-1213/div25-current.png) последовательно оплатили три узла по [1500 серебра](screenshots/conquest-1213/attuned-price.png).
+На [активной стадии Attuned](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/div25-current.png) последовательно оплатили три узла по [1500 серебра](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/attuned-price.png).
 
 | Узел | Серебро после | Карточка и итог в Stats | BR после |
 |---|---:|---|---:|
-| [Hit 1](screenshots/conquest-1213/attuned-hit.png) | 202140 | Hit +8, показано 66 → 74 | 10405 |
-| [Max HP 3](screenshots/conquest-1213/attuned-hp.png) | 200640 | HP +15, показано 3954 → 3969 | 10420 |
-| [EVA 1](screenshots/conquest-1213/attuned-eva.png) | 199140 | Evasion +8, показано 92 → 100 | 10436 |
+| [Hit 1](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/attuned-hit.png) | 202140 | Hit +8, показано 66 → 74 | 10405 |
+| [Max HP 3](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/attuned-hp.png) | 200640 | HP +15, показано 3954 → 3969 | 10420 |
+| [EVA 1](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/attuned-eva.png) | 199140 | Evasion +8, показано 92 → 100 | 10436 |
 
-Кадры анимации Hit и Evasion показывают промежуточные 72 и 98. В [Stats после нового входа](screenshots/conquest-1213/attuned-stats.png) итоговые 74 и 100 совпали с обещанной прибавкой. Баланс снизился с 203640 до 199140. После [4/4](screenshots/conquest-1213/attuned-full.png) EVA 1 показал Max Level, а [Blessed](screenshots/conquest-1213/attuned-blessed.png) осталась Not Promoted с требованиями уровня 29 и прохождения Crypt of Shadows. После Settings → Characters и входа той же ролью сохранились баланс, стадия и [BR 10436](screenshots/conquest-1213/celestial-restored.png).
+Кадры анимации Hit и Evasion показывают промежуточные 72 и 98. В [Stats после нового входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/attuned-stats.png) итоговые 74 и 100 совпали с обещанной прибавкой. Баланс снизился с 203640 до 199140. После [4/4](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/attuned-full.png) EVA 1 показал Max Level, а [Blessed](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/attuned-blessed.png) осталась Not Promoted с требованиями уровня 29 и прохождения Crypt of Shadows. После Settings → Characters и входа той же ролью сохранились баланс, стадия и [BR 10436](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/celestial-restored.png).
 
 Для [#86](https://github.com/CPiracy/PWMobile/issues/86) подтверждены рост числового уровня и отдельная плата за практику. Обычная кнопка Upgrade на этих узлах не показала отдельного прорыва практики. [Стендовый тест](../prototype/tests/game/test_global_practice.py) проверяет его на условном профиле.
 
@@ -694,18 +694,18 @@ Global 17990 проверяет `OpenFaZe` и `UnlockNewFunction[294]` пере�
 
 | Кадр | Что установлено |
 |---|---|
-| [Карточка](screenshots/rune-91/card.png) | Arrow Set 1/5. Список бонусов в подсказке не подтверждает их активацию |
-| [До повышения](screenshots/rune-91/before.png) | Слева BR 3600, Rune Base Stats +0%, Weeping Agony Lv.1. В хранилище 2/200 |
-| [Повтор без дубликата](screenshots/rune-91/repeat.png) | Слева BR 5401, +50%, Lv.2. Осталось 1/200, стоимость Harpy A показана как 0/1. Справа предпросмотр BR 7200. Повторного повышения и текста ошибки на кадре нет |
-| [Первая схема](screenshots/rune-91/first.png) | Harpy A занимает верхнюю ячейку, BR схемы 5401 |
+| [Карточка](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/rune-91/card.png) | Arrow Set 1/5. Список бонусов в подсказке не подтверждает их активацию |
+| [До повышения](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/rune-91/before.png) | Слева BR 3600, Rune Base Stats +0%, Weeping Agony Lv.1. В хранилище 2/200 |
+| [Повтор без дубликата](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/rune-91/repeat.png) | Слева BR 5401, +50%, Lv.2. Осталось 1/200, стоимость Harpy A показана как 0/1. Справа предпросмотр BR 7200. Повторного повышения и текста ошибки на кадре нет |
+| [Первая схема](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/rune-91/first.png) | Harpy A занимает верхнюю ячейку, BR схемы 5401 |
 
 В том же APK выбрали вторую формацию и подтвердили её применение.
 Клиент отправил `10498 {1:7,2:0,4:1}`. Поле 2 несёт пустой GUID
 карты для операции над формацией. Ответ `11656[3]=1`, `[5]=6`
 обновил активный индекс. Вторая формация осталась пустой, а Harpy A
 сохранила ячейку первой. После нового входа интерфейс показал
-**Scheme 2** в состоянии **applied**. [Сразу после применения](screenshots/rune-91/applied.png)
-и [после входа](screenshots/rune-91/reopened.png) у пустой схемы BR 0.
+**Scheme 2** в состоянии **applied**. [Сразу после применения](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/rune-91/applied.png)
+и [после входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/rune-91/reopened.png) у пустой схемы BR 0.
 Общую силу роли по этим кадрам определить нельзя.
 
 ### Получение пары карт за задание
@@ -795,10 +795,10 @@ Global 17990 проверяет `OpenFaZe` и `UnlockNewFunction[294]` пере�
 
 ### Призыв и отзыв Mount Spirit на Conquest
 
-13 декабря 2026 года, Global 17990 / ASTC 3718. На гостевой роли в [Archive](screenshots/conquest-1213/moon-archive.png) у Mount Spirit указан класс C, тип PATK, Level 30 и [источник Quest](screenshots/conquest-1213/moon-source.png). После Pleasant Surprise у торговца спутниками роль уровня 44 получила [Mount Spirit с рейтингом 48](screenshots/conquest-1213/eidolon-owned.png). В шапке указан Level 30, на шкале развития Lv.1 и 0/8. Базовое умение [Attack](screenshots/conquest-1213/eidolon-attack.png) отображается отдельно от изучаемых книг.
+13 декабря 2026 года, Global 17990 / ASTC 3718. На гостевой роли в [Archive](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/moon-archive.png) у Mount Spirit указан класс C, тип PATK, Level 30 и [источник Quest](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/moon-source.png). После Pleasant Surprise у торговца спутниками роль уровня 44 получила [Mount Spirit с рейтингом 48](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/eidolon-owned.png). В шапке указан Level 30, на шкале развития Lv.1 и 0/8. Базовое умение [Attack](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/eidolon-attack.png) отображается отдельно от изучаемых книг.
 
-- [Fight](screenshots/conquest-1213/eidolon-fight.png) сменил кнопку на Recall и поднял BR с 11131 до 11179. [Recall](screenshots/conquest-1213/eidolon-recall.png) вернул Fight и BR 11131. Спутник остался в списке. Release не использовали.
-- После второго Fight, выхода в выбор персонажей и входа той же ролью [на экране появился Mount Spirit](screenshots/conquest-1213/eidolon-hud.png). В [карточке](screenshots/conquest-1213/eidolon-restored.png) сохранились активный статус Recall, рейтинг 48, Growth Rate 0.871 и исходные параметры.
+- [Fight](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/eidolon-fight.png) сменил кнопку на Recall и поднял BR с 11131 до 11179. [Recall](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/eidolon-recall.png) вернул Fight и BR 11131. Спутник остался в списке. Release не использовали.
+- После второго Fight, выхода в выбор персонажей и входа той же ролью [на экране появился Mount Spirit](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/eidolon-hud.png). В [карточке](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/eidolon-restored.png) сохранились активный статус Recall, рейтинг 48, Growth Rate 0.871 и исходные параметры.
 
 Это наблюдение со стороны владельца. Для [#23](https://github.com/CPiracy/PWMobile/issues/23) видимость у другого игрока и сетевое сообщение отзыва не проверены. [Локальная проверка группы](../prototype/tests/game/test_local_party.py) использует учебного спутника.
 
@@ -806,9 +806,9 @@ Global 17990 проверяет `OpenFaZe` и `UnlockNewFunction[294]` пере�
 
 14 декабря, два клиента Global 17990 / ASTC 3715. Владелец и второй персонаж находились у Albus в Archosaur City. Уровень обоих на стенде 55. Порог 30 и переход через него проверены [на сервере](../prototype/tests/game/test_mount_spirit.py). Условие взято из MisLimit для Pleasant Surprise. В MisBase включён AutoAccept. В FairyBase у Mount Spirit источник 108 ведёт к Quest.
 
-1. После перезапуска у первого персонажа [осталась кнопка Recall](screenshots/mount-spirit-1214/gift-a-restored.png). У второго без заранее принятого задания в [трекере появился Pleasant Surprise](screenshots/mount-spirit-1214/gift-b-tracker.png). Нажатие на строку открыло [разговор с Albus](screenshots/mount-spirit-1214/gift-b-albus.png). После Continue сервер принял сдачу 522 через сообщение 12895 у NPC 2647.
-2. У второго персонажа в [Eidolon появился Mount Spirit](screenshots/mount-spirit-1214/gift-b-earned.png) с кнопкой Fight. Класс C, PATK, Level 30, шкала Lv.1 0/8, рейтинг 48, Growth Rate 0.871 и [описание Attack](screenshots/mount-spirit-1214/gift-b-attack.png) соответствуют [наблюдению на Conquest](#призыв-и-отзыв-mount-spirit-на-conquest). Начальные характеристики воспроизводят один образец. Правило генерации характеристик не установлено.
-3. [Fight](screenshots/mount-spirit-1214/gift-b-fight.png) отправил 11280 с идентификатором 9308 внутри роли. [Recall](screenshots/mount-spirit-1214/gift-b-recall.png) отправил тот же запрос с максимальным uint64. Ответ 11906 сменил состояние кнопки, карточка сохранилась. Источник владения на сервере — сданное задание. Отдельно хранится только выбор для боя.
+1. После перезапуска у первого персонажа [осталась кнопка Recall](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/mount-spirit-1214/gift-a-restored.png). У второго без заранее принятого задания в [трекере появился Pleasant Surprise](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/mount-spirit-1214/gift-b-tracker.png). Нажатие на строку открыло [разговор с Albus](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/mount-spirit-1214/gift-b-albus.png). После Continue сервер принял сдачу 522 через сообщение 12895 у NPC 2647.
+2. У второго персонажа в [Eidolon появился Mount Spirit](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/mount-spirit-1214/gift-b-earned.png) с кнопкой Fight. Класс C, PATK, Level 30, шкала Lv.1 0/8, рейтинг 48, Growth Rate 0.871 и [описание Attack](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/mount-spirit-1214/gift-b-attack.png) соответствуют [наблюдению на Conquest](#призыв-и-отзыв-mount-spirit-на-conquest). Начальные характеристики воспроизводят один образец. Правило генерации характеристик не установлено.
+3. [Fight](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/mount-spirit-1214/gift-b-fight.png) отправил 11280 с идентификатором 9308 внутри роли. [Recall](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/mount-spirit-1214/gift-b-recall.png) отправил тот же запрос с максимальным uint64. Ответ 11906 сменил состояние кнопки, карточка сохранилась. Источник владения на сервере — сданное задание. Отдельно хранится только выбор для боя.
 
 Для чтения списка клиенту нужны размер 12828, список 10397 с записью эволюции, тремя ячейками основных и восемью ячейками пассивных умений. Выбор 10365 с ответом 11999 относится к другой коллекции. Изменение боевого рейтинга персонажа, применение Attack в бою и модель рядом с другим игроком здесь не проверялись.
 
@@ -822,12 +822,12 @@ Global 17990 проверяет `OpenFaZe` и `UnlockNewFunction[294]` пере�
 
 | Шаг | Что подтверждено |
 | --- | --- |
-| До применения | В [сумке владельца](screenshots/pneuma-1214/gift-a-scroll.png) лежит один привязанный свиток Snowfox класса C, уровень 40. [У второго персонажа](screenshots/pneuma-1214/gift-b-bag2.png) сумка пуста. |
-| Use | Запрос 10894 на один предмет открыл [Pneuma Revived](screenshots/pneuma-1214/gift-a-revived.png) с одной звездой и рейтингом 73. [Свиток израсходован](screenshots/pneuma-1214/gift-a-after.png). |
+| До применения | В [сумке владельца](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/pneuma-1214/gift-a-scroll.png) лежит один привязанный свиток Snowfox класса C, уровень 40. [У второго персонажа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/pneuma-1214/gift-b-bag2.png) сумка пуста. |
+| Use | Запрос 10894 на один предмет открыл [Pneuma Revived](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/pneuma-1214/gift-a-revived.png) с одной звездой и рейтингом 73. [Свиток израсходован](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/pneuma-1214/gift-a-after.png). |
 | Повторный вход | После перезапуска сервера и обоих клиентов флаг 1445 передан обоим. Только владелец получил функцию 108 и снимок 11109 с картой 1, одной звездой и нулём осколков. |
 | Отказы | [TCP-тест](../prototype/tests/game/test_global_pneuma.py) проверяет уровень 39, отсутствие задания, попытку применить два свитка сразу, повтор с пустой сумкой и откат при отказе записи в сумку. |
 
-При повторном входе в [основном меню](screenshots/pneuma-1214/gift-a-restored-menu.png) кнопки Pneuma не видно. Для отдельной проверки на стенде отправили 108 также перед входом в сцену и выдали второй свиток. В меню результат тот же, поэтому повторная отправка в сервер не включена. Через [Details второго свитка](screenshots/pneuma-1214/gift-a-detail.png) видны одна звезда, уровень 1, BR 73, HP 36 и Evasion 19. После Use сервер вернул изменение запаса осколков и сохранил 50 у владельца, без второй карты. Повторный вход с 50 проверен по TCP.
+При повторном входе в [основном меню](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/pneuma-1214/gift-a-restored-menu.png) кнопки Pneuma не видно. Для отдельной проверки на стенде отправили 108 также перед входом в сцену и выдали второй свиток. В меню результат тот же, поэтому повторная отправка в сервер не включена. Через [Details второго свитка](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/pneuma-1214/gift-a-detail.png) видны одна звезда, уровень 1, BR 73, HP 36 и Evasion 19. После Use сервер вернул изменение запаса осколков и сохранил 50 у владельца, без второй карты. Повторный вход с 50 проверен по TCP.
 
 Характеристики на карточке не подтверждают их применение к персонажу. Назначение в строй, усиление и прохождение трёх целей задания в клиенте не проверены. У [Snowfox класса C](https://official-perfect-world-mobile.fandom.com/wiki/Pneuma) нет ведущего умения.
 
@@ -866,9 +866,9 @@ HTTP стенда и повторного входа штатный клиент
 20007 серебра. TCP-тест отдельно подтверждает серверный отказ
 повышения при достижении предела. Цены всех рангов и боевой эффект
 на исходном сервере остаются открытыми.
-[Перед Train](screenshots/guild-training/rtx-20261211/before.png) ·
-[После перезапуска](screenshots/guild-training/rtx-20261211/restored.png) ·
-[Нехватка серебра](screenshots/guild-training/rtx-20261211/insufficient.png) ·
+[Перед Train](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/guild-training/rtx-20261211/before.png) ·
+[После перезапуска](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/guild-training/rtx-20261211/restored.png) ·
+[Нехватка серебра](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/guild-training/rtx-20261211/insufficient.png) ·
 [Пакеты](screenshots/guild-training/rtx-20261211/events.ndjson) ·
 [Состояние SQLite](screenshots/guild-training/rtx-20261211/state.json) ·
 [TCP-тесты](../prototype/tests/game/test_authored_guild_training.py)
@@ -982,17 +982,17 @@ Hot Blood и Herb Spirit получены через сдачу авторско
 
 16 декабря 2026 года, JD, ASTC 3715. У роли 5 профессии 4
 на уровне 179 в профиле сданы 4212 и предыдущая ступень Paragon.
-В сумке три пилюли 2075. [Меню практики](screenshots/yellow-1216/cult-clear.png)
+В сумке три пилюли 2075. [Меню практики](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/cult-clear.png)
 показывает Stage 2 у Paragon, 63/77 и 14/14 у Oneness.
 При одинаковых рангах и обычной ступени 19 сравнили два запуска.
 
-- Без сведений о подземельях [Treasure Cave: Void показана красным](screenshots/yellow-1216/oneness.png).
+- Без сведений о подземельях [Treasure Cave: Void показана красным](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/oneness.png).
 - После 12713 с двумя записями (139 и 379, состояние 0) то же
-  [требование стало белым](screenshots/yellow-1216/after379.png).
+  [требование стало белым](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/after379.png).
   Сервер отправил это сообщение перед 10698. По таблице JD
   XiuZhenLevel поле PassXiuZhenCopySceneId для 17 равно 139, для 19 равно 379.
 - На контрольном профиле уровня 199 со ступенью 21 и сданной 2292
-  [у Oneness появилась подпись Promoted](screenshots/yellow-1216/higher-oneness.png).
+  [у Oneness появилась подпись Promoted](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/higher-oneness.png).
   Открытие и зарядка прорыва при этом не наблюдались.
 
 В `--game-practice` можно задать
@@ -1008,18 +1008,18 @@ Hot Blood и Herb Spirit получены через сдачу авторско
 
 16 декабря 2026 года. На отдельной копии тестовой базы для #89 роль
 получила 150000 × 1, 150220 × 3 и 150225 × 20 напрямую. На экране
-выбора это A1 Lv.139. В [Bag](screenshots/yellow-1216/fate-card.png)
+выбора это A1 Lv.139. В [Bag](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/fate-card.png)
 Hot Blood показывает BR 199, HP +196 и 0/24 опыта. В Character → Stats →
-[Fate Chart](screenshots/yellow-1216/fate-chart.png) при этом 0/400.
+[Fate Chart](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/fate-chart.png) при этом 0/400.
 Одна запись в обычной сумке пока не доказывает доступность установки.
 
 Train показал 20 кристаллов и стоимость одной попытки в один кристалл.
-[Sense](screenshots/yellow-1216/fate-sense.png) сообщил о недоступности
+[Sense](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/fate-sense.png) сообщил о недоступности
 функции. В профиле включены операции с чармами, обучение выключено.
 После проверки в global_bag остались все три исходных количества.
 
 На второй странице клиент объясняет зависимость бонуса от выставленного
-Phantom Beast. Выбор [Scheme 2](screenshots/yellow-1216/fate-switch.png)
+Phantom Beast. Выбор [Scheme 2](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/fate-switch.png)
 отправил 12723. В global_fate_presets сохранился preset_id 1.
 Это переключение пустых схем. Для приёмки нужны получение через игру,
 установка и улучшение в клиенте, проверка занятого слота спутника
@@ -1033,16 +1033,16 @@ Phantom Beast. Выбор [Scheme 2](screenshots/yellow-1216/fate-switch.png)
 копии у семи узлов 5171–5177 подняли предел и ранг с 9 до 11. Цены
 двух добавленных рангов условные. Основной профиль оставили прежним.
 
-В [списке ступеней](screenshots/yellow-1216/qa19-scrollprev.png)
+В [списке ступеней](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/qa19-scrollprev.png)
 видны Stage 2, 77/77 у Paragon и 14/14 у Oneness.
-У [Paragon](screenshots/yellow-1216/qa19-paragon11.png) семь отметок 11/11.
-У [Oneness](screenshots/yellow-1216/qa19-promote-current.png)
+У [Paragon](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/qa19-paragon11.png) семь отметок 11/11.
+У [Oneness](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/qa19-promote-current.png)
 видны Promoted и белое требование Treasure Cave. Нажатие на узел
 показывает Max Level. В этом проходе сервер отправлял 10433 и 10698,
 запросов 12018, 10508 и 10393 не зарегистрировано. В сумке остались
 три пилюли. Полные ранги сами по себе не подтверждают прорыв.
 
-При смене ступени профиля на 19 надпись у [Oneness](screenshots/yellow-1216/qa19-level19open.png)
+При смене ступени профиля на 19 надпись у [Oneness](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/qa19-level19open.png)
 изменилась на Current. Кнопки открытия прорыва на этом экране также не видно.
 
 ### Проверка схем и спутника в Global 17990
@@ -1050,10 +1050,10 @@ Phantom Beast. Выбор [Scheme 2](screenshots/yellow-1216/fate-switch.png)
 16 декабря на RTX на одном тестовом персонаже уровня 259 проверили
 Scheme 1 (пустая) и Scheme 2 (один Hot Blood). Схемы переключали в APK.
 Начальную запись слота 0 подготовили в копии базы. В первом проходе
-[пустая схема](screenshots/yellow-1216/qa19-stats0.png) дала Strength 7.
-Возврат к Scheme 2 и [повторный вход](screenshots/yellow-1216/qa19-stats-relog.png)
-дали 15. В [сетке](screenshots/yellow-1216/qa19-fate-relog.png) 0/400.
-На [позиции без спутника](screenshots/yellow-1216/qa19-dependent.png)
+[пустая схема](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/qa19-stats0.png) дала Strength 7.
+Возврат к Scheme 2 и [повторный вход](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/qa19-stats-relog.png)
+дали 15. В [сетке](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/qa19-fate-relog.png) 0/400.
+На [позиции без спутника](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/qa19-dependent.png)
 клиент указал, что эффект требует размещения Phantom Beast.
 
 В следующей копии до входа через CharmProfile.state разместили спутника
@@ -1061,13 +1061,13 @@ Scheme 1 (пустая) и Scheme 2 (один Hot Blood). Схемы перек�
 назначили в слот 8 той же схемы. Списаны три 150220, GUID сохранён,
 ранг 1. Два запуска подготовки через обработчик онлайн-аккаунта
 завершились до операции, поскольку аккаунт ещё не вошёл. В APK
-[карточка Hot Blood](screenshots/yellow-1216/qa19-hotblood.png)
+[карточка Hot Blood](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/qa19-hotblood.png)
 показывает Equipped, Lv.1, BR 239, HP +235, опыт 0/48.
 
 | Профиль спутника | Пустая схема | Схема со слотом 8 | Что показал Fate Chart |
 | --- | --- | --- | --- |
-| Учебные 80% | [7](screenshots/yellow-1216/qa19-deploy-base.png) | [19](screenshots/yellow-1216/qa19-deploy-stats.png) | [Спутник и подпись 60%](screenshots/yellow-1216/qa19-deploy-slot.png) |
-| 60% после перезапуска | [7](screenshots/yellow-1216/qa19-base60.png) | [16](screenshots/yellow-1216/qa19-stats60.png) | [Спутник и подпись 60%](screenshots/yellow-1216/qa19-slot60.png) |
+| Учебные 80% | [7](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/qa19-deploy-base.png) | [19](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/qa19-deploy-stats.png) | [Спутник и подпись 60%](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/qa19-deploy-slot.png) |
+| 60% после перезапуска | [7](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/qa19-base60.png) | [16](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/qa19-stats60.png) | [Спутник и подпись 60%](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/qa19-slot60.png) |
 
 В тестовом профиле сила складывается из базы 7 и доли от 15
 (3 за предмет, 7 за ранг и 5 за заполненную группу). HP осталось 120,

@@ -37,26 +37,26 @@
 
 | Проверка | Результат |
 | --- | --- |
-| Доверенное начисление на копии LabPath | APK показал 108 из 105 после выдачи пяти единиц опыта и повторного открытия Stats. Порог второго уровня 105 взят из таблицы APK. [Кадр](screenshots/progression/level-two.png) |
+| Доверенное начисление на копии LabPath | APK показал 108 из 105 после выдачи пяти единиц опыта и повторного открытия Stats. Порог второго уровня 105 взят из таблицы APK. [Кадр](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/progression/level-two.png) |
 | Отправка запроса с кнопки | При 108 из 105 видимая кнопка обычного повышения не появилась. Касание области Promote не отправило 10381. В нативном коде доступность окна зависит от состояния роли, ограничения уровня и ветки `ManualLevelUp`. |
-| Применение нового состояния | Запрос повышения вызван тестовым стендом на открытом игровом соединении. APK показал уровень 3, 3 из 184 опыта, HP 326/385 и силу 3. Те же значения прочитаны из SQLite копии. [Кадр](screenshots/progression/level-three.png) |
+| Применение нового состояния | Запрос повышения вызван тестовым стендом на открытом игровом соединении. APK показал уровень 3, 3 из 184 опыта, HP 326/385 и силу 3. Те же значения прочитаны из SQLite копии. [Кадр](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/progression/level-three.png) |
 | Права, повтор и перезапуск | Автотесты проверяют нехватку опыта, чужую роль, принудительный запрос, отключённую конфигурацию, два одновременных запроса на один порог и повторный вход после перезапуска сервера. |
 
 `GC_GET_EXP` сообщает о начислении. `GC_SYN_ATTR` обновляет текущий опыт и HP/MP. Во время текущей сессии `GC_BROADCAST_ATTR` обновляет видимый уровень, а `GC_RET_SELFROLEVIEWINFO` возвращает полный снимок характеристик. [Точные имена, поля и результаты статического анализа](apk-content-inventory.md#связи-с-действиями-клиента).
 
 ## Первый опыт новой роли в APK
 
-В Global 17990 на свежем локальном аккаунте через обычную форму создан Blademaster LabCycle. Профиль `4:0` задаёт лабораторные характеристики. APK сразу показал уровень 1, HP 49/49, ману 61/61, силу 7, ловкость 9, телосложение 8, магию 6 и опыт 0/41. [Кадр после создания](screenshots/progression/labcycle-start.png)
+В Global 17990 на свежем локальном аккаунте через обычную форму создан Blademaster LabCycle. Профиль `4:0` задаёт лабораторные характеристики. APK сразу показал уровень 1, HP 49/49, ману 61/61, силу 7, ловкость 9, телосложение 8, магию 6 и опыт 0/41. [Кадр после создания](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/progression/labcycle-start.png)
 
-Тот же персонаж принял задание 105 с трекера, прошёл настроенную тестовую область у Guide и завершил диалог сдачи. В Stats появилось 16/41, а SQLite сохранила опыт 16, уровень 1 и стадию 3 задания. В файле запуска использован опыт 16 из клиентского `MisBonus[105]`. [Готовность к сдаче](screenshots/progression/labcycle-quest-ready.png) · [Кадр после начисления](screenshots/progression/labcycle-first-quest-xp.png) · [Снимок состояния](screenshots/progression/labcycle-first-quest.json)
+Тот же персонаж принял задание 105 с трекера, прошёл настроенную тестовую область у Guide и завершил диалог сдачи. В Stats появилось 16/41, а SQLite сохранила опыт 16, уровень 1 и стадию 3 задания. В файле запуска использован опыт 16 из клиентского `MisBonus[105]`. [Готовность к сдаче](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/progression/labcycle-quest-ready.png) · [Кадр после начисления](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/progression/labcycle-first-quest-xp.png) · [Снимок состояния](screenshots/progression/labcycle-first-quest.json)
 
-После перезапуска APK та же роль снова подтвердила экземпляр Etherblade. В Stats осталось 16/41 и те же характеристики, в базе сохранилась стадия сдачи. [Кадр повторного входа](screenshots/progression/labcycle-stats-after-reentry.png)
+После перезапуска APK та же роль снова подтвердила экземпляр Etherblade. В Stats осталось 16/41 и те же характеристики, в базе сохранилась стадия сдачи. [Кадр повторного входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/progression/labcycle-stats-after-reentry.png)
 
 После сдачи трекер показал следующее задание 254. Его запись `MisBase[254]` связывает доставку `MisDelivery[384]` с бонусом `MisBonus[254].Exp = 27`. В доступной записи доставки подтверждён только ID. Требование исходного зачёта 254 остаётся в [#53](https://github.com/CPiracy/PWMobile/issues/53).
 
 ## Опыт за два задания на одной роли
 
-На Mesa в Global 17990 (AppGallery, EN/JD, ASTC 3715) свежий Blademaster LabChain сдал 105 и 254 в [настроенной цепочке](quest-runtime.md#цепочка-заданий-105--254). Stats показал 16/41 после 105 и 43/41 после 254 при уровне 1. После перезапуска APK клиент вернулся в Etherblade. SQLite сохранила обе стадии сдачи, 43 EXP, уровень и характеристики. [16/41](screenshots/progression/labchain-exp-sixteen.png) · [43/41](screenshots/progression/labchain-exp-forty-three.png) · [Повторный вход](screenshots/progression/labchain-exp-after-reentry.png) · [Снимки и события сервера](screenshots/progression/labchain-first-quests.json)
+На Mesa в Global 17990 (AppGallery, EN/JD, ASTC 3715) свежий Blademaster LabChain сдал 105 и 254 в [настроенной цепочке](quest-runtime.md#цепочка-заданий-105--254). Stats показал 16/41 после 105 и 43/41 после 254 при уровне 1. После перезапуска APK клиент вернулся в Etherblade. SQLite сохранила обе стадии сдачи, 43 EXP, уровень и характеристики. [16/41](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/progression/labchain-exp-sixteen.png) · [43/41](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/progression/labchain-exp-forty-three.png) · [Повторный вход](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/progression/labchain-exp-after-reentry.png) · [Снимки и события сервера](screenshots/progression/labchain-first-quests.json)
 
 В первом прогоне кнопка повышения на просмотренных экранах не появилась. Подсказка Stats показала `Current Server Level Lv.0`. В TCP-регрессии запрос `10381` при 43 EXP привёл к уровню 2 с остатком 2 EXP. В таблице JD у `MisBonus[105]`, `MisBonus[254]` и `MisBonus[321]` все слоты `ItemID`, `ItemNum` и `ProItemID` заполнены значениями `-1`. Для [#47](https://github.com/CPiracy/PWMobile/issues/47) остаются подтверждённый источник предмета, его применение и торговля на той же роли. [Повышение в следующем прогоне](#повышение-через-promote-в-global).
 
@@ -99,11 +99,11 @@
 
 | Этап | Кадр |
 | --- | --- |
-| Контроль без времени открытия, кнопка показывает `Level capped` | ![Закрытый доступ](screenshots/progression/labchain-promote-capped.png) |
-| Проверка до повышения, 43/41 опыта | ![Stats до повышения](screenshots/progression/labchain-promote-before.png) |
-| Диалог после передачи открытого времени и сданного задания | ![Диалог Promote](screenshots/progression/labchain-promote-ready.png) |
-| Уровень 2 и обновлённые характеристики. [Состояние SQLite](screenshots/progression/labchain-promote-after.json) | ![Stats после повышения](screenshots/progression/labchain-promote-after.png) |
-| Повторный вход после рестарта сервера и APK. SQLite подтвердила те же характеристики и две сдачи | ![Stats после повторного входа](screenshots/progression/labchain-promote-reentry.png) |
+| Контроль без времени открытия, кнопка показывает `Level capped` | ![Закрытый доступ](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/progression/labchain-promote-capped.png?raw=true) |
+| Проверка до повышения, 43/41 опыта | ![Stats до повышения](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/progression/labchain-promote-before.png?raw=true) |
+| Диалог после передачи открытого времени и сданного задания | ![Диалог Promote](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/progression/labchain-promote-ready.png?raw=true) |
+| Уровень 2 и обновлённые характеристики. [Состояние SQLite](screenshots/progression/labchain-promote-after.json) | ![Stats после повышения](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/progression/labchain-promote-after.png?raw=true) |
+| Повторный вход после рестарта сервера и APK. SQLite подтвердила те же характеристики и две сдачи | ![Stats после повторного входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/progression/labchain-promote-reentry.png?raw=true) |
 
 Формулы серверных прибавок по классам, автоматическое повышение и условия
 умений требуют отдельных проверок. В контрольном диалоге часть умений
@@ -113,10 +113,10 @@
 
 8 декабря на Global AppGallery 17990 / ASTC 3715 с локальным сервером `9eb6fb5` роль PromoteProbe получила тестовый профиль ручного повышения. Время открытия уже прошло, обязательное задание отключено в профиле. Уровень 1 и 40/41 EXP заданы для контроля, прибавки максимума HP +11 и силы +2 заданы сервером. [Запись наблюдений](screenshots/progression/promote-probe-20261208.json)
 
-- При 40/41 диалог отметил условие EXP как Incomplete. Повторное нажатие Promote внутри диалога показало `Insufficient EXP. Unable to level up.`. Клиент не отправил запрос повышения. Состояние роли не изменилось. [Отказ](screenshots/progression/promote-probe-under.png)
-- Существующий серверный метод начислил три единицы EXP. В открытом Stats осталось 40/41, но вновь открытый диалог показал Completed. Сводка показала 43/41 после закрытия и повторного открытия. [Сводка и новое состояние условия](screenshots/progression/promote-probe-open-stats.png)
-- Обычное подтверждение при 43/41 отправило один запрос и повысило роль до уровня 2. В Stats появились 2/105 EXP, HP 49/60 и сила 9. Дополнительное нажатие сохранило этот итог. [После повышения](screenshots/progression/promote-probe-after.png)
-- После перезапуска клиента и сервера новый вход показал те же уровень, опыт и характеристики. Снимки SQLite до остановки, после входа и после очередного касания Promote совпали побайтно. Клиент не отправил ещё один запрос. [После входа](screenshots/progression/promote-probe-reentry.png)
+- При 40/41 диалог отметил условие EXP как Incomplete. Повторное нажатие Promote внутри диалога показало `Insufficient EXP. Unable to level up.`. Клиент не отправил запрос повышения. Состояние роли не изменилось. [Отказ](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/progression/promote-probe-under.png)
+- Существующий серверный метод начислил три единицы EXP. В открытом Stats осталось 40/41, но вновь открытый диалог показал Completed. Сводка показала 43/41 после закрытия и повторного открытия. [Сводка и новое состояние условия](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/progression/promote-probe-open-stats.png)
+- Обычное подтверждение при 43/41 отправило один запрос и повысило роль до уровня 2. В Stats появились 2/105 EXP, HP 49/60 и сила 9. Дополнительное нажатие сохранило этот итог. [После повышения](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/progression/promote-probe-after.png)
+- После перезапуска клиента и сервера новый вход показал те же уровень, опыт и характеристики. Снимки SQLite до остановки, после входа и после очередного касания Promote совпали побайтно. Клиент не отправил ещё один запрос. [После входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/progression/promote-probe-reentry.png)
 
 Проверка относится к одной роли и указанному профилю. Отображение обновлённого уровня у уже присутствующего соседа подтверждено автоматическим TCP-тестом. Для интерфейса наблюдателя и числового сравнения других классов, экипировки и эффектов сохраняются отдельные условия. [Критерии #12](https://github.com/CPiracy/PWMobile/issues/12)
 
@@ -126,9 +126,9 @@
 
 В TCP и HTTP проверены сила 7, экипировочный бонус +3, сохранение итоговых 10 после перезапуска, возврат к 7 после снятия и неизменная сила у обычного оружия. Это параметр авторской настройки. Формулы атаки, подбор свойств экземпляра и расчёт характеристик исходного сервера остаются в приёмке. [Контракт и тест](../prototype/tests/game/test_global_game.py) · [Боевые параметры оружия](inventory.md#боевые-параметры-оружия)
 
-8 декабря на Global AppGallery 17990 / ASTC 3715 со SwiftShader проверили роль LabStrengthBlade класса Blade Soul. При контрольном начислении 5 EXP роль поднялась с уровня 2 до уровня 3. Максимумы HP и MP изменились с 384/355 до 427/383, Strength осталась 7. Все кадры сняты в одном соединении. [Уровень 2](screenshots/progression/strength-probe-level2.png) · [Уровень 3 перед экипировкой](screenshots/progression/strength-probe-base.png)
+8 декабря на Global AppGallery 17990 / ASTC 3715 со SwiftShader проверили роль LabStrengthBlade класса Blade Soul. При контрольном начислении 5 EXP роль поднялась с уровня 2 до уровня 3. Максимумы HP и MP изменились с 384/355 до 427/383, Strength осталась 7. Все кадры сняты в одном соединении. [Уровень 2](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/progression/strength-probe-level2.png) · [Уровень 3 перед экипировкой](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/progression/strength-probe-base.png)
 
-Кнопка Equip переместила единственный River Journey с GUID 1 из Bag 0 в оружейный слот 0. Повторное открытие Stats показало Strength 10. После Unequip тот же предмет с прежней привязкой и количеством вернулся в Bag 0, Stats показал Strength 7. На уровне 3 HP, MP и 2 EXP не менялись. Снимки SQLite до экипировки и после снятия совпали, базовая сила во всех трёх снимках равна 7. [Экипированное оружие](screenshots/progression/strength-probe-equipped.png) · [После снятия](screenshots/progression/strength-probe-removed.png) · [Снимки и события](screenshots/progression/strength-probe-20261208.json)
+Кнопка Equip переместила единственный River Journey с GUID 1 из Bag 0 в оружейный слот 0. Повторное открытие Stats показало Strength 10. После Unequip тот же предмет с прежней привязкой и количеством вернулся в Bag 0, Stats показал Strength 7. На уровне 3 HP, MP и 2 EXP не менялись. Снимки SQLite до экипировки и после снятия совпали, базовая сила во всех трёх снимках равна 7. [Экипированное оружие](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/progression/strength-probe-equipped.png) · [После снятия](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/progression/strength-probe-removed.png) · [Снимки и события](screenshots/progression/strength-probe-20261208.json)
 
 ## Пороги и базовые показатели в ресурсах Global 17990
 
@@ -158,7 +158,7 @@
 
 Уровни поднялись при начислении опыта без клиентского `10381 Promote`. После штатного выхода и входа на той же роли сервер восстановил уровень 4, EXP 5, HP 470 и MP 411. В `12432` наблюдались MaxAutoLevel 59 и OpenServerLevel 79. Это значения Conquest в этом прогоне. Формулы Stats, поведение у порога автоматического повышения и рассылка соседям требуют отдельных проверок.
 
-[Уровень 1](screenshots/progression/original-tellus/level-1.png) · [Уровень 2](screenshots/progression/original-tellus/level-2.png) · [Уровень 4](screenshots/progression/original-tellus/level-4.png) · [Тикет #12](https://github.com/CPiracy/PWMobile/issues/12)
+[Уровень 1](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/progression/original-tellus/level-1.png) · [Уровень 2](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/progression/original-tellus/level-2.png) · [Уровень 4](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/progression/original-tellus/level-4.png) · [Тикет #12](https://github.com/CPiracy/PWMobile/issues/12)
 
 ### Автоматическое повышение Blademaster на исходном Conquest
 
@@ -184,9 +184,9 @@
 
 В TCP-проверке присутствующий сосед сначала увидел уровень 2. Попытка Promote с 24/25 EXP сохранила состояние и не отправила обновление. После поступления 3 EXP повторное нажатие дало обоим клиентам один уровень 3. Сосед из второго экземпляра той же сцены обновления не получил. Лишнее нажатие изменений не дало. После перезапуска сохранились уровень 3, 2 EXP, максимум HP 60 и сила 9. [TCP-тест](../prototype/tests/game/test_global_game.py)
 
-8 декабря на Global AppGallery 17990 / ASTC 3715 со SwiftShader наблюдатель LabPeerObserver выбрал уже видимую роль LabPeerActor в Tellus City `592/1`. Карточка показывала уровень 1. В 12:40:33 UTC существующий синтетический TCP-клиент повысил роль до 2. Сервер записал остаток 2 EXP и отправил APK наблюдателя идентификатор роли и уровень. [До повышения](screenshots/progression/peer-probe-before.png) · [События и состояние](screenshots/progression/peer-probe-20261208.json)
+8 декабря на Global AppGallery 17990 / ASTC 3715 со SwiftShader наблюдатель LabPeerObserver выбрал уже видимую роль LabPeerActor в Tellus City `592/1`. Карточка показывала уровень 1. В 12:40:33 UTC существующий синтетический TCP-клиент повысил роль до 2. Сервер записал остаток 2 EXP и отправил APK наблюдателя идентификатор роли и уровень. [До повышения](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/progression/peer-probe-before.png) · [События и состояние](screenshots/progression/peer-probe-20261208.json)
 
-Открытая карточка по-прежнему показывала уровень 1 через 43 секунды после обновления. Наблюдатель закрыл её и повторно выбрал того же персонажа в том же соединении. Карточка показала уровень 2, собственный уровень наблюдателя остался 1. Правило обновления уже открытой карточки и поведение исходного сервера остаются в приёмке. [Карточка после доставки](screenshots/progression/peer-probe-open-card.png) · [Повторный выбор](screenshots/progression/peer-probe-reselected.png)
+Открытая карточка по-прежнему показывала уровень 1 через 43 секунды после обновления. Наблюдатель закрыл её и повторно выбрал того же персонажа в том же соединении. Карточка показала уровень 2, собственный уровень наблюдателя остался 1. Правило обновления уже открытой карточки и поведение исходного сервера остаются в приёмке. [Карточка после доставки](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/progression/peer-probe-open-card.png) · [Повторный выбор](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/progression/peer-probe-reselected.png)
 
 ### Разрыв соединения при автоматическом повышении
 

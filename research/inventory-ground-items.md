@@ -31,7 +31,7 @@ TCP-тесты подтверждают `10408/0` на индексе 60 для 
 
 6 декабря 2026 года LabPotion в Celestial Vale (93/1) увидел добавленный на стенде личный Crimson Stone. Global AppGallery 17990 / ASTC 3715 послал `10483` для объекта 1073741825 без нажатия на предмет. Ответ `10408` сохранил индекс 60, GUID 7 и привязку, увеличив количество с 1 до 2. `12749` вернул успех. Knapsack показал 1/40 и два предмета, SQLite подтвердила исчезновение дропа и прежние три стака Bag. Повтор и восстановление после запуска проверены по TCP. Порядок при частичном месте и выдача из других источников остаются в [#95](https://github.com/CPiracy/PWMobile/issues/95).
 
-[Дроп](screenshots/inventory/labpotion-knapsack-world-drop.png) · [Сумка после подбора](screenshots/inventory/labpotion-knapsack-picked-up.png) · [Подсказка](screenshots/inventory/labpotion-knapsack-picked-up-tooltip.png)
+[Дроп](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labpotion-knapsack-world-drop.png) · [Сумка после подбора](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labpotion-knapsack-picked-up.png) · [Подсказка](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labpotion-knapsack-picked-up-tooltip.png)
 
 7 декабря лабораторный TCP-тест на отдельной SQLite-базе воспроизвёл неявный отказ удаления дропа. До исправления клиент получил `10408` за Crimson Stone ×2, хотя исходная запись осталась на земле. Теперь операция требует удаления ровно одной записи. При пропуске `DELETE` существующая транзакция откатывает содержимое Knapsack и счётчик GUID вместе, а дроп сохраняется. [Регрессия](../prototype/tests/game/test_global_game.py) · [Тикет #95](https://github.com/CPiracy/PWMobile/issues/95).
 
@@ -47,12 +47,12 @@ TCP-тесты подтверждают `10408/0` на индексе 60 для 
 
 | Действие | Наблюдение | Кадр |
 |---|---|---|
-| До размещения | Healing Pill ×4, Bag 5/60. | [Сумка до подбора](screenshots/inventory/labchain-ground-bag-before.png) |
-| Личный дроп на земле | Мешок Healing Pill рядом с ролью на загруженном рельефе. | [Предмет на земле](screenshots/inventory/labchain-ground-pickup.png) |
-| После подбора | Healing Pill ×6, Bag 5/60. В SQLite у стака остались слот 1, GUID 6 и `bound=1`. Объект снят, другие стаки сохранились. | [Сумка после подбора](screenshots/inventory/labchain-ground-bag-after.png) · [Снимок SQLite](screenshots/inventory/labchain-ground-stack-evidence.json) |
-| Discard у Tear Crystal 80 | Привязка видна в меню. Кнопка открыла предупреждение. При подтверждении клиент отправил `10310` с GUID 10. | [Предупреждение Discard](screenshots/inventory/labchain-discard-bound.png) |
-| Discard у R2 Divine Seal Chest 300120 | В экземпляре `bound=0`, кнопка присутствует. При подтверждении клиент отправил `10310` с GUID 11. | [Меню Discard](screenshots/inventory/labchain-discard-unbound.png) |
-| Healing Pill 6000 | При `CanThrow=0` в меню нет Discard. | [Меню Healing Pill](screenshots/inventory/labchain-discard-denied.png) |
+| До размещения | Healing Pill ×4, Bag 5/60. | [Сумка до подбора](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labchain-ground-bag-before.png) |
+| Личный дроп на земле | Мешок Healing Pill рядом с ролью на загруженном рельефе. | [Предмет на земле](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labchain-ground-pickup.png) |
+| После подбора | Healing Pill ×6, Bag 5/60. В SQLite у стака остались слот 1, GUID 6 и `bound=1`. Объект снят, другие стаки сохранились. | [Сумка после подбора](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labchain-ground-bag-after.png) · [Снимок SQLite](screenshots/inventory/labchain-ground-stack-evidence.json) |
+| Discard у Tear Crystal 80 | Привязка видна в меню. Кнопка открыла предупреждение. При подтверждении клиент отправил `10310` с GUID 10. | [Предупреждение Discard](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labchain-discard-bound.png) |
+| Discard у R2 Divine Seal Chest 300120 | В экземпляре `bound=0`, кнопка присутствует. При подтверждении клиент отправил `10310` с GUID 11. | [Меню Discard](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labchain-discard-unbound.png) |
+| Healing Pill 6000 | При `CanThrow=0` в меню нет Discard. | [Меню Healing Pill](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labchain-discard-denied.png) |
 
 В захвате `11292` передал `obj_id=1073741825`, `owner_guid=2`, `item_id=6000`, `type=1`, `count=2` и координаты обеих точек. APK отправил `10483` с этим `obj_id`. Сервер ответил `10408` с изменением стака и `12749` с тем же `obj_id` и результатом 0. Оба подтверждения Discard дошли до стенда. Снимок SQLite сделан после них, до контрольной сортировки. Стенд сохранил оба стака.
 
@@ -95,8 +95,8 @@ Healing Pill и 7 опыта, у второго аккаунта — пуста�
 нулевой опыт. Объект не восстановился. Этот результат проверяет
 выдачу авторской награды. Исходный пул 22000 ещё не проверен.
 Кадры — `emulator-5694`, GLES Google SwiftShader 4.0.0.1.
-[Добыча на земле](screenshots/inventory/rtx-20261211-joint-loot/visible-drop.png) ·
-[Bag после повторного входа](screenshots/inventory/rtx-20261211-joint-loot/restored-bag.png) ·
+[Добыча на земле](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/rtx-20261211-joint-loot/visible-drop.png) ·
+[Bag после повторного входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/rtx-20261211-joint-loot/restored-bag.png) ·
 [#13](https://github.com/CPiracy/PWMobile/issues/13)
 
 ### Пул наград в авторской сцене
@@ -430,14 +430,14 @@ uv run --directory prototype --locked python -B -m pytest
 
 | Действие | Результат |
 | --- | --- |
-| Отменить Discard для сундука | Все три ячейки и количества остались прежними, запроса не было. [Диалог](screenshots/inventory/lab-discard-20261208/chest-confirm.png) |
-| Подтвердить Discard для сундука | Один запрос выбрал GUID 563. Исчезли все три сундука, освободилась ячейка 1. [Bag после подтверждения](screenshots/inventory/lab-discard-20261208/chest-removed.png) |
-| Подтвердить Discard для привязанного Tear Crystal | Один запрос выбрал GUID 562 и освободил ячейку 0. Healing Pill в ячейке 2 сохранилась, в её подсказке нет Discard. В SQLite не появилось объектов на земле. [Удаление кристалла](screenshots/inventory/lab-discard-20261208/crystal-removed.png) · [Защищённый расходник](screenshots/inventory/lab-discard-20261208/protected-pill.png) |
-| Выйти через Settings → Characters и заново выбрать роль | Bag показала 1/60. SQLite сохранила единственный остаток с GUID 564 и прежней привязкой. [После входа](screenshots/inventory/lab-discard-20261208/reentry.png) |
+| Отменить Discard для сундука | Все три ячейки и количества остались прежними, запроса не было. [Диалог](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/lab-discard-20261208/chest-confirm.png) |
+| Подтвердить Discard для сундука | Один запрос выбрал GUID 563. Исчезли все три сундука, освободилась ячейка 1. [Bag после подтверждения](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/lab-discard-20261208/chest-removed.png) |
+| Подтвердить Discard для привязанного Tear Crystal | Один запрос выбрал GUID 562 и освободил ячейку 0. Healing Pill в ячейке 2 сохранилась, в её подсказке нет Discard. В SQLite не появилось объектов на земле. [Удаление кристалла](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/lab-discard-20261208/crystal-removed.png) · [Защищённый расходник](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/lab-discard-20261208/protected-pill.png) |
+| Выйти через Settings → Characters и заново выбрать роль | Bag показала 1/60. SQLite сохранила единственный остаток с GUID 564 и прежней привязкой. [После входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/lab-discard-20261208/reentry.png) |
 
 Это правило включённого локального профиля. Реакция исходного сервера и условие появления предмета на земле остаются открытыми. [Игровые события и снимки](screenshots/inventory/lab-discard-20261208/discard-evidence.json) · [#2](https://github.com/CPiracy/PWMobile/issues/2)
 
-Для [#111](https://github.com/CPiracy/PWMobile/issues/111) сверены все пять снимков состояния из `discard-evidence.json`. Отмена сохранила исходную сумку. Два события `game_bag_discarded` соответствуют исчезновению GUID 563 ×3 и 562 ×1. После повторного входа остался GUID 564 ×1. Во всех пяти состояниях `ground=0`. У [привязанного Mirage Stone в Guest](screenshots/guest-bag-1212/stonetap.png) кнопки Discard в открытой карточке нет. Сравнение с привязанным Tear Crystal показывает, почему одного признака Bound недостаточно для выбора предмета при проверке.
+Для [#111](https://github.com/CPiracy/PWMobile/issues/111) сверены все пять снимков состояния из `discard-evidence.json`. Отмена сохранила исходную сумку. Два события `game_bag_discarded` соответствуют исчезновению GUID 563 ×3 и 562 ×1. После повторного входа остался GUID 564 ×1. Во всех пяти состояниях `ground=0`. У [привязанного Mirage Stone в Guest](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/guest-bag-1212/stonetap.png) кнопки Discard в открытой карточке нет. Сравнение с привязанным Tear Crystal показывает, почему одного признака Bound недостаточно для выбора предмета при проверке.
 
 ## Границы Discard и подбора
 
@@ -520,15 +520,15 @@ uv run --directory prototype --locked python -B -m pytest
 
 8 декабря на локальном `8da4279` через Global 17990 / ASTC 3715 проверили роль BagProbe 55 уровня рядом с Bank Clerk. В испытательной БД были заняты все 60 ячеек Bag. Healing Pill в Bag 9 имел GUID 10 и количество 9998 при пределе 9999. Личный Healing Pill ×2 на земле был задан стендом. [Запись наблюдений](screenshots/inventory/bagprobe-20261208.json)
 
-- Клиент автоматически пытался подобрать предмет и показал `Bag is full`. Слоты, количества, привязки и наземный объект сохранились. Касание Crimson Stone в Depot также отправило операцию возврата при полной Bag. Данные не изменились. [Полная Bag](screenshots/inventory/bagprobe-pickup-full.png)
+- Клиент автоматически пытался подобрать предмет и показал `Bag is full`. Слоты, количества, привязки и наземный объект сохранились. Касание Crimson Stone в Depot также отправило операцию возврата при полной Bag. Данные не изменились. [Полная Bag](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/bagprobe-pickup-full.png)
 - Касание Mana Pill GUID 501 в Bag 0 положило его в Depot. Автоподбор дополнил прежний GUID 10 до 9999, создал Healing Pill ×1 GUID 558 в Bag 0 и удалил наземный объект. Сервер записал один успешный подбор.
-- Второй Mana Pill GUID 502 освободил Bag 1. Повторный возврат из Depot перенёс в неё Crimson Stone ×3 с GUID 8 и прежней привязкой. Одноимённый стак GUID 500 в Knapsack 4 сохранился. После перезапуска клиента и сервера новый вход показал те же стаки, включая две Mana Pill в Depot. Снимки Bag, Knapsack, Depot и ground совпали с состоянием до остановки. [Depot после входа](screenshots/inventory/bagprobe-depot-reentry.png)
+- Второй Mana Pill GUID 502 освободил Bag 1. Повторный возврат из Depot перенёс в неё Crimson Stone ×3 с GUID 8 и прежней привязкой. Одноимённый стак GUID 500 в Knapsack 4 сохранился. После перезапуска клиента и сервера новый вход показал те же стаки, включая две Mana Pill в Depot. Снимки Bag, Knapsack, Depot и ground совпали с состоянием до остановки. [Depot после входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/bagprobe-depot-reentry.png)
 
 На локальном сервере подтверждены отказ при вместимости одной единицы и последующий подбор обеих единиц. Поведение исходного сервера при недостаточной вместимости и правила назначения групповой добычи остаются открытыми. [Чек-лист #2](https://github.com/CPiracy/PWMobile/issues/2)
 
 ### Повтор штатного Discard
 
-После нового входа R2 Divine Seal Chest ×3 имел GUID 9 в Bag 6 и признак привязки `0`. Карточка показала Untradable и Discard. Штатный диалог предупреждает, что выброшенные предметы не будут восстановлены. После Confirm в 11:49:26 UTC сервер получил один `10310` длиной 2. У этого запроса нет ветки в диспетчере `8da4279`. При закрытии диалога GUID 9, количество, признак привязки и ячейка сохранились, на земле предмета не появилось. Состояние всех четырёх таблиц осталось прежним. Исходный эффект штатного Discard для разных классов и привязок остаётся открытым. [Подтверждение](screenshots/inventory/bagprobe-discard-confirmation.png) · [Снимки и входящий запрос](screenshots/inventory/bagprobe-20261208.json)
+После нового входа R2 Divine Seal Chest ×3 имел GUID 9 в Bag 6 и признак привязки `0`. Карточка показала Untradable и Discard. Штатный диалог предупреждает, что выброшенные предметы не будут восстановлены. После Confirm в 11:49:26 UTC сервер получил один `10310` длиной 2. У этого запроса нет ветки в диспетчере `8da4279`. При закрытии диалога GUID 9, количество, признак привязки и ячейка сохранились, на земле предмета не появилось. Состояние всех четырёх таблиц осталось прежним. Исходный эффект штатного Discard для разных классов и привязок остаётся открытым. [Подтверждение](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/bagprobe-discard-confirmation.png) · [Снимки и входящий запрос](screenshots/inventory/bagprobe-20261208.json)
 
 ### Проверка границ каталога
 
@@ -1216,11 +1216,11 @@ uv run --locked python ../experiments/prepare_global_item_combine.py \
 ### Повтор подбора Bash после заполнения сумки
 
 16 декабря 2026 года, #111.3. В Global 17990 на отдельной базе Archosaur
-сервер выдал группе из одного лидера [Bash](screenshots/yellow-1216/loot-ground.png)
+сервер выдал группе из одного лидера [Bash](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/loot-ground.png)
 (11006 × 2, объект 1073741825). В профиле включён свободный подбор
 участниками группы. Выбор из нескольких участников проверен отдельно по TCP.
 
-Все шесть серверных ячеек заняты. [Клиент показывает 6/40](screenshots/yellow-1216/loot-full.png),
+Все шесть серверных ячеек заняты. [Клиент показывает 6/40](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/loot-full.png),
 поэтому отказ подтверждён сервером. В журнале 1 037 запросов 10483 и
 столько же ответов 12749. Автоподбор продолжал повторять запрос.
 База сохранила обе книги на земле. Попытка продать Dexterity не освободила
@@ -1228,8 +1228,8 @@ uv run --locked python ../experiments/prepare_global_item_combine.py \
 
 На тех же записях после перезапуска с 40 ячейками пришёл один запрос
 10483. Повторно предмет не создавался. Строка объекта на земле исчезла,
-в ячейке 6 появилась одна стопка 11006 × 2. Видны [7/40 и количество](screenshots/yellow-1216/loot-room.png)
-и [привязка Bash](screenshots/yellow-1216/loot-bash.png). Повторная выборка
+в ячейке 6 появилась одна стопка 11006 × 2. Видны [7/40 и количество](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/loot-room.png)
+и [привязка Bash](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/loot-bash.png). Повторная выборка
 pytest по подбору прошла на Windows, 20 тестов и 8 подпроверок.
 Исход Discard на оригинальном сервере остаётся неизвестным.
 

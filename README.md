@@ -1,5 +1,7 @@
 # PWMobile
 
+**[Архив скриншотов до очистки](https://github.com/CPiracy/PWMobile/tree/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots)** · [Как найти и восстановить кадры](research/screenshots/README.md)
+
 Экспериментальный локальный сервер для исследования Global AppGallery 1.799.0 (17990).
 
 [Практикум Morphe](research/morphe-course.md) · [Условия проверки Android](research/morphe-learning-plan.md)

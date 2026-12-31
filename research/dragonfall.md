@@ -11,10 +11,10 @@ Dragonfall `41701` в ячейку 2 и заполненный боевой XP/C
 | Контроль | Отправил `12890 [41701,2006667]` и дождался конца подготовки | Показал полосу на 1,00 с. Последняя видимая отметка 0,92 с. Полоса исчезла между +1035 и +1149 мс с момента `10639`. |
 | Отмена | Отправил тот же запрос и принял нажатие видимой кнопки **Cancel** | Пустой `10177` пришёл в +423 мс. Полоса стала красной на отметке 0,40 с и исчезла. |
 
-[Полоса Dragonfall](screenshots/dragonfall-20261209/control-10.png) ·
-[До отмены](screenshots/dragonfall-20261209/cancel-10.png) ·
-[После нажатия](screenshots/dragonfall-20261209/cancel-11.png) ·
-[После исчезновения полосы](screenshots/dragonfall-20261209/cancel-12.png) ·
+[Полоса Dragonfall](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/dragonfall-20261209/control-10.png) ·
+[До отмены](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/dragonfall-20261209/cancel-10.png) ·
+[После нажатия](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/dragonfall-20261209/cancel-11.png) ·
+[После исчезновения полосы](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/dragonfall-20261209/cancel-12.png) ·
 [Пакеты обеих попыток](screenshots/dragonfall-20261209/dragonfall-wire.ndjson)
 
 Кадры и исходящий запрос подтверждают отмену на клиенте. Для серверной
@@ -45,11 +45,11 @@ Flash Kick с группой 609 и Flamefan применены через 1496,
 
 ## Отмена и завершение Dragonfall в локальном APK
 
-10 декабря Global AppGallery 17990 / ASTC 3715 в Android 34 с KVM вошёл в Tellus City `592/1`. Blademaster 89-го уровня получил `41701` в ячейку 2. Прицел выбрал учебное растение. Касание основной Axe Strike раскрыло колесо с кнопкой **Debuff**. В боевом профиле подготовка задана в 1000 мс, урон 17 и расход 3 MP. Chi 30 000 передан для доступности кнопки на HUD. [Колесо умений](screenshots/dragonfall-pengwin-20261210/before-cancel.png)
+10 декабря Global AppGallery 17990 / ASTC 3715 в Android 34 с KVM вошёл в Tellus City `592/1`. Blademaster 89-го уровня получил `41701` в ячейку 2. Прицел выбрал учебное растение. Касание основной Axe Strike раскрыло колесо с кнопкой **Debuff**. В боевом профиле подготовка задана в 1000 мс, урон 17 и расход 3 MP. Chi 30 000 передан для доступности кнопки на HUD. [Колесо умений](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/dragonfall-pengwin-20261210/before-cancel.png)
 
 | Попытка | Ответ и сохранённое состояние |
 | --- | --- |
-| Dragonfall → Cancel | Через 208,579 мс после `10639` клиент отправил пустой `10177`. Ответ `10937` передал результат 1 для умения 417. Снимки SQLite совпали, роль сохранила 61 MP, срок группы отсутствует. Урон по цели не зарегистрирован. [После отмены](screenshots/dragonfall-pengwin-20261210/after-cancel.png) |
-| Повтор без Cancel | Через 1004,709 мс `10241` передал группу 618 на 30 000 мс, `10937` подтвердил завершение. Цель получила 17 урона и сохранила 103 HP, роль сохранила 58 MP. На HUD появились анимация и таймер 30. [Успешное попадание](screenshots/dragonfall-pengwin-20261210/successful-cast.png) |
+| Dragonfall → Cancel | Через 208,579 мс после `10639` клиент отправил пустой `10177`. Ответ `10937` передал результат 1 для умения 417. Снимки SQLite совпали, роль сохранила 61 MP, срок группы отсутствует. Урон по цели не зарегистрирован. [После отмены](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/dragonfall-pengwin-20261210/after-cancel.png) |
+| Повтор без Cancel | Через 1004,709 мс `10241` передал группу 618 на 30 000 мс, `10937` подтвердил завершение. Цель получила 17 урона и сохранила 103 HP, роль сохранила 58 MP. На HUD появились анимация и таймер 30. [Успешное попадание](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/dragonfall-pengwin-20261210/successful-cast.png) |
 
 Сравнение правил расхода Chi с исходным Global остаётся отдельной проверкой. [Выбранные события](screenshots/dragonfall-pengwin-20261210/events.ndjson) · [Снимки SQLite](screenshots/dragonfall-pengwin-20261210/state.json) · [#3](https://github.com/CPiracy/PWMobile/issues/3)

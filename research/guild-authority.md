@@ -7,14 +7,14 @@ Global значение этого поля равно 1.
 
 | Конфигурация | Действие | Видимый результат |
 | --- | --- | --- |
-| Поле 40 отсутствует | **Menu → Guild** | **This feature is not available yet.** [Кадр](screenshots/guild-authority-20261209/a-guild.png) |
-| Поле 40 равно 1 | **Guild → Members → Permission** | Открылась вкладка прав с пунктом **Recruit Members**. Запрос `11369` получил минимальный ответ `11279`. [Кадр](screenshots/guild-authority-20261209/a-guild-permission.png) |
+| Поле 40 отсутствует | **Menu → Guild** | **This feature is not available yet.** [Кадр](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/guild-authority-20261209/a-guild.png) |
+| Поле 40 равно 1 | **Guild → Members → Permission** | Открылась вкладка прав с пунктом **Recruit Members**. Запрос `11369` получил минимальный ответ `11279`. [Кадр](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/guild-authority-20261209/a-guild-permission.png) |
 
 После разбора минимального `11279` клиент записал
 `NullReferenceException` в `Guild.UpdateData`. Состав и названия
 должностей остались пустыми, нажатие не отправило `12551`.
 [Запросы и ответы](screenshots/guild-authority-20261209/authority-green.ndjson) ·
-[Кадр вкладки Members](screenshots/guild-authority-20261209/a-guild-members.png)
+[Кадр вкладки Members](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/guild-authority-20261209/a-guild-members.png)
 
 Авторский профиль с двумя принятыми ролями отдельно проверяет
 `12551 → 12526` по TCP. Глава меняет младший бит **Join** для
@@ -64,19 +64,19 @@ TCP-тест проверяет `hideonline` в обеих формах спис
 Третья роль вошла без членства. Кнопка Guild открыла публичный экран
 поиска с **Apply** и **Create Guild**. На этом профиле справочник гильдий
 пуст, закрытый состав и экран Permission для этой роли недоступны.
-[Экран посторонней роли](screenshots/guild-authority-20261210/outsider.png)
+[Экран посторонней роли](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/guild-authority-20261210/outsider.png)
 
 Время последнего выхода этот профиль не передаёт, поэтому поле Status
 показывает `56 years ago` от начала эпохи Unix.
 Проверка присутствия друга выполнена отдельно в штатном My Friends.
 [Присутствие друга](world-chat.md#обновление-присутствия-друга)
 
-[Пустой состав до](screenshots/guild-authority-20261210/before-info.png) ·
-[Состав и должности после](screenshots/guild-authority-20261210/after-info.png) ·
-[Право выдано](screenshots/guild-authority-20261210/grant-chief.png) ·
-[Applications участника](screenshots/guild-authority-20261210/grant-member.png) ·
-[Право отозвано](screenshots/guild-authority-20261210/revoke-chief.png) ·
-[Applications скрыта](screenshots/guild-authority-20261210/revoke-member.png) ·
+[Пустой состав до](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/guild-authority-20261210/before-info.png) ·
+[Состав и должности после](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/guild-authority-20261210/after-info.png) ·
+[Право выдано](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/guild-authority-20261210/grant-chief.png) ·
+[Applications участника](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/guild-authority-20261210/grant-member.png) ·
+[Право отозвано](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/guild-authority-20261210/revoke-chief.png) ·
+[Applications скрыта](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/guild-authority-20261210/revoke-member.png) ·
 [Запросы и маски](screenshots/guild-authority-20261210/authority.ndjson) ·
 [SQLite после выдачи](screenshots/guild-authority-20261210/granted.json) ·
 [SQLite после отзыва](screenshots/guild-authority-20261210/revoked.json)

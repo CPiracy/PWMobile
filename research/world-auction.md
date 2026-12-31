@@ -151,11 +151,11 @@ TCP-регрессия пропускает запись нового лота �
 
 #### Два покупателя одного лота на RTX
 
-9 декабря 2026 года два Global 17990 / ASTC 3715 вошли в Tellus City `592/1`. Третья синтетическая роль заранее выставила один стак Dim Hydra Essence ×2, цена выкупа 30 тестовых слитков. До изменения клиент видел лот в Presentation и пустой World Auction. В режиме с `buyout_starting_balance` теперь World Auction → All показывает тот же GUID и цену в состоянии 1, которое открывает Buyout Price. Presentation по-прежнему показывает состояние 4. [Пустая вкладка до исправления](screenshots/world-auction/rtx-20261209-buyout/a-world-auction.png) · [Лот после исправления](screenshots/world-auction/rtx-20261209-buyout/a-fixed-list.png)
+9 декабря 2026 года два Global 17990 / ASTC 3715 вошли в Tellus City `592/1`. Третья синтетическая роль заранее выставила один стак Dim Hydra Essence ×2, цена выкупа 30 тестовых слитков. До изменения клиент видел лот в Presentation и пустой World Auction. В режиме с `buyout_starting_balance` теперь World Auction → All показывает тот же GUID и цену в состоянии 1, которое открывает Buyout Price. Presentation по-прежнему показывает состояние 4. [Пустая вкладка до исправления](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-auction/rtx-20261209-buyout/a-world-auction.png) · [Лот после исправления](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-auction/rtx-20261209-buyout/a-fixed-list.png)
 
-Оба клиента подтвердили Buyout Price. Запросы `12500` на тот же GUID, предмет и цену пришли с разницей 20,63 мс. Локальный барьер дождался обоих запросов до начала записи и отпустил их с разницей 48,9 мкс. Победила LabAuctionB. Сервер записал одну продажу, одно списание 75→45, одно начисление продавцу 75→105, одно письмо с двумя предметами и одно подтверждение `10550`. У другой роли осталось 75. [Подтверждение A](screenshots/world-auction/rtx-20261209-buyout/a-buyout.png) · [Подтверждение B](screenshots/world-auction/rtx-20261209-buyout/b-buyout.png) · [Журнал](screenshots/world-auction/rtx-20261209-buyout/race.ndjson)
+Оба клиента подтвердили Buyout Price. Запросы `12500` на тот же GUID, предмет и цену пришли с разницей 20,63 мс. Локальный барьер дождался обоих запросов до начала записи и отпустил их с разницей 48,9 мкс. Победила LabAuctionB. Сервер записал одну продажу, одно списание 75→45, одно начисление продавцу 75→105, одно письмо с двумя предметами и одно подтверждение `10550`. У другой роли осталось 75. [Подтверждение A](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-auction/rtx-20261209-buyout/a-buyout.png) · [Подтверждение B](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-auction/rtx-20261209-buyout/b-buyout.png) · [Журнал](screenshots/world-auction/rtx-20261209-buyout/race.ndjson)
 
-После остановки локального процесса, перезапуска на той же SQLite и входа двух ролей вкладка World Auction была пуста. APK показали 75 у первой роли и 45 у второй. Победитель забрал одно письмо с двумя предметами, и SQLite зафиксировала один стак в его Bag. Review при этом остался пустым. История и ставки обычного и гильдейского аукционов остаются в [#18](https://github.com/CPiracy/PWMobile/issues/18). [Остаток A после входа](screenshots/world-auction/rtx-20261209-buyout/a-restored-auction.png) · [Остаток B после входа](screenshots/world-auction/rtx-20261209-buyout/b-restored-auction.png) · [Письмо](screenshots/world-auction/rtx-20261209-buyout/b-friends.png) · [Подтверждение получения](screenshots/world-auction/rtx-20261209-buyout/b-claimed-mail.png) · [Снимки SQLite](screenshots/world-auction/rtx-20261209-buyout/state.ndjson)
+После остановки локального процесса, перезапуска на той же SQLite и входа двух ролей вкладка World Auction была пуста. APK показали 75 у первой роли и 45 у второй. Победитель забрал одно письмо с двумя предметами, и SQLite зафиксировала один стак в его Bag. Review при этом остался пустым. История и ставки обычного и гильдейского аукционов остаются в [#18](https://github.com/CPiracy/PWMobile/issues/18). [Остаток A после входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-auction/rtx-20261209-buyout/a-restored-auction.png) · [Остаток B после входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-auction/rtx-20261209-buyout/b-restored-auction.png) · [Письмо](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-auction/rtx-20261209-buyout/b-friends.png) · [Подтверждение получения](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-auction/rtx-20261209-buyout/b-claimed-mail.png) · [Снимки SQLite](screenshots/world-auction/rtx-20261209-buyout/state.ndjson)
 
 ### Запрос ставки World Auction
 
@@ -199,8 +199,8 @@ Essence, подтвердил **Bid** за 1 и увидел состояние 
 гильдейской ветке ещё предстоит проверить отмену, расчёт по сроку и доставку
 товара и денег в APK. Рендерер — OpenGL ES 3.0 SwiftShader 4.0.0.1.
 
-[World Bid](screenshots/world-auction/rtx-20261210-bids/world-bid.png) ·
-[Guild League Bid](screenshots/world-auction/rtx-20261210-bids/guild-bid.png) ·
+[World Bid](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-auction/rtx-20261210-bids/world-bid.png) ·
+[Guild League Bid](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-auction/rtx-20261210-bids/guild-bid.png) ·
 [События](screenshots/world-auction/rtx-20261210-bids/events.ndjson) ·
 [Состояние после](screenshots/world-auction/rtx-20261210-bids/after.json) ·
 [#18](https://github.com/CPiracy/PWMobile/issues/18)
@@ -211,11 +211,11 @@ Essence, подтвердил **Bid** за 1 и увидел состояние 
 
 Авторский профиль использует существующую транзакцию расчёта для World и отвечает `10771` с типом 1. TCP проверяет активную строку за секунду до срока и завершённую строку с победителем и ценой на границе. Перебитый участник получает прежний остаток, продавец получает оплату из отдельного кредитного кошелька. Правила расчёта исходного сервера ещё не подтверждены. [Регрессия TCP](../prototype/tests/game/test_global_game.py) · [#18](https://github.com/CPiracy/PWMobile/issues/18)
 
-После исправления строки Global AppGallery на RTX показал `LabAuctionB obtained` и `Final Price 37`. Видимый остаток YuanBao был 75, авторские остатки в SQLite составляли 137 у продавца и 63 у победителя. При открытии Bag в той же сессии сетевого обновления сумки ещё не было, поэтому клиент показывал 0 из 40 занятых ячеек. [Отсчёт](screenshots/world-auction/rtx-20261211-world-expiry/countdown.png) · [Итог World Auction](screenshots/world-auction/rtx-20261211-world-expiry/finished.png) · [Сумка до исправления выдачи](screenshots/world-auction/rtx-20261211-world-expiry/bag-before-fix.png)
+После исправления строки Global AppGallery на RTX показал `LabAuctionB obtained` и `Final Price 37`. Видимый остаток YuanBao был 75, авторские остатки в SQLite составляли 137 у продавца и 63 у победителя. При открытии Bag в той же сессии сетевого обновления сумки ещё не было, поэтому клиент показывал 0 из 40 занятых ячеек. [Отсчёт](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-auction/rtx-20261211-world-expiry/countdown.png) · [Итог World Auction](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-auction/rtx-20261211-world-expiry/finished.png) · [Сумка до исправления выдачи](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-auction/rtx-20261211-world-expiry/bag-before-fix.png)
 
 Выдача после коммита публикует изменённые ячейки `10408` подтвердившей вход роли получателя. TCP проверяет выдачу победителю World по запросу другой роли, повтор расчёта без второй выдачи и возврат непроданного предмета продавцу Guild League. Очередь обновлений проверяет актуальность получателя. [Регрессии TCP](../prototype/tests/game/test_global_game.py) · [#18](https://github.com/CPiracy/PWMobile/issues/18)
 
-После правки Global на Windows AVD дождался двух отдельных расчётов в одном подключении. World Auction добавил в Bag одну Dim Hydra Essence. После расчёта Guild League в том же слоте стало две. В SQLite сохранилось две квитанции по 37 и авторские остатки 174 и 26, а видимый остаток YuanBao оставался 75. [После World](screenshots/world-auction/windows-20261211-bid-delivery/world-bag.png) · [После Guild League](screenshots/world-auction/windows-20261211-bid-delivery/guild-bag.png) · [Снимок состояния](screenshots/world-auction/windows-20261211-bid-delivery/state.json)
+После правки Global на Windows AVD дождался двух отдельных расчётов в одном подключении. World Auction добавил в Bag одну Dim Hydra Essence. После расчёта Guild League в том же слоте стало две. В SQLite сохранилось две квитанции по 37 и авторские остатки 174 и 26, а видимый остаток YuanBao оставался 75. [После World](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-auction/windows-20261211-bid-delivery/world-bag.png) · [После Guild League](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-auction/windows-20261211-bid-delivery/guild-bag.png) · [Снимок состояния](screenshots/world-auction/windows-20261211-bid-delivery/state.json)
 
 #### Обновление одной строки Guild League при истечении
 
@@ -248,8 +248,8 @@ GUID, вышедшего участника, а также откат лота, 
 выдачу предмета `2245 ×1`, кредиты 137 у продавца и 63 у победителя.
 Видимый остаток YuanBao был 75. Отдельные экраны выдачи, история,
 отмена и мгновенный выкуп Guild League остаются в приёмке.
-[Таймер](screenshots/world-auction/rtx-20261210-guild-expiry/countdown.png) ·
-[Победитель и цена](screenshots/world-auction/rtx-20261210-guild-expiry/finished.png) ·
+[Таймер](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-auction/rtx-20261210-guild-expiry/countdown.png) ·
+[Победитель и цена](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-auction/rtx-20261210-guild-expiry/finished.png) ·
 [Запросы таймера](screenshots/world-auction/rtx-20261210-guild-expiry/events.ndjson) ·
 [Итог SQLite](screenshots/world-auction/rtx-20261210-guild-expiry/after.json)
 
@@ -274,8 +274,8 @@ ID предмета, ID спутника, количество, сумму, вр
 Сохранённая квитанция Guild League отражает прямую выдачу предмета
 и тестовые кредиты. Штатный экран истории Guild League остаётся открытым.
 
-[Итог лота](screenshots/world-auction/rtx-20261210-review/finished.png) ·
-[Экран Review](screenshots/world-auction/rtx-20261210-review/review.png) ·
+[Итог лота](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-auction/rtx-20261210-review/finished.png) ·
+[Экран Review](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-auction/rtx-20261210-review/review.png) ·
 [Запросы Review](screenshots/world-auction/rtx-20261210-review/review-events.ndjson) ·
 [#18](https://github.com/CPiracy/PWMobile/issues/18)
 
@@ -295,11 +295,11 @@ ID предмета, ID спутника, количество, сумму, вр
 
 В Global 17990 кнопка Record из `AuctionSell.OnClickRecord` (`0x5B40DF4`) вызывает пустой запрос `11627`. В ответе `12867` идут списки типов, GUID и имён контрагентов, цен, ID предметов и времени. Вкладки покупки и продажи выбирают типы 1 и 3. Клиент читает список с конца, поэтому стенд отправляет завершённые сделки от старых к новым.
 
-После нового запуска сохранённая покупка открылась в **Auction → Sell → Records → Purchase**. APK победителя показал одну запись о Dim Hydra Essence за 30 слитков и остаток 45. Сервер получил один `11627`, отправил `12867`, а в SQLite сохранились одна сделка, полученное письмо и один стак покупателя. Верхняя вкладка Review в предыдущем прогоне оставалась пустой. [История покупки после повторного входа](screenshots/world-auction/rtx-20261209-records/b-history-purchase.png) · [События](screenshots/world-auction/rtx-20261209-records/history.ndjson)
+После нового запуска сохранённая покупка открылась в **Auction → Sell → Records → Purchase**. APK победителя показал одну запись о Dim Hydra Essence за 30 слитков и остаток 45. Сервер получил один `11627`, отправил `12867`, а в SQLite сохранились одна сделка, полученное письмо и один стак покупателя. Верхняя вкладка Review в предыдущем прогоне оставалась пустой. [История покупки после повторного входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-auction/rtx-20261209-records/b-history-purchase.png) · [События](screenshots/world-auction/rtx-20261209-records/history.ndjson)
 
 История активной роли проверена по TCP для покупателя и продавца после рестарта. Чужие сделки, открытые лоты и заявки до подтверждения сцены в историю не попадают. Показ истории в APK, отменённые лоты и гильдейские записи остаются в приёмке. [TCP-тест](../prototype/tests/game/test_global_game.py) · [Схема и проверка полей](../experiments/protocol/global_17990_auction.proto) · [#18](https://github.com/CPiracy/PWMobile/issues/18)
 
-Тот же `11627` возвращает совершённые ставки из авторских World и Guild League. Открытый лот, отмена и истечение без покупателя не создают запись продажи. Для победителя и продавца указаны контрагент, предмет, цена и время расчёта. TCP подтвердил обе стороны, пустой ответ постороннему, доступ победителя после выхода из гильдии и общий порядок ставок и выкупов после перезапуска. После перезапуска Windows-стенда глобальный клиент открыл **Sell → Records → Purchase** и показал обе Dim Hydra Essence за 37 слитков каждая. Более поздняя гильдейская запись осталась первой. [Кадр](screenshots/world-auction/windows-20261211-bid-delivery/purchase.png) · [Игровые события](screenshots/world-auction/windows-20261211-bid-delivery/reentry.ndjson) · [Сквозные тесты](../prototype/tests/game/test_global_game.py) · [#18](https://github.com/CPiracy/PWMobile/issues/18)
+Тот же `11627` возвращает совершённые ставки из авторских World и Guild League. Открытый лот, отмена и истечение без покупателя не создают запись продажи. Для победителя и продавца указаны контрагент, предмет, цена и время расчёта. TCP подтвердил обе стороны, пустой ответ постороннему, доступ победителя после выхода из гильдии и общий порядок ставок и выкупов после перезапуска. После перезапуска Windows-стенда глобальный клиент открыл **Sell → Records → Purchase** и показал обе Dim Hydra Essence за 37 слитков каждая. Более поздняя гильдейская запись осталась первой. [Кадр](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-auction/windows-20261211-bid-delivery/purchase.png) · [Игровые события](screenshots/world-auction/windows-20261211-bid-delivery/reentry.ndjson) · [Сквозные тесты](../prototype/tests/game/test_global_game.py) · [#18](https://github.com/CPiracy/PWMobile/issues/18)
 
 ### Условия Guild League в подсказках клиента
 
@@ -497,10 +497,10 @@ TCP-проверка подтверждает неизменные резерв 
 Auction. Правила расчёта гильдейских лотов и их история в APK остаются открытыми.
 Гость `emulator-5694`, OpenGL ES 3.0 SwiftShader 4.0.0.1.
 
-[Запись Sale](screenshots/world-auction/rtx-20261210-sale/sale.png) ·
-[Письмо](screenshots/world-auction/rtx-20261210-sale/expired-mail.png) ·
-[Полученный стак](screenshots/world-auction/rtx-20261210-sale/bag.png) ·
-[Повторное открытие почты](screenshots/world-auction/rtx-20261210-sale/repeat-mail.png) ·
+[Запись Sale](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-auction/rtx-20261210-sale/sale.png) ·
+[Письмо](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-auction/rtx-20261210-sale/expired-mail.png) ·
+[Полученный стак](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-auction/rtx-20261210-sale/bag.png) ·
+[Повторное открытие почты](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-auction/rtx-20261210-sale/repeat-mail.png) ·
 [События](screenshots/world-auction/rtx-20261210-sale/events.ndjson) ·
 [Состояние до](screenshots/world-auction/rtx-20261210-sale/before.json) ·
 [Состояние после](screenshots/world-auction/rtx-20261210-sale/after.json) ·
@@ -515,10 +515,10 @@ Android Emulator с Global 17990 / ASTC 3715. Серверный метод вы
 
 | Действие | Результат |
 |---|---|
-| **Bag → Post Item → Sell** | Котировка показала цену 10, выкуп 20 и сбор 22 серебра. Стак переместился из сумки в один лот, остаток 100 → 78. [Котировка](screenshots/world-auction/quote.png) · [Лот продавца](screenshots/world-auction/listed.png) |
-| **Presentation → All** у второй роли | Лот появился с прежними ценами и оставшимся временем. [Лот наблюдателя](screenshots/world-auction/visible-to-peer.png) |
-| **Cancel** у владельца | После обновления списка наблюдателя лот пропал. Почта продавца показала одно письмо World Auction с двумя предметами. [Список после отмены](screenshots/world-auction/removed-for-peer.png) · [Письмо](screenshots/world-auction/return-mail.png) |
-| **Friends → Mail → Claim** | В Bag вернулись ровно две единицы с прежней привязкой. Серебро осталось 78. [Bag после получения](screenshots/world-auction/claimed-bag.png) · [Снимок SQLite](screenshots/world-auction/result.json) |
+| **Bag → Post Item → Sell** | Котировка показала цену 10, выкуп 20 и сбор 22 серебра. Стак переместился из сумки в один лот, остаток 100 → 78. [Котировка](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-auction/quote.png) · [Лот продавца](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-auction/listed.png) |
+| **Presentation → All** у второй роли | Лот появился с прежними ценами и оставшимся временем. [Лот наблюдателя](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-auction/visible-to-peer.png) |
+| **Cancel** у владельца | После обновления списка наблюдателя лот пропал. Почта продавца показала одно письмо World Auction с двумя предметами. [Список после отмены](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-auction/removed-for-peer.png) · [Письмо](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-auction/return-mail.png) |
+| **Friends → Mail → Claim** | В Bag вернулись ровно две единицы с прежней привязкой. Серебро осталось 78. [Bag после получения](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-auction/claimed-bag.png) · [Снимок SQLite](screenshots/world-auction/result.json) |
 
 Длительность показа и сбор в этом прогоне заданы лабораторным
 профилем. Ставки, выкуп, истечение, расчёт выплаты и условия исходного

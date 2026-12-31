@@ -7,8 +7,8 @@
 
 | Поля игрового конфига `12035` | Результат того же нажатия |
 | --- | --- |
-| 682 и 687 отсутствуют | Клиент показывает кнопку, игровой `12890` не отправлен. [Выбранная цель](screenshots/huggles-tame-20261209/baseline-target.png) |
-| 682 = 513 и 687 = 511 | Клиент отправляет `12890 {1:51301,2:2090581}` и показывает шестисекундную полосу **Tame Pet**. [Кадр](screenshots/huggles-tame-20261209/enabled-tame.png) |
+| 682 и 687 отсутствуют | Клиент показывает кнопку, игровой `12890` не отправлен. [Выбранная цель](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/huggles-tame-20261209/baseline-target.png) |
+| 682 = 513 и 687 = 511 | Клиент отправляет `12890 {1:51301,2:2090581}` и показывает шестисекундную полосу **Tame Pet**. [Кадр](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/huggles-tame-20261209/enabled-tame.png) |
 
 Значения конфига сверены с пятью сохранёнными исходными ответами.
 `51301` соответствует первому рангу Tame Pet, `2090581` был выдан
@@ -87,9 +87,9 @@ PW 1.7.2 список сохраняется отдельно от действ�
 
 В этом прогоне питомец не появился в мире. Отзыв уже призванного питомца
 проверен через TCP. Показ модели и штатный запуск призыва остаются в
-приёмке. [До Recall](screenshots/pet/recall-20261211/fixed-before-recall.png) ·
-[После Recall](screenshots/pet/recall-20261211/fixed-after-recall.png) ·
-[Повторный вход](screenshots/pet/recall-20261211/fixed-reentry-collection.png) ·
+приёмке. [До Recall](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/pet/recall-20261211/fixed-before-recall.png) ·
+[После Recall](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/pet/recall-20261211/fixed-after-recall.png) ·
+[Повторный вход](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/pet/recall-20261211/fixed-reentry-collection.png) ·
 [Состояние SQLite](screenshots/pet/recall-20261211/acceptance.json) ·
 [События](screenshots/pet/recall-20261211/events.ndjson)
 
@@ -112,8 +112,8 @@ GUID 1 и сытость 100%, а `12852[2]` остался равен 0.
 
 Доступность 51101 была задана стендом. Показ 3D-модели у владельца и
 наблюдателя и штатное получение умения по заданию остаются в приёмке.
-[Активный портрет](screenshots/pet/fight-20261211/hud-summoned.png) ·
-[Коллекция после входа](screenshots/pet/fight-20261211/reentry-collection.png) ·
+[Активный портрет](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/pet/fight-20261211/hud-summoned.png) ·
+[Коллекция после входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/pet/fight-20261211/reentry-collection.png) ·
 [Пакеты](screenshots/pet/fight-20261211/events.ndjson) ·
 [TCP-тесты](../prototype/tests/game/test_global_game.py)
 
@@ -143,11 +143,11 @@ GUID 1 и сытость 100%, а `12852[2]` остался равен 0.
 
 | Шаг | Владелец | Наблюдатель |
 |---|---|---|
-| До исправления, ID −2 | [Есть портрет без отдельной модели](screenshots/pet-world-20261214/a-pet-step.png) | [Не виден подписанный питомец](screenshots/pet-world-20261214/b-pet-step.png) |
-| Перезапуск после отзыва | [GUID сохранён, доступен Fight](screenshots/pet-world-20261214/a-restored.png) | [До призыва](screenshots/pet-world-20261214/b-restored.png) |
-| Fight и шаг в сторону | [Появился Huggles с подписью](screenshots/pet-world-20261214/a-visible.png) | [Видны питомец и дикая цель](screenshots/pet-world-20261214/b-visible.png) |
-| Recall | [Снова доступен Fight](screenshots/pet-world-20261214/a-recall.png) | [Осталась дикая цель](screenshots/pet-world-20261214/b-recall.png) |
-| Повторный Fight в другой точке | [Второй призыв](screenshots/pet-world-20261214/a-second.png) | [Снова видна подпись](screenshots/pet-world-20261214/b-second.png) |
+| До исправления, ID −2 | [Есть портрет без отдельной модели](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/pet-world-20261214/a-pet-step.png) | [Не виден подписанный питомец](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/pet-world-20261214/b-pet-step.png) |
+| Перезапуск после отзыва | [GUID сохранён, доступен Fight](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/pet-world-20261214/a-restored.png) | [До призыва](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/pet-world-20261214/b-restored.png) |
+| Fight и шаг в сторону | [Появился Huggles с подписью](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/pet-world-20261214/a-visible.png) | [Видны питомец и дикая цель](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/pet-world-20261214/b-visible.png) |
+| Recall | [Снова доступен Fight](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/pet-world-20261214/a-recall.png) | [Осталась дикая цель](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/pet-world-20261214/b-recall.png) |
+| Повторный Fight в другой точке | [Второй призыв](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/pet-world-20261214/a-second.png) | [Снова видна подпись](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/pet-world-20261214/b-second.png) |
 
 Контрольная замена ID на 2900001 вернула модель. В окончательной реализации сервер назначил 1073741823. На обоих соединениях совпали ID в появлении 11851 и удалении 10528. Владельцу пришли 11872 с состояниями 1 и 0. Ключ коллекции сохранился отдельно. [TCP-регрессия](../prototype/tests/game/test_global_game.py) проверяет положительный диапазон, занятый номер NPC, повторный призыв и изоляцию экземпляров.
 

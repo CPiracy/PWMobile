@@ -1327,11 +1327,11 @@ SwiftShader (`emulator-5582`). Кадры подтверждают интерф�
 
 | Действие | Результат |
 | --- | --- |
-| Перейти к сбору без ранга | Клиент показывает `Requires 1 level Gather`, в меню Gathering указан `Not Learned`. [Допуск](../research/screenshots/craft/labforger-gather-rank-required.png) · [Ранг](../research/screenshots/craft/labforger-gathering-unlearned.png) |
-| Нажать Learn у Gathering и Cooking | Два запроса `12358` перевели ранги с 0 на 1. Каждый списал 1000 серебра и 1 вклад, итог 500 серебра и 1 вклад. [Ранг Cooking](../research/screenshots/craft/labforger-cooking-learned.png) |
-| Собрать Vegetable Bud | Штатный запрос `12377` выдал 10 предметов и списал 10 AP. Точка исчезла, в мешке стало 11 овощей. [Сбор](../research/screenshots/craft/labforger-gathered.png) |
-| Дважды приготовить Grass Dew | Два запроса `12125` выдали по 50 Grass Dew. В SQLite и сумке остался один овощ, появился стак из 100 порций, AP уменьшились с 10 до 0. [Сумка](../research/screenshots/craft/labforger-grass-dew.png) |
-| Применить один AP Potion (S) | Штатный запрос `10894` уменьшил стак с 2 до 1 и повысил AP с 0 до 50. SQLite и окно Cooking показали 50 AP. [Описание](../research/screenshots/craft/labforger-ap-potion.png) · [Новый баланс](../research/screenshots/craft/labforger-ap-potion-applied.png) |
+| Перейти к сбору без ранга | Клиент показывает `Requires 1 level Gather`, в меню Gathering указан `Not Learned`. [Допуск](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/craft/labforger-gather-rank-required.png) · [Ранг](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/craft/labforger-gathering-unlearned.png) |
+| Нажать Learn у Gathering и Cooking | Два запроса `12358` перевели ранги с 0 на 1. Каждый списал 1000 серебра и 1 вклад, итог 500 серебра и 1 вклад. [Ранг Cooking](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/craft/labforger-cooking-learned.png) |
+| Собрать Vegetable Bud | Штатный запрос `12377` выдал 10 предметов и списал 10 AP. Точка исчезла, в мешке стало 11 овощей. [Сбор](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/craft/labforger-gathered.png) |
+| Дважды приготовить Grass Dew | Два запроса `12125` выдали по 50 Grass Dew. В SQLite и сумке остался один овощ, появился стак из 100 порций, AP уменьшились с 10 до 0. [Сумка](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/craft/labforger-grass-dew.png) |
+| Применить один AP Potion (S) | Штатный запрос `10894` уменьшил стак с 2 до 1 и повысил AP с 0 до 50. SQLite и окно Cooking показали 50 AP. [Описание](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/craft/labforger-ap-potion.png) · [Новый баланс](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/craft/labforger-ap-potion-applied.png) |
 
 Экран с одним овощем из пяти показывает нехватку материала. Нажатие Craft
 не изменило состояние SQLite. Сохранение после перезапуска, отказы и лимиты
@@ -1346,26 +1346,26 @@ SwiftShader (`emulator-5582`). Кадры подтверждают интерф�
 Contribution. Одна Healing Pill в сумке открыла `Source → Alchemy`.
 Штатный сбор `GatherScenePos[4]` дал 10 Hoelen за 10 AP. Кнопка Craft
 была недоступна на ранге 0.
-[Допуск к рецепту](../research/screenshots/craft/labpotion-alchemy-rank-zero.png)
+[Допуск к рецепту](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/craft/labpotion-alchemy-rank-zero.png)
 
 `Use` из Bag расходовал одну единицу Contribution (707) и поднял баланс
 с 0 до 1. `Learn` списал 1000 серебра и этот же вклад, а `10724` установил
 Alchemy 1. Кнопка Craft стала доступна.
-[Предмет](../research/screenshots/craft/labpotion-contribution-tooltip.png) ·
-[Баланс до обучения](../research/screenshots/craft/labpotion-contribution-balance.png) ·
-[Новый ранг](../research/screenshots/craft/labpotion-alchemy-learned.png)
+[Предмет](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/craft/labpotion-contribution-tooltip.png) ·
+[Баланс до обучения](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/craft/labpotion-contribution-balance.png) ·
+[Новый ранг](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/craft/labpotion-alchemy-learned.png)
 
 Один `12125` расходовал пять Hoelen и пять AP по `LifeSkillMaking[6000]`.
 В сумке и SQLite стало шесть Healing Pill вместо одной и осталось пять
 Hoelen. Счётчик Make увеличился с 0 до 1, AP изменились с 10 до 5.
-[Сумка](../research/screenshots/craft/labpotion-healing-pill-bag.png)
+[Сумка](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/craft/labpotion-healing-pill-bag.png)
 
 После остановки локального процесса и нового входа в APK сохранённая копия
 показала Alchemy 1, 5 AP, 1000 серебра, 6 Healing Pill и 5 Hoelen. Пакеты
 `12331` и `12432` восстановили ранги, счётчики и остаток AP, SQLite
 подтвердила 1/1 для Gather и Make.
-[Кадр Alchemy](../research/screenshots/craft/labpotion-alchemy-reentry.png) ·
-[Сумка при входе](../research/screenshots/inventory/labpotion-bag-reentry.png)
+[Кадр Alchemy](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/craft/labpotion-alchemy-reentry.png) ·
+[Сумка при входе](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labpotion-bag-reentry.png)
 
 Соберите профиль из APK и оригинальных таблиц CDN. В Global 17990 подходят `Gather_JD.txt` и `LifeSkillMaking_JD.txt` из `UpdateResPackage/ResData/GER/Table`. Положение, требования и расход берутся из APK, количества продукта берутся из CDN. Начальные значения роли задаёт стенд.
 
@@ -1500,7 +1500,7 @@ TCP-тест Grass Dew начинает с двух стопок Vegetable Bud. 
 
 Для проверки побочного продукта добавьте `--include-recipe-byproduct` в генератор и обычный `7300` Nutritious Fluid в профиль сумки. Для `6000` поля `ConconmitantID`, `ConcomitantNum` и `ConcomitantChance` содержат `7300`, `1` и `0.5`. Генератор сверяет ID с `Tab_LifeSkillMaking` из APK. Клиентская таблица содержит ID без количества и шанса. Для одного запроса `12125` (`productid=6000`, `materialid=7000`, `count=1`) стенд интерпретирует `0.5` как долю 1/2 и сравнивает её с одной случайной величиной. Изменения сумки передаются в `10408`, Vigor в поле 50 `12432`, счётчик Make в поле 2 `12062` при типе 1. SQLite сохраняет расход, счётчик и оба результата вместе.
 
-6 декабря 2026 года LabByproduct уровня 17 на Global AppGallery 17990 / ASTC 3715 выполнил одну штатную операцию Craft. Ветка стенда получила контрольное значение 0.25 при лабораторной интерпретации 0.5. AP снизился с 10 до 5, Hoelen с 10 до 5, Healing Pill вырос с 1 до 6, Nutritious Fluid появился в количестве 1. SQLite подтвердила состояние и Make=1. Масштаб исходной вероятности остаётся открытым. [До изготовления](../research/screenshots/craft/labbyproduct-make.png) · [Результат в Bag](../research/screenshots/craft/labbyproduct-fluid.png) · [Приёмка #166](https://github.com/CPiracy/PWMobile/issues/166)
+6 декабря 2026 года LabByproduct уровня 17 на Global AppGallery 17990 / ASTC 3715 выполнил одну штатную операцию Craft. Ветка стенда получила контрольное значение 0.25 при лабораторной интерпретации 0.5. AP снизился с 10 до 5, Hoelen с 10 до 5, Healing Pill вырос с 1 до 6, Nutritious Fluid появился в количестве 1. SQLite подтвердила состояние и Make=1. Масштаб исходной вероятности остаётся открытым. [До изготовления](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/craft/labbyproduct-make.png) · [Результат в Bag](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/craft/labbyproduct-fluid.png) · [Приёмка #166](https://github.com/CPiracy/PWMobile/issues/166)
 
 Если выпавший побочный продукт не помещается, стенд отменяет всё изготовление. TCP проверяет этот отказ, успешное изготовление после освобождения слота, промах и повторный вход. В PW 1.7.6 `ProduceItem` проверяет свободный слот и материалы, передаёт `produce_once` и выбрасывает остаток результата, который не поместился. Для Global остаются открытыми масштаб шанса, реакция на нехватку места, порядок розыгрыша при нескольких циклах и проверка выдачи в APK. [Изготовление PW 1.7.6](https://github.com/huzeming/176source/blob/c0992a29c0848de4de139a8958ceb11edcf2d38b/cgame/gs/player.cpp#L14363-L14617)
 

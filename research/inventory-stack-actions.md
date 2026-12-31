@@ -24,9 +24,9 @@ Global 1.799.0 (17990) показывает `Merge` в подсказке пре
 
 | Проверка | Кадр |
 |---|---|
-| Исходная пара | ![Привязанный и непривязанный Healing Pill](screenshots/inventory/labchain-merge-before.png) |
-| Предупреждение о привязке | ![Подтверждение Merge](screenshots/inventory/labchain-merge-dialog.png) |
-| Результат в открытой Bag | ![Привязанный Healing Pill ×4](screenshots/inventory/labchain-merge-after.png) |
+| Исходная пара | ![Привязанный и непривязанный Healing Pill](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labchain-merge-before.png?raw=true) |
+| Предупреждение о привязке | ![Подтверждение Merge](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labchain-merge-dialog.png?raw=true) |
+| Результат в открытой Bag | ![Привязанный Healing Pill ×4](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/labchain-merge-after.png?raw=true) |
 
 ## TCP-регрессии
 
@@ -43,14 +43,14 @@ Global 1.799.0 (17990) показывает `Merge` в подсказке пре
 12 декабря, [#2](https://github.com/CPiracy/PWMobile/issues/2).
 [Гостевой вход на ноутбуке](client-entry.md#повторный-вход-на-ноутбуке-12-декабря),
 Global AppGallery 17990 / ASTC 3718, роль уровня 9. В Bag → All занято
-17 из 40 ячеек. [До проверки](screenshots/guest-bag-1212/bagclean.png)
+17 из 40 ячеек. [До проверки](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/guest-bag-1212/bagclean.png)
 привязанный Mirage Stone ×4 находится в третьем ряду, третьем столбце.
 
 | Действие | Видимый результат |
 |---|---|
-| Удерживать 1,1 с и отпустить | [На кадре после отпускания](screenshots/guest-bag-1212/stonehold.png) сетка без изменений |
-| Коротко коснуться стопки | [Карточка](screenshots/guest-bag-1212/stonetap.png) показывает Use, Market (Sell), Send link и Source. Move и Split не видны |
-| Закрыть карточку и вести из (675, 276) в (672, 397) за 1,05 с | [После жеста](screenshots/guest-bag-1212/stonedrag.png) четвёрка на прежнем месте, третья ячейка пятого ряда осталась пустой, занято 17/40 |
+| Удерживать 1,1 с и отпустить | [На кадре после отпускания](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/guest-bag-1212/stonehold.png) сетка без изменений |
+| Коротко коснуться стопки | [Карточка](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/guest-bag-1212/stonetap.png) показывает Use, Market (Sell), Send link и Source. Move и Split не видны |
+| Закрыть карточку и вести из (675, 276) в (672, 397) за 1,05 с | [После жеста](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/guest-bag-1212/stonedrag.png) четвёрка на прежнем месте, третья ячейка пятого ряда осталась пустой, занято 17/40 |
 
 После отпускания все 25 видимых ячеек совпали с исходными по каждому
 пикселю в квадратах 54×54. Во время удержания кадр не снимали.
@@ -66,19 +66,19 @@ RGB до и после жеста. При смещении второго кад
 
 ### Удержание стака еды в исходном Conquest
 
-13 декабря на Windows вошли сохранённым Guest в Global 17990 / ASTC 3718. В обычной Bag у роли 9-го уровня было занято 17/40 ячеек. На [карточке Grass Dew ×107](screenshots/guest-bag-1213/food-stack-107.png) видны Use, Auto и Sell. На [карточке Ginkgo Kite Shard ×3](screenshots/guest-bag-1213/voucher-stack-3.png) доступны Crucible, Sell и Send link. У обеих стопок указано Bound. Move и Split в этих карточках отсутствуют.
+13 декабря на Windows вошли сохранённым Guest в Global 17990 / ASTC 3718. В обычной Bag у роли 9-го уровня было занято 17/40 ячеек. На [карточке Grass Dew ×107](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/guest-bag-1213/food-stack-107.png) видны Use, Auto и Sell. На [карточке Ginkgo Kite Shard ×3](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/guest-bag-1213/voucher-stack-3.png) доступны Crucible, Sell и Send link. У обеих стопок указано Bound. Move и Split в этих карточках отсутствуют.
 
-При удержании Grass Dew 3,2 с [кадр снят до отпускания](screenshots/guest-bag-1213/food-during-hold.png). Во всех 25 видимых ячейках квадраты 54×54 пикселя совпали с исходными, включая исходный стак и свободный слот. При жесте от Grass Dew к пустой ячейке за 2,8 с сетка прокрутилась на несколько пикселей. Стак ×107 остался в первом столбце третьего ряда, целевая ячейка пуста. После возврата во вкладку All все 25 участков снова совпали с исходными. [Сумка после проверки](screenshots/guest-bag-1213/bag-after-check.png)
+При удержании Grass Dew 3,2 с [кадр снят до отпускания](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/guest-bag-1213/food-during-hold.png). Во всех 25 видимых ячейках квадраты 54×54 пикселя совпали с исходными, включая исходный стак и свободный слот. При жесте от Grass Dew к пустой ячейке за 2,8 с сетка прокрутилась на несколько пикселей. Стак ×107 остался в первом столбце третьего ряда, целевая ячейка пуста. После возврата во вкладку All все 25 участков снова совпали с исходными. [Сумка после проверки](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/guest-bag-1213/bag-after-check.png)
 
 Предметы не использовали. Для [#2](https://github.com/CPiracy/PWMobile/issues/2) это подтверждение поведения двух типов связанных стаков на данном профиле. Доступность штатных Move и Split для других предметов или условий остаётся открытой.
 
 ### Перетаскивание Mana Pill на Conquest
 
 13 декабря 2026 года в исходном Global 17990 / ASTC 3718 на US-098 Conquest
-у роли уровня 19 в Bag занято 23/40. У [привязанного стака Mana Pill ×20](screenshots/conquest-1213/mana-menu.png)
+у роли уровня 19 в Bag занято 23/40. У [привязанного стака Mana Pill ×20](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/mana-menu.png)
 доступны Use, Quick-Equip и Sell. После закрытия карточки на экране 960×540
 выполнили Android draganddrop с удержанием из (795, 340) в пустую ячейку
-(796, 398) за 1100 мс. [После жеста](screenshots/conquest-1213/mana-drag.png)
+(796, 398) за 1100 мс. [После жеста](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/mana-drag.png)
 все 20 единиц остались в четвёртом ряду, пятая ячейка пятого ряда пуста.
 Выбор количества не открылся. Это наблюдение для привязанного зелья,
 другие способы разделения пока не исключены.
@@ -89,10 +89,10 @@ RGB до и после жеста. При смещении второго кад
 
 | Время МСК | Действие | Состояние |
 | --- | --- | --- |
-| 12:20:08 | Bag → All → коротко коснуться стака | Подсказка открыла Use, Quick-Equip и Sell. В этом меню Move и Split отсутствовали. Игровых запросов не было. [Подсказка](screenshots/inventory/single-stack-short-tap.png) |
-| 12:20:18 | Коснуться соседней пустой ячейки | Подсказка закрылась, игровые запросы и движение стака отсутствовали. SQLite сохранила ячейку 2, GUID 1 и количество 3. [Пустая ячейка](screenshots/inventory/single-stack-empty-cell-tap.png) |
-| 12:20:29 | Нажать Sort | Клиент отправил Sort, после записи оба источника показали тот же привязанный стак в ячейке 0. [Контроль Sort](screenshots/inventory/single-stack-sort-control.png) |
-| 12:23:39 | Открыть Bag после нового входа | Клиент и SQLite снова показали Healing Pill ×3 в ячейке 0, тот же GUID и привязку. [После входа](screenshots/inventory/single-stack-sort-after-reentry.png) |
+| 12:20:08 | Bag → All → коротко коснуться стака | Подсказка открыла Use, Quick-Equip и Sell. В этом меню Move и Split отсутствовали. Игровых запросов не было. [Подсказка](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/single-stack-short-tap.png) |
+| 12:20:18 | Коснуться соседней пустой ячейки | Подсказка закрылась, игровые запросы и движение стака отсутствовали. SQLite сохранила ячейку 2, GUID 1 и количество 3. [Пустая ячейка](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/single-stack-empty-cell-tap.png) |
+| 12:20:29 | Нажать Sort | Клиент отправил Sort, после записи оба источника показали тот же привязанный стак в ячейке 0. [Контроль Sort](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/single-stack-sort-control.png) |
+| 12:23:39 | Открыть Bag после нового входа | Клиент и SQLite снова показали Healing Pill ×3 в ячейке 0, тот же GUID и привязку. [После входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/single-stack-sort-after-reentry.png) |
 
 Результат относится к этой роли, типу предмета и вкладке All. Ручной перенос и штатное разделение остаются открытыми. [Критерии #2](https://github.com/CPiracy/PWMobile/issues/2)
 
@@ -103,7 +103,7 @@ RGB до и после жеста. При смещении второго кад
 | Исходная ячейка | Открытые действия и результат переноса |
 |---|---|
 | Bag All 2, Crimson Stone ×3 | Карточка показала Combine, Socket, Crucible, Market (Sell) и Send link. После перетаскивания к свободной ячейке Bag 3 прежний GUID 8, привязка и количество сохранились в Bag 2 |
-| Bag Pack, R2 Divine Seal Chest ×3 из Bag 6 | Карточка показала Use, Discard и Send link. После перетаскивания к соседней пустой ячейке сундук сохранил Bag 6, GUID 9 и количество. [Карточка](screenshots/inventory/bagprobe-pack-actions.png) |
+| Bag Pack, R2 Divine Seal Chest ×3 из Bag 6 | Карточка показала Use, Discard и Send link. После перетаскивания к соседней пустой ячейке сундук сохранил Bag 6, GUID 9 и количество. [Карточка](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/bagprobe-pack-actions.png) |
 | Knapsack 4, Crimson Stone ×3 | Отдельный стак GUID 500 остался в той же ячейке с прежним количеством и привязкой |
 
 У испытанных предметов не появилось элементов Move или Split. В каждом окне измерения отсутствовал запрос операции над предметом. Ручной перенос и штатное разделение остаются открытыми. Merge пары Healing Pill с разной привязкой подтверждён в предыдущем прогоне. [Приёмка Merge](#проверка-в-apk) · [Чек-лист #2](https://github.com/CPiracy/PWMobile/issues/2)
@@ -139,10 +139,10 @@ RGB до и после жеста. При смещении второго кад
 
 | Наблюдение | Grass Dew ×104 | Stir-Fried Shrimp ×108 | Занято |
 |---|---:|---:|---:|
-| [До Sort](screenshots/conquest-1214/before-sort.png) | 11 | 12 | 38 |
-| [Первый Sort](screenshots/conquest-1214/after-sort.png) | 5 | 4 | 38 |
-| [Повторный Sort](screenshots/conquest-1214/repeat-sort.png) | 5 | 4 | 38 |
-| [Перезапуск клиента и вход той же ролью](screenshots/conquest-1214/sort-return.png) | 5 | 4 | 38 |
+| [До Sort](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1214/before-sort.png) | 11 | 12 | 38 |
+| [Первый Sort](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1214/after-sort.png) | 5 | 4 | 38 |
+| [Повторный Sort](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1214/repeat-sort.png) | 5 | 4 | 38 |
+| [Перезапуск клиента и вход той же ролью](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1214/sort-return.png) | 5 | 4 | 38 |
 
 Для первых 25 ячеек сравнили RGB прямоугольников 42×40 на кадрах 960×540.
 Левый верхний угол равен `(529 + 62 × столбец, 131 + 62 × строка)`,
@@ -159,7 +159,7 @@ RGB до и после жеста. При смещении второго кад
 
 ## Merge, Sort и Use с одним GUID
 
-9 декабря, Global AppGallery 17990 / ASTC 3715, Windows WHPX и SwiftShader. У учебной роли PhaseWest Merge `12172` объединил привязанный ×3 и непривязанный ×1. Привязанная стопка с GUID 1 осталась в ячейке 2, ячейка 7 освободилась. Sort `10562` переместил тот же стак в ячейку 0. Use `10894` оставил три таблетки, восстановил 342/342 HP с 12/342 и включил перезарядку. Новый вход сохранил ячейку, GUID, привязку, остаток, здоровье и срок перезарядки. [Подтверждение Merge](screenshots/inventory/bag-sequence-20261209/06-merge-confirmation.png) · [Sort](screenshots/inventory/bag-sequence-20261209/08-sorted.png) · [Use](screenshots/inventory/bag-sequence-20261209/10-used.png) · [Bag после входа](screenshots/inventory/bag-sequence-20261209/12-reentry-bag.png) · [HP после входа](screenshots/inventory/bag-sequence-20261209/12-reentry-hp.png) · [События и SQLite](screenshots/inventory/bag-sequence-20261209/acceptance.jsonl)
+9 декабря, Global AppGallery 17990 / ASTC 3715, Windows WHPX и SwiftShader. У учебной роли PhaseWest Merge `12172` объединил привязанный ×3 и непривязанный ×1. Привязанная стопка с GUID 1 осталась в ячейке 2, ячейка 7 освободилась. Sort `10562` переместил тот же стак в ячейку 0. Use `10894` оставил три таблетки, восстановил 342/342 HP с 12/342 и включил перезарядку. Новый вход сохранил ячейку, GUID, привязку, остаток, здоровье и срок перезарядки. [Подтверждение Merge](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/bag-sequence-20261209/06-merge-confirmation.png) · [Sort](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/bag-sequence-20261209/08-sorted.png) · [Use](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/bag-sequence-20261209/10-used.png) · [Bag после входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/bag-sequence-20261209/12-reentry-bag.png) · [HP после входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/inventory/bag-sequence-20261209/12-reentry-hp.png) · [События и SQLite](screenshots/inventory/bag-sequence-20261209/acceptance.jsonl)
 
 В той же роли перетаскивание и удержание сохранили исходное размещение. В карточке были Use, Quick-Equip, Merge и Sell. Основание для штатной операции Move или Split пока открыто. [Критерии #2](https://github.com/CPiracy/PWMobile/issues/2)
 

@@ -45,8 +45,8 @@ TCP-тест двух аккаунтов сверяет появление по�
 кнопки прямой сделки в этом меню при проверенном состоянии не было.
 Доступ на других уровнях, вложенные действия и обмен с принятием второй
 стороной остаются открытыми.
-[Выбранная цель](screenshots/direct-trade/tellus-selected-peer.png) ·
-[Меню портрета](screenshots/direct-trade/tellus-target-window-menu.png)
+[Выбранная цель](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/direct-trade/tellus-selected-peer.png) ·
+[Меню портрета](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/direct-trade/tellus-target-window-menu.png)
 
 ### Меню двух ролей 55-го уровня
 
@@ -62,7 +62,7 @@ LabAuctionB показал её метку, дистанцию и портрет
 `UpdatePopMenuInfo` подтверждают ограничение прямого обмена. При таком
 результате предложение, подтверждение и отмена двусторонней сделки
 неприменимы к этому маршруту. Контроль HTTP в этой заметке проверяет
-отдельную механику локального сервера. [Цель](screenshots/direct-trade/windows-20261211-qualified-pair/target.png) · [Меню цели](screenshots/direct-trade/windows-20261211-qualified-pair/menu.png) · [Interaction](screenshots/direct-trade/windows-20261211-qualified-pair/interaction.png) · [Trade](screenshots/direct-trade/windows-20261211-qualified-pair/trade.png) · [Подтверждения сцен](screenshots/direct-trade/windows-20261211-qualified-pair/trace.ndjson) · [#57](https://github.com/CPiracy/PWMobile/issues/57)
+отдельную механику локального сервера. [Цель](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/direct-trade/windows-20261211-qualified-pair/target.png) · [Меню цели](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/direct-trade/windows-20261211-qualified-pair/menu.png) · [Interaction](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/direct-trade/windows-20261211-qualified-pair/interaction.png) · [Trade](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/direct-trade/windows-20261211-qualified-pair/trade.png) · [Подтверждения сцен](screenshots/direct-trade/windows-20261211-qualified-pair/trace.ndjson) · [#57](https://github.com/CPiracy/PWMobile/issues/57)
 
 ## Торговые и почтовые действия
 
@@ -106,7 +106,7 @@ uv run --directory ../prototype --locked python -B -m pytest -v \
 
 ### Нажатие на автора в Mesa
 
-Global 17990 на Mesa получил `GC_CHAT` (12560, World) для роли 3 от отдельной локальной роли 4. В World нажали портрет автора. Пассивное наблюдение локального сокета зафиксировало `CG_REQ_CHAT_PLAYERINFO` 11926 длиной 16 байт с заголовком. Меню осталось закрытым на стенде без ответа 11820. После прогона APK вернулся в HUD Etherblade. [Кадр World Chat](screenshots/direct-trade/world-author-pending.png)
+Global 17990 на Mesa получил `GC_CHAT` (12560, World) для роли 3 от отдельной локальной роли 4. В World нажали портрет автора. Пассивное наблюдение локального сокета зафиксировало `CG_REQ_CHAT_PLAYERINFO` 11926 длиной 16 байт с заголовком. Меню осталось закрытым на стенде без ответа 11820. После прогона APK вернулся в HUD Etherblade. [Кадр World Chat](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/direct-trade/world-author-pending.png)
 
 ### Меню автора World Chat в APK
 
@@ -114,8 +114,8 @@ Global 17990 на Mesa получил `GC_CHAT` (12560, World) для роли 3
 
 | Вариант стенда | Клиент и пакетный результат | Кадр |
 | --- | --- | --- |
-| Исходный | После `CG_REQ_CHAT_PLAYERINFO` 11926 строка осталась в World без открытого меню. | [До исправления](screenshots/direct-trade/world-author-pending.png) |
-| С ответом автора | `11926 {1:5}` получил `11820 {1:5,4:1,16:1,17:1,18:1}`. Global открыл меню активного автора. | [Строка World](screenshots/direct-trade/world-author-message.png) · [Открытое меню](screenshots/direct-trade/world-author-menu.png) |
+| Исходный | После `CG_REQ_CHAT_PLAYERINFO` 11926 строка осталась в World без открытого меню. | [До исправления](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/direct-trade/world-author-pending.png) |
+| С ответом автора | `11926 {1:5}` получил `11820 {1:5,4:1,16:1,17:1,18:1}`. Global открыл меню активного автора. | [Строка World](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/direct-trade/world-author-message.png) · [Открытое меню](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/direct-trade/world-author-menu.png) |
 
 В этом меню доступны Personal Info, Copy Name, Send whisper, Add Friends, Blacklist, War Declaration (Wild), Invite, Join Circle, Apply to team, Visit Homestead, Report (Message) и Report (Profile). Действие прямого обмена в меню выбранной пары отсутствует. Статический разбор охватывает общий обработчик контекстных меню. Для проверки входа из сцены требуется, чтобы APK видел объект второй роли. Если штатный запрос прямой сделки подтвердится, отдельный прогон проверит подтверждение, отмену и разрыв связи двумя клиентами. [Пакеты с подтверждениями сцен](screenshots/direct-trade/world-menu-packets.jsonl) · [Матрица приёмки](self-hosted-acceptance.md#сквозные-сценарии)
 

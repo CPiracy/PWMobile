@@ -36,7 +36,7 @@
   У обоих удалённых ID `CanThrow=1`. Во всех снимках на земле было
   ноль объектов. Для исходного Global остаётся подтвердить результат
   доступного Discard для обоих вариантов привязки и состояние земли.
-  [Карточка Mirage Stone](screenshots/guest-bag-1212/stonetap.png) ·
+  [Карточка Mirage Stone](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/guest-bag-1212/stonetap.png) ·
   [События и пять снимков локального Discard](screenshots/inventory/lab-discard-20261208/discard-evidence.json)
 - **#111.2–3.** Критерий групповой выдачи уже принят для
   серверного правила по аналогии с Classic. Локальный APK и
@@ -60,10 +60,10 @@ Discard и групповой и личный подбор.
 
 Новый Android 14 с Global 17990, ASTC 3715 и локальным CDN прошёл
 загрузку обновления и двух пакетов. После Play без локальной учётной записи
-[клиент показал пустое окно Confirm](screenshots/yellow-1216/clean-play.png).
+[клиент показал пустое окно Confirm](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/clean-play.png).
 В журнале локального мира одна запись `game_login_rejected`.
 Регистрация в интерфейсе не подтверждена. В отдельном контрольном запуске
-через тестовый вход [появилась модель](screenshots/yellow-1216/lab-hero.png)
+через тестовый вход [появилась модель](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/lab-hero.png)
 и сервер зарегистрировал подтверждение сцены 6. Роль заранее создал стенд.
 Ни один из этих запусков не заменяет проверку физического Android.
 
@@ -74,40 +74,40 @@ Discard и групповой и личный подбор.
 Для следующих шагов использована лабораторная Global 17990, ASTC 3715.
 Первому эмулятору с разделом 10 ГБ не хватило места для загрузки.
 В новом профиле клиент загрузил ресурсы с локального CDN и показал
-[New Character](screenshots/yellow-1216/qa19-new.png).
+[New Character](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/qa19-new.png).
 
 До входа на сервер открыты 15 карточек из четырёх групп. Переключатель
-пола был виден у 14, например у [Wizard](screenshots/yellow-1216/qa19-wizard-m.png).
-У [Blademaster](screenshots/yellow-1216/qa19-blade-return.png) при возврате
+пола был виден у 14, например у [Wizard](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/qa19-wizard-m.png).
+У [Blademaster](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/qa19-blade-return.png) при возврате
 и после завершения анимации переключателя не было. Это наблюдение о меню.
 Серверное создание всех вариантов по нему не подтверждается.
 
 Для предложенного клиентом GraciePowell появилась
-[ошибка длины](screenshots/yellow-1216/qa19-create-result.png).
-Имя [LabMintX](screenshots/yellow-1216/qa19-short-result.png) прошло
-предварительный выбор. После [Play](screenshots/yellow-1216/qa19-play-result.png)
+[ошибка длины](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/qa19-create-result.png).
+Имя [LabMintX](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/qa19-short-result.png) прошло
+предварительный выбор. После [Play](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/qa19-play-result.png)
 сервер зафиксировал один отказ входа. В базе осталось семь ролей, LabMintX
 не создан. С отдельным локальным допуском открылась
-[существующая роль](screenshots/yellow-1216/qa19-character.png).
+[существующая роль](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/qa19-character.png).
 Для #11.1 остаются регистрация из клиентского интерфейса, создание
 и движение для стартовых вариантов, повтор на физическом Android.
 
 ## Вторая роль после истории HazelGrove
 
 На том же тестовом аккаунте после [девяти заданий первой роли](quest-runtime.md#hazelgrove-от-found-wanting-до-стража)
-в свободном слоте выбрали [Blade Soul M](screenshots/yellow-1216/qa19-secondclass.png).
+в свободном слоте выбрали [Blade Soul M](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/qa19-secondclass.png).
 APK создал BirchBrook (9:0), уровень 1, опыт 0. На стенде для обеих
 профессий заданы стартовые характеристики, а в сцене отдельный
 `player_data_ids` задан только для 4:0. Модель второй роли видна.
 
-- [Вход](screenshots/yellow-1216/qa19-secondstart.png) в Etherblade 11/1.
+- [Вход](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/qa19-secondstart.png) в Etherblade 11/1.
   Стартовая точка 112,60 / 299,31 / 67,38.
-- [После движения](screenshots/yellow-1216/qa19-secondmove.png) в базе
+- [После движения](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/qa19-secondmove.png) в базе
   116,65 / 299,48 / 67,75. Координаты округлены до сотых.
 - После перезапуска мира и APK проверка стенда остановилась на неожиданном
   составе из двух ролей. В отдельной копии проверили точную пару имён.
-  В [списке](screenshots/yellow-1216/qa19-secondselect.png) доступны обе роли.
-  После [входа BirchBrook](screenshots/yellow-1216/qa19-secondreturn.png)
+  В [списке](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/qa19-secondselect.png) доступны обе роли.
+  После [входа BirchBrook](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/qa19-secondreturn.png)
   подтверждена сцена, позиция совпала. Девять сданных заданий остались
   за HazelGrove, у второй роли нет записей о заданиях.
 

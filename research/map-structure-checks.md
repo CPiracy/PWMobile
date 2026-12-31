@@ -183,8 +183,8 @@ Knockback и штатную выдачу панели ещё предстоит 
 
 В локальном Archosaur City на RTX собрали группу из трёх ролей, две из них вошли с APK. Рядом с точкой появления стенд разместил Football Hero 20941 с принадлежностью 1 из `NpcAttr`. При значении 2 персонажи атаковали собеседника вместо диалога.
 
-- [Участнику](screenshots/match-signup-20261214/b-nonleader.png) после нажатия кнопки регистрации клиент предложил обратиться к лидеру. Запрос не ушёл.
-- [Лидер](screenshots/match-signup-20261214/a-hero.png) открыл диалог 1236 и отправил пустой 10120 в 12:09:26 UTC. Это единственный такой запрос в журнале.
+- [Участнику](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/match-signup-20261214/b-nonleader.png) после нажатия кнопки регистрации клиент предложил обратиться к лидеру. Запрос не ушёл.
+- [Лидер](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/match-signup-20261214/a-hero.png) открыл диалог 1236 и отправил пустой 10120 в 12:09:26 UTC. Это единственный такой запрос в журнале.
 
 Проверен источник регистрации. В этой проверке соперников не подбирали, переноса шестерых игроков в общий экземпляр и мяча на экране не было. Учебный раунд на двоих ниже проверяет другое условие.
 
@@ -208,15 +208,15 @@ Knockback и штатную выдачу панели ещё предстоит 
 
 #### Три матча с двумя капитанами в APK
 
-14 декабря 2026 года, Global 17990 / ASTC 3715, два AVD на RTX. В этой проверке сервер заранее создал [тройку Lake](screenshots/match-trios-20261214/a-teams.png) и [тройку Hill](screenshots/match-trios-20261214/b-teams.png). Четыре рядовых участника подключены тестовыми TCP-клиентами. В отдельной автоматической проверке выше составы собраны через приглашения.
+14 декабря 2026 года, Global 17990 / ASTC 3715, два AVD на RTX. В этой проверке сервер заранее создал [тройку Lake](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/match-trios-20261214/a-teams.png) и [тройку Hill](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/match-trios-20261214/b-teams.png). Четыре рядовых участника подключены тестовыми TCP-клиентами. В отдельной автоматической проверке выше составы собраны через приглашения.
 
-Оба капитана нажали кнопку в диалоге Football Hero ([Lake](screenshots/match-trios-20261214/a-signupfield.png), [Hill](screenshots/match-trios-20261214/b-signupfield.png)). В лобби класса 6 сервер получил от обоих пустой запрос 10120. В первом матче все шесть назначений выданы в 15:05:45 UTC. Капитаны подтвердили сцену через восемь секунд. Поле перекрыло окно акции. Капитаны вышли штатно. Пока четыре тестовых клиента оставались на арене, повторной регистрации не было. После обработки выхода 10449 у всех шестерых следующий матч начался без перезапуска игрового сервера.
+Оба капитана нажали кнопку в диалоге Football Hero ([Lake](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/match-trios-20261214/a-signupfield.png), [Hill](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/match-trios-20261214/b-signupfield.png)). В лобби класса 6 сервер получил от обоих пустой запрос 10120. В первом матче все шесть назначений выданы в 15:05:45 UTC. Капитаны подтвердили сцену через восемь секунд. Поле перекрыло окно акции. Капитаны вышли штатно. Пока четыре тестовых клиента оставались на арене, повторной регистрации не было. После обработки выхода 10449 у всех шестерых следующий матч начался без перезапуска игрового сервера.
 
 | Экземпляр | Экран LakeCaptain | Экран HillCaptain | Наблюдение |
 |---|---|---|---|
-| 464/2 | [Поле](screenshots/match-trios-20261214/a-arena.png) | [Поле](screenshots/match-trios-20261214/b-arena.png) | Есть названия сторон, состав своей группы и выход. Панель действий под замками. Мяч на этих кадрах не виден. |
-| 464/2 | [Итог](screenshots/match-trios-20261214/a-score.png) | [Итог](screenshots/match-trios-20261214/b-score.png) | Первой зарегистрировалась Hill. Обе стороны увидели ничью и по шесть нулевых личных результатов. |
-| 464/3 | [LOSE](screenshots/match-trios-20261214/a-frames-result.png) | [WIN](screenshots/match-trios-20261214/b-frames-result.png) | Первой зарегистрировалась Lake. Обе стороны видят шесть имён. У HillLeft один гол, у остальных ноль. |
+| 464/2 | [Поле](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/match-trios-20261214/a-arena.png) | [Поле](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/match-trios-20261214/b-arena.png) | Есть названия сторон, состав своей группы и выход. Панель действий под замками. Мяч на этих кадрах не виден. |
+| 464/2 | [Итог](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/match-trios-20261214/a-score.png) | [Итог](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/match-trios-20261214/b-score.png) | Первой зарегистрировалась Hill. Обе стороны увидели ничью и по шесть нулевых личных результатов. |
+| 464/3 | [LOSE](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/match-trios-20261214/a-frames-result.png) | [WIN](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/match-trios-20261214/b-frames-result.png) | Первой зарегистрировалась Lake. Обе стороны видят шесть имён. У HillLeft один гол, у остальных ноль. |
 
 В третьем матче действия выполнил TCP-клиент HillLeft по сценарию из [теста](../prototype/tests/game/test_cuju_round_routing.py). В базе итог по голам 0:1 при цели 3, после выхода не осталось активных назначений. Действие с мячом через панель самого APK и направление удара ещё не подтверждены.
 
@@ -434,10 +434,10 @@ y от 242 до 280 включительно. На [Mesa](screenshots/map-accept
 | 17:13:15–16 | Красный капитан нажал Protect (912001). В течение пятисекундной защиты первый Snatch (912101) синего не сменил владельца. |
 | 17:13:24 | Новый Snatch снял эффект 99637 у роли 2 и выдал его роли 1 на обоих клиентах. |
 | 17:13:48, 17:14:13, 17:14:24 | Три Shoot (911901) с двумя перехватами между ними. Третий дал 0:1. У роли 1 один гол, у остальных ноль. |
-| 17:14:57–17:15:45 | Игрок отошёл от группы и перехватил мяч. Он виден [у ног капитана](screenshots/cuju-panel-20261214/match-5694-carrier.png) и [у того же игрока с другой стороны](screenshots/cuju-panel-20261214/match-5696-carrier.png). [После удара](screenshots/cuju-panel-20261214/match-5694-kicked.png) мяч перешёл роли 5. |
+| 17:14:57–17:15:45 | Игрок отошёл от группы и перехватил мяч. Он виден [у ног капитана](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/cuju-panel-20261214/match-5694-carrier.png) и [у того же игрока с другой стороны](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/cuju-panel-20261214/match-5696-carrier.png). [После удара](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/cuju-panel-20261214/match-5694-kicked.png) мяч перешёл роли 5. |
 
-На итоговых экранах [WIN](screenshots/cuju-panel-20261214/match-5694-result.png) и
-[LOSE](screenshots/cuju-panel-20261214/match-5696-result.png) по шесть имён и одинаковое
+На итоговых экранах [WIN](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/cuju-panel-20261214/match-5694-result.png) и
+[LOSE](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/cuju-panel-20261214/match-5696-result.png) по шесть имён и одинаковое
 распределение голов. Длинные названия команд пересекаются. Счёт проверен по сообщениям
 и строкам результата. Касание и короткий сдвиг на Shoot с одной позиции дали одинаковое
 тело 12890. После поворота поле 6 изменилось, отдельная точка назначения не установлена.
@@ -456,18 +456,18 @@ y от 242 до 280 включительно. На [Mesa](screenshots/map-accept
 
 | Время | XYZ | Что видно |
 |---|---|---|
-| 04:54:33 | 119,20 / 300,01 / 164,88 | [Синий камень](screenshots/structure-1216/walk-start.png), через 20 секунд после подтверждения входа |
-| 04:55:17 | 134,90 / 300,01 / 185,65 | [Красный мост](screenshots/structure-1216/walk3.png) |
-| По пути | Обход через 148,99 / 300,01 / 184,84 | [Вода](screenshots/structure-1216/walk7.png) после коррекции у ступени высотой 0,90 |
-| 04:57:16 | 171,795 / 300,62 / 217,162 | [Остановка](screenshots/structure-1216/walk9.png) в 0,74 от ориентира |
+| 04:54:33 | 119,20 / 300,01 / 164,88 | [Синий камень](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/structure-1216/walk-start.png), через 20 секунд после подтверждения входа |
+| 04:55:17 | 134,90 / 300,01 / 185,65 | [Красный мост](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/structure-1216/walk3.png) |
+| По пути | Обход через 148,99 / 300,01 / 184,84 | [Вода](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/structure-1216/walk7.png) после коррекции у ступени высотой 0,90 |
+| 04:57:16 | 171,795 / 300,62 / 217,162 | [Остановка](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/structure-1216/walk9.png) в 0,74 от ориентира |
 
 В [журнале движения](screenshots/structure-1216/route.ndjson) начальная точка и
 239 принятых шагов. Повторная проверка по `fb_huanggujindi.poles` дала опору
 всех 240 точек и допустимость 239 переходов. Все 18 отклонённых шагов
 от последней коррекции повторно отвергнуты. Длина ломаной по принятым точкам 82,49.
 
-На месте [до поворота](screenshots/structure-1216/look8.png) крыши нет в кадре.
-[После горизонтального жеста на 64 пикселя](screenshots/structure-1216/look9.png)
+На месте [до поворота](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/structure-1216/look8.png) крыши нет в кадре.
+[После горизонтального жеста на 64 пикселя](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/structure-1216/look9.png)
 слева видны крыша и стойки. Это подтверждает доступ с входа без телепорта к
 ориентиру. Для измерения времени подгрузки нужно сохранить одинаковый угол
 камеры. Чёрная поверхность на SwiftShader исключает сравнение света.
@@ -475,7 +475,7 @@ y от 242 до 280 включительно. На [Mesa](screenshots/map-accept
 ### Ворота по пути через двор 3505
 
 16 декабря, локальный профиль, `SceneResource[106]`, `CopyScene[628]`,
-`fb_hongmengjing_single.data`. Из города 6 открылся [выбор Floor 1](screenshots/structure-3505-1216/floor3505.png)
+`fb_hongmengjing_single.data`. Из города 6 открылся [выбор Floor 1](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/structure-3505-1216/floor3505.png)
 через Use у Abyssal Key. В 05:05:42 МСК после Explore назначена сцена
 3505/1. Сам HUD показывает Floor 0, поэтому проверка касается геометрии двора.
 Весь путь пройден движением джойстика вперёд без ручного поворота камеры.
@@ -483,11 +483,11 @@ y от 242 до 280 включительно. На [Mesa](screenshots/map-accept
 
 | МСК | X / Z | Вид по оси дороги |
 |---|---|---|
-| 05:06:08 | 72,01 / 64,98 | [Вход](screenshots/structure-3505-1216/court2.png), деревья и стена |
-| 05:06:22 | 72,16 / 75,10 | [Между стенами проём](screenshots/structure-3505-1216/court3.png) |
-| 05:06:39 | 72,36 / 87,99 | [В проёме крытые ворота](screenshots/structure-3505-1216/court4.png) |
-| 05:06:52 | 72,36 / 87,99 | [Через 13 секунд](screenshots/structure-3505-1216/court5.png) обе опоры и кровля остаются видны |
-| 05:07:00 | 72,53 / 98,47 | [Ближний вид](screenshots/structure-3505-1216/court6.png) |
+| 05:06:08 | 72,01 / 64,98 | [Вход](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/structure-3505-1216/court2.png), деревья и стена |
+| 05:06:22 | 72,16 / 75,10 | [Между стенами проём](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/structure-3505-1216/court3.png) |
+| 05:06:39 | 72,36 / 87,99 | [В проёме крытые ворота](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/structure-3505-1216/court4.png) |
+| 05:06:52 | 72,36 / 87,99 | [Через 13 секунд](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/structure-3505-1216/court5.png) обе опоры и кровля остаются видны |
+| 05:07:00 | 72,53 / 98,47 | [Ближний вид](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/structure-3505-1216/court6.png) |
 
 [Журнал](screenshots/structure-3505-1216/route3505.ndjson) содержит 95 шагов без коррекций.
 Из двух кадров известен интервал появления ворот. Отличить загрузку блока от
@@ -502,22 +502,22 @@ MAP — общий локальный каталог POLE из SubResPackage и 
 ### Второй подход к 698 без поворота на контрольном отрезке
 
 16 декабря, SwiftShader, 960 × 540. Локальная небоевая фаза 698/1 назначена
-при выборе роли, подтверждение в 05:14:34 МСК. От [камня у входа](screenshots/structure-698-1216/recheck698g.png)
-пройден путь мимо [моста](screenshots/structure-698-1216/fixed2.png) к объекту
+при выборе роли, подтверждение в 05:14:34 МСК. От [камня у входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/structure-698-1216/recheck698g.png)
+пройден путь мимо [моста](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/structure-698-1216/fixed2.png) к объекту
 `fb_sanshenghu_zoulang_wa01[3406]`. С позиции 172,27 / 300,73 / 217,73
-[до](screenshots/structure-698-1216/fixed7.png) и [после](screenshots/structure-698-1216/fixed8.png)
+[до](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/structure-698-1216/fixed7.png) и [после](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/structure-698-1216/fixed8.png)
 поворота горизонтальным жестом на 120 пикселей видимость отличается.
 Дальше только джойстик. Сначала отход, затем возврат по той же прямой.
 
 | МСК | XYZ | Что видно при том же направлении обзора |
 |---|---|---|
-| 05:17:21 | 161,43 / 300,01 / 215,45 | [Переход не виден](screenshots/structure-698-1216/fixed9.png) |
-| 05:17:35 | 168,00 / 300,54 / 216,85 | [Слева пока пусто](screenshots/structure-698-1216/fixed10.png) |
-| 05:17:54 | 172,54 / 300,77 / 217,83 | [Слева крыша и стойки](screenshots/structure-698-1216/fixed11.png) |
-| 05:18:13 | Там же | [Повтор через 19 секунд](screenshots/structure-698-1216/fixed12.png) |
+| 05:17:21 | 161,43 / 300,01 / 215,45 | [Переход не виден](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/structure-698-1216/fixed9.png) |
+| 05:17:35 | 168,00 / 300,54 / 216,85 | [Слева пока пусто](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/structure-698-1216/fixed10.png) |
+| 05:17:54 | 172,54 / 300,77 / 217,83 | [Слева крыша и стойки](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/structure-698-1216/fixed11.png) |
+| 05:18:13 | Там же | [Повтор через 19 секунд](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/structure-698-1216/fixed12.png) |
 
 [Журнал](screenshots/structure-698-1216/route698.ndjson) содержит 290 шагов без коррекций.
-Ближайшая точка в 0,04 от ориентира. После [Leave → Confirm](screenshots/return-698-1216/leave698.png)
+Ближайшая точка в 0,04 от ориентира. После [Leave → Confirm](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/return-698-1216/leave698.png)
 в 05:18:57 сервер вернул роль в класс 6/1 на 186,93 / 300,01 / 182,04.
-В 05:19:04 получено подтверждение [Archosaur City](screenshots/return-698-1216/return698.png).
+В 05:19:04 получено подтверждение [Archosaur City](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/return-698-1216/return698.png).
 Штатный допуск к боевой фазе 698 и сравнение света с исходным миром остаются открытыми.

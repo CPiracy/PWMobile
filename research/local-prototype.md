@@ -502,9 +502,9 @@ HTTP подтвердил отказ изучения до разговора, �
 
 #### Книга Dexterity на Conquest
 
-13 декабря 2026 года, Global 17990 / ASTC 3718. У [Mount Spirit](character-progression-paths.md#призыв-и-отзыв-mount-spirit-на-conquest) уровня 1 в [Skills → Learn](screenshots/conquest-1213/eidolon-learn.png) восемь пустых мест и Lockable Skills 0/0. Карточка [Dexterity](screenshots/conquest-1213/eidolon-dexterity.png) показывает Lv.35 Eid. Skill Book, Tradable и прибавку 2 к ловкости спутника. В [Source](screenshots/conquest-1213/eidolon-source.png) указаны Stall и Exorcists’ Trial. При нуле книг [Learn отказала](screenshots/conquest-1213/eidolon-missing.png). [После нового входа](screenshots/conquest-1213/eidolon-repeat.png) результат повторился, рейтинг остался 48, ячейки пусты. Покупку и расход книги не проверяли.
+13 декабря 2026 года, Global 17990 / ASTC 3718. У [Mount Spirit](character-progression-paths.md#призыв-и-отзыв-mount-spirit-на-conquest) уровня 1 в [Skills → Learn](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/eidolon-learn.png) восемь пустых мест и Lockable Skills 0/0. Карточка [Dexterity](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/eidolon-dexterity.png) показывает Lv.35 Eid. Skill Book, Tradable и прибавку 2 к ловкости спутника. В [Source](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/eidolon-source.png) указаны Stall и Exorcists’ Trial. При нуле книг [Learn отказала](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/eidolon-missing.png). [После нового входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/eidolon-repeat.png) результат повторился, рейтинг остался 48, ячейки пусты. Покупку и расход книги не проверяли.
 
-14 декабря 2026 года по Москве на Conquest персонаж 44-го уровня открыл Event → Daily → [Exorcists’ Trial](screenshots/conquest-1214/trial-details-clear.png). Групповое событие доступно с уровня 40 ежедневно с 12:00 до 23:40 по часам мира. Счётчик показывает 0/5, сброс в 04:00. В наградах с пометкой Chance [показана Skill Book+](screenshots/conquest-1214/trial-book-clear.png) уровня 35 для улучшенных умений спутника. В отличие от Dexterity у неё пометка Untradable. По этой карточке нельзя установить, выпадет ли именно Dexterity и потребуется ли промежуточный выбор умения.
+14 декабря 2026 года по Москве на Conquest персонаж 44-го уровня открыл Event → Daily → [Exorcists’ Trial](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1214/trial-details-clear.png). Групповое событие доступно с уровня 40 ежедневно с 12:00 до 23:40 по часам мира. Счётчик показывает 0/5, сброс в 04:00. В наградах с пометкой Chance [показана Skill Book+](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1214/trial-book-clear.png) уровня 35 для улучшенных умений спутника. В отличие от Dexterity у неё пометка Untradable. По этой карточке нельзя установить, выпадет ли именно Dexterity и потребуется ли промежуточный выбор умения.
 
 #### Источники конкретных книг Fairy
 
@@ -556,9 +556,9 @@ CommonItem Global AppGallery 17990, ASTC JD, отдельно найдены 110
 
 Встроенная справка уточняет правила для [#76](https://github.com/CPiracy/PWMobile/issues/76).
 
-- [Базовые и изучаемые навыки](screenshots/conquest-1213/eidolon-rules.png) разделены. В дополнение к восьми пассивным умениям на пяти звёздах открываются четыре места Morph.
-- [При изучении возможна замена](screenshots/conquest-1213/eidolon-replacement.png). Если выбрано защищённое умение, попытка завершается неудачей. Обычные и Morph не заменяют друг друга.
-- [Счётчик защиты](screenshots/conquest-1213/eidolon-locks.png) изначально нулевой. Для повышения уже изученного навыка нужны книги того же вида. При наличии обеих разновидностей [первыми расходуются привязанные](screenshots/conquest-1213/eidolon-priority.png). Это правило в справке относится к повышению.
+- [Базовые и изучаемые навыки](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/eidolon-rules.png) разделены. В дополнение к восьми пассивным умениям на пяти звёздах открываются четыре места Morph.
+- [При изучении возможна замена](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/eidolon-replacement.png). Если выбрано защищённое умение, попытка завершается неудачей. Обычные и Morph не заменяют друг друга.
+- [Счётчик защиты](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/eidolon-locks.png) изначально нулевой. Для повышения уже изученного навыка нужны книги того же вида. При наличии обеих разновидностей [первыми расходуются привязанные](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/eidolon-priority.png). Это правило в справке относится к повышению.
 
 [Учебная проверка](../prototype/tests/game/test_local_campaign.py) отклоняет обучение в занятом слоте. Этот результат нельзя переносить на все случаи Global. Не установлены вероятность замены, расход книги при неудаче и поведение Fairy.
 
@@ -966,9 +966,9 @@ League проверяется отдельно в Event → All Events.
 
 10 декабря два Global AppGallery 17990 / ASTC 3715 вошли в авторский Archosaur City `6/1` на RTX. Moon Cupid использовал `SceneNpc[730]`, `NpcAttr[11091]` и диалог 517. Обе роли подготовлены на уровне 55. У лидера была одна Stamp of Eternity 34001. Пороги Affection и цены заданы нулём для прогона согласия.
 
-Без группы **Get Married** открыл отказ. После штатного создания группы инициатор выбрал **Get Married**, а адресат отклонил первое предложение. Запрос `11034` типа 4 оставил ноль записей. Повторное предложение адресат подтвердил запросом типа 3. Обе роли получили `12003` со встречными GUID и одинаковым временем, а SQLite сохранила одну связь. [Первое предложение](screenshots/partnership/rtx-20261210-marriage/b-28-marriage-proposal.png) · [Снимок после отказа](screenshots/partnership/rtx-20261210-marriage/after-decline.json)
+Без группы **Get Married** открыл отказ. После штатного создания группы инициатор выбрал **Get Married**, а адресат отклонил первое предложение. Запрос `11034` типа 4 оставил ноль записей. Повторное предложение адресат подтвердил запросом типа 3. Обе роли получили `12003` со встречными GUID и одинаковым временем, а SQLite сохранила одну связь. [Первое предложение](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/partnership/rtx-20261210-marriage/b-28-marriage-proposal.png) · [Снимок после отказа](screenshots/partnership/rtx-20261210-marriage/after-decline.json)
 
-После новых входов из той же базы **Stats → Other → Spouse** показал имя партнёра у обеих ролей. Восстановленные `12003` сохранили GUID и время принятия. Состояние после развода, расход Stamp of Eternity, церемония и исходные ограничения остаются в приёмке [#60](https://github.com/CPiracy/PWMobile/issues/60). [Новый вход A](screenshots/partnership/rtx-20261210-marriage/a-60-reentered-spouse.png) · [Новый вход B](screenshots/partnership/rtx-20261210-marriage/b-42-reentered-spouse.png) · [События](screenshots/partnership/rtx-20261210-marriage/marriage-events.ndjson) · [Состояние](screenshots/partnership/rtx-20261210-marriage/marriage-final-state.json)
+После новых входов из той же базы **Stats → Other → Spouse** показал имя партнёра у обеих ролей. Восстановленные `12003` сохранили GUID и время принятия. Состояние после развода, расход Stamp of Eternity, церемония и исходные ограничения остаются в приёмке [#60](https://github.com/CPiracy/PWMobile/issues/60). [Новый вход A](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/partnership/rtx-20261210-marriage/a-60-reentered-spouse.png) · [Новый вход B](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/partnership/rtx-20261210-marriage/b-42-reentered-spouse.png) · [События](screenshots/partnership/rtx-20261210-marriage/marriage-events.ndjson) · [Состояние](screenshots/partnership/rtx-20261210-marriage/marriage-final-state.json)
 
 Отдельно подтверждён локальный развод для Global AppGallery 17990: `RequestAgreeDevoice` (`0x31B73BC`, callback `0x31B9444`) отправляет тип 5; адресату приходит тип 6, а `DivorceOK` (`0x58ED328`) и `DivorceRefuse` (`0x58ED428`) отправляют типы 7 и 8. Авторский TCP принимает ответ только от живых исходных обработчиков ролей, связывает pending с сохранённым `partnership_id`, удаляет связь одной транзакцией при типе 7 и оставляет её при типе 8. Проверены неудача доставки с повтором, reconnect каждой роли, истечение, рестарт сервера и `12003` без партнёра у обеих ролей после согласия. Это подтверждает авторский серверный переход; церемония и результат на оригинальном сервере не проверялись. [Тесты развода](../prototype/tests/game/test_global_game.py).
 
@@ -982,11 +982,11 @@ League проверяется отдельно в Event → All Events.
 
 #### Согласие на развод у Servant Boy
 
-10 декабря на RTX лидер Global 17990 / ASTC 3715 вошёл в сохранённую группу в Archosaur City `6/1`. У Servant Boy (`SceneNpc[731]`, `NpcAttr[11092]`) штатная кнопка **Divorce by Consent → Confirm** отправила `11034` типа 5. Роль партнёра вошла в ту же сцену через локальный TCP. Она получила приглашение `12333` и сначала отказала типом 8. SQLite сохранила принятую связь. После второго запроса и ответа типа 7 связь исчезла, обе роли получили `12003` и `11665` с пустыми GUID супругов. В **Stats → Other → Spouse** клиент инициатора показал `N/A` в том же сеансе. Профиль использовал нулевую тестовую цену, а окно показывало исходный текст с 8888 Gold Coins и −500 Affection. Проверки вторым APK, цены оригинала и брони церемонии ещё открыты. [Отказ до повторного входа](screenshots/partnership/rtx-20261210-divorce/leader-refusal.png) · [Подтверждение](screenshots/partnership/rtx-20261210-divorce/confirmation.png) · [Spouse N/A](screenshots/partnership/rtx-20261210-divorce/spouse-empty.png) · [Ответы и SQLite](screenshots/partnership/rtx-20261210-divorce/divorce-events.ndjson)
+10 декабря на RTX лидер Global 17990 / ASTC 3715 вошёл в сохранённую группу в Archosaur City `6/1`. У Servant Boy (`SceneNpc[731]`, `NpcAttr[11092]`) штатная кнопка **Divorce by Consent → Confirm** отправила `11034` типа 5. Роль партнёра вошла в ту же сцену через локальный TCP. Она получила приглашение `12333` и сначала отказала типом 8. SQLite сохранила принятую связь. После второго запроса и ответа типа 7 связь исчезла, обе роли получили `12003` и `11665` с пустыми GUID супругов. В **Stats → Other → Spouse** клиент инициатора показал `N/A` в том же сеансе. Профиль использовал нулевую тестовую цену, а окно показывало исходный текст с 8888 Gold Coins и −500 Affection. Проверки вторым APK, цены оригинала и брони церемонии ещё открыты. [Отказ до повторного входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/partnership/rtx-20261210-divorce/leader-refusal.png) · [Подтверждение](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/partnership/rtx-20261210-divorce/confirmation.png) · [Spouse N/A](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/partnership/rtx-20261210-divorce/spouse-empty.png) · [Ответы и SQLite](screenshots/partnership/rtx-20261210-divorce/divorce-events.ndjson)
 
 #### Развод в первом сеансе лидера
 
-На RTX с сервером `f1a9ed3` обе роли начали с принятой связью и пустым составом группы. В Archosaur City `6/1` роль A в Global 17990 / ASTC 3715 нажала **Invite**, локальный TCP-партнёр B принял. Сервер отправил общий состав и `10716` с флагами `true` для A и `false` для B. A сразу открыла **Divorce by Consent**, без повторного выбора роли. Первый запрос типа 5 получил отказ 8 и сохранил пару в SQLite. Второй запрос получил согласие 7, обе стороны получили пустые `12003` и `11665`, а **Stats → Other → Spouse** в APK показал `N/A`. В журнале один выбор роли A и два запроса из того же подключения. Проверки с APK на стороне B и нативная бронь церемонии остаются открытыми. [Подтверждение в первом сеансе](screenshots/partnership/rtx-20261210-divorce-session/confirm.png) · [Spouse N/A](screenshots/partnership/rtx-20261210-divorce-session/spouse-empty.png) · [Пакеты и снимки SQLite](screenshots/partnership/rtx-20261210-divorce-session/no-reentry-events.ndjson)
+На RTX с сервером `f1a9ed3` обе роли начали с принятой связью и пустым составом группы. В Archosaur City `6/1` роль A в Global 17990 / ASTC 3715 нажала **Invite**, локальный TCP-партнёр B принял. Сервер отправил общий состав и `10716` с флагами `true` для A и `false` для B. A сразу открыла **Divorce by Consent**, без повторного выбора роли. Первый запрос типа 5 получил отказ 8 и сохранил пару в SQLite. Второй запрос получил согласие 7, обе стороны получили пустые `12003` и `11665`, а **Stats → Other → Spouse** в APK показал `N/A`. В журнале один выбор роли A и два запроса из того же подключения. Проверки с APK на стороне B и нативная бронь церемонии остаются открытыми. [Подтверждение в первом сеансе](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/partnership/rtx-20261210-divorce-session/confirm.png) · [Spouse N/A](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/partnership/rtx-20261210-divorce-session/spouse-empty.png) · [Пакеты и снимки SQLite](screenshots/partnership/rtx-20261210-divorce-session/no-reentry-events.ndjson)
 
 ### Список активных церемоний
 
@@ -1010,7 +1010,7 @@ Archosaur City `6/1` на RTX с сохранённым браком. Иници
 Лидер открыл **Divorce by Consent** у Servant Boy и отправил `11034` типа 5.
 Второй APK показал имя инициатора и подтверждение `12333` типа 6. Нажатие
 **Cancel** отправило тип 8. SQLite сохранила принятую связь между ролями.
-[Окно адресата](screenshots/partnership/rtx-20261211-divorce-dual/recipient-request.png) ·
+[Окно адресата](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/partnership/rtx-20261211-divorce-dual/recipient-request.png) ·
 [Состояние после отказа](screenshots/partnership/rtx-20261211-divorce-dual/declined.json)
 
 В той же игровой сессии лидер повторил запрос. Кнопка **Confirm** во
@@ -1019,16 +1019,16 @@ Archosaur City `6/1` на RTX с сохранённым браком. Иници
 показало `N/A` на обоих экранах без смены роли. Условия цены и Affection
 были заданы авторским профилем. Бронирование проверено отдельным
 [сценарием у Golden Boy](#бесплатная-бронь-у-golden-boy).
-[Stats инициатора](screenshots/partnership/rtx-20261211-divorce-dual/initiator-stats.png) ·
-[Stats адресата](screenshots/partnership/rtx-20261211-divorce-dual/recipient-stats.png) ·
+[Stats инициатора](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/partnership/rtx-20261211-divorce-dual/initiator-stats.png) ·
+[Stats адресата](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/partnership/rtx-20261211-divorce-dual/recipient-stats.png) ·
 [Журнал](screenshots/partnership/rtx-20261211-divorce-dual/events.ndjson) ·
 [Состояние после согласия](screenshots/partnership/rtx-20261211-divorce-dual/accepted.json)
 
 #### Календарь у Golden Boy в Global
 
-10 декабря Global AppGallery 17990 / ASTC 3715 открыл **Enter Wedding** у Golden Boy (`NpcAttr[3485]`) на авторской точке Archosaur City. APK отправил пустой `11557` и отобразил **Chinese Wedding #1**, имена обоих партнёров и подсказку входа. Третья приглашённая роль получила ту же строку `11962` по TCP. Пара и бронь были подготовлены на стенде. [Диалог Golden Boy](screenshots/partnership/windows-20261210-wedding/golden-boy.png) · [Календарь](screenshots/partnership/windows-20261210-wedding/wedding-list.png)
+10 декабря Global AppGallery 17990 / ASTC 3715 открыл **Enter Wedding** у Golden Boy (`NpcAttr[3485]`) на авторской точке Archosaur City. APK отправил пустой `11557` и отобразил **Chinese Wedding #1**, имена обоих партнёров и подсказку входа. Третья приглашённая роль получила ту же строку `11962` по TCP. Пара и бронь были подготовлены на стенде. [Диалог Golden Boy](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/partnership/windows-20261210-wedding/golden-boy.png) · [Календарь](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/partnership/windows-20261210-wedding/wedding-list.png)
 
-**Hold Wedding** без группы показала `You need to team up to do this`. После штатного приглашения партнёра сервер отправил лидеру `10716` и открылось окно **Custom Wedding**. Подтверждение бесплатного набора отправило `11911` с типом 300, GUID партнёра и восемью парами категории и варианта. Календарь сохранил прежнюю запись, в SQLite осталась одна авторская бронь. На тот момент запрос ещё не создавал бронь. [Отдельный прогон](#бесплатная-бронь-у-golden-boy) подтвердил её сохранение. [Подтверждение](screenshots/partnership/windows-20261210-wedding/wedding-confirm.png) · [События](screenshots/partnership/windows-20261210-wedding/events.ndjson)
+**Hold Wedding** без группы показала `You need to team up to do this`. После штатного приглашения партнёра сервер отправил лидеру `10716` и открылось окно **Custom Wedding**. Подтверждение бесплатного набора отправило `11911` с типом 300, GUID партнёра и восемью парами категории и варианта. Календарь сохранил прежнюю запись, в SQLite осталась одна авторская бронь. На тот момент запрос ещё не создавал бронь. [Отдельный прогон](#бесплатная-бронь-у-golden-boy) подтвердил её сохранение. [Подтверждение](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/partnership/windows-20261210-wedding/wedding-confirm.png) · [События](screenshots/partnership/windows-20261210-wedding/events.ndjson)
 
 В ARM64 `RequestHoldWedding` (`0x31B8B10`) заполняет `type`, `targetguid`, `WeddingCustomId` и `WeddingCustomOptional`. `targetguid` указывает на партнёра. Локальное HTTP-бронирование получает `guest_id` и `request_id`, сохраняя квитанцию для настроенного будущего окна. Пустой `CG_WEDDING_CLOSE` `10795` отправляется `RequestCloseWedding` (`0x31B8FA0`), а отмена через HTTP требует `reservation_id`. Связь `10795` с отзывом будущей брони и ответ на этот пакет остаются открыты. Вход гостя в предварительно созданную бронь уже проверен локальным TCP. [Гостевой вход](#вход-гостя-на-авторскую-церемонию) · [#60](https://github.com/CPiracy/PWMobile/issues/60)
 
@@ -1056,8 +1056,8 @@ Archosaur City `6/1` на RTX с сохранённым браком. Иници
 [отмена](#вход-гостя-на-авторскую-церемонию) доступна через авторскую
 HTTP-операцию. Назначение `10795` в жизненном цикле брони и сама
 церемония остаются открыты.
-[Подтверждение](screenshots/partnership/rtx-20261211-wedding-booking/free-confirm.png) ·
-[Календарь](screenshots/partnership/rtx-20261211-wedding-booking/active-calendar.png) ·
+[Подтверждение](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/partnership/rtx-20261211-wedding-booking/free-confirm.png) ·
+[Календарь](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/partnership/rtx-20261211-wedding-booking/active-calendar.png) ·
 [События и запись SQLite](screenshots/partnership/rtx-20261211-wedding-booking/evidence.json)
 
 В 14:50:08 МСК стенд повторно открыл ту же SQLite. Гость №3 получил
@@ -1107,9 +1107,9 @@ HTTP-операции. Golden Boy (`NpcAttr[3485]`) стоял на авторс
 `(283, 300.01, 300)`. И вход, и возвращение видны в назначениях
 `10954` и в сохранённой позиции SQLite. Свадебный HUD также показал
 строки `Error: 缺字典`, указывающие на отсутствующие словарные записи.
-[Календарь](screenshots/partnership/rtx-20261211-wedding-guest/wedding-list.png) ·
-[Phoenix Tree](screenshots/partnership/rtx-20261211-wedding-guest/phoenix-tree.png) ·
-[Подтверждение выхода](screenshots/partnership/rtx-20261211-wedding-guest/leave.png)
+[Календарь](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/partnership/rtx-20261211-wedding-guest/wedding-list.png) ·
+[Phoenix Tree](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/partnership/rtx-20261211-wedding-guest/phoenix-tree.png) ·
+[Подтверждение выхода](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/partnership/rtx-20261211-wedding-guest/leave.png)
 
 После HTTP-отмены брони №1 её уже открытая строка ещё отправляла
 `12013 {1:1}`. Гость остался в сцене 6, нового назначения не было.
@@ -1117,7 +1117,7 @@ HTTP-операции. Golden Boy (`NpcAttr[3485]`) стоял на авторс
 пустой `11962` и показало **No ongoing weddings**. В SQLite бронь
 отсутствовала. Отзыв брони через штатный игровой интерфейс и
 проведение самой церемонии остаются в приёмке.
-[Календарь после отмены](screenshots/partnership/rtx-20261211-wedding-guest/empty-calendar.png) ·
+[Календарь после отмены](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/partnership/rtx-20261211-wedding-guest/empty-calendar.png) ·
 [События](screenshots/partnership/rtx-20261211-wedding-guest/events.ndjson)
 
 ## Следующий игровой прогон
@@ -1132,10 +1132,10 @@ HTTP-операции. Golden Boy (`NpcAttr[3485]`) стоял на авторс
 уровня с заданиями 2273 и 7501 в стадии 3. В этом профиле они открывали
 259 и 264. Две книги 11550 выданы стендом.
 
-[Карточка Moon Shift](screenshots/beast-1216/moon-card.png) → Use открыла
-[Moon Deity, Mutation Lv.7](screenshots/beast-1216/moon-use.png). Из первого
-слота Exclusive Trait доступен [список источников](screenshots/beast-1216/trait-slot.png).
-При выборе Beast Trait появилось [сообщение о недоступности](screenshots/beast-1216/beast-trait.png).
+[Карточка Moon Shift](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/beast-1216/moon-card.png) → Use открыла
+[Moon Deity, Mutation Lv.7](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/beast-1216/moon-use.png). Из первого
+слота Exclusive Trait доступен [список источников](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/beast-1216/trait-slot.png).
+При выборе Beast Trait появилось [сообщение о недоступности](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/beast-1216/beast-trait.png).
 Отдельной вкладки обучения не было. Выдачи 1965 и сданного задания в этом
 прогоне оказалось недостаточно. Расход и сохранение навыка в APK не подтверждены.
 
@@ -1153,11 +1153,11 @@ HTTP-операции. Golden Boy (`NpcAttr[3485]`) стоял на авторс
 
 | Вкладка | Первое место | Второе место |
 | --- | --- | --- |
-| [Weekly Ranking](screenshots/league-1216/weekly-2.png) | SpringQA, 1 | NoonQA, 0 |
-| [Season Ranking](screenshots/league-1216/season-2.png) | NoonQA, 3 | SpringQA, 1 |
+| [Weekly Ranking](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/league-1216/weekly-2.png) | SpringQA, 1 | NoonQA, 0 |
+| [Season Ranking](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/league-1216/season-2.png) | NoonQA, 3 | SpringQA, 1 |
 
-Слева в окне остались S0 и Round 0/4. [Ranking](screenshots/league-1216/general-rank.png)
-и [Guild](screenshots/league-1216/guild-screen.png) в основном меню сообщили
+Слева в окне остались S0 и Round 0/4. [Ranking](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/league-1216/general-rank.png)
+и [Guild](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/league-1216/guild-screen.png) в основном меню сообщили
 о недоступности. Не подтверждены таблица и история Guild League, допуск
 на границе в двух клиентах и сводка текущего раунда. В первом опыте
 диагностический обработчик стенда пытался разобрать запрос до игровой
@@ -1190,30 +1190,30 @@ HTTP-операции. Golden Boy (`NpcAttr[3485]`) стоял на авторс
 
 16 декабря 2026 года, Android 14 на RTX, JD, ASTC 3715.
 Роль профессии 4 на уровне 179, задания 7501 и 2273 сданы в профиле.
-Стенд выдал [две книги 11550](screenshots/yellow-1216/bag-1.png)
+Стенд выдал [две книги 11550](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/bag-1.png)
 и подготовил Moon Deity с GUID 1, data_id 23 и Mutation Lv.7.
 Выбор активного спутника сделан через серверный метод selection.
 Штатное назначение в строй здесь не проверялось.
 
-1. [Карточка](screenshots/yellow-1216/moon-card.png) открывает через Use
-   меню Learn. В [Exclusive Trait](screenshots/yellow-1216/exclusive.png)
+1. [Карточка](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/moon-card.png) открывает через Use
+   меню Learn. В [Exclusive Trait](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/exclusive.png)
    первая плитка уже подсвечена. При первом нажатии Learn запрос 11276
    не поступил. Книги остались в сумке.
-2. Выбор [соседней плитки](screenshots/yellow-1216/neighbor.png)
-   и [возврат на Moon Shift](screenshots/yellow-1216/reselect.png)
+2. Выбор [соседней плитки](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/neighbor.png)
+   и [возврат на Moon Shift](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/reselect.png)
    позволили обучить спутника. При Learn сервер получил 11276 с полями
    1 = 1, 2 = 25, 3 = 0. Он отправил 10408 и 12923. Клиент показал
-   [подтверждение](screenshots/yellow-1216/learn-explicit.png)
-   и [занятый первый слот](screenshots/yellow-1216/learn-stats.png).
-3. [Повтор](screenshots/yellow-1216/learn-repeat.png) дал предупреждение об
+   [подтверждение](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/learn-explicit.png)
+   и [занятый первый слот](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/learn-stats.png).
+3. [Повтор](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/learn-repeat.png) дал предупреждение об
    уже изученном навыке. Второго 11276 не было. База сохранила одну запись
    навыка 25 и одну книгу. Отказ на повторный пакет и для другого вида
    проверен [по TCP](../prototype/tests/game/test_eidolon_selection.py).
-4. После перезапуска приложения сохранились [одна книга](screenshots/yellow-1216/bag-return.png),
-   [слот](screenshots/yellow-1216/learn-return.png) и
-   [описание навыка](screenshots/yellow-1216/learn-tooltip.png).
+4. После перезапуска приложения сохранились [одна книга](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/bag-return.png),
+   [слот](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/learn-return.png) и
+   [описание навыка](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/learn-tooltip.png).
 
-Для Fairy на этом же стенде проверена [карточка Dexterity](screenshots/yellow-1216/fairy-card.png).
+Для Fairy на этом же стенде проверена [карточка Dexterity](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/fairy-card.png).
 [Обучение, расход и повторный вход](#изучение-dexterity-в-двухместном-стенде-15-декабря)
 проверены в предыдущем запуске. Для обеих книг [проверка витрины](catalog-shop-coverage.md)
 отдельно подтвердила путь от продажи добычи до покупки. В полном профиле 11003
@@ -1224,33 +1224,33 @@ HTTP-операции. Golden Boy (`NpcAttr[3485]`) стоял на авторс
 ### История мест Guild League в Global 17990
 
 16 декабря 2026 года. На копии базы стенда #63 роль состояла в AmberQA.
-В Guild → History → [Reports](screenshots/yellow-1216/arena-history.png)
+В Guild → History → [Reports](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/arena-history.png)
 видны победа и одно очко. Клиент отправил 11369, 10361, 11600 и 12802.
-Кнопка Ranking открыла [Guild League Rank](screenshots/yellow-1216/arena-rechecked.png).
+Кнопка Ranking открыла [Guild League Rank](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/arena-rechecked.png).
 У AmberQA одно очко, у SpringQA ноль. Состав гильдии и нижнее поле
 Unranked этой проверкой не приняты.
 
 Для сезона с началом 1796821792 UTC (секунды Unix) проверены две недели.
 В первую неделю у трёх гильдий 3, 1 и 0 побед, у AmberQA третье место.
 Во вторую AmberQA выиграла единственный бой. До исправления
-[League](screenshots/yellow-1216/arena-league.png) показывала места 2 и 4
+[League](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/arena-league.png) показывала места 2 и 4
 от новой недели к старой. В контрольном запуске на тех же записях
 сервер вычел единицу только в поле 2 ответа 10378. Клиент показал
-[места 1 и 3](screenshots/yellow-1216/arena-fixed.png). В обычной таблице
+[места 1 и 3](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/arena-fixed.png). В обычной таблице
 11156 поле 117 по-прежнему передаёт место с единицы. В TCP-тесте
 проверены оба представления по сторонам границы сезона.
 
 ### Сезон Supreme League в Global 17990
 
 В Event → All Events → Supreme League при начале сезона 9 декабря
-в 21:09:52 UTC+8 вкладки [Weekly](screenshots/yellow-1216/arena-event.png)
-и [Season](screenshots/yellow-1216/arena-season.png) дали AmberQA 2 и 3 очка.
+в 21:09:52 UTC+8 вкладки [Weekly](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/arena-event.png)
+и [Season](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/arena-season.png) дали AmberQA 2 и 3 очка.
 Для такого начала сервер не объявляет календарь панели. Видны S0 и Round 0/4.
 
 В контрольном запуске мир 9999 получил 56 дней с 9 декабря 00:00 UTC+8.
 Клиент показал S1 и Round 1/4. После переноса границы недели в неё попали
-более ранние матчи. [Weekly](screenshots/yellow-1216/arena-midnight.png) и
-[Season](screenshots/yellow-1216/arena-finalseason.png) показали NoonQA и AmberQA
+более ранние матчи. [Weekly](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/arena-midnight.png) и
+[Season](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/arena-finalseason.png) показали NoonQA и AmberQA
 по 3 очка, SpringQA одно. Левая область Season's Ranking осталась пустой.
 Проверены снимки после входа. Одновременная смена периода в двух открытых
 окнах APK и допуск с обеих сторон границы в меню не наблюдались.

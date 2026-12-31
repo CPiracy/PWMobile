@@ -23,23 +23,23 @@
 | Снизу | 34 | 70 | 35,7 | 34 |
 | Область нажатия пары, каждая | 150 × 55 | 243,72 × 60 | 135 × 49,5 | 204 × 48 |
 
-**Загрузка · UpdateTip** — [полный кадр](./update.png)
+**Загрузка · UpdateTip** — [полный кадр](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/morphe/margins545/update.png)
 
 Контейнер Sprite смещён на −35, фон внутри него на +17. Группа Buttons находится на −54 относительно Sprite. Получаем −71 относительно рамки. Кнопки расставлены вручную. Поля подписей 56 × 28 со шрифтом 28. Линии у заголовка 150 × 12 и 145 × 12. Маска 2000 × 2000. Отключённая кнопка поддержки 52 × 52 расположена в (−176, +86) относительно рамки.
 
-![Загрузка с размерами](./update-grid.png)
+![Загрузка с размерами](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/morphe/margins545/update-grid.png?raw=true)
 
-**Конфиденциальность · PrivacyProtectWindow** — [полный кадр](./privacy.png)
+**Конфиденциальность · PrivacyProtectWindow** — [полный кадр](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/morphe/margins545/privacy.png)
 
 Рамка и содержимое находятся в отдельных контейнерах. У контейнера текста Y = +19, у вложенной подписи ещё +5. Текст выровнен влево, боковые поля по 160. Область ввода событий у текста 800 × 200, у фона 1060 × 558, маска 3000 × 2000. Кнопки заданы отдельными координатами, подписи 56 × 28 со шрифтом 28. В UpdatePrivacyProtectWindow основные размеры совпадают.
 
-![Конфиденциальность с размерами](./privacy-grid.png)
+![Конфиденциальность с размерами](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/morphe/margins545/privacy-grid.png?raw=true)
 
-**Малое подтверждение · PrivacyProtectMessagebox** — [полный кадр](./confirm.png)
+**Малое подтверждение · PrivacyProtectMessagebox** — [полный кадр](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/morphe/margins545/confirm.png)
 
 У Buttons компонент 529, сетка с шагом 150 × 200, один горизонтальный ряд по центру. В файле X = ±150, на экране центры оказываются в ±75. В UpdatePrivacyProtectMessagebox уже записаны ±75. Исходная кнопка 154 × 54, коллайдер 150 × 55, подпись 10 × 28 со шрифтом 28. Масштаб 0,9 относится ко всей кнопке. Маска 3000 × 2000.
 
-![Подтверждение с размерами](./confirm-grid.png)
+![Подтверждение с размерами](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/morphe/margins545/confirm-grid.png?raw=true)
 
 **Новые формы · 545 × 300**
 
@@ -47,10 +47,10 @@
 
 При ошибке входа красная строка заменяет имя сервера. При смене отпечатка адрес убран с экрана сравнения, первой идёт красная строка. У выбора сервера и TOTP место ошибки сохраняется. Поля 444 × 32, флажок 32, интервал до подписи 12. Рамка SHA-256 имеет размер 364 × 140, шаг строк 28.
 
-![Новая сетка](./ours-grid.png)
+![Новая сетка](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/morphe/margins545/ours-grid.png?raw=true)
 
 **Все 24 разных кадра** из 46 шагов автономного предпросмотра. При 12 возвратах снимки совпали побайтно. Обе версии сцены собраны, SHA-256 level0 совпадает. Сетевой вход в этом прогоне повторно не проверялся.
 
-![Выбор сервера, первое доверие и вход](./set0.png)
-![Код, аккаунт, смена сервера и старый отпечаток](./set1.png)
-![Новый отпечаток и смена аккаунта](./set2.png)
+![Выбор сервера, первое доверие и вход](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/morphe/margins545/set0.png?raw=true)
+![Код, аккаунт, смена сервера и старый отпечаток](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/morphe/margins545/set1.png?raw=true)
+![Новый отпечаток и смена аккаунта](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/morphe/margins545/set2.png?raw=true)

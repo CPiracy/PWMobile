@@ -18,8 +18,8 @@ TCP-тест проверяет запрет чтения до подтверж�
 17990 на GLES SwiftShader. APK показал области, канал Tribe1 в Etherblade,
 свободные участки и карточку выбранного участка с условиями заселения.
 Клиент последовательно отправил 11795, 11162 и 10051, сервер вернул
-12766, 11847 и 11251. [Области](screenshots/homestead/regions.png) ·
-[Канал](screenshots/homestead/tribe.png) · [Участок](screenshots/homestead/plot.png)
+12766, 11847 и 11251. [Области](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/homestead/regions.png) ·
+[Канал](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/homestead/tribe.png) · [Участок](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/homestead/plot.png)
 
 ## Личный дом
 
@@ -163,9 +163,9 @@ Field типа 4 в контрольном снимке не появился.
 задавал диагностический снимок, они сохранились после улучшения.
 Списание этих ресурсов, Prosperity и экономика исходного сервера
 остаются открытыми.
-[До улучшения](screenshots/homestead/rtx-20261211-upgrade/before.png) ·
-[После улучшения](screenshots/homestead/rtx-20261211-upgrade/after.png) ·
-[После повторного входа](screenshots/homestead/rtx-20261211-upgrade/restored.png) ·
+[До улучшения](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/homestead/rtx-20261211-upgrade/before.png) ·
+[После улучшения](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/homestead/rtx-20261211-upgrade/after.png) ·
+[После повторного входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/homestead/rtx-20261211-upgrade/restored.png) ·
 [События](screenshots/homestead/rtx-20261211-upgrade/upgrade-events.ndjson)
 
 ### Штатный Workshop и запрос Craft
@@ -180,7 +180,7 @@ Field типа 4 в контрольном снимке не появился.
 `HomeBuildingBuild[14]`. При количестве 1 **Craft → Confirm**
 отправил `12422 {1:1,2:14,3:1}`, где указаны HomeGuid, ID
 рецепта и количество. Этот контроль фиксирует клиентский запрос.
-Выдача объекта по рецепту и списание трёх ресурсов остаются открытыми. [Рецепт](screenshots/homestead/rtx-20261211-upgrade/workshop.png) ·
+Выдача объекта по рецепту и списание трёх ресурсов остаются открытыми. [Рецепт](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/homestead/rtx-20261211-upgrade/workshop.png) ·
 [События](screenshots/homestead/rtx-20261211-upgrade/workshop-events.ndjson)
 
 ### Рецепт и владение Redwood Stool
@@ -222,10 +222,10 @@ Redwood Stool**. Начальный снимок передал 66 Wood Spirit, 
 **Decoration → Table/Chair** показал два Redwood Stool. Штатный редактор
 этим прогоном подтвердил наличие стульев в запасе. Установка изготовленного
 стула проверена через TCP.
-[Начальные остатки](screenshots/homestead/rtx-20261211-workshop/redwood-initial.png) ·
-[Первый стул](screenshots/homestead/rtx-20261211-workshop/after-one.png) ·
-[После третьей попытки](screenshots/homestead/rtx-20261211-workshop/exhausted.png) ·
-[Запас редактора](screenshots/homestead/rtx-20261211-workshop/decoration-stock.png) ·
+[Начальные остатки](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/homestead/rtx-20261211-workshop/redwood-initial.png) ·
+[Первый стул](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/homestead/rtx-20261211-workshop/after-one.png) ·
+[После третьей попытки](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/homestead/rtx-20261211-workshop/exhausted.png) ·
+[Запас редактора](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/homestead/rtx-20261211-workshop/decoration-stock.png) ·
 [События](screenshots/homestead/rtx-20261211-workshop/workshop-events.ndjson)
 
 ### Штатный редактор и запрос первой установки мебели
@@ -246,8 +246,8 @@ Redwood Stool**. Начальный снимок передал 66 Wood Spirit, 
 ещё не назначенный в запросе экземпляр. После запроса меню объекта
 закрылось. Сохранение на сервере и повторный вход этим прогоном
 не подтверждены.
-[Предпросмотр](screenshots/homestead/rtx-20261211-fitment/stone-lamp-preview.png) ·
-[После отправки](screenshots/homestead/rtx-20261211-fitment/stone-lamp-request-sent.png) ·
+[Предпросмотр](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/homestead/rtx-20261211-fitment/stone-lamp-preview.png) ·
+[После отправки](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/homestead/rtx-20261211-fitment/stone-lamp-request-sent.png) ·
 [События](screenshots/homestead/rtx-20261211-fitment/stone-lamp-events.ndjson)
 
 ### Сохранение Stone Lamp и повторный вход
@@ -271,8 +271,8 @@ Redwood Stool**. Начальный снимок передал 66 Wood Spirit, 
 доступ гостя только для чтения, закрытие редактора, повтор запроса
 и откат записи. Внешний вид объекта с близкой точки наблюдения
 остаётся в приёмке. [Штатный вход гостя](#штатный-вход-гостя-и-повторный-вход).
-[После установки](screenshots/homestead/rtx-20261211-fitment/stone-lamp-placed.png) ·
-[После повторного входа](screenshots/homestead/rtx-20261211-fitment/stone-lamp-restored.png) ·
+[После установки](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/homestead/rtx-20261211-fitment/stone-lamp-placed.png) ·
+[После повторного входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/homestead/rtx-20261211-fitment/stone-lamp-restored.png) ·
 [События и состояние](screenshots/homestead/rtx-20261211-fitment/stone-lamp-saved.json)
 
 ### Штатный вход гостя и повторный вход
@@ -312,7 +312,7 @@ X и Z на 0,25 (`0x3DB71B4`, `0x3DB7230`, `0x3DB7234`).
 загрузки нескольких общих наборов, их связь с отсутствием модели
 не установлена. На следующем прогоне требовалось подтвердить видимость предмета
 и одновременное изменение на штатном экране гостя. [Кадр после
-перезапуска](screenshots/homestead/rtx-20261211-guest/guest-reentry.png) ·
+перезапуска](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/homestead/rtx-20261211-guest/guest-reentry.png) ·
 [Тесты усадьбы](../prototype/tests/game/test_authored_home.py) ·
 [#24](https://github.com/CPiracy/PWMobile/issues/24)
 
@@ -332,8 +332,8 @@ GUID 1, ID 247, `Dir=0`, координаты сетки `[256,300,224]`.
 В мировых координатах это `[64,300,56]`, примерно в четырёх
 метрах от начала. В обоих HUD виден хозяин FieldKeeper, а саму
 модель лампы на кадрах не удалось различить.
-[Владелец](screenshots/homestead/rtx-20261212-snapshots/owner.png) ·
-[Гость](screenshots/homestead/rtx-20261212-snapshots/guest.png)
+[Владелец](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/homestead/rtx-20261212-snapshots/owner.png) ·
+[Гость](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/homestead/rtx-20261212-snapshots/guest.png)
 
 В Global `CommonItem_JD[16486]` указывает Stone Lamp и иконку
 `PWicon_JiaYuan/Jiayuan_icon_sanjian_shideng`.

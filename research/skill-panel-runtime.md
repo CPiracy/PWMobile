@@ -6,13 +6,13 @@
 
 В девяти сохранённых исходных применениях Tiger Maw ответ `10241 [612,3000]` предшествовал `10639 [41101,…,0]`. Клиент привязывает таймер 612 к семейству умения 411. Стенд с отдельно заданной задержкой 4500 мс отправил тот же тип ответа только владельцу. [Настройка боевого профиля](../experiments/README.md#назначение-известного-умения-на-панель)
 
-На RTX оба клиента показали удар и реакцию одной цели. Её HP снизились со 120 до 99. Владелец потратил 7 MP, а у наблюдателя осталось 61 MP. В ячейке владельца видны 4, 3, 2 и 1, затем вспышка готовности. Последний кадр с цифрой снят примерно на +4558 мс, первый кадр готовности — на +4683 мс после записи ответа сервером. Отсчёт у наблюдателя отсутствовал. [Шкала и цифры](screenshots/skill-bar/cooldown-20261209/a-cooldown-slot-review.png) · [Граница](screenshots/skill-bar/cooldown-20261209/a-cooldown-boundary.png) · [Владелец](screenshots/skill-bar/cooldown-20261209/a-timing-review.png) · [Наблюдатель](screenshots/skill-bar/cooldown-20261209/b-timing-review.png) · [Пакеты](screenshots/skill-bar/cooldown-20261209/cast-events.ndjson) · [#3](https://github.com/CPiracy/PWMobile/issues/3)
+На RTX оба клиента показали удар и реакцию одной цели. Её HP снизились со 120 до 99. Владелец потратил 7 MP, а у наблюдателя осталось 61 MP. В ячейке владельца видны 4, 3, 2 и 1, затем вспышка готовности. Последний кадр с цифрой снят примерно на +4558 мс, первый кадр готовности — на +4683 мс после записи ответа сервером. Отсчёт у наблюдателя отсутствовал. [Шкала и цифры](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/skill-bar/cooldown-20261209/a-cooldown-slot-review.png) · [Граница](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/skill-bar/cooldown-20261209/a-cooldown-boundary.png) · [Владелец](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/skill-bar/cooldown-20261209/a-timing-review.png) · [Наблюдатель](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/skill-bar/cooldown-20261209/b-timing-review.png) · [Пакеты](screenshots/skill-bar/cooldown-20261209/cast-events.ndjson) · [#3](https://github.com/CPiracy/PWMobile/issues/3)
 
 TCP-проверка также подтверждает отсутствие повторного расхода ресурсов до окончания таймера. Штатное прерывание до урона и отдельный контроль расстояния остаются в приёмке.
 
 ## Перенос второго ранга и новые запросы панели
 
-На Windows роль Blademaster 15 уровня дважды изучила Tiger Maw, получила второй ранг и назначила его в первую ячейку. Штатное перетаскивание в ячейку 2 отправило `10579 [2,41102]`. Ответ `12914` оставил первую ячейку пустой, а вторую занял ID 41102. После полного перезапуска клиента сохранились второй ранг, ячейка 2, 7 серебра и 4535 Spirit. [Перенос](screenshots/skill-bar/layout-20261209/moved.png) · [Повторный вход](screenshots/skill-bar/layout-20261209/reentry.png) · [Сеть](screenshots/skill-bar/layout-20261209/native-actions.ndjson)
+На Windows роль Blademaster 15 уровня дважды изучила Tiger Maw, получила второй ранг и назначила его в первую ячейку. Штатное перетаскивание в ячейку 2 отправило `10579 [2,41102]`. Ответ `12914` оставил первую ячейку пустой, а вторую занял ID 41102. После полного перезапуска клиента сохранились второй ранг, ячейка 2, 7 серебра и 4535 Spirit. [Перенос](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/skill-bar/layout-20261209/moved.png) · [Повторный вход](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/skill-bar/layout-20261209/reentry.png) · [Сеть](screenshots/skill-bar/layout-20261209/native-actions.ndjson)
 
 Касания, удержание и перетаскивание на пустой фон оставили ячейку прежней и не отправили запроса снятия. Перетаскивание на закрытую третью ячейку отправило одну команду, сервер отклонил её и сохранил вторую. Quick Config отправил отдельный запрос полной настройки `10579 [0,-1,true]`. Reset Skills отправил пустой `12384`. В этом профиле оба действия сохранили раскладку, ранг и ресурсы. Штатный ответ на полную настройку, успешный Reset и одиночное снятие остаются в приёмке. [Ячейка 3](screenshots/skill-bar/layout-20261209/locked-slot.json) · [Quick Config](screenshots/skill-bar/layout-20261209/quick-config.json) · [Reset](screenshots/skill-bar/layout-20261209/reset-confirm.json) · [#50](https://github.com/CPiracy/PWMobile/issues/50)
 
@@ -67,9 +67,9 @@ ARM64 `SkillBarLogic.OnClickRecommend` (`0x346A858`) пишет ID навыка 
 из одной ячейки и исходный алгоритм Quick Config остаются открытыми.
 Перенос между двумя ячейками, отказ для закрытой третьей и отдельный
 штатный Reset с сохранением привязки подтверждены предыдущими прогонами.
-[До](screenshots/skill-bar/quick-config-20261211/before.png) ·
-[После](screenshots/skill-bar/quick-config-20261211/after.png) ·
-[Повторный вход](screenshots/skill-bar/quick-config-20261211/reentry.png) ·
+[До](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/skill-bar/quick-config-20261211/before.png) ·
+[После](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/skill-bar/quick-config-20261211/after.png) ·
+[Повторный вход](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/skill-bar/quick-config-20261211/reentry.png) ·
 [События](screenshots/skill-bar/quick-config-20261211/events.ndjson) ·
 [SQLite](screenshots/skill-bar/quick-config-20261211/state.json) ·
 [Штатный Reset](ui-acceptance.md#сброс-tiger-maw-с-расходом-орба-в-pengwin)

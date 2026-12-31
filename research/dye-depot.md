@@ -7,13 +7,13 @@ ASTC 3715 дважды вошла в Tellus City. В контрольном вх
 
 | Ответ сервера | Действие клиента | Видимый результат |
 | --- | --- | --- |
-| Поле 803 отсутствует | **Bag → Dye** | Сообщение **This feature is not available yet.** [Кадр](screenshots/dye-depot-20261209/dye-closed-alert.png) |
-| 803 = 1 | **Bag → Dye** | Открылась отдельная решётка **Dye Depot 0/45**. Обычная сумка осталась `0/40`. [Кадр](screenshots/dye-depot-20261209/dye-open.png) |
+| Поле 803 отсутствует | **Bag → Dye** | Сообщение **This feature is not available yet.** [Кадр](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/dye-depot-20261209/dye-closed-alert.png) |
+| 803 = 1 | **Bag → Dye** | Открылась отдельная решётка **Dye Depot 0/45**. Обычная сумка осталась `0/40`. [Кадр](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/dye-depot-20261209/dye-open.png) |
 
 Справка указывает 40 ячеек, счётчик склада показывает 45.
 Вместимость не измерялась. Для приёмки остаются расход реагента,
 сохранение цвета и отображение костюма у второго игрока.
-[Справка](screenshots/dye-depot-20261209/dye-help.png) ·
+[Справка](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/dye-depot-20261209/dye-help.png) ·
 [Два ответа конфигурации](screenshots/dye-depot-20261209/native-messages.ndjson) ·
 [#56](https://github.com/CPiracy/PWMobile/issues/56)
 
@@ -84,7 +84,7 @@ TCP-тест проверил два костюма, смену, отказ дл
 `UsableItem` связан с `FashionBase[236]`, а мужской Blademaster
 получает `FashionData[114]` с `VisualId=671`. Нажатие **Use** отправило
 `10894`, освободило ячейку и создало постоянную запись `13062`.
-[Предмет в Bag](screenshots/dye-depot-20261211/permanent-item.png)
+[Предмет в Bag](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/dye-depot-20261211/permanent-item.png)
 
 В **Skins → Outfit** владелец надел Heavenblue Feathers, затем Charming
 Youth (`FashionBase[4]`, `VisualId=131`). Charming Youth был заранее
@@ -92,23 +92,23 @@ Youth (`FashionBase[4]`, `VisualId=131`). Charming Youth был заранее
 Оба ответа `10540` показали **Equipped**. После перезапуска клиента
 `10431` восстановил выбор `4`, а `12507[54]` передал `131` владельцу и
 наблюдателю. В гардеробе восстановилась отметка **Equipped**.
-[Heavenblue Feathers](screenshots/dye-depot-20261211/feathers.png) ·
-[Charming Youth после входа](screenshots/dye-depot-20261211/youth.png)
+[Heavenblue Feathers](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/dye-depot-20261211/feathers.png) ·
+[Charming Youth после входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/dye-depot-20261211/youth.png)
 
 На версии с переключателем два нажатия на значок **Top** получили
 `13027` со значениями 0 и 1. Владелец увидел смену значка, его костюм
 остался выбранным. Оба APK получили `10716[42]` со значениями `-1` и
 `131`. Кадры в сцене пока не подтверждают смену модели у наблюдателя.
-[Скрытая видимость](screenshots/dye-depot-20261211/hidden.png) ·
-[Кадр наблюдателя](screenshots/dye-depot-20261211/observer.png) ·
+[Скрытая видимость](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/dye-depot-20261211/hidden.png) ·
+[Кадр наблюдателя](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/dye-depot-20261211/observer.png) ·
 [Журнал](screenshots/dye-depot-20261211/wardrobe.ndjson)
 
 У Charming Youth **Dye** открыл Fixed Dye с разделами C1 и C2 и отдельно
 Random Dye. На тестовой роли единственный вариант Fixed Dye был закрыт,
 а в Random Dye показывалось `8/10` и недоступное подтверждение. Расход и
 результат окраски остаются в приёмке.
-[Fixed Dye](screenshots/dye-depot-20261211/dye-fixed.png) ·
-[Random Dye](screenshots/dye-depot-20261211/dye-random.png)
+[Fixed Dye](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/dye-depot-20261211/dye-fixed.png) ·
+[Random Dye](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/dye-depot-20261211/dye-random.png)
 
 #### Вид в мире после экипировки и повторного входа
 
@@ -118,9 +118,9 @@ Random Dye. На тестовой роли единственный вариан
 получил отметку **Equipped**. Оба клиента получили `10716[42]=671`.
 После возвращения в мир у владельца осталась базовая броня.
 У наблюдателя видно имя владельца, сама модель в выбранном ракурсе
-не различима. [Гардероб](screenshots/dye-depot-20261211-visual/wardrobe-equipped.png) ·
-[Владелец в мире](screenshots/dye-depot-20261211-visual/owner-world.png) ·
-[Наблюдатель](screenshots/dye-depot-20261211-visual/observer-world.png)
+не различима. [Гардероб](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/dye-depot-20261211-visual/wardrobe-equipped.png) ·
+[Владелец в мире](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/dye-depot-20261211-visual/owner-world.png) ·
+[Наблюдатель](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/dye-depot-20261211-visual/observer-world.png)
 
 После рестарта сервера и повторного входа обе роли получили
 `12507[54]=671` для владельца. На актуальном серверном профиле два
@@ -206,13 +206,13 @@ APK. Семантика расхода и сигнал наблюдателю п
 14 декабря 2026 года, два Global AppGallery 17990 / ASTC 3715 в Etherblade 11/1 на локальном сервере. Обе вещи получены в предыдущем прогоне через сумку. Сохранили выбор и красители. Проверили две причины раздельно.
 
 1. Владелец получал ID костюма, но модель тела оставалась базовой. Теперь при открытом костюме сервер передаёт один визуальный ID в полях 11 и 54 снимка 12507 и полях 8 и 42 изменения 10716. При скрытии возвращается базовая модель персонажа, выбор в гардеробе сохраняется.
-2. У наблюдателя в Settings → Basic значение Players within the screen было [нулевым](screenshots/costume-world-20261214/a-others.png). После [увеличения лимита](screenshots/costume-world-20261214/a-others-set.png) стала видна соседняя роль. При нуле надпись с именем не подтверждает отрисовку модели.
+2. У наблюдателя в Settings → Basic значение Players within the screen было [нулевым](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/costume-world-20261214/a-others.png). После [увеличения лимита](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/costume-world-20261214/a-others-set.png) стала видна соседняя роль. При нуле надпись с именем не подтверждает отрисовку модели.
 
 | Проверка | Владелец DyeWalker | Наблюдатель HuggleKeeper |
 |---|---|---|
-| До исправления после выбора Charming Youth | [Осталась броня](screenshots/costume-world-20261214/b-changed.png) | [Только имя](screenshots/costume-world-20261214/a-changed.png) |
-| Перезапуск сервера с сохранённым Heavenblue Feathers | [Белый костюм](screenshots/costume-world-20261214/b-restart-white.png) | [Белый костюм](screenshots/costume-world-20261214/a-restart-white.png) |
-| Skins → Outfit → Charming Youth → Wear | [Чёрный пиджак](screenshots/costume-world-20261214/b-black-both.png) | [Смена в мире](screenshots/costume-world-20261214/a-black-both.png) |
-| Characters → Enter у владельца | [Чёрный пиджак сохранился](screenshots/costume-world-20261214/b-return-final.png) | [Повторное появление](screenshots/costume-world-20261214/a-black-return.png) |
+| До исправления после выбора Charming Youth | [Осталась броня](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/costume-world-20261214/b-changed.png) | [Только имя](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/costume-world-20261214/a-changed.png) |
+| Перезапуск сервера с сохранённым Heavenblue Feathers | [Белый костюм](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/costume-world-20261214/b-restart-white.png) | [Белый костюм](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/costume-world-20261214/a-restart-white.png) |
+| Skins → Outfit → Charming Youth → Wear | [Чёрный пиджак](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/costume-world-20261214/b-black-both.png) | [Смена в мире](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/costume-world-20261214/a-black-both.png) |
+| Characters → Enter у владельца | [Чёрный пиджак сохранился](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/costume-world-20261214/b-return-final.png) | [Повторное появление](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/costume-world-20261214/a-black-return.png) |
 
 Финальный прогон выполнен с обычным кодом сервера. После запроса 10631 с костюмом 4 обе стороны получили визуальный ID 131 и индекс цвета 4. При новом входе оба снимка содержали те же значения. Сравнение подтверждает выбор модели и её сохранение. Отдельная точность передачи оттенков не оценивалась. [Проекция и перезапуск](../prototype/tests/game/test_costume_projection.py) · [Скрытие и смена верхом](../prototype/tests/game/test_costume_mount_observer_sync.py)

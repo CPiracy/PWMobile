@@ -320,10 +320,10 @@ python experiments/inspect_cn_dungeons.py --apk /path/to/CN.apk --reference-sche
 
 | UTC | Действие | Результат |
 |---|---|---|
-| До 15:36:44 | Лидер последовательно пригласил [PhoenixPilot](screenshots/phoenix-1214/a-invite.png) и [PhoenixPeerB](screenshots/phoenix-1214/b-invite.png). | Оба нажали Agree. В обоих клиентах один состав из трёх ролей. |
-| 15:36:44 | Лидер запросил 43 в режиме 1. У PhoenixPeerB уровень 18 при пороге 19 на стенде. | После ответа на контрольный запрос все остались в городе. Нет 11354 и нового 10954. [A](screenshots/phoenix-1214/a-denied.png) · [B](screenshots/phoenix-1214/b-denied.png) |
-| 15:37:13 | На стенде исправили только уровень PhoenixPeerB на 19 и повторили запрос. | [A](screenshots/phoenix-1214/a-ready.png) и [B](screenshots/phoenix-1214/b-ready.png) видят Phoenix Vale с готовым лидером. |
-| 15:37:22–30 | Оба нажали Accept. Состояния тройки изменились с 1/0/0 на 1/0/1 и 4/4/4. | Три назначения 43/37 и три подтверждения загрузки. На обоих экранах прогресс 0% и 27:05 до истечения времени. [A](screenshots/phoenix-1214/a-inside.png) · [B](screenshots/phoenix-1214/b-inside.png) |
+| До 15:36:44 | Лидер последовательно пригласил [PhoenixPilot](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/phoenix-1214/a-invite.png) и [PhoenixPeerB](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/phoenix-1214/b-invite.png). | Оба нажали Agree. В обоих клиентах один состав из трёх ролей. |
+| 15:36:44 | Лидер запросил 43 в режиме 1. У PhoenixPeerB уровень 18 при пороге 19 на стенде. | После ответа на контрольный запрос все остались в городе. Нет 11354 и нового 10954. [A](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/phoenix-1214/a-denied.png) · [B](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/phoenix-1214/b-denied.png) |
+| 15:37:13 | На стенде исправили только уровень PhoenixPeerB на 19 и повторили запрос. | [A](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/phoenix-1214/a-ready.png) и [B](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/phoenix-1214/b-ready.png) видят Phoenix Vale с готовым лидером. |
+| 15:37:22–30 | Оба нажали Accept. Состояния тройки изменились с 1/0/0 на 1/0/1 и 4/4/4. | Три назначения 43/37 и три подтверждения загрузки. На обоих экранах прогресс 0% и 27:05 до истечения времени. [A](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/phoenix-1214/a-inside.png) · [B](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/phoenix-1214/b-inside.png) |
 
 ValeObserver оставался подключённым с уровнем 35. Его единственное назначение за весь прогон — 6/1. Он не получил окно готовности. В базе три роли в 43/37, четвёртая в 6 без сохранённого экземпляра. Условие уровня проверено для локального профиля. Открытие дверей 3551–3557 здесь не проверялось.
 
@@ -350,9 +350,9 @@ ValeObserver оставался подключённым с уровнем 35. �
 
 ### Штатный запрос входа в Phoenix Vale
 
-9 декабря два экземпляра Global AppGallery 17990 запустились на RTX в Archosaur City 6/1. Профиль стенда передал дату открытия мира `12035[310]=20261125000000`, состояние эпохи `12432[8]=59` и уровень мира `12432[79]=79`. У роли уровня 15 появилась карточка Phoenix Vale в Event. Одиночный игрок и обычная пара получили требование группы из трёх и остались в городе. [Карточка](screenshots/phoenix-vale-20261209/a-event-daily.png) · [Требование для пары](screenshots/phoenix-vale-20261209/a-phoenix-go-native-pair.png)
+9 декабря два экземпляра Global AppGallery 17990 запустились на RTX в Archosaur City 6/1. Профиль стенда передал дату открытия мира `12035[310]=20261125000000`, состояние эпохи `12432[8]=59` и уровень мира `12432[79]=79`. У роли уровня 15 появилась карточка Phoenix Vale в Event. Одиночный игрок и обычная пара получили требование группы из трёх и остались в городе. [Карточка](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/phoenix-vale-20261209/a-event-daily.png) · [Требование для пары](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/phoenix-vale-20261209/a-phoenix-go-native-pair.png)
 
-После вступления третьей тестовой роли через TCP в ту же группу оба APK сначала предлагали следовать за лидером. Лидер A вошёл заново в созданную группу и дважды отправил `10426 {1:43, 2:1}` из кнопки Go. У B запроса не было. Ответы допуска `11354` и `11466` не появились, все роли остались в 6/1. Успешный штатный допуск, приглашение в копию и бой остаются в приёмке. [Фиксация лидера](screenshots/phoenix-vale-20261209/a-phoenix-go-after-rejoin.png) · [События](screenshots/phoenix-vale-20261209/phoenix-rtx-events.ndjson) · [Авторский контроль тройки](server-scenarios.md#общее-подземелье-на-стенде) · [#5](https://github.com/CPiracy/PWMobile/issues/5)
+После вступления третьей тестовой роли через TCP в ту же группу оба APK сначала предлагали следовать за лидером. Лидер A вошёл заново в созданную группу и дважды отправил `10426 {1:43, 2:1}` из кнопки Go. У B запроса не было. Ответы допуска `11354` и `11466` не появились, все роли остались в 6/1. Успешный штатный допуск, приглашение в копию и бой остаются в приёмке. [Фиксация лидера](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/phoenix-vale-20261209/a-phoenix-go-after-rejoin.png) · [События](screenshots/phoenix-vale-20261209/phoenix-rtx-events.ndjson) · [Авторский контроль тройки](server-scenarios.md#общее-подземелье-на-стенде) · [#5](https://github.com/CPiracy/PWMobile/issues/5)
 
 Обе записи содержат четыре байта полезной нагрузки `08 2b 10 01`. Живой запрос подтверждает `SceneID` и `Mode`. `Grade`, `EnterType`, `Layer`, `Difficulty`, `CopySceneRandomIndex` и `XiuZhenCopyscene` объявлены в схеме 17990, их применение в этой ветке остаётся открытым. В прогоне 9 декабря игровой TCP пропускал `10426`. [11 декабря тройка вошла на стенде](#два-клиента-в-одном-экземпляре-phoenix-vale). В таблицах `ActivityInfo[15]` и `TeamPlatform[1]` порог уровня роли равен 15 в JD и 19 в HJ. Положительный ответ, отказ и область применения порога на сервере предстоит подтвердить по составу с участником ниже порога. [Зафиксированные поля](screenshots/phoenix-vale-20261209/phoenix-rtx-events.ndjson#L53) · [Контроль TCP](server-tcp-checks.md)
 
@@ -386,7 +386,7 @@ ValeObserver оставался подключённым с уровнем 35. �
 флагом. Клиент показал имена трёх участников из своей группы, галочку
 **Ready** у лидера и отсчёт. Состояние `1` в списке даёт галочку,
 `2` показывает отказ, `4` в обновлении закрывает открытое окно.
-[Окно Ready](screenshots/phoenix-vale-20261211-ready/ready.png)
+[Окно Ready](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/phoenix-vale-20261211-ready/ready.png)
 
 Без дальнейших нажатий в 15:05:21 МСК клиент отправил
 `10137 {1:43, 2:1}`, а в 15:05:23 МСК — `10137 {1:43, 2:2}` и вернулся
@@ -397,7 +397,7 @@ ValeObserver оставался подключённым с уровнем 35. �
 отображение и автоответы. Он оставил все три роли в 6/1. Выбор
 ответа исходным сервером, успешное согласование и назначение общей копии
 остаются открыты.
-[Возврат в Event](screenshots/phoenix-vale-20261211-ready/after-timeout.png) ·
+[Возврат в Event](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/phoenix-vale-20261211-ready/after-timeout.png) ·
 [Трасса и состояние ролей](screenshots/phoenix-vale-20261211-ready/evidence.json)
 
 На повторном прогоне лидер был на AVD 5694, обычный участник B — на
@@ -408,8 +408,8 @@ AVD 5622, участник C — на локальном TCP. После **Go** 
 `11354` с состояниями `1/1/0` и `bInit=false`. Оба окна отметили A и B
 как **Ready**, у B исчезли кнопки, C остался в ожидании. Все роли
 остались в 6/1.
-[Кнопка участника](screenshots/phoenix-vale-20261211-ready/participant-accept.png) ·
-[Обновление у лидера](screenshots/phoenix-vale-20261211-ready/leader-sees-ready.png) ·
+[Кнопка участника](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/phoenix-vale-20261211-ready/participant-accept.png) ·
+[Обновление у лидера](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/phoenix-vale-20261211-ready/leader-sees-ready.png) ·
 [Трасса двух APK](screenshots/phoenix-vale-20261211-ready/dual-evidence.json)
 
 В Global 17990 таблица `CopyScene` задаёт `EnterMode`, а `CopySceneOpenCheck` содержит `MinNum`, `TankMinNum`, `FuZhuMinNum`, `ShuChuMinNum` и `CombatVal`. В клиенте есть `CopySceneMatchNotice` и `TeamMatchTimeOut`. `CG_BEGIN_GLOBALTEAM_MATCH` передаёт `targetID`, а к изменениям подбора относятся `GC_GTEAM_MATCH_CHANGE` и `GC_ASK_CHANGE_GLOBALTEAM_MATCH`. Фактический максимум группы и применимость каждого условия надо установить для доступных режимов.
@@ -437,10 +437,10 @@ AVD 5622, участник C — на локальном TCP. После **Go** 
 записи откатил допуск всех трёх ролей, а переподключение после сбоя отправки
 восстановило назначенный экземпляр. Условия исходного допуска, бой, награда
 и смена лидера остаются в приёмке.
-[Готовность](screenshots/phoenix-vale-20261211-admission/readiness.png) ·
-[Лидер](screenshots/phoenix-vale-20261211-admission/leader-in-copy.png) ·
-[Участник](screenshots/phoenix-vale-20261211-admission/member-in-copy.png) ·
-[Возврат](screenshots/phoenix-vale-20261211-admission/member-returned.png) ·
+[Готовность](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/phoenix-vale-20261211-admission/readiness.png) ·
+[Лидер](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/phoenix-vale-20261211-admission/leader-in-copy.png) ·
+[Участник](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/phoenix-vale-20261211-admission/member-in-copy.png) ·
+[Возврат](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/phoenix-vale-20261211-admission/member-returned.png) ·
 [События](screenshots/phoenix-vale-20261211-admission/admission-events.ndjson)
 
 #### Восстановление экземпляра и выход лидера
@@ -456,8 +456,8 @@ SQLite, в которой лидер и третий участник остав
 Archosaur City, SQLite сохранила точку `[210.23,300.01,139.88]`.
 Второй участник остался в 6/1, а третий — в 43/37. Речь о выходе
 из экземпляра. Порядок смены лидера группы в этом прогоне не проверялся.
-[Восстановление](screenshots/phoenix-vale-20261211-admission/leader-reentry.png) ·
-[Возврат](screenshots/phoenix-vale-20261211-admission/leader-returned.png)
+[Восстановление](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/phoenix-vale-20261211-admission/leader-reentry.png) ·
+[Возврат](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/phoenix-vale-20261211-admission/leader-returned.png)
 
 В TCP-регрессии две роли подтвердили одну копию 7, затем лидер
 передал управление участнику через `10109`. Обе сессии получили
@@ -565,12 +565,12 @@ TCP-регрессия связывает допуск `10426` и подтвер
 
 | Шаг | PhoenixPilot | PhoenixPeerB | Сервер |
 |---|---|---|---|
-| Общая цель ещё активна | [A](screenshots/phoenix-1214/a-unfinished.png) | [B](screenshots/phoenix-1214/b-unfinished.png) | 15:28:48 UTC. Оба получили 0/1 и один срок 1797263856. В сумках и квитанциях пусто. |
-| Завершили цель на стенде | [100%](screenshots/phoenix-1214/a-won.png) | [100%](screenshots/phoenix-1214/b-won.png) | В 15:29:18 обе роли получили 1/1 с тем же сроком. |
-| Итог | [Success](screenshots/phoenix-1214/a-success.png) | [Success](screenshots/phoenix-1214/b-success.png) | У каждой роли один результат 11977 и одно обновление 10408. В окне результата не показана отдельная карточка приза. |
-| Leave и Bag в городе | [Lionlord-Gold: 7D](screenshots/phoenix-1214/a-livebag.png) | [Lionlord-Gold: 7D](screenshots/phoenix-1214/b-livebag.png) | Обе роли в 6/1, у каждой один предмет и одна квитанция. Третья роль не входила и ничего не получила. |
+| Общая цель ещё активна | [A](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/phoenix-1214/a-unfinished.png) | [B](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/phoenix-1214/b-unfinished.png) | 15:28:48 UTC. Оба получили 0/1 и один срок 1797263856. В сумках и квитанциях пусто. |
+| Завершили цель на стенде | [100%](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/phoenix-1214/a-won.png) | [100%](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/phoenix-1214/b-won.png) | В 15:29:18 обе роли получили 1/1 с тем же сроком. |
+| Итог | [Success](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/phoenix-1214/a-success.png) | [Success](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/phoenix-1214/b-success.png) | У каждой роли один результат 11977 и одно обновление 10408. В окне результата не показана отдельная карточка приза. |
+| Leave и Bag в городе | [Lionlord-Gold: 7D](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/phoenix-1214/a-livebag.png) | [Lionlord-Gold: 7D](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/phoenix-1214/b-livebag.png) | Обе роли в 6/1, у каждой один предмет и одна квитанция. Третья роль не входила и ничего не получила. |
 
-В отдельной базе обе роли вошли в уже пройденный экземпляр ([A](screenshots/phoenix-1214/a-rewardcard.png), [B](screenshots/phoenix-1214/b-rewardcard.png)). После перезапуска сервера и обоих APK количество осталось прежним ([A](screenshots/phoenix-1214/a-rewardrestart.png), [B](screenshots/phoenix-1214/b-rewardrestart.png)). Снимок сумки пришёл до восстановления результата. Новых квитанций нет. [Автотесты](../prototype/tests/game/test_global_game.py) проверяют откат при отказе записи квитанции, повторную выдачу после отката и запрет дополнительного получения по HTTP. [Истечение общего срока](#поражение-по-общему-дедлайну-и-возврат-в-город) проверено отдельно.
+В отдельной базе обе роли вошли в уже пройденный экземпляр ([A](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/phoenix-1214/a-rewardcard.png), [B](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/phoenix-1214/b-rewardcard.png)). После перезапуска сервера и обоих APK количество осталось прежним ([A](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/phoenix-1214/a-rewardrestart.png), [B](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/phoenix-1214/b-rewardrestart.png)). Снимок сумки пришёл до восстановления результата. Новых квитанций нет. [Автотесты](../prototype/tests/game/test_global_game.py) проверяют откат при отказе записи квитанции, повторную выдачу после отката и запрет дополнительного получения по HTTP. [Истечение общего срока](#поражение-по-общему-дедлайну-и-возврат-в-город) проверено отдельно.
 
 #### Карточка награды в окне результата
 
@@ -621,11 +621,11 @@ JD и HJ связывают `SceneClass[43]`, `SceneResource[14]` и
 
 ### Один участник при смене цели Phoenix
 
-В воскресенье 13 декабря 2026 года на US-098 Conquest (Global 17990 / ASTC 3718) проверили две цели EXP Run. В [карточке Phoenix Creek](screenshots/conquest-1213/creek-info.png) указаны вторник, четверг и суббота, уровень 15 и сброс в 04:00. В воскресенье [Go отказала](screenshots/conquest-1213/creek-refused.png), но [Team-up открыла список групп](screenshots/conquest-1213/creek-team.png).
+В воскресенье 13 декабря 2026 года на US-098 Conquest (Global 17990 / ASTC 3718) проверили две цели EXP Run. В [карточке Phoenix Creek](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/creek-info.png) указаны вторник, четверг и суббота, уровень 15 и сброс в 04:00. В воскресенье [Go отказала](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/creek-refused.png), но [Team-up открыла список групп](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/creek-team.png).
 
-- На уровне 21 [создали группу Phoenix Vale](screenshots/conquest-1213/vale-solo.png) из одного гостевого персонажа. Видны ещё пять свободных мест. При Go клиент [запросил группу из трёх](screenshots/conquest-1213/vale-minimum.png). После отмены плюс у свободного места открыл [список приглашений](screenshots/conquest-1213/vale-invite.png).
-- В [Edit Target](screenshots/conquest-1213/creek-edit.png) выбрали Phoenix Creek с отключённым Automatch. [Цель группы изменилась](screenshots/conquest-1213/creek-edited.png). При том же составе теперь [показан отказ по доступности события](screenshots/conquest-1213/creek-precedence.png). После [Leave → Confirm](screenshots/conquest-1213/creek-leave.png) клиент сообщил о роспуске группы.
-- Справка указывает [привязку наград при найме ботов](screenshots/conquest-1213/creek-bots.png), [оба режима Phoenix](screenshots/conquest-1213/creek-modes.png) и [зависимость силы ботов от персонажа](screenshots/conquest-1213/creek-stats.png). [Межсерверный поиск](screenshots/conquest-1213/creek-cross.png) описан отдельно. Через плюс отдельного выбора ботов не увидели.
+- На уровне 21 [создали группу Phoenix Vale](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/vale-solo.png) из одного гостевого персонажа. Видны ещё пять свободных мест. При Go клиент [запросил группу из трёх](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/vale-minimum.png). После отмены плюс у свободного места открыл [список приглашений](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/vale-invite.png).
+- В [Edit Target](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/creek-edit.png) выбрали Phoenix Creek с отключённым Automatch. [Цель группы изменилась](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/creek-edited.png). При том же составе теперь [показан отказ по доступности события](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/creek-precedence.png). После [Leave → Confirm](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/creek-leave.png) клиент сообщил о роспуске группы.
+- Справка указывает [привязку наград при найме ботов](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/creek-bots.png), [оба режима Phoenix](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/creek-modes.png) и [зависимость силы ботов от персонажа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/creek-stats.png). [Межсерверный поиск](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/creek-cross.png) описан отдельно. Через плюс отдельного выбора ботов не увидели.
 
 Шесть позиций на экране не доказывают допуск шести участников. Фактический проход втроём, допуск вдвоём и полным составом, требования к классам и очередь остаются в [#81](https://github.com/CPiracy/PWMobile/issues/81). Публичный подбор и рассылку приглашений не запускали.
 
@@ -661,13 +661,13 @@ JD и HJ связывают `SceneClass[43]`, `SceneResource[14]` и
 ### Выбор Phoenix Vale на Conquest
 
 13 декабря 2026 года в исходном Global 17990 / ASTC 3718 на US-098 Conquest
-роль уровня 19 открыла [карточку Phoenix Vale](screenshots/conquest-1213/phoenix-info.png)
+роль уровня 19 открыла [карточку Phoenix Vale](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/phoenix-info.png)
 через Event → Daily. Видны уровень 15, одна попытка, дни пн, ср, пт, вс
 и сброс в 04:00. Это расписание конкретного события.
 
-Кнопка Team-up открыла [EXP Run → Phoenix Vale](screenshots/conquest-1213/team-vale.png).
+Кнопка Team-up открыла [EXP Run → Phoenix Vale](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/team-vale.png).
 При пустом списке доступны Refresh, Automatch и Create Party.
-[Справка](screenshots/conquest-1213/team-help.png) советует взять Barbarian и Cleric
+[Справка](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1213/team-help.png) советует взять Barbarian и Cleric
 и отдельно указывает исключение по уровню для вернувшихся игроков.
 Эта рекомендация не устанавливает обязательный минимум ролей.
 Заявку не отправляли. Состав на границе допуска и результат подбора
@@ -718,8 +718,8 @@ HTTP видит `idle`. Другой клиент и запросы до под�
 привёл к одному исходу `refused`, окно тоже закрылось. В обеих
 попытках все роли остались в исходном классе 6. Назначение экземпляра,
 боевой сценарий и первый ответ оригинального сервера остаются в приёмке.
-[Окно участника](screenshots/phoenix-vale-20261211-ready/handler-offer.png) ·
-[После закрытия](screenshots/phoenix-vale-20261211-ready/handler-accepted.png) ·
+[Окно участника](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/phoenix-vale-20261211-ready/handler-offer.png) ·
+[После закрытия](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/phoenix-vale-20261211-ready/handler-accepted.png) ·
 [События](screenshots/phoenix-vale-20261211-ready/handler-evidence.json)
 
 
@@ -729,9 +729,9 @@ HTTP видит `idle`. Другой клиент и запросы до под�
 
 | Цель | Уровень и культивация | Что произошло |
 | --- | --- | --- |
-| [Crypt of Shadows](screenshots/conquest-1214/crypt-of-shadows-recommended.png) | 29, Attuned | Go to Dungeon [запросила группу из трёх игроков](screenshots/conquest-1214/crypt-solo-guest.png). Cancel вернула в карточку. |
-| [Apocalypse Valley](screenshots/conquest-1214/apocalypse-valley-recommended.png) | 35, Blessed | Вместо кнопки входа показана подсказка о стадии Blessed. |
-| [Gate of Wraiths](screenshots/conquest-1214/wraiths-locked.png) | 49, Savvy | Карточка сообщает об открытии на 49-м уровне. |
+| [Crypt of Shadows](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1214/crypt-of-shadows-recommended.png) | 29, Attuned | Go to Dungeon [запросила группу из трёх игроков](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1214/crypt-solo-guest.png). Cancel вернула в карточку. |
+| [Apocalypse Valley](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1214/apocalypse-valley-recommended.png) | 35, Blessed | Вместо кнопки входа показана подсказка о стадии Blessed. |
+| [Gate of Wraiths](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/conquest-1214/wraiths-locked.png) | 49, Savvy | Карточка сообщает об открытии на 49-м уровне. |
 
 Проверен отказ одиночке в интерфейсе. Приём тройки и шестёрки, обязательность ролей и результат автоматического подбора остаются открытыми.
 
@@ -787,7 +787,7 @@ Phoenix Vale прошёл с тройкой и шестёркой. Это про
 
 ## Одиночный режим Elemental Frenzy
 
-По согласованию 14 декабря в #5.4 принята проверка применимости. [Групповой вход](#штатный-запрос-входа-в-phoenix-vale) и [результат](#автоматическая-выдача-при-общей-победе) проверены на Phoenix Vale. В 3551–3557 нет групповой ветки. [Карточка в APK](screenshots/water-active-1214/water-b-event.png) подтверждает Solo. Одиночный выбор дверей учитывается в #15, [ограничения воды](terrain-rendering.md#движение-на-активном-этаже-water-zone) в #43. Закрытие #5 не означает прохождение всех этажей события.
+По согласованию 14 декабря в #5.4 принята проверка применимости. [Групповой вход](#штатный-запрос-входа-в-phoenix-vale) и [результат](#автоматическая-выдача-при-общей-победе) проверены на Phoenix Vale. В 3551–3557 нет групповой ветки. [Карточка в APK](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/water-active-1214/water-b-event.png) подтверждает Solo. Одиночный выбор дверей учитывается в #15, [ограничения воды](terrain-rendering.md#движение-на-активном-этаже-water-zone) в #43. Закрытие #5 не означает прохождение всех этажей события.
 
 Сверка 14 декабря 2026 года. Для Global 17990 обе таблицы JD и HJ дают одинаковое ограничение по числу игроков. Проверка повторяется через [чтение таблиц](../experiments/inspect_dungeon_catalog.py) по связям ниже.
 
@@ -819,17 +819,17 @@ Phoenix Vale прошёл с тройкой и шестёркой. Это про
 
 Все семь назначений прошли отдельно. В каждом профиле сервер выдал 10954 и после подтверждения сообщил слой 1 и соответствующий регион через 10044. Если в одном городе одновременно доступны несколько первых этажей, назначение не происходит. Истёкший профиль не мешает входу на оставшийся активный этаж. Отказ на уровне 118, вход на 119, отказ в момент окончания и повтор после сбоя записи проверены на Water Zone. Уровень взят из ActivityInfo[2101]. Сервер не моделирует календарь оригинала, подбор зоны и сброс волны. Эти проверки не доказывают прохождение семи этажей подряд.
 
-14 декабря, Global 17990 / ASTC 3715. У второй роли уровня 119 через Event → All Events открылась [карточка Elemental Frenzy](screenshots/water-active-1214/water-b-event.png). В ней явно указаны Solo, уровень 119 и Coming soon. Нажатие Go дало [отказ вне срока](screenshots/water-active-1214/water-b-go.png). От роли не пришёл 12933. У первой роли отдельно пройден путь [TCP из города → APK на активном этаже → повторный вход → город](terrain-rendering.md#движение-на-активном-этаже-water-zone). Положительный вход проверен отдельно с объявлением сезона.
+14 декабря, Global 17990 / ASTC 3715. У второй роли уровня 119 через Event → All Events открылась [карточка Elemental Frenzy](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/water-active-1214/water-b-event.png). В ней явно указаны Solo, уровень 119 и Coming soon. Нажатие Go дало [отказ вне срока](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/water-active-1214/water-b-go.png). От роли не пришёл 12933. У первой роли отдельно пройден путь [TCP из города → APK на активном этаже → повторный вход → город](terrain-rendering.md#движение-на-активном-этаже-water-zone). Положительный вход проверен отдельно с объявлением сезона.
 
 ### Вход по карточке Elemental Frenzy
 
-14 декабря, два клиента Global 17990 / ASTC 3715, роли 119-го уровня в Archosaur City. Для локального события выбран один первый этаж с `season_id=10`, регионом 3 и сроком 90 минут. Время системы и клиентов не меняли. Карточка показывает [сентябрьские даты из таблицы](screenshots/elemental-1214/water-a-final-card.png). Доступ на стенде ограничивает локальный срок. Расписание исходного сервера из этого прогона вывести нельзя.
+14 декабря, два клиента Global 17990 / ASTC 3715, роли 119-го уровня в Archosaur City. Для локального события выбран один первый этаж с `season_id=10`, регионом 3 и сроком 90 минут. Время системы и клиентов не меняли. Карточка показывает [сентябрьские даты из таблицы](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/elemental-1214/water-a-final-card.png). Доступ на стенде ограничивает локальный срок. Расписание исходного сервера из этого прогона вывести нельзя.
 
 1. При первом подтверждении города сервер объявляет сезон сообщением 10044 с типом 18. Нужны данные о текущей и лучшей попытках, обе с нулевым этажом. При пропуске этих структур клиент открывал окно с ошибкой IsHaveLayerReward и не отправлял запрос входа. Одного объявления сезона достаточно без флага 2173.
 2. Event → All Events → Elemental Frenzy → Go открывает окно события. Клиенты запросили рейтинг через 12933 с операцией 8. Сцена не сменилась. Только Challenge отправил операцию 0. Оба клиента подтвердили класс 3553, экземпляр 37.
-3. [Первая роль](screenshots/elemental-1214/water-a-final-walk.png) и [вторая роль](screenshots/elemental-1214/water-b-final-walk.png) прошли по воде. Сервер сохранил по шесть позиций. После [Leave](screenshots/elemental-1214/water-a-final-leave.png) и Confirm обе роли отправили 10449 и подтвердили [возврат в город](screenshots/elemental-1214/water-b-final-back.png), класс 6, экземпляр 1.
+3. [Первая роль](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/elemental-1214/water-a-final-walk.png) и [вторая роль](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/elemental-1214/water-b-final-walk.png) прошли по воде. Сервер сохранил по шесть позиций. После [Leave](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/elemental-1214/water-a-final-leave.png) и Confirm обе роли отправили 10449 и подтвердили [возврат в город](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/elemental-1214/water-b-final-back.png), класс 6, экземпляр 1.
 
-В первом прогоне у заголовка рейтинга появилась ошибка словаря. В DarkShadowRank у уровней 119–199 ключ 2, а не 1. После исправления оба клиента показали [Windrise Ranking и Not Yet Challenged](screenshots/elemental-1214/water-a-windrise.png) и снова подтвердили вход в 3553/37. [Тесты](../prototype/tests/game/test_solo_floor.py) покрывают обычные группы 2–8, отказ на уровне 118, окончание срока и неоднозначное назначение. Особый сезонный рейтинг 9, расчёт мест, призы и восстановление лучшего результата не проверялись. 15 декабря [четыре пути из города и обратно](zone-route-checks.md#автоматические-переходы-15-декабря) прошли с автоматическим выбором двери.
+В первом прогоне у заголовка рейтинга появилась ошибка словаря. В DarkShadowRank у уровней 119–199 ключ 2, а не 1. После исправления оба клиента показали [Windrise Ranking и Not Yet Challenged](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/elemental-1214/water-a-windrise.png) и снова подтвердили вход в 3553/37. [Тесты](../prototype/tests/game/test_solo_floor.py) покрывают обычные группы 2–8, отказ на уровне 118, окончание срока и неоднозначное назначение. Особый сезонный рейтинг 9, расчёт мест, призы и восстановление лучшего результата не проверялись. 15 декабря [четыре пути из города и обратно](zone-route-checks.md#автоматические-переходы-15-декабря) прошли с автоматическим выбором двери.
 
 ### Личный выбор после победы в Water Zone
 
@@ -849,9 +849,9 @@ Phoenix Vale прошёл с тройкой и шестёркой. Это про
 
 Кадры проверки из подготовленной роли уровня 35 относятся к выбору двери после назначения этажа. Проверку входа из города на уровне 119 проводили отдельно по TCP.
 
-- [Предложение двух дверей](screenshots/elemental-1214/a-floor-choices.png) и [сообщение при переходе](screenshots/elemental-1214/a-transition-alert.png).
-- [До исправления видны два имени](screenshots/elemental-1214/a-afterrestart.png). После исправления у [первого](screenshots/elemental-1214/a-isolated.png) и [второго](screenshots/elemental-1214/b-isolated.png) игрока в той же точке видно только своё имя.
-- [Fire Zone](screenshots/elemental-1214/b-fire.png), [подтверждение выхода](screenshots/elemental-1214/b-leave.png) и [возврат в город](screenshots/elemental-1214/b-city.png). В городе также виден чёрный участок поверхности.
+- [Предложение двух дверей](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/elemental-1214/a-floor-choices.png) и [сообщение при переходе](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/elemental-1214/a-transition-alert.png).
+- [До исправления видны два имени](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/elemental-1214/a-afterrestart.png). После исправления у [первого](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/elemental-1214/a-isolated.png) и [второго](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/elemental-1214/b-isolated.png) игрока в той же точке видно только своё имя.
+- [Fire Zone](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/elemental-1214/b-fire.png), [подтверждение выхода](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/elemental-1214/b-leave.png) и [возврат в город](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/elemental-1214/b-city.png). В городе также виден чёрный участок поверхности.
 
 Связь индекса 1 с Fire Zone и индекса 0 с Wood Zone задана стендом. Наблюдали запрос клиента с индексом 1, но не установили, какое именно касание его вызвало. Индекс 0 проверен только по TCP. При переходе появилось краткое сообщение об отсутствующей строке словаря, а на месте прибытия виден чёрный участок поверхности. Эти проверки не подтверждают визуальную приёмку, исходный маршрут и все 50 этажей.
 
@@ -865,8 +865,8 @@ Phoenix Vale прошёл с тройкой и шестёркой. Это про
 
 ### Подбор Phoenix в Global 17990
 
-16 декабря 2026 года, #81. Event → Daily → [Phoenix Creek](screenshots/yellow-1216/amber-creek.png)
-→ Team-up. У одиночной роли [выбор Vale](screenshots/yellow-1216/amber-vale.png)
+16 декабря 2026 года, #81. Event → Daily → [Phoenix Creek](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/amber-creek.png)
+→ Team-up. У одиночной роли [выбор Vale](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/amber-vale.png)
 и Creek приводит к 10628. Поля 1 и 2 равны 1 и 43 для Vale, 13 и 252 для Creek.
 Поля 4 и 5 равны 15 и 259. У лидера перед запросом приходит 12199
 с целью 13 и тем же диапазоном. В этом профиле значение Creek отличается
@@ -874,12 +874,12 @@ Phoenix Vale прошёл с тройкой и шестёркой. Это про
 
 На первом запуске без подготовки заявка не появилась. Для отдельной
 проверки отмены тестовый стенд создал ожидание и отправил 11938 с
-результатом 1. [Кнопка Cancel](screenshots/yellow-1216/amber-queue.png)
+результатом 1. [Кнопка Cancel](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/amber-queue.png)
 отправила 10628 с полем 1 равным −1 и полем 9 равным 0. Первоначальная
 диагностика ошибочно отнесла этот вариант к началу поиска.
 Исправленный сервер принял запрос, удалил заявку и вернул 11938.
-[Клиент подтвердил отмену](screenshots/yellow-1216/amber-cleared.png).
-[My Party](screenshots/yellow-1216/amber-verified.png) сохранила цель
+[Клиент подтвердил отмену](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/amber-cleared.png).
+[My Party](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/amber-verified.png) сохранила цель
 Phoenix Creek, в базе 13 и границы 15–259. Оба TCP-теста до исправления
 падали. Повтор прошёл с семью подпроверками. Прежняя короткая отмена
 остаётся доступна, ненулевое и повторное поле 9 отклоняются.
@@ -895,23 +895,23 @@ Phoenix Creek, в базе 13 и границы 15–259. Оба TCP-теста 
 На сервере нет подстановки заявки. В отличие от проверки Creek,
 одиночная роль запускает поиск из EXP Run → Phoenix Vale → Automatch.
 
-1. [Поиск](screenshots/yellow-1216/solo-search.png) создал запись по 10628.
-   [Отмена](screenshots/yellow-1216/solo-stop.png) её сняла.
-   [Повторная заявка](screenshots/yellow-1216/solo-retry.png) без других
-   участников истекла, [кнопка вернулась](screenshots/yellow-1216/solo-expire2.png).
+1. [Поиск](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/solo-search.png) создал запись по 10628.
+   [Отмена](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/solo-stop.png) её сняла.
+   [Повторная заявка](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/solo-retry.png) без других
+   участников истекла, [кнопка вернулась](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/solo-expire2.png).
 2. После подключения двух тестовых TCP-клиентов
-   [в группе появились три роли](screenshots/yellow-1216/solo-roster.png).
-   У лидера в APK [кнопка Go](screenshots/yellow-1216/solo-go.png) сообщила
+   [в группе появились три роли](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/solo-roster.png).
+   У лидера в APK [кнопка Go](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/solo-go.png) сообщила
    о недоступности события. Запрос 10426 не пришёл, все остались в городе.
-3. При повторном подборе [лидером стал AppleIce](screenshots/yellow-1216/solo-member.png).
-   Он инициировал вход по TCP. В APK [видны два готовых участника](screenshots/yellow-1216/solo-ready.png).
+3. При повторном подборе [лидером стал AppleIce](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/solo-member.png).
+   Он инициировал вход по TCP. В APK [видны два готовых участника](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/solo-ready.png).
    Нажатие Accept отправило 10137. Все три клиента подтвердили сцену 43.
    В базе у ролей 5, 6 и 7 записан один экземпляр 37.
-   [В APK видны локация и состав](screenshots/yellow-1216/solo-vale.png).
-4. [Leave и подтверждение](screenshots/yellow-1216/solo-leave.png) отправили
-   10449. В [город](screenshots/yellow-1216/solo-city.png) вернулась только роль 5.
+   [В APK видны локация и состав](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/solo-vale.png).
+4. [Leave и подтверждение](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/solo-leave.png) отправили
+   10449. В [город](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/solo-city.png) вернулась только роль 5.
    Обе вспомогательные сессии завершились после проверки, их читающие потоки
-   сообщили ValueError при остановке. [После повторного входа](screenshots/yellow-1216/solo-return.png)
+   сообщили ValueError при остановке. [После повторного входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/yellow-1216/solo-return.png)
    роль 5 осталась в сцене 6, состав группы 6 сохранился. У двух других
    ролей в базе остались сцена 43 и экземпляр 37.
 

@@ -153,7 +153,7 @@ APK подтвердил все 40 новых классов и возврат �
 
 | Точка | Кадр во время загрузки | Кадр после появления окружения |
 | --- | --- | --- |
-| Etherblade, Guide | ![Переходный фиолетовый кадр](screenshots/world/etherblade-guide-streaming.png) | ![Дорога и постройка у Guide](screenshots/world/etherblade-guide-ground-ready.png) |
+| Etherblade, Guide | ![Переходный фиолетовый кадр](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world/etherblade-guide-streaming.png?raw=true) | ![Дорога и постройка у Guide](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world/etherblade-guide-ground-ready.png?raw=true) |
 
 Подтверждение сцены запускает ожидание. Для приёмочного кадра
 проверяются отрисовка окружения, HUD и стабильность двух кадров.

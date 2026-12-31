@@ -7,16 +7,16 @@ Sacred Book Page `8060`. В первых двух входах сравнива�
 
 | Состояние | Действие | Видимый результат |
 | --- | --- | --- |
-| Уровень 54 | **Bag → Sacred Book** | Клиент указал, что функция открывается на 55-м уровне. [Кадр](screenshots/sacred-book-20261209/sacred-denied54.png) |
-| Уровень 55 | **Menu → Sacred** | Кнопка есть, клиент показывает **This feature is not available yet.** [Кадр](screenshots/sacred-book-20261209/sacred-hud-gate55.png) |
-| Уровень 55 после повторного входа | Та же кнопка после диагностического `10433 {1:69,2:1}` | Клиент снова показывает сообщение о недоступности. Порог уровня и это уведомление о разблокировке сами по себе недостаточны. [Кадр](screenshots/sacred-book-20261209/sacred-native-current-access.png) |
+| Уровень 54 | **Bag → Sacred Book** | Клиент указал, что функция открывается на 55-м уровне. [Кадр](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/sacred-book-20261209/sacred-denied54.png) |
+| Уровень 55 | **Menu → Sacred** | Кнопка есть, клиент показывает **This feature is not available yet.** [Кадр](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/sacred-book-20261209/sacred-hud-gate55.png) |
+| Уровень 55 после повторного входа | Та же кнопка после диагностического `10433 {1:69,2:1}` | Клиент снова показывает сообщение о недоступности. Порог уровня и это уведомление о разблокировке сами по себе недостаточны. [Кадр](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/sacred-book-20261209/sacred-native-current-access.png) |
 
 Tooltip страницы показывает отдельный путь **Bag → Crucible**, шесть
 страниц за случайную книгу первого уровня. Crucible принимает выбранный
 стак и показывает подтверждение привязки результата. В проверенном
 профиле после **Confirm** осталось десять страниц, книга не появилась.
-[Описание страниц](screenshots/sacred-book-20261209/sacred-pages54.png) ·
-[Подтверждение](screenshots/sacred-book-20261209/sacred-combine55.png) ·
+[Описание страниц](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/sacred-book-20261209/sacred-pages54.png) ·
+[Подтверждение](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/sacred-book-20261209/sacred-combine55.png) ·
 [Состояние сумки](screenshots/sacred-book-20261209/sacred-after-unlock.json)
 
 Кнопка **Sacred** вызывает клиентскую проверку функции 69. Для другого
@@ -43,8 +43,8 @@ Master → Confirm**. Запрос `11657` сохранил освоение н�
 перезапустили с той же базой и без диагностического уведомления
 `10433` функции 69. С одним флагом 1461 панель открылась и показала
 Resolve **Mastered**, Lv.1 / R1, Master BR 37 и Equipment BR 0.
-[Пустой список](screenshots/sacred-book-20261211/resolve-before.png) ·
-[После повторного входа](screenshots/sacred-book-20261211/resolve-mastered.png)
+[Пустой список](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/sacred-book-20261211/resolve-before.png) ·
+[После повторного входа](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/sacred-book-20261211/resolve-mastered.png)
 
 Однократное нажатие **Equip** оставило экран без изменения и не дало
 запроса книги. Исходный допуск, расход предмета, экипировка и боевой
@@ -62,7 +62,7 @@ Resolve **Mastered**, Lv.1 / R1, Master BR 37 и Equipment BR 0.
 `12597`, `12069` или другой запрос Sacred. Тап по запертой позиции
 тоже не изменил экран. Для приёмки нужно узнать подтверждённое
 условие открытия хотя бы одной позиции.
-[Экран после Equip](screenshots/sacred-book-20261211/empty-board-after-equip.png) ·
+[Экран после Equip](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/sacred-book-20261211/empty-board-after-equip.png) ·
 [События](screenshots/sacred-book-20261211/empty-board-check.json)
 
 ## Порог первой ячейки Unformed
@@ -176,5 +176,5 @@ HP осталось 120/195, Luck осталась 2. Раздельные вк�
 для освоенного Resolve первого ранга. Этот снимок несёт пары ID и ранга,
 а экран APK после повторного входа показывает Mastered. [Назначение в первую ячейку и эффект на характеристики](#ранг-слот-и-характеристики-в-global)
 проверены в отдельном прогоне на стенде.
-[Кадр Mastered](screenshots/sacred-book-20261211/resolve-mastered.png) ·
+[Кадр Mastered](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/sacred-book-20261211/resolve-mastered.png) ·
 [Сквозные TCP-тесты](../prototype/tests/game/test_global_game.py)

@@ -61,11 +61,11 @@ Voice Auto-play → Party. Real-time Party/Group MSG оставался вклю
 
 | Запись и настройки | Наблюдения на сервере |
 |---|---|
-| First · [A вкл.](screenshots/party-voice-20261214/a-initial.png) · [B выкл.](screenshots/party-voice-20261214/b-initial.png) | [A](screenshots/party-voice-20261214/a-first.png) запросил ID в 16:47:57 автоматически. [B](screenshots/party-voice-20261214/b-first.png) запросил его в 16:48:16 после [касания](screenshots/party-voice-20261214/b-manual.png). |
-| Second · [A выкл.](screenshots/party-voice-20261214/a-swapped.png) · [B вкл.](screenshots/party-voice-20261214/b-swapped.png) | Запись видна на [A](screenshots/party-voice-20261214/a-second.png) и [B](screenshots/party-voice-20261214/b-second.png). Только B прислал запрос в 16:48:44. |
-| Third после перезапуска обоих приложений · [A выкл.](screenshots/party-voice-20261214/a-restart.png) · [B вкл.](screenshots/party-voice-20261214/b-restart.png) | [B](screenshots/party-voice-20261214/b-third.png) запросил ID в 16:52:32 автоматически. [A](screenshots/party-voice-20261214/a-third.png) прислал запрос в 16:52:52 после [касания](screenshots/party-voice-20261214/a-manualthird.png). |
+| First · [A вкл.](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/party-voice-20261214/a-initial.png) · [B выкл.](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/party-voice-20261214/b-initial.png) | [A](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/party-voice-20261214/a-first.png) запросил ID в 16:47:57 автоматически. [B](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/party-voice-20261214/b-first.png) запросил его в 16:48:16 после [касания](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/party-voice-20261214/b-manual.png). |
+| Second · [A выкл.](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/party-voice-20261214/a-swapped.png) · [B вкл.](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/party-voice-20261214/b-swapped.png) | Запись видна на [A](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/party-voice-20261214/a-second.png) и [B](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/party-voice-20261214/b-second.png). Только B прислал запрос в 16:48:44. |
+| Third после перезапуска обоих приложений · [A выкл.](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/party-voice-20261214/a-restart.png) · [B вкл.](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/party-voice-20261214/b-restart.png) | [B](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/party-voice-20261214/b-third.png) запросил ID в 16:52:32 автоматически. [A](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/party-voice-20261214/a-third.png) прислал запрос в 16:52:52 после [касания](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/party-voice-20261214/a-manualthird.png). |
 
-На каждый запрос 10212 сервер вернул 12415. Для проверки использовали условные идентификаторы без реального файла. Клиент показал ошибку воспроизведения. Автоматический запрос и сохранение настройки подтверждены. Звук остаётся открытым критерием [#65](https://github.com/CPiracy/PWMobile/issues/65). Исходные значения восстановлены на [A](screenshots/party-voice-20261214/a-restored.png) и [B](screenshots/party-voice-20261214/b-restored.png).
+На каждый запрос 10212 сервер вернул 12415. Для проверки использовали условные идентификаторы без реального файла. Клиент показал ошибку воспроизведения. Автоматический запрос и сохранение настройки подтверждены. Звук остаётся открытым критерием [#65](https://github.com/CPiracy/PWMobile/issues/65). Исходные значения восстановлены на [A](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/party-voice-20261214/a-restored.png) и [B](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/party-voice-20261214/b-restored.png).
 
 [Тест TCP](../prototype/tests/game/test_global_game.py) проверяет получателя, канал и повторное вступление в группу. Сервер хранит ссылки в памяти до 120 секунд, не более 256 на соединение суммарно по World и Party. После выхода и возвращения старая запись недоступна. При запросе сервер повторно проверяет блокировку автора.
 
@@ -90,12 +90,12 @@ Voice Auto-play → Party. Real-time Party/Group MSG оставался вклю
 В контрольном прогоне [#74](https://github.com/CPiracy/PWMobile/issues/74)
 12 декабря 2026 года на EntryLaneA (Android 14) у Global 17990 разрешение
 `RECORD_AUDIO` уже имело состояние `granted=false, USER_FIXED`. При старте
-после окна камеры [игра предложила открыть настройки микрофона](screenshots/native-entry/entry-feedback-20261212/game-mic.png).
+после окна камеры [игра предложила открыть настройки микрофона](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/native-entry/entry-feedback-20261212/game-mic.png).
 Кнопка Later позволила дойти до выбора мира. Окно появилось до открытия чата.
 
 В системном поиске Android микрофон Gboard 12.4.05 открыл
-[запрос от клавиатуры](screenshots/native-entry/entry-feedback-20261212/gboard-mic.png).
-После отказа три касания клавиш дали [текст pwm](screenshots/native-entry/entry-feedback-20261212/gboard-text.png).
+[запрос от клавиатуры](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/native-entry/entry-feedback-20261212/gboard-mic.png).
+После отказа три касания клавиш дали [текст pwm](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/native-entry/entry-feedback-20261212/gboard-text.png).
 Доступ к микрофону Gboard остался выключен. Звук не записывали.
 [Отказ при входе](client-entry.md#недоступный-мир-и-отказ-во-входе)
 оставил открытыми обе кнопки в чате, распознавание и отправку после отказа.
@@ -125,10 +125,10 @@ Voice Auto-play → Party. Real-time Party/Group MSG оставался вклю
 
 | Действие на первом устройстве | Результат |
 | --- | --- |
-| Удерживать микрофон World при запрете записи | [Значок записи и Recording failed. Please try again.](screenshots/chat-input-20261214/a-world.png) |
-| Нажать микрофон клавиатуры в поле Nearby | [Android просит доступ именно для Gboard](screenshots/chat-input-20261214/a-keyboard.png) |
-| Отклонить запрос Gboard | [No permission to enable Voice typing](screenshots/chat-input-20261214/a-refused.png) |
-| Повторить World с параметром сервера | [Та же ошибка записи](screenshots/chat-input-20261214/a-cli.png) |
+| Удерживать микрофон World при запрете записи | [Значок записи и Recording failed. Please try again.](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/chat-input-20261214/a-world.png) |
+| Нажать микрофон клавиатуры в поле Nearby | [Android просит доступ именно для Gboard](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/chat-input-20261214/a-keyboard.png) |
+| Отклонить запрос Gboard | [No permission to enable Voice typing](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/chat-input-20261214/a-refused.png) |
+| Повторить World с параметром сервера | [Та же ошибка записи](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/chat-input-20261214/a-cli.png) |
 
 У игры и клавиатуры `RECORD_AUDIO` остался выключен. Отказ произошёл до ввода тестовой фразы.
 Сообщений 10879 в журнале этого прогона нет. По сообщению об ошибке нельзя различить отказ ОС и недоступность голосового сервиса.
@@ -165,12 +165,12 @@ Voice Auto-play → Party. Real-time Party/Group MSG оставался вклю
 
 | Что передали | Что увидели |
 |---|---|
-| Обычный текст и затем текст с ID записи | [Первый](screenshots/world-voice-20261214/a-caption.png) и [второй](screenshots/world-voice-20261214/b-caption.png) клиенты показали разные карточки. У второй есть значок, длительность и подпись. |
-| Между двумя сообщениями передали запись с пустым текстом | Сервер отправил её обоим в 13:34:44 UTC. [Первый](screenshots/world-voice-20261214/a-voice-only.png) и [второй](screenshots/world-voice-20261214/b-voice-only.png) её скрыли. |
-| Тестовая метка `[Voice]` вместо пустой подписи | Карточку показали [первый](screenshots/world-voice-20261214/a-label.png) и [второй](screenshots/world-voice-20261214/b-label.png) клиенты. Метка — решение локального сервера. |
-| Нажатие на карточку | В 13:36:31 и 13:36:32 UTC оба клиента запросили индекс 4 и получили тот же тестовый ID. Внешнего файла нет. [Первый](screenshots/world-voice-20261214/a-tap-label.png) и [второй](screenshots/world-voice-20261214/b-tap-label.png) показали ошибку воспроизведения. [С подписью](screenshots/world-voice-20261214/a-tap.png) результат такой же. |
+| Обычный текст и затем текст с ID записи | [Первый](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-voice-20261214/a-caption.png) и [второй](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-voice-20261214/b-caption.png) клиенты показали разные карточки. У второй есть значок, длительность и подпись. |
+| Между двумя сообщениями передали запись с пустым текстом | Сервер отправил её обоим в 13:34:44 UTC. [Первый](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-voice-20261214/a-voice-only.png) и [второй](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-voice-20261214/b-voice-only.png) её скрыли. |
+| Тестовая метка `[Voice]` вместо пустой подписи | Карточку показали [первый](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-voice-20261214/a-label.png) и [второй](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-voice-20261214/b-label.png) клиенты. Метка — решение локального сервера. |
+| Нажатие на карточку | В 13:36:31 и 13:36:32 UTC оба клиента запросили индекс 4 и получили тот же тестовый ID. Внешнего файла нет. [Первый](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-voice-20261214/a-tap-label.png) и [второй](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-voice-20261214/b-tap-label.png) показали ошибку воспроизведения. [С подписью](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-voice-20261214/a-tap.png) результат такой же. |
 
-После исправления отправитель передал обычный текст, запись без поля текста и запись с подписью. [Первый клиент](screenshots/world-voice-20261214/a-final.png) и [второй клиент](screenshots/world-voice-20261214/b-final.png) показали все три сообщения. Метку второй записи добавил сервер.
+После исправления отправитель передал обычный текст, запись без поля текста и запись с подписью. [Первый клиент](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-voice-20261214/a-final.png) и [второй клиент](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-voice-20261214/b-final.png) показали все три сообщения. Метку второй записи добавил сервер.
 
 Запрос `10879` содержит текст и канал. Для записи клиент может добавить строковый ID и длительность. В ответе `12560` получатель видит индекс и длительность. По нажатию `10212` несёт индекс, канал, автора и параметр канала. В `12415` возвращаются индекс и ID. В этих обменах нет PCM. Внутренние HTTP-тесты передачи звука проверяют отдельный интерфейс.
 
@@ -182,10 +182,10 @@ Voice Auto-play → Party. Real-time Party/Group MSG оставался вклю
 
 | Действие | Наблюдение |
 | --- | --- |
-| Коснуться микрофона Gboard | [Android запросил разрешение для клавиатуры](screenshots/chat-denial-20261214/a-permission.png) |
-| Нажать Don’t allow | [Голосовой ввод недоступен](screenshots/chat-denial-20261214/a-refused.png) |
-| Снова открыть поле, набрать фразу клавишами и подтвердить | [Черновик pwm ready](screenshots/chat-denial-20261214/a-composed.png) |
-| Нажать Send | [Второй клиент получил текст в Nearby](screenshots/chat-denial-20261214/b-received.png) |
+| Коснуться микрофона Gboard | [Android запросил разрешение для клавиатуры](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/chat-denial-20261214/a-permission.png) |
+| Нажать Don’t allow | [Голосовой ввод недоступен](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/chat-denial-20261214/a-refused.png) |
+| Снова открыть поле, набрать фразу клавишами и подтвердить | [Черновик pwm ready](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/chat-denial-20261214/a-composed.png) |
+| Нажать Send | [Второй клиент получил текст в Nearby](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/chat-denial-20261214/b-received.png) |
 
 В 10:26:01 UTC сервер принял сообщение 10879 от роли 1 с текстом `pwm ready` и значением 0 в поле 2. После доставки у Global и Gboard на первом устройстве `RECORD_AUDIO` остался выключен. Это подтверждает критерий 3 [#74](https://github.com/CPiracy/PWMobile/issues/74). Звук не записывали. Ни распознавание в игре, ни состав вложения после успешной диктовки здесь не проверялись.
 Проверка результата распознавания, вложения и доставки остаётся открытой.

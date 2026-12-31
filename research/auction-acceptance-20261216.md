@@ -22,7 +22,7 @@
 имеют тип Purchase, а кадр показывает новую запись первой.
 Отдельный прогон World дал одно возвратное письмо и сохранил
 прежнюю Sale за 30 и остатки 105 и 45.
-[Две записи на экране](screenshots/world-auction/windows-20261211-bid-delivery/purchase.png) ·
+[Две записи на экране](https://github.com/CPiracy/PWMobile/blob/603e13425b44007ac24158307ff30d8b928960c7/research/screenshots/world-auction/windows-20261211-bid-delivery/purchase.png) ·
 [Пакеты после входа](screenshots/world-auction/windows-20261211-bid-delivery/reentry.ndjson) ·
 [SQLite двух доставок](screenshots/world-auction/windows-20261211-bid-delivery/state.json) ·
 [World после возврата](screenshots/world-auction/rtx-20261210-sale/after.json)

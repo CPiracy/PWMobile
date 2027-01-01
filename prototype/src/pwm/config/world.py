@@ -79,6 +79,11 @@ def option_parser(*, database=None, api_port=8060, game_port=None, allow_registr
     parser.add_argument("--game-send-mask-file", type=Path, help="receive-mask bytes from the local client")
     parser.add_argument("--game-world-id", type=int, help="world ID from the local list")
     parser.add_argument(
+        "--game-lab-login",
+        action="store_true",
+        help="admit CG_LOGIN by the debug account name instead of a 32-byte ticket",
+    )
+    parser.add_argument(
         "--game-bind-host",
         type=str,
         default="127.0.0.1",
@@ -775,4 +780,5 @@ def game_options(args, *, report_recovery=False):
             else {}
         ),
         **({"scene_players": True} if args.game_scene_players else {}),
+        **({"lab_login": True} if args.game_lab_login else {}),
     )

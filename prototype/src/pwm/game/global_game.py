@@ -671,7 +671,7 @@ from pwm.protocol.global_wire import (
     xor_with_mask,
 )
 from pwm.protocol.messages import message_type
-from pwm.protocol.roles import CreateRoleResult, created_role, game_ticket, role_request
+from pwm.protocol.roles import CreateRoleResult, created_role, game_ticket, lab_accountname, role_request
 
 ENTER_SCENE = 10954
 CREATE_PLAYER = 12507
@@ -4683,6 +4683,8 @@ class GameHandler(BaseRequestHandler):
             return False
         ticket = game_ticket(frame[1])
         principal = self.server.redeem_ticket(ticket, self.request)
+        if principal is None and self.server.lab_login:
+            principal = self._admit_lab_login(frame[1], self.request)
         if principal is None:
             self.reply(LOGIN_RESULT, command_type(LOGIN_RESULT)(f1=1))
             record("game_login_rejected")
@@ -4693,6 +4695,47 @@ class GameHandler(BaseRequestHandler):
         self.reply(LOGIN_RESULT, login_roles(roles, weapon_visuals=visuals))
         record("game_login_accepted", roles=len(roles))
         return True
+
+    def _admit_lab_login(self, body, connection):
+        """Admit a connection by the debug account name in lab mode.
+
+        The native lab client authenticates through the debug login route,
+        which carries the account set in the Unity profile in the accountname
+        field instead of a one-use ticket. This branch finds that account and
+        opens a session for it, mirroring the API login, so the standard
+        client can log in without an SDK token.
+
+        Args:
+            body: Unmasked CG_LOGIN bytes.
+            connection: Incoming game socket.
+
+        Returns:
+            The account and a fresh session token, or None when no matching
+            account is registered.
+        """
+        name = lab_accountname(body)
+        if name is None:
+            return None
+        try:
+            account_id = name.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+        account = self.server.world.account_for_session(account_id)
+        if account is None or not self.server.world.account_store.credentials(account_id):
+            return None
+        with account.lock:
+            account.clear_session()
+            account.token = f"{account_id}.{secrets.token_urlsafe(32)}"
+            account.deadline = monotonic() + self._lab_login_ttl()
+            previous = account.game_socket
+            account.game_socket = connection
+        if previous is not None and previous is not connection:
+            close_game_socket(previous)
+        return account, account.token
+
+    def _lab_login_ttl(self):
+        """Return the lab session lifetime in seconds."""
+        return 3600
 
     def serve_session(self, stream):
         while frame := read_frame(stream, include_sequence=True):
@@ -17058,6 +17101,7 @@ class GlobalGameServer(ThreadingTCPServer):
         nearby_chat_radius=None,
         voice_input=False,
         test_bid_credits=None,
+        lab_login=False,
         test_guild_auction=False,
         test_guild_auction_membership_24h=False,
         starplate=None,
@@ -17209,6 +17253,7 @@ class GlobalGameServer(ThreadingTCPServer):
         ):
             raise ValueError("Loudspeaker requires scene players, a configured item ID and World cooldown")
         self.world = world
+        self.lab_login = lab_login
         if recovery_cast_ms is not None and (type(recovery_cast_ms) is not int or not 0 < recovery_cast_ms <= MAX_STAT):
             raise ValueError("Invalid recovery preparation duration")
         self.recovery_cast_ms = recovery_cast_ms

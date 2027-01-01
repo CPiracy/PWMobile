@@ -242,15 +242,54 @@ one-use токен, который стенд принимает в `CG_LOGIN` �
 автоматическим клиентом, а Windows-GUI нужен только для финального
 UI-паритета.
 
+### Как штатный Windows-клиент авторизуется (debug-ветка, без SDK)
+
+Разбор `Assembly-CSharp.cs` показал, что Windows-клиент в debug-режиме
+(`IsEnableDebugMode`) идёт тем же путём, что лабораторный Android, — **без
+SDK**:
+
+- `NormalEnterGame()` берёт `PlayerPreferenceData.LastAccount` (то же
+  Unity-поле `UserAccount`, что на Android) или генерирует случайный код и
+  вызывает `LoginData.SetAccountInfo(text)` → `m_lastAccountName = text`,
+  `m_lastToken = ""`.
+- `IsAccountAvailabel` в debug: `!string.IsNullOrEmpty(m_lastAccountName)` —
+  токен не требуется.
+- `SendLogin` кладёт `cG_LOGIN_PAK.data.accountname = m_lastAccountName`
+  (поле 5 `CG_LOGIN`, tag `0x32`), а `token` (поле 6) — пустой.
+
+`IsCryptoPacket(10002)=false`: `CG_LOGIN` открыт, кадр 14-байтного формата
+(`length+msgid+seq+crc32+body`) — ровно как у стенда. Значит клиент шлёт
+`accountname` (имя аккаунта), а не 32-байтовый билет.
+
+### Lab-режим авторизации стенда (`--game-lab-login`)
+
+Стенд раньше принимал `CG_LOGIN` только по 32-байтовому билету
+(`redeem_ticket`), поэтому debug-клиент получал `GC_LOGIN_RET result=1` →
+«Failed to connect». Добавлен lab-режим:
+
+- `--game-lab-login` (флаг `pwm`, опция `lab_login` в `GlobalGameServer`).
+- `lab_accountname(payload)` в `protocol/roles.py` читает поле 5
+  (`accountname`) тела `CG_LOGIN`.
+- В `GameHandler.login` при `lab_login` и недействительном билете вызывается
+  `_admit_lab_login`: находит зарегистрированный аккаунт по имени, открывает
+  сессию (аналог `POST /session`) и впускает сокет.
+
+Теперь штатный debug-клиент (имя аккаунта в `UserAccount`) проходит
+`CG_LOGIN` без SDK и без билета. Проверено сим-клиентом в lab-режиме
+(`sim_client.py --lab-login`, шлёт `accountname` в поле 5) на живом стенде:
+`game_login_accepted` → `game_role_created` → `game_scene_assigned` →
+`GC_ENTER_SCENE`.
+
 ### Осталось до живого Windows-прохода
 
-1. Настроить Windows-клиенту источник game ticket: либо SDK-эндпоинт,
-   указывающий на наш API `:8061` (`/game/tickets`), либо IL-патч
-   `SendLogin`/`GetAccountToken` (авто-вызов API и подстановка ticket).
-2. Проверить, что `CG_LOGIN` реального клиента (с токеном SDK-формата)
-   принимается стендом: сверить поле (6 vs 7) и длину 32 байта.
-3. Продолжить автоматическим клиентом: выбор роли, `GC_ENTER_SCENE`,
-   первый мир; затем повторить тот же сценарий в Windows-GUI.
+1. Записать имя зарегистрированного аккаунта в `UserAccount`
+   (Unity-настройка) профиля Windows-клиента — debug-ветка подставит его в
+   `accountname` при `START`.
+2. Запустить клиент, выбрать мир (worldid 9999, `192.168.243.237:3341`),
+   нажать `START` — стенд примет `CG_LOGIN` по имени.
+3. Сверить `CG_LOGIN` реального клиента (поле 5 `accountname`, пустое поле 6)
+   с принятым и пройти до `GC_ENTER_SCENE`; затем повторить сценарий
+   создания/выбора роли в GUI.
 
 ## Полный проход до мира (автоматически, без клика)
 

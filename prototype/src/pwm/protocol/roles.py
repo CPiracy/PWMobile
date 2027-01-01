@@ -40,6 +40,29 @@ def game_ticket(payload):
     return ticket
 
 
+def lab_accountname(payload):
+    """Read the account name the native debug client places in CG_LOGIN.
+
+    The Windows and Android lab builds authenticate through the debug login
+    route, which puts the account set in the Unity profile into field 5
+    (accountname) instead of a 32-byte ticket. A lab-mode stand accepts that
+    name directly so the standard client can log in without an SDK token.
+
+    Args:
+        payload: Unmasked CG_LOGIN body.
+
+    Returns:
+        The account name bytes, or None when field 5 is absent or not a string.
+    """
+    try:
+        for number, wire, value in field_occurrences(payload):
+            if number == 5 and wire == 2:
+                return value
+    except ValueError:
+        return None
+    return None
+
+
 def role_request(payload):
     """Validate a creation request before the database transaction.
 

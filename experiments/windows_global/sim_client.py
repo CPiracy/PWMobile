@@ -224,6 +224,8 @@ def main():
                         help="Character sex varint (0 in the lab scenarios)")
     parser.add_argument("--mask-file", default=None,
                         help="Stand send-mask file for decrypting masked opcodes")
+    parser.add_argument("--lab-login", action="store_true",
+                        help="Send the account name in CG_LOGIN field 5 (debug client route) instead of a 32-byte ticket")
     args = parser.parse_args()
     mask = load_mask(args.mask_file)
 
@@ -248,17 +250,21 @@ def main():
         return 1
     log(f"TOKEN len={len(token)}")
 
-    status, resp = http_post(f"{base}/game/tickets", {"request": "ticket"},
-                             {"Authorization": "Bearer " + token})
-    log(f"TICKET status={status} resp={resp.decode()[:120]}")
-    if status != 201:
-        log("TICKET FAILED")
-        return 1
-    ticket = json.loads(resp.decode()).get("ticket", "").encode("utf-8")
-    if len(ticket) != 32:
-        log(f"TICKET INVALID len={len(ticket)}")
-        return 1
-    log(f"TICKET hex={ticket.hex()}")
+    ticket = None
+    if not args.lab_login:
+        status, resp = http_post(f"{base}/game/tickets", {"request": "ticket"},
+                                 {"Authorization": "Bearer " + token})
+        log(f"TICKET status={status} resp={resp.decode()[:120]}")
+        if status != 201:
+            log("TICKET FAILED")
+            return 1
+        ticket = json.loads(resp.decode()).get("ticket", "").encode("utf-8")
+        if len(ticket) != 32:
+            log(f"TICKET INVALID len={len(ticket)}")
+            return 1
+        log(f"TICKET hex={ticket.hex()}")
+    else:
+        log("LAB LOGIN MODE: using account name in CG_LOGIN field 5")
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.settimeout(10)
@@ -275,7 +281,13 @@ def main():
     nonce = parse_varint_fields(frame[1]).get(1, 0)
     log(f"NONCE (f1) = {nonce}")
 
-    cg_login = b"\x32" + bytes([len(ticket)]) + ticket
+    if args.lab_login:
+        # Debug client route: account name in field 5 (accountname), empty token in field 6.
+        account_bytes = args.account.encode("utf-8")
+        cg_login = b"\x2a" + bytes([len(account_bytes)]) + account_bytes + b"\x32\x00"
+        log(f"CG_LOGIN (lab) accountname={args.account!r}")
+    else:
+        cg_login = b"\x32" + bytes([len(ticket)]) + ticket
     send_frame(sock, 10002, cg_login, sequence=1)
     log("CG_LOGIN SENT")
 

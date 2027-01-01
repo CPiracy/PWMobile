@@ -38,6 +38,7 @@
 
 ## Исследования
 
+- [Нативный Windows Global, разбор Mono и запуск на RTX](research/windows-global/README.md) · [Условия показа Nirvana](research/windows-global/nirvana.md)
 - [Архитектурный контекст будущего выпуска](research/server-architecture.md)
 - [Прогресс игровой логики по тикетам и критериям](research/gameplay-progress.md)
 - [Журнал проекта и шкала паритета](research/progress.md)

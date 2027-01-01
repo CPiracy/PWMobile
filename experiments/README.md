@@ -9,18 +9,27 @@
 ## Автоматический протокольный клиент (Windows Global)
 
 `experiments/windows_global/sim_client.py` снимает полный игровой протокол
-(`GC_SESSION` → `CG_LOGIN` → `GC_LOGIN_RET`) без нативного клиента:
-регистрация аккаунта, Bearer-логин, one-use game ticket и TCP-сессия.
+до входа в мир без нативного клиента: регистрация аккаунта, Bearer-логин,
+one-use game ticket, TCP-сессия, создание или выбор роли и
+`GC_ENTER_SCENE`.
 
 ```bash
 prototype/.venv/bin/python experiments/windows_global/sim_client.py \
     --api-host 127.0.0.1 --api-port 8061 \
-    --game-host 192.168.243.237 --game-port 3341
+    --game-host 192.168.243.237 --game-port 3341 \
+    --mask-file winlab/mask.bin
 ```
 
 `--game-host` — адрес стенда, достижимый с машины запуска (WSL2-IP из
-Windows или `127.0.0.1` при запуске в том же WSL). Успех — `GC_LOGIN_RET`
-с `f1=0` и код выхода 0. Сценарий и причина создания — в
+Windows или `127.0.0.1` при запуске в том же WSL). `--mask-file` — файл
+маски исходящих стенда, чтобы расшифровывать ответы crypto-команд.
+Успех — получение `GC_ENTER_SCENE` (10954) и код выхода 0.
+
+Важно: команды управления ролью (`CG_CREATE_ROLE` 10004,
+`CG_SELECT_ROLE` 11271) в отличие от рукопожатия **шифруются** — скрипт
+XOR-ирует их тело ASCII-nonce (`f1` из `GC_SESSION`) перед отправкой
+(`is_crypto_packet(10004)=True`). Без этого стенд отвечает
+`create_result=1`. Сценарий и корневая причина — в
 [фаза 4 живого запуска](../research/windows-global/connection-4-live-launch.md).
 
 ## Проверка достижимости авторской цели

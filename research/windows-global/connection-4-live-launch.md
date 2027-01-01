@@ -251,3 +251,50 @@ UI-паритета.
    принимается стендом: сверить поле (6 vs 7) и длину 32 байта.
 3. Продолжить автоматическим клиентом: выбор роли, `GC_ENTER_SCENE`,
    первый мир; затем повторить тот же сценарий в Windows-GUI.
+
+## Полный проход до мира (автоматически, без клика)
+
+`experiments/windows_global/sim_client.py` теперь снимает весь путь
+`GC_SESSION → CG_LOGIN → создание/выбор роли → GC_ENTER_SCENE` и
+подтверждает вход в мир. Итог на стенде:
+
+```
+game_login_accepted  roles=0
+game_role_created    role_id=1 profession=1
+game_scene_assigned  role_id=1 scene=11 position=[0.0, 0.0, 0.0]
+```
+
+Обе ветки работают: новый аккаунт шлёт `CG_CREATE_ROLE` (10004),
+существующий — `CG_SELECT_ROLE` (11271, `f1=role_id`); обе дают
+`GC_ENTER_SCENE` (10954).
+
+### Корневая причина «create_result=1» (сброс после создания роли)
+
+Долго смотревшийся симптом: стенд отвечал `GC_CREATE_ROLE_RESULT`
+(`create_result=1`, `ValueError`), не создавая роль, без `game_role_created`
+в логе и без traceback. Причина найдена monkeypatch-хуком на
+`role_request`: payload, который получал парсер, был **XOR-ирован nonce**,
+а не тем чистым protobuf, что шёл от клиента.
+
+`is_crypto_packet(10004)=True`: в отличие от рукопожатия
+(`GC_SESSION`/`CG_LOGIN`/`GC_LOGIN_RET` = 10001/10002/10003, открытые),
+команды управления ролью (`CG_CREATE_ROLE` 10004, `CG_SELECT_ROLE` 11271 и
+прочие) в клиенте **шифруются** — стенд применяет к их телу
+`transform(body, nonce)`, где `nonce` — `f1` из `GC_SESSION`
+(ASCII-XOR, `global_wire.transform`). Автоматический клиент шлёт тело
+`CG_CREATE_ROLE` открытым, стенд «расшифровывает» открытые байты маской
+nonce и получает мусор → `DecodeError` → `ValueError` → `create_result=1`.
+
+Исправление в `sim_client.py`: извлекать `nonce=f1` из `GC_SESSION` и
+XOR-ировать тело crypto-команд (`CG_CREATE_ROLE`/`CG_SELECT_ROLE`)
+`str(nonce)` перед отправкой. После этого создание роли прошло
+(`create_result=0`), прилетели `GAME_CONFIG` (12035) и `GC_ENTER_SCENE`.
+
+### Вывод для живого Windows-прохода
+
+Нативный клиент уже шифрует `CG_CREATE_ROLE` штатно (его `NetworkLogic`
+применяет тот же `IsCryptoPacket`+nonce), поэтому сброса после
+`GC_SESSION` по этой причине у него нет — его «Failed to connect»
+объясняется отсутствием game ticket (см. выше). Протокольный путь до мира
+подтверждён автоматическим клиентом; остаётся связать Windows-клиент с
+источником ticket и снять тот же сценарий в GUI.

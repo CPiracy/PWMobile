@@ -6,6 +6,23 @@
 
 [Практикум Morphe](../research/morphe-course.md) показывает, как собрать учебный APK с другим идентификатором и значком, сохранить название и проверить результат на одноразовом эмуляторе.
 
+## Автоматический протокольный клиент (Windows Global)
+
+`experiments/windows_global/sim_client.py` снимает полный игровой протокол
+(`GC_SESSION` → `CG_LOGIN` → `GC_LOGIN_RET`) без нативного клиента:
+регистрация аккаунта, Bearer-логин, one-use game ticket и TCP-сессия.
+
+```bash
+prototype/.venv/bin/python experiments/windows_global/sim_client.py \
+    --api-host 127.0.0.1 --api-port 8061 \
+    --game-host 192.168.243.237 --game-port 3341
+```
+
+`--game-host` — адрес стенда, достижимый с машины запуска (WSL2-IP из
+Windows или `127.0.0.1` при запуске в том же WSL). Успех — `GC_LOGIN_RET`
+с `f1=0` и код выхода 0. Сценарий и причина создания — в
+[фаза 4 живого запуска](../research/windows-global/connection-4-live-launch.md).
+
 ## Проверка достижимости авторской цели
 
 Для локального авторского TOML-сценария укажите ID пространственной цели и известную начальную позицию в её сцене. Запустите проверку из корня проекта:

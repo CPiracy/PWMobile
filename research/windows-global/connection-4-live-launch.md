@@ -165,3 +165,89 @@ sub-pack) через `CDNIP`. Осталось:
 3. Если `START` всё ещё не доходит до TCP — читать, какой именно CDN-путь
    остаётся (appupdate `Android_pc.txt` vs sub-pack) и додать его ответ на
    стенде.
+
+## Живой проход: корневая причина «Failed to connect» и автоматический тест
+
+### Наблюдения живого запуска (RDP, `IsEnableDebugMode=true`)
+
+После включения debug-режима (байтовый патч `resources.assets`, см. выше)
+`START` впервые доходит до TCP: raw-снафф на `0.0.0.0:3341` фиксирует
+
+```
+CONN from ('192.168.240.1', ...)
+SENT GC_SESSION (11 bytes)
+RECV_ERR ConnectionResetError(104, 'Connection reset by peer')   # total=0
+```
+
+Клиент подключается, получает `GC_SESSION` (f1=session, f2=realworldid=9999)
+и **мгновенно рвёт соединение, не отправив ни одного байта** (ни `CG_LOGIN`).
+Повторные `START` не дают новых попыток: после первой неудачи
+`btnEnterGame.isEnabled=false` не восстанавливается (`ServerConnectResult(false)`
+вызывает только `ShowServerCloseTip()`, а не `ResumeEnterGameButton()`),
+авто-повторов `NetworkLogic` всего 2 (`m_NormalDelayConnectTime={0.5,1.0}`).
+
+Формат кадра исключён как причина: входящий клиент читает
+`length(4)+messageID(2)+(length-6)` (6-байтный заголовок, без seq/crc) —
+именно так шлёт стенд (`send_frame`); исходящий клиент шлёт 14-байтный
+заголовок `length+ID+seq+crc32(body)` — именно так читает `read_frame`.
+`IsCryptoPacket(10001/10002/10003)=false` в обеих сборках, `GC_SESSION`/`CG_LOGIN`
+идут открытыми. CRC считается клиентом **после** XOR (для crypto-пакетов).
+
+### Корневая причина: клиент не имеет game ticket
+
+По `Assembly-CSharp.cs`: `NormalEnterGame()` (debug-ветка подставляет
+случайный `m_lastAccountName`) → `BeginConnectToServer` →
+`ConnectToServer4LoginScene` → TCP → `GC_SESSION` → `ExecConnectCB` →
+`ServerConnectResult(true)` → `LoginData.SendLogin()`. `SendLogin` строит
+`CG_LOGIN_PAK` с `data.token = GetAccountToken(...)` — **токет выдаёт
+аккаунт-платформа (WPSDK/OneSDK)**, а не игровой сервер. В лабораторном
+стенде ticket выдают API `POST /game/tickets` (Bearer) — 32-байтный
+one-use токен, который стенд принимает в `CG_LOGIN` поле 6/7
+(`pwm/protocol/roles.py: game_ticket`). У Windows-клиента, запущенного
+без работающего SDK-эндпоинта, токета нет → либо `SendLogin` не шлёт
+пакет, либо шлёт с пустым токеном и стенд отвечает `GC_LOGIN_RET f1=1`
+(`game_login_rejected`), что клиент трактует как сбой соединения.
+
+### Блокёр автоматизации: клик START недоступен из SSH
+
+- `EnumWindows` из Session 0 не видит окно RDP (Session 1):
+  `RDP_WINDOWS_NOT_VISIBLE_FROM_SESSION0`.
+- `schtasks /RU victo /IT` (InteractiveToken) из Session 0 задачу не
+  выполняет (DID_NOT_RUN) — нужен пароль.
+- Локальные слушатели клиента (порты 63973/63488) не отвечают ни HTTP,
+  ни Mono-profiler handshake — удалённого IPC для вызова методов нет.
+- В WSL нет `mono`/`dotnet`, `lief` не ставится — IL-патч
+  `Assembly-CSharp.dll` (авто-вызов `BeginConnectToServer` в
+  `ServerChooseWindow.Start`) пока не выполнен.
+
+### Решение: автоматический протокольный клиент на WSL
+
+Полный проход protocol снят **без участия пользователя** скриптом
+`experiments/windows_global/sim_client.py` (копия на стенде:
+`winlab/sim_client3.py`):
+
+1. `POST /accounts` (201) — регистрация (`allow_registration`), пароль
+   12–128 печатных символов (`password_credentials`).
+2. `POST /session` (201) → Bearer `token`.
+3. `POST /game/tickets` (201, JSON-body обязателен) → 32-байтный ticket
+   (`expires_in=120`).
+4. TCP `192.168.243.237:3341` → `GC_SESSION` (msgid 10001, body
+   `08..10..` = f1 session varint + f2 realworldid varint).
+5. `CG_LOGIN` (10002) с ticket в поле 6 (tag `0x32`, length-delimited),
+   исходящий кадр 14-байтного формата (`length+ID+seq+crc32+body`).
+6. `GC_LOGIN_RET` (10003) **f1=0 (SUCCESS)** — `game_login_accepted`.
+
+Это снимает зависимость живых проверок протокола от клика `START`:
+дальнейшие фазы (роль, `CG_ENTER_SCENE`, мир) проверяются тем же
+автоматическим клиентом, а Windows-GUI нужен только для финального
+UI-паритета.
+
+### Осталось до живого Windows-прохода
+
+1. Настроить Windows-клиенту источник game ticket: либо SDK-эндпоинт,
+   указывающий на наш API `:8061` (`/game/tickets`), либо IL-патч
+   `SendLogin`/`GetAccountToken` (авто-вызов API и подстановка ticket).
+2. Проверить, что `CG_LOGIN` реального клиента (с токеном SDK-формата)
+   принимается стендом: сверить поле (6 vs 7) и длину 32 байта.
+3. Продолжить автоматическим клиентом: выбор роли, `GC_ENTER_SCENE`,
+   первый мир; затем повторить тот же сценарий в Windows-GUI.

@@ -17089,6 +17089,7 @@ class GlobalGameServer(ThreadingTCPServer):
         card_formations=None,
         tournament_lottery=None,
         bigworld_chat=None,
+        bind_host="127.0.0.1",
     ):
         """Initialize the game service with scene and feature profiles.
 
@@ -18721,7 +18722,7 @@ class GlobalGameServer(ThreadingTCPServer):
         self.tickets_lock = Lock()
         self.cdn_address = ""
         self.chat_relay = None
-        super().__init__(("127.0.0.1", port), GameHandler)
+        super().__init__((bind_host, port), GameHandler)
         try:
             profile = self.bigworld_chat
             if profile and profile.relay_directory and profile.server_level >= profile.minimum_server_level:

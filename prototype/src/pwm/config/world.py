@@ -79,6 +79,12 @@ def option_parser(*, database=None, api_port=8060, game_port=None, allow_registr
     parser.add_argument("--game-send-mask-file", type=Path, help="receive-mask bytes from the local client")
     parser.add_argument("--game-world-id", type=int, help="world ID from the local list")
     parser.add_argument(
+        "--game-bind-host",
+        type=str,
+        default="127.0.0.1",
+        help="Interface to bind the game TCP listener on (use 0.0.0.0 to reach it from another host).",
+    )
+    parser.add_argument(
         "--game-progression", type=Path, help="JSON file with local experience thresholds and stat increases"
     )
     parser.add_argument("--game-level-gate", type=Path, help="JSON file with the local manual promotion gate")
@@ -672,6 +678,7 @@ def game_options(args, *, report_recovery=False):
         world_id=args.game_world_id,
         **({"random_names": args.game_random_names} if args.game_random_names else {}),
         send_mask=load_send_mask(args.game_send_mask_file),
+        bind_host=args.game_bind_host,
         **({"registry": load_registry(args.game_schemas)} if args.game_schemas else {}),
         **({"request_diagnostics": True} if args.game_request_diagnostics else {}),
         extra_scenes=extra_scenes,

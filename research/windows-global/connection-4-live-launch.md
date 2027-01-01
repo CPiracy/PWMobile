@@ -44,6 +44,29 @@ BackgroudStageScheduler::onGameElementUpdateFinished all ready, wait for start g
 Пока оба блокера не сняты, handshake serverlist → `GC_SESSION` → `CG_LOGIN`
 не снять.
 
+## Попробованные способы поднять GUI
+
+- Прямой `Start-Process PerfectWorld.exe` из SSH-сессии (Session 0, SYSTEM):
+  Unity инициализируется (RTX 4080 SUPER, Mono, `detect_video_card-->nv exist`,
+  `all ready, wait for start game`), процесс жив (~130 MB, 139 потоков), но
+  `MainWindowHandle=0` на протяжении 90–180 с, затем завершается. `CopyFromScreen`
+  из этой сессии падает (`Win32Exception`).
+- Запуск в интерактивную сессию (Session 1, где `explorer.exe`) через
+  `schtasks /RU`: клиент запущен в Session 1 (`PW session=1`), но окно
+  по-прежнему не создаётся (`MainWindowHandle=0` через 90 с), процесс жив.
+- Запуск с `-logFile`: не дал `unity.log`, процесс не стартовал.
+
+**Вывод:** клиент стабильно проходит раннюю инициализацию (патчер, GPU, Mono),
+но не доходит до создания окна Unity при запуске из-под удалённого управления
+(SSH/schtasks). Нет `Player.log`, нет dump, нет записи в Application event log —
+это не краш, а «застревание» на этапе GUI. Вероятные причины: окружение без
+прямого интерактивного ввода / RDP-сессия без полноценного desktop, либо
+`Load Bundle Failed` (из [Подключение клиента](native-integration.md))
+блокирует сцену до окна. Для продолжения нужен **интерактивный запуск через
+RDP (Remmina)** — открыть сессию на `spb.cpiracy.net`, запустить
+`C:\perfectworld\Build\PerfectWorld.exe` с клавиатуры, снять окно и
+`Player.log`.
+
 ## Что уже подтверждено (не зависит от живого GUI)
 
 - Адрес сервера конфигурируется штатным файлом `ServerList.txt`

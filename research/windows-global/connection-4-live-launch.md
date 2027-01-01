@@ -74,6 +74,21 @@ BackgroudStageScheduler::onGameElementUpdateFinished all ready, wait for start g
 дополнительная диагностика (sniff игрового потока, `CommonPCConfig` из
 `resources.assets`).
 
+### `START` пока не идёт к стенду
+
+После поправки `ServerList.txt` (запись 9999 → `192.168.243.237:3341`) и
+перезапуска клиента, нажатие `START` **не поднимает** TCP-соединение к нашему
+стенду. `Get-NetTCPConnection` по процессу показывает только внешние адреса
+(`35.241.18.140:80`, `8.232.198.222:443` — оба `*.googleusercontent.com`,
+сторонние сервисы, через `throne-tun 172.19.0.1`), нет соединения к
+`192.168.243.237:3341`. Первый (до поправки) `START` дал `ConnectionResetError`
+на стенде — соединение было; после поправки и перезапуска — нет. Возможные
+причины: `START` на этой сборке идёт по пути `CommonPCConfig`/CDN (а не
+`ServerList.txt`), либо требует логин-форму/CDN-ресурсы до игрового TCP.
+Нужен скриншот экрана после `START` (логин-форма? загрузка? ошибка?) и
+дополнительная диагностика (sniff игрового потока, `CommonPCConfig` из
+`resources.assets`).
+
 ### Окно поднялось через RDP (Remmina)
 
 Запуск `C:\perfectworld\Build\PerfectWorld.exe` из интерактивной RDP-сессии

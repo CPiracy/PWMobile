@@ -59,35 +59,48 @@ BackgroudStageScheduler::onGameElementUpdateFinished all ready, wait for start g
 **Вывод:** из-под SSH/schtasks окно не создаётся. Причина — не в сессии, а в
 том, что GUI-окно Unity требует **интерактивного desktop**.
 
-### `START` пока не идёт к стенду
+### Причина: `START` упирается в CDN-обновление sub-pack (не в сеть, не в SDK)
 
-После поправки `ServerList.txt` (запись 9999 → `192.168.243.237:3341`) и
-перезапуска клиента, нажатие `START` **не поднимает** TCP-соединение к нашему
-стенду. `Get-NetTCPConnection` по процессу показывает только внешние адреса
-(`35.241.18.140:80`, `8.232.198.222:443` — оба `*.googleusercontent.com`,
-сторонние сервисы, через `throne-tun 172.19.0.1`), нет соединения к
-`192.168.243.237:3341`. Первый (до поправки) `START` дал `ConnectionResetError`
-на стенде — соединение было; после поправки и перезапуска — нет. Возможные
-причины: `START` на этой сборке идёт по пути `CommonPCConfig`/CDN (а не
-`ServerList.txt`), либо требует логин-форму/CDN-ресурсы до игрового TCP.
-Нужен скриншот экрана после `START` (логин-форма? загрузка? ошибка?) и
-дополнительная диагностика (sniff игрового потока, `CommonPCConfig` из
-`resources.assets`).
+По коду `Assembly-CSharp`: `START` → `OnClickEnterGame()` →
+`if (IsEnableUpdate() && !SubResExists())` → `StartCheckRes()` → скачивает
+sub-pack с `CDNURLList` (`patch.playperfectworld.com`), и **только по
+`FINISH_UPDATE`** → `NormalEnterGame()` → `BeginConnectToServer()` → TCP.
+`IsEnableUpdate()` = `PCHelper.ModePCConfig.IsEnableUpdate`, а `ModePCConfig`
+выбирается по `SelectedMode="zs"` из `Config` (TextAsset в `resources.assets`),
+у которого `IsEnableUpdate:true`. Sub-pack с внешнего CDN не завершается →
+`NormalEnterGame` не вызывается → TCP не начинается. Снайф подтвердил: при
+`START` у клиента **нет ни одного Established TCP** (`t1..t10 (none)`), а
+ранние внешние соединения — Google-сервисы, не игровой. Парсинг ряда 9999 в
+`ServerList.txt` корректен (сервер виден как `[999]US-099`), адрес стенда
+достижим — сеть не причина. `loginType` по умолчанию уже `TEST` (SDK-токен
+валиден), так что SDK **не** блокирует; блок чисто в CDN-обновлении.
 
-### `START` пока не идёт к стенду
+### `CDNIP` из `ServerList.txt` пока не подхватывается
 
-После поправки `ServerList.txt` (запись 9999 → `192.168.243.237:3341`) и
-перезапуска клиента, нажатие `START` **не поднимает** TCP-соединение к нашему
-стенду. `Get-NetTCPConnection` по процессу показывает только внешние адреса
-(`35.241.18.140:80`, `8.232.198.222:443` — оба `*.googleusercontent.com`,
-сторонние сервисы, через `throne-tun 172.19.0.1`), нет соединения к
-`192.168.243.237:3341`. Первый (до поправки) `START` дал `ConnectionResetError`
-на стенде — соединение было; после поправки и перезапуска — нет. Возможные
-причины: `START` на этой сборке идёт по пути `CommonPCConfig`/CDN (а не
-`ServerList.txt`), либо требует логин-форму/CDN-ресурсы до игрового TCP.
-Нужен скриншот экрана после `START` (логин-форма? загрузка? ошибка?) и
-дополнительная диагностика (sniff игрового потока, `CommonPCConfig` из
-`resources.assets`).
+Вставлено `CDNIP\thttp://192.168.243.237:8080` в секцию `[otherconfig]`
+`ServerList.txt`; клиент перезапущен **после** поправки, заглушка на
+`192.168.243.237:8080` отдаёт `PufUpdate.info = {}` (HTTP 200, проверено из
+Windows). Но при `START` клиент **не ходит** на `192.168.243.237` (нет
+соединений к WSL2-IP, `cdn_req.log` пуст кроме self-test) — идёт на
+оригинальный `patch.playperfectworld.com` (через throne-tun) либо не начинает
+sub-pack-запрос. `CDNIP` читается как
+`PlayerPreferenceData.CDNIP = PlayerPrefs.GetString("ResAddr", GetCDNIP())`;
+`playerprefs` не найден, значит приоритет не в нём. Нужно снайфнуть соединения
+клиента **в момент `START`**, чтобы увидеть фактический адрес, и проверить,
+применяется ли `CDNIP` к sub-pack-пути (`GetCDNWWW_New`).
+
+### Обход без системного hosts: штатное поле `CDNIP` в `ServerList.txt`
+
+`GetCDNWWW` строит URL как `CDNIP + "/" + filePath`, когда `CDNIP` задан
+(иначе — DNS из `CDNURLList`). `CDNIP` читается из секции `[otherconfig]`
+`ServerList.txt` (строка `CDNIP\t<url>`). Вставлено `CDNIP\thttp://192.168.243.237:8080`
+→ все CDN-запросы клиента идут на наш стенд (WSL2), **без правки hosts и без
+патча бинаря**. Стенд отдаёт `PufUpdate.info = {}` (пустой список sub-pack →
+`UpdateFinish(Success)` → `FINISH_UPDATE`) и пустой `Android_pc.txt`
+(appupdate «ничего нового»). После этого `START` должен дойти до
+`BeginConnectToServer` → TCP к `192.168.243.237:3341`. Осталось: перезапуск
+клиента (перечитать `ServerList.txt`), `START`, и снять
+`GC_SESSION`/`CG_LOGIN` по `server.log` стенда.
 
 ### Окно поднялось через RDP (Remmina)
 
@@ -115,10 +128,13 @@ serverlist → `GC_SESSION` → `CG_LOGIN` → вход в мир.
 
 ## Следующее
 
-1. Снять **Блокер 1**: запустить клиента в интерактивной сессии (RDP) либо
-   убедиться, что GUI стартует; поймать окно и лог `Player.log` с причиной
-   завершения.
-2. Снять **Блокер 2**: перевести стенд на бинд `0.0.0.0` и указать в
-   `ServerList.txt` адрес, достижимый из Windows (IP WSL2/моста).
-3. После этого — живой проход: serverlist → выбор мира 9999 → `GC_SESSION` →
-   `CG_LOGIN` → вход в мир, сравнение с Android.
+Блокеры 1 (окно) и 2 (сеть) сняты; найден и обойдён **Блокер 3** (CDN
+sub-pack) через `CDNIP`. Осталось:
+
+1. Перезапустить `PerfectWorld.exe` (перечитать `ServerList.txt` с `CDNIP`),
+   выбрать `[999]US-099`, нажать `START`.
+2. Снять живой проход по `server.log` стенда: serverlist → `GC_SESSION` →
+   `CG_LOGIN` → вход в мир; сравнить с Android (opcode, порядок, маски).
+3. Если `START` всё ещё не доходит до TCP — читать, какой именно CDN-путь
+   остаётся (appupdate `Android_pc.txt` vs sub-pack) и додать его ответ на
+   стенде.

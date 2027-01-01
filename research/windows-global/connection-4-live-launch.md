@@ -75,6 +75,33 @@ sub-pack с `CDNURLList` (`patch.playperfectworld.com`), и **только по
 достижим — сеть не причина. `loginType` по умолчанию уже `TEST` (SDK-токен
 валиден), так что SDK **не** блокирует; блок чисто в CDN-обновлении.
 
+### Корневая причина: `START` упирается в отсутствие SDK-аккаунта (не в CDN)
+
+Снайф соединений клиента **в момент `START`** показал: при нажатии клиент не
+поднимает ни одного нового соединения (только фоновый Google
+`8.232.198.222:443/CloseWait`, не игровой). Значит `START` **не доходит** до
+`StartCheckRes`/`BeginConnectToServer` — блок **до** сетевых вызовов. По коду
+это `NormalEnterGame()`: `IsAccountAvailabel()` возвращает `false` (аккаунт
+`m_lastAccountName` пуст, не debug-режим) → `PlatformHelper.SDKLogin()` →
+**не идёт к серверу**. `loginType` по умолчанию `TEST`, но `IsAccountAvailabel`
+в debug-ветке требует `IsEnableDebugMode()` (сейчас `false` в `Config`), а
+`m_lastAccountName` заполняется только SDK-логином (`OnSDKLoginSuccess`).
+CDN-sub-pack — не причина (клиент даже не начинает его запрос).
+
+### Обход: включить `IsEnableDebugMode=true` в `Config` (resources.assets)
+
+`NormalEnterGame` в debug-ветке сам подставляет случайный аккаунт
+(`SetAccountInfo`) и идёт в `BeginConnectToServer` → TCP, минуя SDK. Поле
+`IsEnableDebugMode` читается из `Config` (TextAsset в `resources.assets`),
+других способов (флаг файла/аргумент) нет. Патч: точечная бинарная замена
+`"IsEnableDebugMode": false` → `"IsEnableDebugMode": true ` (одинаковая длина,
+размер файла не меняется, сдвигов нет). UnityPy round-trip (`env.save()`)
+**не записывает** изменение `m_Script` TextAsset (проверено), поэтому — прямой
+байтовый патч. Backup: `resources.assets.bak_dbg`. Проверено: UnityPy читает
+файл (3268 объектов), `Config` парсится, `IsEnableDebugMode=True`,
+`SelectedMode=zs` не тронут. Осталось: перезапустить клиент, `START`, и снять
+`GC_SESSION`/`CG_LOGIN`.
+
 ### `CDNIP` из `ServerList.txt` пока не подхватывается
 
 Вставлено `CDNIP\thttp://192.168.243.237:8080` в секцию `[otherconfig]`

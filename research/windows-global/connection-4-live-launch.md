@@ -242,6 +242,37 @@ one-use токен, который стенд принимает в `CG_LOGIN` �
 автоматическим клиентом, а Windows-GUI нужен только для финального
 UI-паритета.
 
+### Полноценная авторизация невозможна: SDK — внешний OAuth
+
+Изначально пустой C#-метод `MSDKLogin.Login` был принят за «SDK вырезан».
+Это неверно: реальная авторизация в **нативных** библиотеках
+`PerfectWorld_Data/Plugins/x86_64/` — `MSDKCore.dll`,
+`MSDKUnityAdapter.dll`, `MSDKQQ.dll`, `MSDKWeChat.dll`, `MSDKSteam.dll`,
+`MSDKXbox.dll`, `GCloud.dll`, `wxlogin.dll`, `QQOpenSDK.dll`,
+`sdkencryptedappticket64.dll`. Цепочка релизного логина:
+`MSDKManager.InitMSDK()` → `OnInitRetEvent` → `AutoLogin` /
+`LoginForWX` / `LoginForQQ` / `LoginForGuest` → `MSDKLogin.Login("WeChat"/
+"QQ"/...)` → нативный MSDK ходит на серверы Tencent/Perfect World (OAuth) →
+`MSDKLoginRet` (Token, OpenId) → `SetAccountInfo(openId, token)` →
+`SendLogin` кладёт реальный токен в `CG_LOGIN` поле 6.
+
+Этот путь **непереносим** на наш стенд: MSDK требует живого OAuth-обмена с
+Tencent (WeChat/QQ/Steam/Xbox), который нельзя легитимно эмулировать или
+перенаправить — это внешний сервис, а не часть игрового протокола. Наш
+сервер — игровой (global), ему нужен только допуск, который в оригинале
+выдают SDK + гейтвей Perfect World; мы заменяем гейтвей своим API
+(`/session`, `/game/tickets`).
+
+Вывод: «полноценная авторизация без debug» = SDK WeChat/QQ → невозможна.
+«Полноценная авторизация с нашим сервером» = наш API выдаёт допуск, клиент
+передаёт его в `CG_LOGIN`. Debug-ветка (`UserAccount` → `accountname`) —
+штатный механизм самой игры для локального запуска (именно его использовали
+на Android); мы не патчим бинарь, а поддерживаем его на сервере
+(`--game-lab-login`). Альтернатива debug — 32-байтовый билет
+(`/game/tickets`), но штатный клиент сам его получить не может (нет SDK,
+который бы его запросил), его можно вставить только IL-патчем — тот же
+результат при большем числе правок бинаря.
+
 ### Как штатный Windows-клиент авторизуется (debug-ветка, без SDK)
 
 Разбор `Assembly-CSharp.cs` показал, что Windows-клиент в debug-режиме
@@ -279,6 +310,27 @@ SDK**:
 (`sim_client.py --lab-login`, шлёт `accountname` в поле 5) на живом стенде:
 `game_login_accepted` → `game_role_created` → `game_scene_assigned` →
 `GC_ENTER_SCENE`.
+
+### Живой debug-прогон до мира (интерактивно, через RDP)
+
+Подготовлено и воспроизводимо:
+
+1. Стенд: `pwm --game-lab-login` на `0.0.0.0:3341` (worldid 9999), API `:8061`.
+2. Аккаунт: зарегистрирован через `POST /accounts` + `POST /session`
+   (имя = то, что вводится в debug-форму).
+3. Клиент: debug-режим (`IsEnableDebugMode`, патч `resources.assets`),
+   `ServerList.txt` → мир 9999, `192.168.243.237:3341`.
+4. RDP: на экране клиента ввести имя аккаунта в debug-форму
+   (`ShowAccountWindow`, ключ PlayerPrefs `UserAccount` в
+   `PerfectWorld_Data/level0`), выбрать мир 9999, нажать `START`.
+5. Ожидание: `GC_SESSION` → `CG_LOGIN` (accountname) → `GC_LOGIN_RET f1=0` →
+   создание/выбор роли → `GC_ENTER_SCENE` (10954).
+6. Подтверждение: в `winlab/server.log` — `game_login_accepted`,
+   `game_role_created` или `game_role_selected`, `game_scene_assigned`.
+
+Этот проход эквивалентен уже автоматически подтверждённому сим-клиентом
+(`sim_client.py --lab-login`): тот же путь `accountname` → мир. Ручной GUI-прогон
+добавляет подтверждение штатного клиента (рендер мира, UI создания роли).
 
 ### Осталось до живого Windows-прохода
 
